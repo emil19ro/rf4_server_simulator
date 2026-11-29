@@ -67,10 +67,11 @@ Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配
 | 渠道 | 入口 |
 | --- | --- |
 | **Discord** | [加入 OpenFisherCommunity](https://discord.gg/qaEQEG3TS) |
-| **QQ 交流群 3** | `1128152596` |
 | **QQ 交流群 4** | `1134665746` |
+| **QQ 交流群 5** | `1135201674` |
 | QQ 交流群 1 | `379233540`（Release 标注已满） |
 | QQ 交流群 2 | `225460820`（Release 标注已满） |
+| QQ 交流群 3 | `1128152596`（Release 标注已满） |
 | Bug 与建议 | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
 
 QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说明发布版本、客户端版本、复现步骤，并附上已移除账号、token 和个人路径的日志或截图。
@@ -99,3 +100,7 @@ QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说�
 ## 许可与项目定位
 
 采用 [MIT 许可证](LICENSE)。本项目用于本地游玩、学习研究与可信局域网交流，不以私服运营或商业服务为目标；不提供游戏本体或未经授权的客户端资源。请遵守适用的法律法规、游戏服务条款及相关权利人的要求。
+
+## Mod 管理器
+
+我们目前还有一个处于草稿阶段的 [Mod 管理器](https://github.com/OpenFisherCommunity/OFCM)，正在持续完善。欢迎开源贡献者和 Mod 作者帮助改进，或基于此开发任何功能。

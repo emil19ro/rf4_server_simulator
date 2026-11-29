@@ -162,6 +162,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 
 ## Feedback
 
+- Community groups (QQ): 379233540, 225460820, 1128152596, 1134665746, 1135201674 (groups 1/2/3 are full)
 - GitHub Issues: https://github.com/${GITHUB_REPOSITORY:-OpenFisherCommunity/rf4_server_simulator}/issues
 
 ## Recent commits

@@ -67,10 +67,11 @@ See [release notes](https://github.com/OpenFisherCommunity/rf4_server_simulator/
 | Channel | Entry |
 | --- | --- |
 | **Discord** | [Join OpenFisherCommunity](https://discord.gg/qaEQEG3TS) |
-| **QQ group 3** | `1128152596` |
 | **QQ group 4** | `1134665746` |
+| **QQ group 5** | `1135201674` |
 | QQ group 1 | `379233540` (marked full in the release notes) |
 | QQ group 2 | `225460820` (marked full in the release notes) |
+| QQ group 3 | `1128152596` (marked full in the release notes) |
 | Bugs and suggestions | [GitHub Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) |
 
 The QQ group information comes from the project release announcements. When reporting a problem, include the release version, client version, reproduction steps, and logs or screenshots with account IDs, tokens, and personal paths removed.
@@ -99,3 +100,7 @@ If this project helps you, please consider giving it a Star or sharing it with p
 ## License and project scope
 
 Licensed under the [MIT License](LICENSE). This project is intended for local play, learning, research, and trusted-LAN collaboration. It is not intended to operate a private server or commercial service, and it does not provide the game client or unauthorized client assets. Follow applicable laws, game service terms, and the requirements of the relevant rights holders.
+
+## Mod manager
+
+We also have a draft-stage [mod manager](https://github.com/OpenFisherCommunity/OFCM) that is being improved continuously. Open-source contributors and mod authors are welcome to help improve it or build on top of it.

@@ -129,7 +129,7 @@ EN_BY_ZH = {
     "档案 / 物品": "Profiles / items",
     "邮件 / 审计": "Mail / audit",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "These numbers are read-only stats from the server database, refreshed with the status every 30 seconds; go to the admin console to change anything.",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，四个QQ交流群：379233540、225460820、1128152596、1134665746": "This project is free and open source; the author charges nothing. Beware of scams. Four QQ groups: 379233540, 225460820, 1128152596, 1134665746.",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674": "This project is free and open source; the author charges nothing. Beware of scams. Five QQ groups: 379233540, 225460820, 1128152596, 1134665746, 1135201674.",
     "诊断与日志": "Diagnostics & logs",
     "游戏逻辑和登录与连接进程的标准输出。": "Standard output of the game logic and login & connection processes.",
     "去看诊断": "Open diagnostics",

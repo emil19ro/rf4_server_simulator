@@ -4,7 +4,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {chromium}=require('playwright');
 const webRoot=path.join(__dirname,'web');
 
-test('active admin SPA tolerates empty lists and shows four QQ groups',async()=>{
+test('active admin SPA tolerates empty lists and shows five QQ groups',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.RF4_TEST_BROWSER});
  try{
   const context=await browser.newContext({viewport:{width:1280,height:900}});
@@ -30,7 +30,7 @@ test('active admin SPA tolerates empty lists and shows four QQ groups',async()=>
   await page.getByRole('heading',{name:'玩家管理',exact:true}).waitFor();
   await page.getByText('还没有玩家登录过').waitFor();
   const notice=await page.locator('.notice-bar').innerText();
-  for(const group of ['379233540','225460820','1128152596','1134665746'])assert.ok(notice.includes(group),group);
+  for(const group of ['379233540','225460820','1128152596','1134665746','1135201674'])assert.ok(notice.includes(group),group);
   await page.getByRole('navigation',{name:'总类导航'}).getByRole('link',{name:/总览/}).click();
   await page.getByRole('heading',{name:'总览',exact:true}).waitFor();
   await page.getByText('还没有修改记录').waitFor();
