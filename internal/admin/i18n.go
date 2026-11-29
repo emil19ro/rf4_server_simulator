@@ -96,7 +96,7 @@ func (s *Server) webHandler(webFS fs.FS) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Vary", "Cookie")
-		page := injectBeforeHead(renderIndex(index, lang), append(ThemeBootScript(false), adminLangSwitchPos...))
+		page := injectBeforeHead(renderIndex(index, lang), ThemeBootScript(false))
 		_, _ = w.Write(injectBeforeBody(page, i18nScripts(lang)))
 	})
 }
@@ -117,7 +117,3 @@ func PageLang(r *http.Request, def string) (string, bool) {
 	}
 	return config.LanguageZH, false
 }
-
-// adminLangSwitchPos 上游把 .lang-switch 固定在右上角，英文顶栏按钮更长，会被它盖住
-// （「Reload this page」）；样式沿用上游主题，只把位置挪到右下角。
-var adminLangSwitchPos = []byte("<style>.lang-switch{top:auto;bottom:14px}</style>\n")

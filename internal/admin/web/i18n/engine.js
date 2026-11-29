@@ -28,6 +28,8 @@
     // upstream's own i18n already rendered the page in that language.
     var srv = window.__LANG__ || window.RF4_LANG;
     if (srv === "en" || srv === "zh") return srv;
+    // Russian page (upstream): leftovers our dictionaries know go to English.
+    if (srv === "ru") return "en";
     try { var v = localStorage.getItem(KEY); if (v === "en" || v === "zh") return v; } catch (e) {}
     return window.RF4_DEFAULT_LANG === "en" ? "en" : "zh";
   }
@@ -124,7 +126,7 @@
     function run() {
       addToggle(lang);
       if (lang !== "en") return;
-      document.documentElement.lang = "en";
+      if (document.documentElement.lang !== "ru") document.documentElement.lang = "en";
       document.title = tr(document.title);
       translateNode(document.body);
       var nativeConfirm = window.confirm, nativeAlert = window.alert, nativePrompt = window.prompt;
