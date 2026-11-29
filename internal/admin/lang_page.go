@@ -32,6 +32,8 @@ var langSpecs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 管理后台", native: "中文", aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Admin Console", native: "EN", aria: "Language", accept: []string{"en"}},
 	{code: "ru", htmlLang: "ru", title: "RF4 · Панель управления", native: "RU", aria: "Язык", accept: []string{"ru"}},
+	// 日文页的 <title> 不能含中文，否则非 zh 页「零简体中文」的口径在这里破功（汉字不是 CJK 违规，简体字才是）。
+	{code: "ja", htmlLang: "ja", title: "RF4 管理コンソール", native: "日本語", aria: "言語", accept: []string{"ja"}},
 }
 
 // langByCode 按 code 取语言；未注册返回 nil。
@@ -84,7 +86,8 @@ func langFromRequest(r *http.Request) (string, bool) {
 }
 
 // 切换控件：当前语言显示本语言字样，其余显示语言代码。
-// 非 zh 页不出现中文（含 aria-label），保证「en/ru 页文本节点零 CJK」这条口径成立。
+// 非 zh 页不出现中文（含 aria-label）：en/ru 页要求零 CJK，ja 页要求零简体字形
+// （日文本身写汉字，用零 CJK 判 ja 会误伤合法译文）。
 func langSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {

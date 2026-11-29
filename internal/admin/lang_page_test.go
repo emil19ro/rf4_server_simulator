@@ -11,6 +11,11 @@ import (
 
 var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]`)
 
+// simplifiedRE 是「简体字形」的抽样集：日文也写汉字，用 cjkRE 判 ja 页会把合法日文判红；
+// 但简体字（与日本新字体字形不同）出现在日文页就是漏翻或抄了 zh 原文。
+// 这不是完整的简繁映射，只覆盖本仓库 UI 里真实会出现的字，宁漏不误伤（假阳性会挡住合法译文）。
+var simplifiedRE = regexp.MustCompile(`[\x{9875}\x{8bbe}\x{5f00}\x{8fd9}\x{65f6}\x{540e}\x{53d1}\x{7ecf}\x{8bf4}\x{5bf9}\x{95ee}\x{9898}\x{8fd8}\x{95e8}\x{8f66}\x{957f}\x{89c1}\x{8fb9}\x{53d8}\x{5355}\x{663e}\x{7ebf}\x{7f51}\x{5173}\x{9009}\x{7f16}\x{8bfb}\x{5e93}\x{8ba4}\x{8bc1}\x{6743}\x{5f55}\x{5ba1}\x{7b7e}\x{56fe}\x{9c7c}\x{635e}\x{6302}\x{7f57}\x{8f6f}\x{952e}\x{76d8}\x{52a1}\x{5458}\x{5e94}\x{6001}\x{8bd5}\x{9a8c}\x{68c0}\x{4f20}\x{7f13}\x{51b2}\x{8282}\x{7eaa}\x{5f55}\x{8f93}]+`)
+
 // 语言口径：?lang= > cookie lang > Accept-Language > 默认 zh。
 func TestLangFromRequestPrecedence(t *testing.T) {
 	cases := []struct {
@@ -33,6 +38,9 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 		{"Accept-Language 取 zh", "/", "", "zh-CN,zh;q=0.9,en;q=0.8", "zh", false},
 		{"Accept-Language 取 ru", "/", "", "ru-RU,ru;q=0.9,en;q=0.8", "ru", false},
 		{"Accept-Language 跳过不认识的再取 ru", "/", "", "fr-FR,de;q=0.9,ru;q=0.5", "ru", false},
+		{"query ja 覆盖 cookie en", "/?lang=ja", "en", "", "ja", true},
+		{"cookie ja 生效", "/", "ja", "", "ja", false},
+		{"Accept-Language 取 ja", "/", "", "ja-JP,ja;q=0.9,en;q=0.8", "ja", false},
 		{"Accept-Language 顺序优先于权重", "/", "", "en-US;q=0.4,ru;q=0.9", "en", false},
 		{"无法识别时默认 zh", "/", "", "fr-FR,de;q=0.8", "zh", false},
 		{"什么都没带默认 zh", "/", "", "", "zh", false},
@@ -57,7 +65,7 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 // 语言表是「加一门语言只加一行」的唯一真源：码集合必须与前端 i18n.js 的 LANGS 一致。
 // 前端那份在 internal/admin/i18n_langs_test.cjs 里比对，这里锁 Go 侧自己的契约。
 func TestLangSpecsCoverSupportedLanguages(t *testing.T) {
-	want := []string{"zh", "en", "ru"}
+	want := []string{"zh", "en", "ru", "ja"}
 	got := langCodes()
 	if len(got) != len(want) {
 		t.Fatalf("语言表 %v，期望 %v", got, want)
@@ -75,8 +83,10 @@ func TestLangSpecsCoverSupportedLanguages(t *testing.T) {
 		if s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
 			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
 		}
-		// 非中文语言的 title / aria / 本语言字样都不允许带中文。
-		if code != "zh" && cjkRE.MatchString(s.title+s.aria+s.native) {
+		// 非中文语言的 title / aria / 本语言字样都不允许出现简体中文。
+		// ja 用的是汉字，但不能是简体字形（口径见 simplifiedRE 的注释）。
+		if code != "zh" && (code != "ja" && cjkRE.MatchString(s.title+s.aria+s.native) ||
+			code == "ja" && simplifiedRE.MatchString(s.title+s.aria+s.native)) {
 			t.Fatalf("语言 %q 的页面壳文字仍含 CJK：title=%q aria=%q native=%q",
 				code, s.title, s.aria, s.native)
 		}
@@ -196,6 +206,43 @@ func TestRenderIndexRussianShell(t *testing.T) {
 	title := strings.SplitN(strings.SplitN(ru, "<title>", 2)[1], "</title>", 2)[0]
 	if cjkRE.MatchString(title) {
 		t.Fatalf("ru 页面壳 title 仍含 CJK：%q", title)
+	}
+}
+
+// ja 页面壳：第 4 门语言。日文用汉字，所以判据不是「零 CJK」而是「零简体字形」，
+// 否则合法日文（管理コンソール）会被误判，而抄错的简体原文反倒能过。
+func TestRenderIndexJapaneseShell(t *testing.T) {
+	raw := readIndexHTML(t)
+	ja := string(renderIndex(raw, "ja"))
+
+	for _, want := range []string{
+		`<html lang="ja">`,
+		`<title>RF4 管理コンソール</title>`,
+		`window.__LANG__="ja";`,
+	} {
+		if !strings.Contains(ja, want) {
+			t.Fatalf("ja 页面壳缺少 %q", want)
+		}
+	}
+	nav := navBlock(t, ja)
+	if !strings.Contains(nav, `aria-current="true">日本語</a>`) {
+		t.Fatalf("ja 切换控件应把 日本語 标为当前语言，实际：%s", nav)
+	}
+	if !strings.Contains(nav, `href="?lang=ja"`) {
+		t.Fatalf("ja 切换控件缺少指向 ?lang=ja 的链接，实际：%s", nav)
+	}
+	// 四语切换控件必须同时提供四个入口，不能只留三种。
+	for _, code := range []string{"zh", "en", "ru", "ja"} {
+		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
+			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
+		}
+	}
+	if simplifiedRE.MatchString(nav) {
+		t.Fatalf("ja 切换控件仍含简体字形，实际：%s", nav)
+	}
+	title := strings.SplitN(strings.SplitN(ja, "<title>", 2)[1], "</title>", 2)[0]
+	if simplifiedRE.MatchString(title) {
+		t.Fatalf("ja 页面壳 title 仍含简体字形：%q", title)
 	}
 }
 

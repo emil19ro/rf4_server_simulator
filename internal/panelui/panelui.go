@@ -38,8 +38,11 @@ type langSpec struct {
 var langs = []langSpec{
 	{code: "zh", htmlLang: "zh-CN", title: "RF4 本地服务器", native: "中文", aria: "语言 / Language", accept: []string{"zh"}},
 	{code: "en", htmlLang: "en", title: "RF4 Local Server", native: "EN", aria: "Language", accept: []string{"en"}},
-	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功。
+	// 俄文页的 <title> 不能含中文，否则 en/ru 页「零 CJK」的口径在这里破功；
+	// ja 页同理，但判据是「零简体字形」（日文本身写汉字）。
 	{code: "ru", htmlLang: "ru", title: "RF4 · Локальный сервер", native: "RU", aria: "Язык", accept: []string{"ru"}},
+	// 日文页：汉字合法，但简体字不合法（口径见 panelui_test.go 的 jaPageOnly）。
+	{code: "ja", htmlLang: "ja", title: "RF4 ローカルサーバー", native: "日本語", aria: "言語", accept: []string{"ja"}},
 }
 
 func langByCode(code string) *langSpec {
@@ -80,7 +83,7 @@ func LangFromRequest(r *http.Request) (string, bool) {
 }
 
 // LangSwitchHTML 生成语言切换控件。当前语言显示本语言字样，其余显示语言代码，
-// 保证「en/ru 页文本节点零 CJK（含 aria-label）」与「中文页仍是中文」同时成立。
+// 保证「en/ru 页文本节点零 CJK、ja 页零简体字形（均含 aria-label）」与「中文页仍是中文」同时成立。
 func LangSwitchHTML(lang string) string {
 	cur := langByCode(lang)
 	if cur == nil {

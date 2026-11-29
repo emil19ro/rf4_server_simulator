@@ -60,7 +60,7 @@ func TestCookieMaxAge(t *testing.T) {
 
 // 语言表是加语言的唯一真源：每门语言的页面壳字段必须齐全且自洽。
 func TestLangTableComplete(t *testing.T) {
-	want := []string{"zh", "en", "ru"}
+	want := []string{"zh", "en", "ru", "ja"}
 	if len(langs) != len(want) {
 		t.Fatalf("语言表有 %d 门，期望 %d：%+v", len(langs), len(want), langs)
 	}
@@ -72,14 +72,21 @@ func TestLangTableComplete(t *testing.T) {
 		if s.code != code || s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
 			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
 		}
-		if i > 0 && cjkRE.MatchString(s.title+s.aria+s.native) {
-			t.Fatalf("语言 %q 的页面壳文字仍含 CJK：title=%q aria=%q native=%q",
+		// ja 写汉字，判据是「零简体字形」而不是「零 CJK」，见 panelui_test.go 的 simplifiedRE。
+		if i > 0 && (code != "ja" && cjkRE.MatchString(s.title+s.aria+s.native) ||
+			code == "ja" && simplifiedRE.MatchString(s.title+s.aria+s.native)) {
+			t.Fatalf("语言 %q 的页面壳文字仍含未译文：title=%q aria=%q native=%q",
 				code, s.title, s.aria, s.native)
 		}
 	}
 }
 
 var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]`)
+
+// simplifiedRE 是「简体字形」的抽样集：日文也写汉字，用 cjkRE 判 ja 页会把合法日文判红；
+// 但简体字（与日本新字体字形不同）出现在日文页就是漏翻或抄了 zh 原文。
+// 这不是完整的简繁映射，只覆盖本仓库 UI 里真实会出现的字，宁漏不误伤。
+var simplifiedRE = regexp.MustCompile(`[\x{9875}\x{8bbe}\x{5f00}\x{8fd9}\x{65f6}\x{540e}\x{53d1}\x{7ecf}\x{8bf4}\x{5bf9}\x{95ee}\x{9898}\x{8fd8}\x{95e8}\x{8f66}\x{957f}\x{89c1}\x{8fb9}\x{53d8}\x{5355}\x{663e}\x{7ebf}\x{7f51}\x{5173}\x{9009}\x{7f16}\x{8bfb}\x{5e93}\x{8ba4}\x{8bc1}\x{6743}\x{5f55}\x{5ba1}\x{7b7e}\x{56fe}\x{9c7c}\x{635e}\x{6302}\x{7f57}\x{8f6f}\x{952e}\x{76d8}\x{52a1}\x{5458}\x{5e94}\x{6001}\x{8bd5}\x{9a8c}\x{68c0}\x{4f20}\x{7f13}\x{51b2}\x{8282}\x{7eaa}\x{5f55}\x{8f93}]+`)
 
 // 切换控件：en/ru 页 aria-label 与可见文字都不含 CJK；zh 页与抽取前逐字一致；
 // 三语控件必须同时给出三个入口。
@@ -88,7 +95,7 @@ func TestLangSwitchHTML(t *testing.T) {
 	if cjkRE.MatchString(en) {
 		t.Fatalf("en 切换控件仍含 CJK：%s", en)
 	}
-	for _, want := range []string{`aria-label="Language"`, `>ZH</a>`, `>EN</a>`, `>RU</a>`, `aria-current="true"`} {
+	for _, want := range []string{`aria-label="Language"`, `>ZH</a>`, `>EN</a>`, `>RU</a>`, `>JA</a>`, `aria-current="true"`} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("en 切换控件缺少 %q：%s", want, en)
 		}
@@ -97,7 +104,8 @@ func TestLangSwitchHTML(t *testing.T) {
 	wantZh := `<nav id="lang-switch" class="lang-switch" aria-label="语言 / Language">` +
 		`<a href="?lang=zh" hreflang="zh" aria-current="true">中文</a>` +
 		`<a href="?lang=en" hreflang="en">EN</a>` +
-		`<a href="?lang=ru" hreflang="ru">RU</a></nav>`
+		`<a href="?lang=ru" hreflang="ru">RU</a>` +
+		`<a href="?lang=ja" hreflang="ja">JA</a></nav>`
 	if zh != wantZh {
 		t.Fatalf("zh 切换控件与预期不一致：\n got %s\nwant %s", zh, wantZh)
 	}
@@ -205,14 +213,37 @@ func TestRenderPanelRussian(t *testing.T) {
 	}
 }
 
-// zh 页面壳：与抽取前逐字节相同（只有原本的空 <nav> 被填成 zh 控件，控件多了 RU）。
+// ja 页面壳：日文用汉字，判据是「零简体字形」而不是「零 CJK」；
+// <html lang> / title / RF4_LANG / 切换控件四处都要切到日文。
+func TestRenderPanelJapanese(t *testing.T) {
+	got := string(RenderPanel([]byte(panelFixture), "ja"))
+	for _, want := range []string{
+		`<html lang="ja">`,
+		`<title>RF4 ローカルサーバー</title>`,
+		`window.RF4_LANG="ja";`,
+		`aria-label="言語"`,
+		`aria-current="true">日本語</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("ja 页面壳缺少 %q：%s", want, got)
+		}
+	}
+	for _, v := range extractAttrs(t, got) {
+		if simplifiedRE.MatchString(v) {
+			t.Fatalf("ja 页面壳用户可见文字仍含简体字形：%q（整页 %s）", v, got)
+		}
+	}
+}
+
+// zh 页面壳：与抽取前逐字节相同（只有原本的空 <nav> 被填成 zh 控件，控件多了 RU/JA）。
 func TestRenderPanelChineseUnchanged(t *testing.T) {
 	want := strings.Replace(panelFixture,
 		`<nav id="lang-switch" class="lang-switch"></nav>`,
 		`<nav id="lang-switch" class="lang-switch" aria-label="语言 / Language">`+
 			`<a href="?lang=zh" hreflang="zh" aria-current="true">中文</a>`+
 			`<a href="?lang=en" hreflang="en">EN</a>`+
-			`<a href="?lang=ru" hreflang="ru">RU</a></nav>`, 1)
+			`<a href="?lang=ru" hreflang="ru">RU</a>`+
+			`<a href="?lang=ja" hreflang="ja">JA</a></nav>`, 1)
 	got := string(RenderPanel([]byte(panelFixture), "zh"))
 	if got != want {
 		t.Fatalf("zh 页面壳与预期不一致：\n got %q\nwant %q", got, want)

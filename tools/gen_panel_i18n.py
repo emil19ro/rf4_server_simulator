@@ -36,16 +36,26 @@ DEFAULT_REPO = os.path.dirname(HERE)
 
 sys.path.insert(0, HERE)
 from panel_en import EN_BY_ZH, RULES, RAW_CAPTURE_PATTERNS  # noqa: E402
+from panel_ja import JA_BY_ZH, JA_RULES  # noqa: E402
 from panel_ru import RU_BY_ZH, RU_RULES  # noqa: E402
 
 # 语言注册：code → (字典, 规则)。新增语言 = 加一个模块 + 在这里加一行。
 LANG_TABLES = {
     "en": (EN_BY_ZH, RULES),
     "ru": (RU_BY_ZH, RU_RULES),
+    "ja": (JA_BY_ZH, JA_RULES),
 }
 
-# 回退顺序：前面的缺值往后借，最后一档是 zh 原文（不在这张表里）。
-LANG_CHAIN = ["ru", "en", "zh"]
+# 回退链：每门语言一条，前面缺值往后借，最后一档是 zh 原文。
+#
+# 为什么不是一条线性 CHAIN：早期的 ["ja","ru","en","zh"] 让 ja 缺译时借到俄文，
+# 但日文用户读不懂西里尔字母——那是把「没翻译」换成「看不懂的另一种外语」。
+# 回退是「用户能看懂」的排序，不是切换控件里的展示顺序，所以按语言分别列。
+LANG_CHAIN = {
+    "en": ["en", "zh"],
+    "ru": ["ru", "en", "zh"],
+    "ja": ["ja", "en", "zh"],
+}
 
 CJK_CLASS = "\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef"
 CJK_RUN = re.compile(r"[%s]+" % "".join(
@@ -62,18 +72,20 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 // 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
-// 回退链：ru → en → zh 原文。缺译不会露 key，也不会空白。
+// 回退链：每门语言一条（en→zh、ru→en→zh、ja→en→zh）。缺译不会露 key，也不会空白。
 (function () {
+  // CHAIN 是 lang → [自己, 兜底…, "zh"] 的表，不是线性顺序：
+  // ja 缺译借 en 而不是 ru——日文用户读不懂西里尔字母。
   var CHAIN = __CHAIN__;
   var MAPS = __MAPS__;
   var RULES = __RULES__;
-  var lang = CHAIN.indexOf(window.RF4_LANG) >= 0 ? window.RF4_LANG : "zh";
+  var lang = Object.prototype.hasOwnProperty.call(CHAIN, window.RF4_LANG) ? window.RF4_LANG : "zh";
   if (lang === "zh") {
     window.__rf4Tr = function (s) { return s; };
     return;
   }
-  // 当前语言往后的回退链（含 zh 原文的最后兜底）。
-  var use = CHAIN.slice(CHAIN.indexOf(lang));
+  // 当前语言的回退链（已含 zh 原文的最后兜底）。
+  var use = CHAIN[lang];
   function pick(s) {
     for (var i = 0; i < use.length; i++) {
       var d = MAPS[use[i]];
@@ -196,7 +208,13 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 
 
 def masked(src):
-    """去掉 <style> 与 HTML 注释区（里面的中文不是页面文案）。"""
+    """去掉 <style>、HTML 注释区与「本脚本自己生成的字典块」（里面的中文不是页面文案）。
+
+    最后一条不可省：注入块里的日文译文用汉字，而汉字本身就是 CJK 码位，
+    不剥掉就会被当成「页面里还没被翻译的中文」，--check 在第二次运行时报一堆假 MISSING。
+    俄文是西里尔字母，所以这个问题到加日文才暴露。
+    """
+    src = re.sub(re.escape(START) + r".*?" + re.escape(END), " ", src, flags=re.S)
     src = re.sub(r"<style>.*?</style>", " ", src, flags=re.S)
     src = re.sub(r"<!--.*?-->", " ", src, flags=re.S)
     src = re.sub(r"/\*.*?\*/", " ", src, flags=re.S)

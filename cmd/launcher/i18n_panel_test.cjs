@@ -26,19 +26,43 @@ function loadPanelTr(lang) {
   return win.__rf4Tr;
 }
 
-// 引擎块里抽出的字典与回退链，用来核对「ru 缺值借 en」这条口径真的存在。
+// 引擎块里抽出的字典与回退链，用来核对「ru 缺值借 en / ja 缺值借 en」真的存在。
 function loadEngineState(lang) {
   const engine = engineSource();
-  const chain = engine.match(/var CHAIN = (\[[^\]]*\]);/);
+  const chainAt = engine.indexOf('var CHAIN = ');
+  const chainEnd = chainAt >= 0 ? engine.indexOf(';', chainAt) : -1;
+  assert.ok(chainAt >= 0 && chainEnd > chainAt, 'engine 块里找不到 CHAIN');
+  const chainSrc = engine.slice(chainAt + 'var CHAIN = '.length, chainEnd);
   // MAPS 是 JSON.stringify(indent=2) 的产物，收尾是行首的 } 再跟 ;。
   const mapAt = engine.indexOf('var MAPS = ');
   const mapEnd = engine.indexOf('\n};', mapAt);
-  assert.ok(chain && mapAt >= 0 && mapEnd > mapAt, 'engine 块里找不到 CHAIN / MAPS');
+  assert.ok(mapAt >= 0 && mapEnd > mapAt, 'engine 块里找不到 MAPS');
   const mapsSrc = engine.slice(mapAt + 'var MAPS = '.length, mapEnd + 2);
   const doc = { body: {}, title: '', readyState: 'complete' };
   const win = { RF4_LANG: lang };
   new Function('window', 'document', engine)(win, doc);
-  return { tr: win.__rf4Tr, chain: JSON.parse(chain[1]), maps: new Function('return ' + mapsSrc)() };
+  // CHAIN 现在按语言分列（对象），取当前语言那条回退链；旧线性数组不再支持。
+  return { tr: win.__rf4Tr, chain: JSON.parse(chainSrc)[lang], maps: new Function('return ' + mapsSrc)() };
+}
+
+// 用注入的缺译键跑真实引擎：ja 缺值时必须借 en，不能先借到俄文。
+function loadPanelTrWithMaps(lang, overrides) {
+  const engine = engineSource();
+  const mapAt = engine.indexOf('var MAPS = ');
+  const mapEnd = engine.indexOf('\n};', mapAt);
+  assert.ok(mapAt >= 0 && mapEnd > mapAt, 'engine 块里找不到 MAPS');
+  const mapsSrc = engine.slice(mapAt + 'var MAPS = '.length, mapEnd + 2);
+  const maps = JSON.parse(mapsSrc);
+  for (const [code, patch] of Object.entries(overrides)) {
+    assert.ok(maps[code], `MAPS 缺 ${code}`);
+    Object.assign(maps[code], patch);
+  }
+  const patched = engine.slice(0, mapAt + 'var MAPS = '.length) +
+    JSON.stringify(maps) + engine.slice(mapEnd + 2);
+  const doc = { body: {}, title: '', readyState: 'complete' };
+  const win = { RF4_LANG: lang };
+  new Function('window', 'document', patched)(win, doc);
+  return win.__rf4Tr;
 }
 
 for (const lang of ['en', 'ru']) {
@@ -95,6 +119,19 @@ test('回退链 ru → en → zh：ru 缺的键借 en，不认识的文本原样
   // 两本字典都不认识的文本原样返回，不能露 key、不能变空串。
   const unknown = '这句话不在任何字典里';
   assert.equal(tr(unknown), unknown, '不认识的文本应原样返回');
+});
+
+test('回退链 ja → en → zh：ja 缺的键借 en，不借 ru', () => {
+  const { chain, maps } = loadEngineState('ja');
+  assert.deepEqual(chain, ['ja', 'en', 'zh'], '回退链不是 ja→en→zh：' + JSON.stringify(chain));
+  assert.ok(maps.ja && maps.en && maps.ru, 'MAPS 缺 ja / en / ru');
+  const probe = 'zz.probe.ja.fallback';
+  assert.equal(probe in maps.ja, false, '探针键不该已经在 ja 字典里');
+  const tr = loadPanelTrWithMaps('ja', {
+    en: { [probe]: 'EN_FALLBACK' },
+    ru: { [probe]: 'RU_FALLBACK' },
+  });
+  assert.equal(tr(probe), 'EN_FALLBACK', 'ja 缺译必须先借 en，不能借 ru');
 });
 
 test('ru 与 en 的键集一致（缺译由回退链兜住，多出的键是笔误）', () => {
