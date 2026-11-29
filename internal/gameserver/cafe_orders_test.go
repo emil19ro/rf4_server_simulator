@@ -93,7 +93,7 @@ func TestCafeGenerationUsesWaterRosterAndSparseLargeOrders(t *testing.T) {
 		}
 	}
 	t.Logf("已检查%d个水域：17个使用核对报价，熊湖暂无报价模板", len(waters))
-	for _, tc := range []struct{ scene, want string }{{"fmarket_02", "level_002_kirzah_river"}, {"fishmarket_009", "level_009_ahtuba"}, {"level_001_fmarket", level}, {"unknown", ""}} {
+	for _, tc := range []struct{ scene, want string }{{"fmarket_02", "level_002_kirzah_river"}, {"fishmarket_009", "level_009_ahtuba"}, {"fishmarket_volhov", "level_005_volhov"}, {"fishmarket_sura", "level_008_sura_river"}, {"level_001_fmarket", level}, {"unknown", ""}} {
 		_, got := srv.cafeScene(ctx, 1, proto.Args524(proto.StrVal(tc.scene)))
 		if got != tc.want {
 			t.Fatalf("场景%s映射到%s want%s", tc.scene, got, tc.want)

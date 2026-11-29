@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math/rand"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -32,8 +33,7 @@ func (s *Server) cafeScene(ctx context.Context, uid int64, tree *proto.Value) (s
 	if strings.HasPrefix(scene, "fmarket_") || strings.HasPrefix(scene, "fishmarket_") || strings.HasPrefix(scene, "level_") {
 		parts := strings.Split(scene, "_")
 		if len(parts) > 1 {
-			n, err := strconv.Atoi(parts[1])
-			if err == nil && n > 0 && n < 1000 {
+			if n, err := strconv.Atoi(parts[1]); err == nil && n > 0 && n < 1000 {
 				level = s.DB.ResolveLevelKey(ctx, fmt.Sprintf("loc%d_01", n))
 				if level == "" {
 					defs, _ := loadMapDefs()
@@ -44,6 +44,12 @@ func (s *Server) cafeScene(ctx context.Context, uid int64, tree *proto.Value) (s
 						}
 					}
 				}
+			} else {
+				// fishmarket_volhov / fishmarket_sura：少数水域的咖啡厅场景名
+				// 带河名后缀而非编号（2026-11-29 实机 20/3 抓包），数字解析
+				// 失败时按地图键中的河名片段兜底；否则 level 留空、订单静默
+				// 为空且无任何日志。
+				level = cafeLevelByNameFragment(parts[1])
 			}
 		}
 	} else {
@@ -59,6 +65,29 @@ func (s *Server) cafeScene(ctx context.Context, uid int64, tree *proto.Value) (s
 func cafeRandom(key string) *rand.Rand {
 	h := sha256.Sum256([]byte(key))
 	return rand.New(rand.NewSource(int64(binary.LittleEndian.Uint64(h[:8]))))
+}
+
+// cafeLevelByNameFragment 按场景名尾段在地图键里找河名匹配："volhov" →
+// level_005_volhov、"sura" → level_008_sura_river。段级匹配（"_frag_" 或
+// 尾部 "_frag"）避免短片段误命中；排序保证多命中时结果确定。
+func cafeLevelByNameFragment(frag string) string {
+	frag = strings.ToLower(strings.TrimSpace(frag))
+	if frag == "" {
+		return ""
+	}
+	defs, _ := loadMapDefs()
+	keys := make([]string, 0, len(defs))
+	for key := range defs {
+		lk := strings.ToLower(key)
+		if strings.Contains(lk, "_"+frag+"_") || strings.HasSuffix(lk, "_"+frag) {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	return keys[0]
 }
 
 // cafeTemplates 使用已核对的订单组合和奖励。
