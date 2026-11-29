@@ -151,8 +151,8 @@
     "管理玩家、钓鱼玩法、商店和系统设置": "Manage players, fishing gameplay, shops and system settings",
     "忘记密码？账号和密码写在服务器目录的": "Forgot the password? The username and password are in the server folder's ",
     "连接不上管理后台：": "Cannot reach the admin console: ",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，四个QQ交流群：": "This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): ",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，四个QQ交流群：379233540、225460820、1128152596、1134665746":"This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): 379233540, 225460820, 1128152596, 1134665746",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：": "This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): ",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674":"This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): 379233540, 225460820, 1128152596, 1134665746, 1135201674",
 
     // ---- widgets ----
     "选择物品": "Choose item",

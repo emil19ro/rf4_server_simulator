@@ -188,7 +188,7 @@
     "档案 / 物品": "Profiles / items",
     "邮件 / 审计": "Mail / audit",
     "这些数字是服务器库的只读统计，每 30 秒随状态一起刷新；要改内容请进管理后台。": "These numbers are read-only database statistics, refreshed with the status every 30 seconds; use the admin console to change data.",
-    "本项目免费开源，作者未收取任何费用，谨防被骗，四个QQ交流群：379233540、225460820、1128152596、1134665746": "This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): 379233540, 225460820, 1128152596, 1134665746",
+    "本项目免费开源，作者未收取任何费用，谨防被骗，五个QQ交流群：379233540、225460820、1128152596、1134665746、1135201674": "This project is free and open source - the authors charge nothing, beware of scams. Original project QQ groups (Chinese): 379233540, 225460820, 1128152596, 1134665746, 1135201674",
     "更多": "More",
     "诊断与日志": "Diagnostics & logs",
     "各服务组件的运行状态和实时日志已经并到管理后台的「总览」页底部，遇到问题时可以去那里复制日志。": "Component status and live logs are at the bottom of the admin console \"Overview\" page; copy logs from there when something goes wrong.",
