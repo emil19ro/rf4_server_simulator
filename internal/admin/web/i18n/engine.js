@@ -30,6 +30,9 @@
     if (srv === "en" || srv === "zh") return srv;
     // Russian page (upstream): leftovers our dictionaries know go to English.
     if (srv === "ru") return "en";
+    // Any other upstream language (ja uses kanji our zh->en dictionary would
+    // garble): leave the page alone.
+    if (srv) return "zh";
     try { var v = localStorage.getItem(KEY); if (v === "en" || v === "zh") return v; } catch (e) {}
     return window.RF4_DEFAULT_LANG === "en" ? "en" : "zh";
   }
