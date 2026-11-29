@@ -175,3 +175,27 @@ func TestHandleIndexPageSetsCookieFromQuery(t *testing.T) {
 		t.Fatal("默认请求的页面壳应为 zh")
 	}
 }
+
+// lang-switch 注入成 <body> 的第一个子元素，而主题把 body 定义成两列网格
+// （.rail + .main）。控件本身没有脱离网格流的声明时会占掉第一列，整页右移一格：
+// 侧栏还在原位、主内容被挤出去、控件自己变成左上角一行裸文字。
+// 这条断言锁住「主题里有 .lang-switch 且它 position:fixed」，改注入点或删样式先红。
+func TestLangSwitchDoesNotTakeGridColumn(t *testing.T) {
+	raw, err := fs.ReadFile(WebFS(), "app/theme-aerial.css")
+	if err != nil {
+		t.Fatalf("读内嵌 theme-aerial.css 失败：%v", err)
+	}
+	css := string(raw)
+	idx := strings.Index(css, ".lang-switch{")
+	if idx < 0 {
+		t.Fatal("theme-aerial.css 缺少 .lang-switch 规则：控件会占掉 body 网格第一列")
+	}
+	end := strings.Index(css[idx:], "}")
+	if end < 0 {
+		t.Fatal(".lang-switch 规则未闭合")
+	}
+	rule := css[idx : idx+end]
+	if !strings.Contains(rule, "position:fixed") {
+		t.Fatalf(".lang-switch 必须脱离网格流（position:fixed），实际：%s", rule)
+	}
+}

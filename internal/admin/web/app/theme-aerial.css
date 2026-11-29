@@ -493,6 +493,21 @@ main{padding:0 clamp(18px,2.4vw,40px) 30px}
 
 /* ===== 航拍 D 第三版：照片对比、meta 竖排、右栏再宽、接缝加规 ===== */
 @media(min-width:881px){body{grid-template-columns:clamp(288px,22vw,320px) minmax(0,1fr)}}
+
+/* 语言切换控件由 renderIndex 注入成 <body> 的第一个子元素，而 body 是上面这条两列
+   网格（.rail + .main）。nav 若不脱离网格流就会占掉第 1 列，把 .main 挤出可视区，
+   控件自己退化成左上角一行裸文字。放在这里而不是文件末尾：改的就是这条网格，
+   语义同源；也避开多人都在末尾追加时必然产生的合并冲突。 */
+.lang-switch{position:fixed;top:10px;right:14px;z-index:240;
+  display:flex;align-items:center;gap:2px;padding:3px;line-height:1;
+  font-size:12px;font-family:var(--sans);
+  border:1px solid var(--line);border-radius:3px;
+  background:color-mix(in srgb,var(--raise) 90%,transparent);
+  box-shadow:0 2px 8px -4px rgba(15,26,22,.5)}
+.lang-switch a{color:var(--muted);text-decoration:none;padding:3px 8px;
+  border:1px solid transparent;border-radius:2px;transition:color .12s,background .12s}
+.lang-switch a:hover{color:var(--ink);border-color:var(--line)}
+.lang-switch a[aria-current=true]{color:var(--accent-ink);background:var(--accent);border-color:var(--accent)}
 .hero{background:url('bg-biwa.jpg') 52% 62%/cover;
   filter:grayscale(.10) contrast(1.14) saturate(1.08) brightness(.98);
   min-height:clamp(196px,17.5vw,262px);border-bottom:2px solid #101d19}
