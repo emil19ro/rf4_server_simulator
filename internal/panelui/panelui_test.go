@@ -20,12 +20,16 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 	}{
 		{"query en 覆盖 cookie zh", "/?lang=en", "zh", "", "en", true},
 		{"query zh 覆盖 cookie en", "/?lang=zh", "en", "", "zh", true},
+		{"query ru 覆盖 cookie en", "/?lang=ru", "en", "", "ru", true},
 		{"非法 query 落到 cookie", "/?lang=fr", "en", "", "en", false},
 		{"无 query 用 cookie", "/", "en", "", "en", false},
+		{"cookie ru 生效", "/", "ru", "", "ru", false},
 		{"非法 cookie 被忽略", "/", "de", "", "zh", false},
 		{"cookie 与 Accept-Language 同时存在时 cookie 优先", "/", "zh", "en-US,en;q=0.9", "zh", false},
 		{"Accept-Language 取 en", "/", "", "en-US,en;q=0.9,zh-CN;q=0.8", "en", false},
 		{"Accept-Language 取 zh", "/", "", "zh-CN,zh;q=0.9,en;q=0.8", "zh", false},
+		{"Accept-Language 取 ru", "/", "", "ru-RU,ru;q=0.9,en;q=0.8", "ru", false},
+		{"Accept-Language 跳过不认识的再取 ru", "/", "", "uk-UA,ru;q=0.6", "ru", false},
 		{"无法识别时默认 zh", "/", "", "fr-FR,de;q=0.8", "zh", false},
 		{"什么都没带默认 zh", "/", "", "", "zh", false},
 		{"带空段的 Accept-Language", "/", "", ",,en-GB;q=0.5", "en", false},
@@ -54,15 +58,37 @@ func TestCookieMaxAge(t *testing.T) {
 	}
 }
 
+// 语言表是加语言的唯一真源：每门语言的页面壳字段必须齐全且自洽。
+func TestLangTableComplete(t *testing.T) {
+	want := []string{"zh", "en", "ru"}
+	if len(langs) != len(want) {
+		t.Fatalf("语言表有 %d 门，期望 %d：%+v", len(langs), len(want), langs)
+	}
+	for i, code := range want {
+		s := langByCode(code)
+		if s == nil {
+			t.Fatalf("语言表缺少 %q", code)
+		}
+		if s.code != code || s.htmlLang == "" || s.title == "" || s.native == "" || s.aria == "" || len(s.accept) == 0 {
+			t.Fatalf("语言 %q 的页面壳字段不全：%+v", code, *s)
+		}
+		if i > 0 && cjkRE.MatchString(s.title+s.aria+s.native) {
+			t.Fatalf("语言 %q 的页面壳文字仍含 CJK：title=%q aria=%q native=%q",
+				code, s.title, s.aria, s.native)
+		}
+	}
+}
+
 var cjkRE = regexp.MustCompile(`[\x{3000}-\x{303f}\x{3400}-\x{4dbf}\x{4e00}-\x{9fff}\x{f900}-\x{faff}\x{ff00}-\x{ffef}]`)
 
-// 切换控件：en 页 aria-label 与可见文字都不含 CJK；zh 页与抽取前逐字一致。
+// 切换控件：en/ru 页 aria-label 与可见文字都不含 CJK；zh 页与抽取前逐字一致；
+// 三语控件必须同时给出三个入口。
 func TestLangSwitchHTML(t *testing.T) {
 	en := LangSwitchHTML("en")
 	if cjkRE.MatchString(en) {
 		t.Fatalf("en 切换控件仍含 CJK：%s", en)
 	}
-	for _, want := range []string{`aria-label="Language"`, `>ZH</a>`, `>EN</a>`, `aria-current="true"`} {
+	for _, want := range []string{`aria-label="Language"`, `>ZH</a>`, `>EN</a>`, `>RU</a>`, `aria-current="true"`} {
 		if !strings.Contains(en, want) {
 			t.Fatalf("en 切换控件缺少 %q：%s", want, en)
 		}
@@ -70,19 +96,30 @@ func TestLangSwitchHTML(t *testing.T) {
 	zh := LangSwitchHTML("zh")
 	wantZh := `<nav id="lang-switch" class="lang-switch" aria-label="语言 / Language">` +
 		`<a href="?lang=zh" hreflang="zh" aria-current="true">中文</a>` +
-		`<a href="?lang=en" hreflang="en">EN</a></nav>`
+		`<a href="?lang=en" hreflang="en">EN</a>` +
+		`<a href="?lang=ru" hreflang="ru">RU</a></nav>`
 	if zh != wantZh {
-		t.Fatalf("zh 切换控件与抽取前不一致：\n got %s\nwant %s", zh, wantZh)
+		t.Fatalf("zh 切换控件与预期不一致：\n got %s\nwant %s", zh, wantZh)
+	}
+
+	ru := LangSwitchHTML("ru")
+	if cjkRE.MatchString(ru) {
+		t.Fatalf("ru 切换控件仍含 CJK：%s", ru)
+	}
+	for _, want := range []string{`aria-label="Язык"`, `>ZH</a>`, `>EN</a>`, `aria-current="true">RU</a>`} {
+		if !strings.Contains(ru, want) {
+			t.Fatalf("ru 切换控件缺少 %q：%s", want, ru)
+		}
 	}
 }
 
 func TestIsLang(t *testing.T) {
-	for _, v := range []string{"zh", "en"} {
+	for _, v := range []string{"zh", "en", "ru"} {
 		if !IsLang(v) {
 			t.Fatalf("IsLang(%q) 应为 true", v)
 		}
 	}
-	for _, v := range []string{"", "ZH", "en-US", "fr"} {
+	for _, v := range []string{"", "ZH", "en-US", "ru-RU", "fr", "de"} {
 		if IsLang(v) {
 			t.Fatalf("IsLang(%q) 应为 false", v)
 		}
@@ -147,16 +184,49 @@ func TestRenderPanelEnglish(t *testing.T) {
 	}
 }
 
-// zh 页面壳：与抽取前逐字节相同（只有原本的空 <nav> 被填成 zh 控件）。
+// ru 页面壳：第 3 门语言同样零 CJK，且 <html lang> / title / RF4_LANG 都切到 ru。
+func TestRenderPanelRussian(t *testing.T) {
+	got := string(RenderPanel([]byte(panelFixture), "ru"))
+	for _, want := range []string{
+		`<html lang="ru">`,
+		`<title>RF4 · Локальный сервер</title>`,
+		`window.RF4_LANG="ru";`,
+		`aria-label="Язык"`,
+		`aria-current="true">RU</a>`,
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("ru 页面壳缺少 %q：%s", want, got)
+		}
+	}
+	for _, v := range extractAttrs(t, got) {
+		if cjkRE.MatchString(v) {
+			t.Fatalf("ru 页面壳用户可见文字仍含 CJK：%q（整页 %s）", v, got)
+		}
+	}
+}
+
+// zh 页面壳：与抽取前逐字节相同（只有原本的空 <nav> 被填成 zh 控件，控件多了 RU）。
 func TestRenderPanelChineseUnchanged(t *testing.T) {
 	want := strings.Replace(panelFixture,
 		`<nav id="lang-switch" class="lang-switch"></nav>`,
 		`<nav id="lang-switch" class="lang-switch" aria-label="语言 / Language">`+
 			`<a href="?lang=zh" hreflang="zh" aria-current="true">中文</a>`+
-			`<a href="?lang=en" hreflang="en">EN</a></nav>`, 1)
+			`<a href="?lang=en" hreflang="en">EN</a>`+
+			`<a href="?lang=ru" hreflang="ru">RU</a></nav>`, 1)
 	got := string(RenderPanel([]byte(panelFixture), "zh"))
 	if got != want {
-		t.Fatalf("zh 页面壳与修复前不一致：\n got %q\nwant %q", got, want)
+		t.Fatalf("zh 页面壳与预期不一致：\n got %q\nwant %q", got, want)
+	}
+}
+
+// 未注册语言码按默认语言渲染，不把非法值写进 window.RF4_LANG。
+func TestRenderPanelUnknownLangFallsBack(t *testing.T) {
+	got := string(RenderPanel([]byte(panelFixture), "fr"))
+	if !strings.Contains(got, `window.RF4_LANG="zh";`) {
+		t.Fatalf("未知语言应回落到 zh：%s", got)
+	}
+	if strings.Contains(got, `window.RF4_LANG="fr";`) {
+		t.Fatal("未知语言码不应写进 window.RF4_LANG")
 	}
 }
 

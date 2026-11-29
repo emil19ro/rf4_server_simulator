@@ -147,6 +147,8 @@
  "admin.dashboard.control_2": "控制中心 →",
  "admin.dashboard.db": "数据库",
  "admin.dashboard.fish": "鱼种习性",
+ "admin.dashboard.guest_detail": "登录后这里会补上在线玩家、档案、物品数和最近的审计记录。",
+ "admin.dashboard.guest_only": "未登录时只显示数据库连接状态。",
  "admin.dashboard.keepnet": "档案、资产、鱼护、技能、邮箱",
  "admin.dashboard.log": "日志的来源。",
  "admin.dashboard.log_2": "日志来自审计表 ",

@@ -3,12 +3,16 @@
 
 做法（幂等）：
   panel.html 里有一对标记 <!--RF4-I18N-START--> / <!--RF4-I18N-END-->，
-  本脚本把「引擎 + 字典 + 模板规则」重写在这对标记之间。
+  本脚本把「引擎 + 按语言分组的字典 + 模板规则」重写在这对标记之间。
   标记不存在时，插到主 <script> 之前（一次性）。
+
+为什么按语言分组：原来是「中文 → 英文」一张平表，加俄文时没法表达
+「ru 缺这条就借 en、en 也缺就借 zh」。现在生成 MAPS = {en: {...}, ru: {...}}
+再加一条 CHAIN（回退顺序），引擎按链取第一个有值的语言。
 
 覆盖检查（不依赖脆弱的 JS 语法解析）：
   取 panel.html 里所有 CJK 词块（按标点/空白切分），排除 <style> 与注释区；
-  每块都要能在「字典值 + 规则模式」里找到，否则报缺译。
+  每块都要能在「任意语言的字典值 + 规则模式」里找到，否则报缺译。
   真正的「页面渲染后还剩几个中文」由 tools/win_verify_9500.py 在浏览器里实测；
   本机没浏览器时可用 tools/check_panel_tr.py 做静态近似（纯 Python，不需要 node）。
 
@@ -17,6 +21,7 @@
   python3 tools/gen_panel_i18n.py --check            # 只检查，不写文件
   python3 tools/gen_panel_i18n.py --repo /path/to/repo
   python3 tools/gen_panel_i18n.py --panel /path/to/panel.html
+  python3 tools/gen_panel_i18n.py --lang ru          # 只校验某一门语言是否跟上
 退出码：0 = 覆盖齐全；1 = 有缺译；2 = 结构问题（含找不到 panel.html）。
 """
 import argparse
@@ -31,6 +36,16 @@ DEFAULT_REPO = os.path.dirname(HERE)
 
 sys.path.insert(0, HERE)
 from panel_en import EN_BY_ZH, RULES, RAW_CAPTURE_PATTERNS  # noqa: E402
+from panel_ru import RU_BY_ZH, RU_RULES  # noqa: E402
+
+# 语言注册：code → (字典, 规则)。新增语言 = 加一个模块 + 在这里加一行。
+LANG_TABLES = {
+    "en": (EN_BY_ZH, RULES),
+    "ru": (RU_BY_ZH, RU_RULES),
+}
+
+# 回退顺序：前面的缺值往后借，最后一档是 zh 原文（不在这张表里）。
+LANG_CHAIN = ["ru", "en", "zh"]
 
 CJK_CLASS = "\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef"
 CJK_RUN = re.compile(r"[%s]+" % "".join(
@@ -44,18 +59,37 @@ END = "<!--RF4-I18N-END-->"
 
 ENGINE = r"""<script>window.RF4_LANG="zh";</script>
 <script>
-// 生成物：不要手改。源文件 tools/panel_en.py，生成命令 tools/gen_panel_i18n.py。
+// 生成物：不要手改。源文件 tools/panel_en.py + tools/panel_ru.py，生成命令 tools/gen_panel_i18n.py。
 // 口径：只翻「用户看得到的字」（文本节点 + title/placeholder/aria-label/alt）；
 // 日志正文、玩家数据不在字典里，因而保留中文。zh 页不做任何替换。
+// 回退链：ru → en → zh 原文。缺译不会露 key，也不会空白。
 (function () {
-  var L = window.RF4_LANG === "en" ? "en" : "zh";
-  var MAP = __MAP__;
+  var CHAIN = __CHAIN__;
+  var MAPS = __MAPS__;
   var RULES = __RULES__;
-  if (L !== "en") {
+  var lang = CHAIN.indexOf(window.RF4_LANG) >= 0 ? window.RF4_LANG : "zh";
+  if (lang === "zh") {
     window.__rf4Tr = function (s) { return s; };
     return;
   }
-  var compiled = RULES.map(function (r) { return [new RegExp(r[0]), r[1], r[2]]; });
+  // 当前语言往后的回退链（含 zh 原文的最后兜底）。
+  var use = CHAIN.slice(CHAIN.indexOf(lang));
+  function pick(s) {
+    for (var i = 0; i < use.length; i++) {
+      var d = MAPS[use[i]];
+      if (d && Object.prototype.hasOwnProperty.call(d, s)) { return d[s]; }
+    }
+    return undefined;
+  }
+  function pickRule(r) {
+    var tpls = r[1];
+    for (var i = 0; i < use.length; i++) {
+      if (tpls[use[i]]) { return tpls[use[i]]; }
+    }
+    return null;
+  }
+  var compiled = RULES.map(function (r) { return [new RegExp(r[0]), pickRule(r), r[2]]; })
+    .filter(function (r) { return !!r[1]; });
   var PUNCT = { "。": ".", "、": ", ", "，": ", ", "：": ": ", "；": "; ", "！": "!", "？": "?", "（": " (", "）": ")", "「": '"', "」": '"' };
 
   function fill(tpl, m) {
@@ -65,14 +99,23 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
     });
   }
   var CJKRE = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
-  var KEYS_BY_LEN = Object.keys(MAP).sort(function (a, b) { return b.length - a.length; });
+  var KEYS_BY_LEN = {};
+  for (var li = 0; li < use.length; li++) {
+    var dd = MAPS[use[li]] || {};
+    for (var kk in dd) {
+      if (Object.prototype.hasOwnProperty.call(dd, kk) && !Object.prototype.hasOwnProperty.call(KEYS_BY_LEN, kk)) {
+        KEYS_BY_LEN[kk] = dd[kk];
+      }
+    }
+  }
+  var KEYS = Object.keys(KEYS_BY_LEN).sort(function (a, b) { return b.length - a.length; });
   // 并列短语（「游戏逻辑」「登录与连接」）等整句里夹的 UI 片段：整条命中之后再补翻一遍，
   // 免得一句里残留中文。只对「已经被判为 UI 文案」的字符串生效，不碰日志正文与玩家数据。
   function polysh(s) {
     if (!CJKRE.test(s)) { return s; }
-    for (var i = 0; i < KEYS_BY_LEN.length; i++) {
-      var k = KEYS_BY_LEN[i];
-      if (k.length > 1 && s.indexOf(k) >= 0) { s = s.split(k).join(MAP[k]); }
+    for (var i = 0; i < KEYS.length; i++) {
+      var k = KEYS[i];
+      if (k.length > 1 && s.indexOf(k) >= 0) { s = s.split(k).join(KEYS_BY_LEN[k]); }
     }
     return s.split("」「").join(", ").split("「").join("").split("」").join("");
   }
@@ -80,9 +123,9 @@ ENGINE = r"""<script>window.RF4_LANG="zh";</script>
     if (!s) { return s; }
     var t = String(s), trimmed = t.trim();
     if (!trimmed) { return s; }
-    if (Object.prototype.hasOwnProperty.call(MAP, trimmed)) {
-      var v = MAP[trimmed];
-      return polysh(t.replace(trimmed, function () { return v; }));
+    var hit = pick(trimmed);
+    if (hit !== undefined) {
+      return polysh(t.replace(trimmed, function () { return hit; }));
     }
     for (var i = 0; i < compiled.length; i++) {
       var m = compiled[i][0].exec(trimmed);
@@ -162,12 +205,28 @@ def masked(src):
 
 
 def corpus():
-    parts = list(EN_BY_ZH.keys()) + [p for p, _ in RULES]
+    parts = []
+    for code, (mapping, rules) in LANG_TABLES.items():
+        parts += list(mapping.keys()) + [p for p, _ in rules]
     blob = "\n".join(parts)
     runs = set()
     for m in CJK_RUN.finditer(blob):
         runs.add(m.group(0))
     return blob, runs
+
+
+def rules_align():
+    """各语言的规则必须与 panel_en.RULES 一一对齐：同一条中文正则、同样的列数。
+
+    返回 (ok, 错误说明)。错位会让某条规则拿到别的语言的模板，是把数据翻错的静默 bug。
+    """
+    for code, (_, rules) in LANG_TABLES.items():
+        if len(rules) != len(RULES):
+            return False, "%s 规则数 %d != en %d" % (code, len(rules), len(RULES))
+        for i, ((pa, _), (pb, _)) in enumerate(zip(rules, RULES)):
+            if pa != pb:
+                return False, "%s 第 %d 条规则正则与 en 不一致：%s" % (code, i, pa)
+    return True, ""
 
 
 def parse_args(argv):
@@ -188,6 +247,10 @@ def main():
         print("STRUCT: 找不到 panel.html：%s（用 --repo/--panel 指定仓库根）" % panel,
               file=sys.stderr)
         return 2
+    ok, why = rules_align()
+    if not ok:
+        print("STRUCT: 规则对不齐：%s" % why, file=sys.stderr)
+        return 2
     src = open(panel, encoding="utf-8").read()
     body = masked(src)
     blob, known = corpus()
@@ -202,21 +265,42 @@ def main():
         if run not in missing:
             missing.append(run)
 
-    print("dict entries: %d / rules: %d" % (len(EN_BY_ZH), len(RULES)))
+    total = sum(len(m) for m, _ in LANG_TABLES.values())
+    print("dict entries: %d（%s）/ rules: %d" % (
+        total, ", ".join("%s=%d" % (c, len(m)) for c, (m, _) in LANG_TABLES.items()), len(RULES)))
     print("uncovered CJK runs: %d" % len(missing))
     for m in missing:
         print("MISSING %s" % m)
 
+    # 键集对齐：每门语言的字典键必须与 en 相同，缺键会在运行期回退（可接受），
+    # 但多出来的键一定是笔误，直接拒绝。
+    for code, (mapping, _) in LANG_TABLES.items():
+        extra = sorted(set(mapping) - set(EN_BY_ZH))
+        if extra:
+            print("STRUCT: %s 多出 %d 个 en 里没有的键：%s" % (code, len(extra), extra[:5]),
+                  file=sys.stderr)
+            return 2
+
+    maps = {code: mapping for code, (mapping, _) in LANG_TABLES.items()}
+    rules = []
+    for idx, (pat, _) in enumerate(RULES):
+        tpls = {}
+        for code, (_, lang_rules) in LANG_TABLES.items():
+            tpls[code] = lang_rules[idx][1]
+        rules.append([pat, tpls, 1 if pat in RAW_CAPTURE_PATTERNS else 0])
+
     data = ENGINE
-    data = data.replace("__MAP__", json.dumps(EN_BY_ZH, ensure_ascii=False, sort_keys=True, indent=2))
-    rules = ",\n    ".join(
+    data = data.replace("__CHAIN__", json.dumps(LANG_CHAIN))
+    data = data.replace("__MAPS__", json.dumps(maps, ensure_ascii=False, sort_keys=True, indent=2))
+    rule_src = ",\n    ".join(
         "[%s, %s%s]" % (
-            json.dumps(p, ensure_ascii=False), json.dumps(r, ensure_ascii=False),
-            ", 1" if p in RAW_CAPTURE_PATTERNS else "",
+            json.dumps(r[0], ensure_ascii=False),
+            json.dumps(r[1], ensure_ascii=False, sort_keys=True),
+            ", 1" if r[2] else "",
         )
-        for p, r in RULES
+        for r in rules
     )
-    data = data.replace("__RULES__", "[\n    " + rules + "\n  ]")
+    data = data.replace("__RULES__", "[\n    " + rule_src + "\n  ]")
     block = START + "\n" + data + "\n" + END
 
     if START in src and END in src:
@@ -237,18 +321,16 @@ def main():
             return 2
 
     if missing:
-        print("先补 tools/panel_en.py 再生成（%d 条未覆盖）。" % len(missing))
+        print("先补 tools/panel_en.py / tools/panel_ru.py 再生成（%d 条未覆盖）。" % len(missing))
         return 1
     if args.check:
         print("check ok（未写文件）：%s" % panel)
         return 0
-    if new != src:
-        open(panel, "w", encoding="utf-8").write(new)
-        print("panel.html 已更新：%d bytes（%s）" % (len(new), panel))
-    else:
-        print("panel.html 无变化（幂等）：%s" % panel)
+    with open(panel, "w", encoding="utf-8", newline="\n") as f:
+        f.write(new)
+    print("wrote %s" % panel)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    sys.exit(main())

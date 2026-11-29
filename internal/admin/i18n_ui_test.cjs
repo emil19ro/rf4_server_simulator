@@ -1,11 +1,15 @@
-// 管理后台 i18n 的数据层回归（不依赖浏览器）：
-//   1) en 下公告条（.notice-bar）的可见文本零 CJK，拆出来的两个节点都能整段命中译文；
-//   2) 模板正则必须以 $ 结尾，绝不把「后面还有内容」的服务器原文截断替换。
+// 管理后台 i18n 的数据层与真实 DOM 回归：
+//   1) en / ru 下公告条（.notice-bar）的可见文本零 CJK，拆出来的两个节点都能整段命中译文；
+//   2) 模板正则必须以 $ 结尾，绝不把「后面还有内容」的服务器原文截断替换；
+//   3) 三语言字典键集相等，ru 零 CJK、零空值；
+//   4) i18n.js 的 LANGS 与 Go 侧 langSpecs 同源（加语言漏改一处会红）。
+//   5) ru 总览真实 DOM 无残留中文，zh/en/ru 下“刷新本页”都可点击。
 // 载入的是仓库里真实的 locales.data.js、i18n.js 与 main.js 里的公告密文，不复刻翻译逻辑。
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { chromium } = require('playwright');
 
 const webRoot = path.join(__dirname, 'web');
 const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
@@ -13,7 +17,7 @@ const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
 // locales.data.js 是 ESM（export const ...），这里去掉 export 关键字后在本地求值。
 function loadDict() {
   const src = read('app/locales.data.js').replace(/^export const /gm, 'const ');
-  return new Function(src + '\n;return { ZH, EN, TEMPLATES };')();
+  return new Function(src + '\n;return { ZH, EN, RU, TEMPLATES };')();
 }
 
 // i18n.js 同理：去掉 import 行与 export 关键字，把字典作为参数注入，求值得到真实的 tr()。
@@ -23,9 +27,9 @@ function loadTr(dict, lang) {
     .replace(/^export /gm, '');
   const doc = { body: {}, createTreeWalker: undefined, title: '' };
   const win = { __LANG__: lang };
-  return new Function('ZH', 'EN', 'TEMPLATES', 'window', 'document', src + '\n;return { tr };')(
-    dict.ZH, dict.EN, dict.TEMPLATES, win, doc,
-  ).tr;
+  return new Function('ZH', 'EN', 'RU', 'TEMPLATES', 'window', 'document', src + '\n;return { tr, LANGS, DEFAULT_LANG };')(
+    dict.ZH, dict.EN, dict.RU, dict.TEMPLATES, win, doc,
+  );
 }
 
 const CJK = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
@@ -44,29 +48,30 @@ function noticeText() {
   return Buffer.from(s, 'latin1').toString('utf8');
 }
 
-test('en 公告条可见文本零 CJK，拆出的两个节点都命中译文', () => {
+test('en / ru 公告条可见文本零 CJK，拆出的两个节点都命中译文', () => {
   const dict = loadDict();
-  const tr = loadTr(dict, 'en');
   const txt = noticeText();
   const p = txt.lastIndexOf('：');
   assert.ok(p > 0, '公告应按最后一个「：」拆成两个节点');
   const head = txt.slice(0, p + 1);
   const tail = txt.slice(p + 1);
-  const [headEn, tailEn] = [tr(head), tr(tail)];
-  assert.equal(CJK.test(headEn), false, `公告前半段仍是中文：${headEn}`);
-  assert.equal(CJK.test(tailEn), false, `公告后半段仍是中文：${tailEn}`);
-  assert.equal(CJK.test(headEn + tailEn), false, `公告条可见文本仍是中文：${headEn}${tailEn}`);
-  assert.notEqual(headEn, head, '公告前半段没有命中译文');
-  assert.notEqual(tailEn, tail, '公告后半段没有命中译文');
-  // 整句也要有 en 译文（字典里必须有这条 key）。
   const wholeKey = Object.keys(dict.ZH).find((k) => dict.ZH[k] === txt);
   assert.ok(wholeKey, '字典里没有公告整句的 zh 原文');
-  assert.ok(dict.EN[wholeKey] && !CJK.test(dict.EN[wholeKey]), `公告整句缺 en 译文：${wholeKey}`);
-  // 键集相等：多一条 zh 少一条 en 都会让英文页回退成中文。
-  const zhKeys = Object.keys(dict.ZH).sort();
-  const enKeys = Object.keys(dict.EN).sort();
-  assert.deepEqual(enKeys, zhKeys, 'zh/en 键集不相等');
-  console.log(`dict: zh=${zhKeys.length} en=${enKeys.length} templates=${dict.TEMPLATES.length}`);
+
+  for (const lang of ['en', 'ru']) {
+    const tr = loadTr(dict, lang).tr;
+    const [headT, tailT] = [tr(head), tr(tail)];
+    assert.equal(CJK.test(headT), false, `${lang} 公告前半段仍是中文：${headT}`);
+    assert.equal(CJK.test(tailT), false, `${lang} 公告后半段仍是中文：${tailT}`);
+    assert.equal(CJK.test(headT + tailT), false, `${lang} 公告条可见文本仍是中文：${headT}${tailT}`);
+    assert.notEqual(headT, head, `${lang} 公告前半段没有命中译文`);
+    assert.notEqual(tailT, tail, `${lang} 公告后半段没有命中译文`);
+    const all = lang === 'en' ? dict.EN : dict.RU;
+    assert.ok(all[wholeKey] && !CJK.test(all[wholeKey]), `公告整句缺 ${lang} 译文：${wholeKey}`);
+  }
+
+  const n = Object.keys(dict.ZH).length;
+  console.log(`dict: zh=${n} en=${Object.keys(dict.EN).length} ru=${Object.keys(dict.RU).length} templates=${dict.TEMPLATES.length}`);
 });
 
 test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
@@ -74,8 +79,170 @@ test('模板正则都以 $ 结尾，长中文串不会被截断替换', () => {
   const bad = dict.TEMPLATES.filter(([re]) => !re.endsWith('$')).map(([re]) => re);
   assert.deepEqual(bad, [], `未锚定的模板会截断数据：${bad.join(' | ')}`);
 
-  const tr = loadTr(dict, 'en');
+  const tr = loadTr(dict, 'en').tr;
   const data = '服务器返回：这个水域的咬钩快慢（现在：固定 1 秒）之后还有一大段说明，不能整段被替换掉';
   assert.ok(data.length >= 40, '长串样本太短');
   assert.equal(tr(data), data, '长中文串被模板改写了');
+});
+
+test('三语言字典键集相等，ru 零 CJK 零空值', () => {
+  const dict = loadDict();
+  const zhKeys = Object.keys(dict.ZH).sort();
+  assert.deepEqual(Object.keys(dict.EN).sort(), zhKeys, 'zh / en 键集不相等');
+  assert.deepEqual(Object.keys(dict.RU).sort(), zhKeys, 'zh / ru 键集不相等');
+
+  const cjk = [];
+  const empty = [];
+  for (const [k, v] of Object.entries(dict.RU)) {
+    if (typeof v !== 'string') { empty.push(k); continue; }
+    if (CJK.test(v)) cjk.push(`${k} → ${v}`);
+    if (!v.trim() && dict.ZH[k].trim()) empty.push(k);
+  }
+  assert.deepEqual(cjk, [], `ru 译文仍含 CJK：${cjk.slice(0, 5).join(' | ')}`);
+  assert.deepEqual(empty, [], `ru 译文为空：${empty.slice(0, 5).join(' | ')}`);
+});
+
+test('ru 页面能把既有中文整句翻成俄文，缺 ru 的条目回退 en', () => {
+  const dict = loadDict();
+  const { tr } = loadTr(dict, 'ru');
+  // 公告整句（字典里最长的复合文案之一）必须变成俄文。
+  const txt = noticeText();
+  assert.equal(CJK.test(tr(txt)), false, `ru 公告仍是中文：${tr(txt)}`);
+  // 带插值的整句走模板。
+  const out = tr('5 分钟前');
+  assert.equal(CJK.test(out), false, `ru 模板未生效：${out}`);
+  assert.notEqual(out, '5 分钟前');
+  // zh 页不做任何替换。
+  const zh = loadTr(dict, 'zh').tr;
+  assert.equal(zh('总览'), '总览');
+});
+
+test('i18n.js 的 LANGS 与 Go 侧 langSpecs 同源', () => {
+  const { LANGS, DEFAULT_LANG } = loadTr(loadDict(), 'zh');
+  const go = fs.readFileSync(path.join(__dirname, 'lang_page.go'), 'utf8');
+  const block = go.slice(go.indexOf('var langSpecs = []langSpec{'));
+  const codes = [...block.matchAll(/\{code:\s*"([a-z]{2})"/g)].map((m) => m[1]);
+  assert.deepEqual(LANGS, ['zh', ...codes.slice(1)], `前端 LANGS=${LANGS}，Go langSpecs=${codes}`);
+  assert.equal(codes[0], 'zh', 'Go 侧第一门语言必须是 zh 原文');
+  assert.ok(codes.includes('ru'), 'Go 侧语言表缺 ru');
+  const def = go.match(/const defaultLang = "([a-z]{2})"/);
+  assert.ok(def, 'lang_page.go 里找不到 defaultLang');
+  assert.equal(DEFAULT_LANG, def[1], '前端 DEFAULT_LANG 与 Go defaultLang 不一致');
+});
+
+test('模板各语言列数对齐且都非空', () => {
+  const { LANGS } = loadTr(loadDict(), 'zh');
+  const dict = loadDict();
+  const tplLangs = LANGS.filter((l) => l !== 'zh');
+  const bad = [];
+  for (const row of dict.TEMPLATES) {
+    const [re, ...tpls] = row;
+    if (tpls.length !== tplLangs.length) {
+      bad.push(`${re} 列数 ${tpls.length} != ${tplLangs.length}`);
+      continue;
+    }
+    tpls.forEach((t, i) => {
+      if (!t) bad.push(`${re} 缺 ${tplLangs[i]} 模板`);
+      else if (CJK.test(t)) bad.push(`${re} 的 ${tplLangs[i]} 模板含 CJK：${t}`);
+    });
+  }
+  assert.deepEqual(bad, [], bad.slice(0, 5).join(' | '));
+});
+
+// 以下两项按 Go renderIndex 的同一口径拼页面壳，跑真实 ES 模块与字典资源。
+const SHELL = {
+  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', native: '中文' },
+  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', native: 'EN' },
+  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', native: 'RU' },
+};
+
+function langSwitch(lang) {
+  const links = ['zh', 'en', 'ru'].map((code) => {
+    const label = code === lang ? SHELL[lang].native : code.toUpperCase();
+    const current = code === lang ? ' aria-current="true"' : '';
+    return `<a href="?lang=${code}" hreflang="${code}"${current}>${label}</a>`;
+  }).join('');
+  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">${links}</nav>`;
+}
+
+function shellFor(lang) {
+  const spec = SHELL[lang];
+  return read('index.html')
+    .replace('<html lang="zh-CN">', `<html lang="${spec.htmlLang}">`)
+    .replace('<title>RF4 管理后台</title>', `<title>${spec.title}</title>`)
+    .replace('<script type="module" src="app/main.js"></script>',
+      `<script>window.__LANG__="${lang}";</script>\n<script type="module" src="app/main.js"></script>`)
+    .replace('<body>', `<body>\n${langSwitch(lang)}`);
+}
+
+async function openDashboard(browser, lang) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/*', (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') {
+      return route.fulfill({ contentType: 'text/html; charset=utf-8', body: shellFor(lang) });
+    }
+    if (url.pathname.startsWith('/app/')) {
+      const file = path.join(webRoot, url.pathname.replace(/^\//, ''));
+      const type = file.endsWith('.css') ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8';
+      return route.fulfill({ contentType: type, body: fs.readFileSync(file) });
+    }
+    const data = {
+      '/api/status': { admin_ready: true, procs: [] },
+      '/api/dashboard': { sessions: 0, players: 0, items: 0, audits: 0 },
+      '/api/tunables': {},
+    };
+    return route.fulfill({ contentType: 'application/json', body: JSON.stringify(data[url.pathname] ?? {}) });
+  });
+  await page.goto(`http://i18n-${lang}.test/#dashboard`);
+  await page.locator('h1').first().waitFor();
+  return { context, page, errors };
+}
+
+test('ru 总览真实 DOM 可见文本零 CJK', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    const { context, page, errors } = await openDashboard(browser, 'ru');
+    await page.evaluate(() => document.fonts.ready);
+    const bad = await page.evaluate(() => {
+      const cjk = /[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+      const visible = (el) => {
+        if (!el || !el.getClientRects || !el.getClientRects().length) return false;
+        const s = getComputedStyle(el);
+        return s.visibility !== 'hidden' && s.display !== 'none' && Number(s.opacity) > 0;
+      };
+      const found = [];
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (walker.nextNode()) {
+        const node = walker.currentNode;
+        if (!node.nodeValue || !node.nodeValue.trim()) continue;
+        const parent = node.parentElement;
+        if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+        if (visible(parent) && cjk.test(node.nodeValue)) found.push(node.nodeValue.trim());
+      }
+      return found;
+    });
+    assert.deepEqual(bad, [], `ru 总览仍含中文：${bad.slice(0, 5).join(' | ')}`);
+    assert.deepEqual(errors, []);
+    await context.close();
+  } finally {
+    await browser.close();
+  }
+});
+
+test('zh / en / ru 总览的刷新按钮都能真实点击', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    for (const lang of ['zh', 'en', 'ru']) {
+      const { context, page, errors } = await openDashboard(browser, lang);
+      await page.locator('#reload').click({ timeout: 3000 });
+      assert.deepEqual(errors, [], `${lang} 点击刷新时出现页面错误`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
 });

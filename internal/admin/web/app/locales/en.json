@@ -147,6 +147,8 @@
  "admin.dashboard.control_2": "Control center →",
  "admin.dashboard.db": "Database",
  "admin.dashboard.fish": "Species habits",
+ "admin.dashboard.guest_detail": "After signing in, online players, profiles, item counts and recent audit records appear here.",
+ "admin.dashboard.guest_only": "Without signing in, only the database connection status is shown.",
  "admin.dashboard.keepnet": "Profile, assets, keepnet, skills, mail",
  "admin.dashboard.log": "Where the log comes from.",
  "admin.dashboard.log_2": "Log rows come from the audit table ",

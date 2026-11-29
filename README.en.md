@@ -1,6 +1,6 @@
 # rf4_server_simulator
 
-[中文](README.md)
+[中文](README.md) · [Русский](README.ru.md)
 
 **An open-source local server simulator for the fishing game, maintained by OpenFisherCommunity.**
 

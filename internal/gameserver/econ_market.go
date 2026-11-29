@@ -1308,6 +1308,15 @@ type partOrder struct {
 	SysID string
 }
 
+// workshopOrderSummary 把 21/4 的下单列表压成 "品类:systemID" 串，供对账日志定位。
+func workshopOrderSummary(orders []partOrder) string {
+	parts := make([]string, 0, len(orders))
+	for _, o := range orders {
+		parts = append(parts, fmt.Sprintf("%d:%s", o.Cat, o.SysID))
+	}
+	return strings.Join(parts, ",")
+}
+
 // workshopQuoteMatches 只接受与服务端价格接近的客户端报价，允许少量整数取整
 // 误差；实际扣费始终使用服务端价格，客户端无法通过伪造 f3 压价。
 func workshopQuoteMatches(clientCost, serverCost int64) bool {
@@ -1546,15 +1555,19 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 			ctx.Log.Warn("工坊换件：银币价格为 0，拒绝零金额交易", "item", shortGUID(itemGUID))
 			return nil, false
 		}
+		// 客户端报价只作诊断：实际扣费始终使用服务端价格，客户端无法通过伪造
+		// f3 压价。客户端合计与服务端价不一致（旧件赎买、耗材、请求级费用等）
+		// 时记日志但不拒绝订单，避免把可用功能挡在报价校验上。
 		if clientCost > 0 {
 			quotedCost := costSilver
 			if useGold {
 				quotedCost = costGold
 			}
 			if !workshopQuoteMatches(clientCost, quotedCost) {
-				ctx.Log.Warn("工坊换件：客户端报价异常", "item", shortGUID(itemGUID),
-					"client", clientCost, "server", quotedCost, "gold", useGold)
-				return nil, false
+				ctx.Log.Warn("工坊换件：客户端报价与服务端不一致，按服务端价格结算",
+					"item", shortGUID(itemGUID),
+					"client", clientCost, "server", quotedCost, "gold", useGold,
+					"orders", workshopOrderSummary(orders))
 			}
 		}
 		p, perr := srv.DB.EnsureProfile(cctx, ctx.Sess.Userid)
@@ -1684,7 +1697,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		ctx.Sess.Push2_1()
 	})
 	ctx.Log.Info("21/4 工坊换件完成", "item", row.ItemID, "guid", shortGUID(row.GUID),
-		"parts", len(orders), "silver", costSilver, "gold", costGold)
+		"parts", len(orders), "client", clientCost, "silver", costSilver, "gold", costGold)
 	return bodyOut, true
 }
 

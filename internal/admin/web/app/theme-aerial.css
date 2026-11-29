@@ -2705,7 +2705,7 @@ html[data-route=dashboard] #work .brief{display:none!important}
 /* ===== 第一百四十一版：顶栏元素在照片上"看不见 + 被圆角切"
    → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。 ===== */
 .top{padding:0 clamp(16px,1.8vw,26px)!important;height:52px!important;
-  padding-right:34px!important;align-items:center!important}
+  padding-right:130px!important;align-items:center!important}
 .top .crumb{font-size:11px!important;letter-spacing:.04em!important;color:rgba(233,240,232,.70)!important;
   text-shadow:0 1px 6px rgba(2,10,8,.55)!important}
 .top .crumb b{color:rgba(255,253,242,.92)!important}
