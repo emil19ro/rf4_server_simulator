@@ -816,6 +816,10 @@ var workshopPartCategories = map[uint32]bool{
 // 轴承和线杯在精确兼容表中有合法替代件，不能在这里硬禁用。
 var noReplaceCategories = map[int64]bool{5: true, 36: true}
 
+// rodBlankCategory 竿坯品类：竿类物品的本体槽，21/2 以这一行向客户端报价。
+// 零件订单只有真的修好竿坯时，整竿本体耐久才跟着回满。
+const rodBlankCategory = uint32(36)
+
 var partBasePrice = map[int64][2]int64{
 	4:  {600, 6},   // 竿柄
 	5:  {400, 4},   // 导环
@@ -1406,6 +1410,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	bodyRepair := false
 	hasPartOrder := false
 	allRepairs := true
+	blankRepaired := false
 	for _, o := range orders {
 		if isReel && o.Cat == uint32(gearCatReel) &&
 			(o.SysID == "" || strings.EqualFold(o.SysID, row.ItemID)) {
@@ -1435,6 +1440,9 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		if installed := srv.childSystemID(cctx, fields[idx].Val); installed != "" &&
 			strings.EqualFold(installed, o.SysID) {
 			hasRepair = true
+			if o.Cat == rodBlankCategory {
+				blankRepaired = true
+			}
 			ch := fields[idx].Val
 			if didx := fieldIdxByCS(ch.Class, csDurability); didx >= 0 && didx < ch.FieldCount() {
 				old := reelChildDurability(ch)
@@ -1483,6 +1491,9 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 			bumpCreatedTicks(child.Fields, child.Class)
 		}
 		fields[idx].Val = child
+		if o.Cat == rodBlankCategory {
+			blankRepaired = true
+		}
 		ps, pg := srv.partPrice(cctx, o.SysID, def.Category)
 		silver += ps
 		gold += pg
@@ -1513,9 +1524,6 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		// 内部零件都满、只有本体掉耐久：只收本体这一格的钱。
 		silver += workshopPartRepairPrice(row.Durability)
 		gold = 0
-	} else if wholeItemRepair && !isReel {
-		// 竿等整件没有零件聚合：整件修理会把本体耐久一并补满，本体磨损必须计价。
-		silver += workshopPartRepairPrice(row.Durability)
 	}
 	costSilver, costGold := silver, gold
 	if !preview && !useGold && wholeItemRepair && costSilver == 0 {
@@ -1587,7 +1595,14 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	}
 	snapshot.FieldsJSON = fj
 	newDurability := row.Durability
-	if wholeItemRepair && (!isReel || bodyRepair) {
+	if isReel {
+		// 渔轮本体是内件聚合值：只有本体订单直接置满，其余场景由内件耐久重算。
+		if bodyRepair {
+			newDurability = 1.0
+		}
+	} else if blankRepaired {
+		// 竿类：只有订单真的修了竿坯（本体槽），整竿本体耐久才跟着回满。
+		// 修导环/竿柄不能顺带把本体修满——客户端只为下单的零件报价。
 		newDurability = 1.0
 	}
 	var preparedPerf *store.ReelPerformance

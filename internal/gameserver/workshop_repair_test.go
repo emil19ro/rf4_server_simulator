@@ -84,7 +84,9 @@ func seedWornWorkshopReel(t *testing.T, srv *Server, db *store.DB, gearLife, was
 	return reel, gearDef.ItemID
 }
 
-func TestWorkshopSameModelRepairRestoresItemDurability(t *testing.T) {
+// 同型号零件修理只恢复该零件的耐久；竿的本体耐久不随非本体零件变化，
+// 否则修 1% 的竿柄就能把 50% 磨损的本体顺带修满。
+func TestWorkshopSameModelPartRepairKeepsRodBody(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	rod, partID := seedWornWorkshopRod(t, srv, db, .4, .5)
 
@@ -98,8 +100,8 @@ func TestWorkshopSameModelRepairRestoresItemDurability(t *testing.T) {
 		t.Fatal("同型号竿柄修理失败")
 	}
 	fresh := mustItem(t, db, rod.GUID)
-	if fresh.Durability != 1 {
-		t.Fatalf("同型号修理后物品本体耐久应回 1，实得 %v", fresh.Durability)
+	if fresh.Durability != .5 {
+		t.Fatalf("只修竿柄不应改动本体耐久，期望 0.5，实得 %v", fresh.Durability)
 	}
 	freshFields := snapshotFields(t, fresh.FieldsJSON)
 	repairedPart, _ := snapshotPart(t, srv, freshFields, 4)
