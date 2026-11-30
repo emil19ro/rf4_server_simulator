@@ -28,8 +28,8 @@
     // upstream's own i18n already rendered the page in that language.
     var srv = window.__LANG__ || window.RF4_LANG;
     if (srv === "en" || srv === "zh") return srv;
-    // Russian page (upstream): leftovers our dictionaries know go to English.
-    if (srv === "ru") return "en";
+    // Russian/French page (upstream): leftovers our dictionaries know go to English.
+    if (srv === "ru" || srv === "fr") return "en";
     // Any other upstream language (ja uses kanji our zh->en dictionary would
     // garble): leave the page alone.
     if (srv) return "zh";
@@ -129,7 +129,7 @@
     function run() {
       addToggle(lang);
       if (lang !== "en") return;
-      if (document.documentElement.lang !== "ru") document.documentElement.lang = "en";
+      if (!/^(ru|fr)$/.test(document.documentElement.lang)) document.documentElement.lang = "en";
       document.title = tr(document.title);
       translateNode(document.body);
       var nativeConfirm = window.confirm, nativeAlert = window.alert, nativePrompt = window.prompt;
