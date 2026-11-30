@@ -1321,7 +1321,7 @@ body.scrolled .rail{background:#101d19 url('bg-hero.jpg') 34% 20%/cover no-repea
 .hero-fade{display:none!important}
 
 /* 下面就是纯纸面：把中间区域的模糊层彻底关掉 */
-:root{--panel-a:rgba(255,254,248,1);--panel-b:rgba(252,250,240,1)}
+:root{--panel-a:light-dark(rgba(255,254,248,1),rgba(27,36,32,1));--panel-b:light-dark(rgba(252,250,240,1),rgba(22,30,27,1))}
 
 /* ===== 第六十二版：顶带贴到页顶（面包屑压在照片上），左栏照片压暗到可读 ===== */
 main{padding-top:0!important}
