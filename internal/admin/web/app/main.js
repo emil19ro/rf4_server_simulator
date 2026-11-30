@@ -163,14 +163,32 @@ document.addEventListener('rf4:route', (e) => {
 
 // ---- 主题 ----
 const THEMES = [['system', '跟随系统'], ['light', '浅色 · 骨白'], ['dark', '深色 · 墨黑']];
+const THEME_KEY = 'rf4.theme';
 const themeLabel = (v) => (THEMES.find(([k]) => k === v) || THEMES[0])[1];
 
-// 只改页面状态，不碰任何节点：这样没挂进 DOM 的控件也能先算好文案。
-function applyThemeState(v) {
+// 只认这三个值；存储被写坏时回落到「跟随系统」。
+function savedTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    return THEMES.some(([k]) => k === v) ? v : 'system';
+  } catch (e) { return 'system'; }
+}
+
+// 主题只作用于 <html data-theme>，「跟随系统」时摘掉属性交给 CSS 的 light-dark()。
+function applyThemeAttr(v) {
   const root = document.documentElement;
   if (v === 'system') delete root.dataset.theme; else root.dataset.theme = v;
-  try { localStorage.setItem('rf4.theme', v); } catch (e) {}
 }
+// 只改页面状态，不碰任何节点：这样没挂进 DOM 的控件也能先算好文案。
+function applyThemeState(v) {
+  applyThemeAttr(v);
+  try { localStorage.setItem(THEME_KEY, v); } catch (e) {}
+}
+
+// 启动即恢复：主题挂在文档根上，不该等某个页面渲染才生效。
+// 之前只有总览页的 themeMenu() 会写这个属性，所以在别的路由刷新会丢主题、
+// 必须回一次总览才恢复正常。这里在首次 render 之前统一应用一次。
+applyThemeAttr(savedTheme());
 // 把某个值画到具体的按钮/菜单上（不按 id 全局找，页面重渲染时旧节点已经不在文档里了）。
 function paintTheme(v, btn, menu) {
   const now = btn && btn.querySelector('#themeNow');
@@ -192,8 +210,7 @@ function applyTheme(v) {
 // 主题切换挂在页面主操作行（「控制中心 →」旁边），不再占顶栏或左栏。
 // 这里只产出控件，挂到哪由 pageHead 的 actions 决定。
 export function themeMenu() {
-  let saved = 'system';
-  try { saved = localStorage.getItem('rf4.theme') || 'system'; } catch (e) {}
+  let saved = savedTheme();
   if (!THEMES.some(([k]) => k === saved)) saved = 'system';
 
   const itemFor = (v, label) => h('li', {

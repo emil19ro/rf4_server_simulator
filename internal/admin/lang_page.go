@@ -34,6 +34,9 @@ var langSpecs = []langSpec{
 	{code: "ru", htmlLang: "ru", title: "RF4 · Панель управления", native: "RU", aria: "Язык", accept: []string{"ru"}},
 	// 日文页的 <title> 不能含中文，否则非 zh 页「零简体中文」的口径在这里破功（汉字不是 CJK 违规，简体字才是）。
 	{code: "ja", htmlLang: "ja", title: "RF4 管理コンソール", native: "日本語", aria: "言語", accept: []string{"ja"}},
+	// 法文页：拉丁字母加变音符号（é è ç à），判据与 en/ru 一样是「零 CJK」——
+	// 变音符号不在 CJK 区间里，用 cjkRE 判 fr 不会误伤。
+	{code: "fr", htmlLang: "fr", title: "RF4 Console d'administration", native: "FR", aria: "Langue", accept: []string{"fr"}},
 }
 
 // langByCode 按 code 取语言；未注册返回 nil。
@@ -60,7 +63,7 @@ func langCodes() []string {
 // langFromRequest 返回本次请求生效的语言，以及是否来自 ?lang=（来自参数时要回写 cookie）。
 //
 // Accept-Language 按权重与出现顺序取第一个可识别的主语言标签；
-// 例如 "ru-RU,ru;q=0.9,en;q=0.8" → ru；"fr-FR,ru;q=0.5" → ru（跳过不认识的 fr）。
+// 例如 "ru-RU,ru;q=0.9,en;q=0.8" → ru；"de-DE,ru;q=0.5" → ru（跳过不认识的 de）。
 func langFromRequest(r *http.Request) (string, bool) {
 	if v := r.URL.Query().Get("lang"); isLang(v) {
 		return v, true

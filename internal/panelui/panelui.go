@@ -43,6 +43,8 @@ var langs = []langSpec{
 	{code: "ru", htmlLang: "ru", title: "RF4 · Локальный сервер", native: "RU", aria: "Язык", accept: []string{"ru"}},
 	// 日文页：汉字合法，但简体字不合法（口径见 panelui_test.go 的 jaPageOnly）。
 	{code: "ja", htmlLang: "ja", title: "RF4 ローカルサーバー", native: "日本語", aria: "言語", accept: []string{"ja"}},
+	// 法文页：拉丁字母加变音符号，判据与 en/ru 一样是「零 CJK」（变音符号不在 CJK 区间）。
+	{code: "fr", htmlLang: "fr", title: "RF4 Serveur local", native: "FR", aria: "Langue", accept: []string{"fr"}},
 }
 
 func langByCode(code string) *langSpec {
