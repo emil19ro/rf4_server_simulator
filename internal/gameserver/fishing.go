@@ -753,6 +753,17 @@ const (
 // （实测 461g 鱼被磨损账记成 6.57kg 拉力）。口径见 specs/changes/reel-wear-pull-unit/spec.md。
 const newtonPerKgf = 9.80665
 
+// fishPullFloorN 是 obj27#8 拉力的浮点保护下限（牛）。官方抓包最小样本是 10g 棱鲱
+// f8=0.186N，下限只用于防归零；0.5N 的旧下限会把几十克小鱼抬回大鱼量级（PR #516）。
+const fishPullFloorN = 0.05
+
+// fishPullCeilingNPerKg 是 obj27#8 拉力的物理上界（牛/公斤体重）。客户端行为 400 的
+// 本地兜底行以「鱼刚体质量 × 10~30 × g」为力度上下限（见
+// docs/analysis-fish-fight-physics-pull-line-2026-11-07.md §1.3），服务端取 40×g
+// 留 1.5 倍余量：官方实测最高仅 25.53N/kg，本上限不影响任何锚点，只兜住 Force 残留、
+// tunable 误配或回归导致的数量级异常（几十克小鱼下发几十公斤级的 f8）。
+const fishPullCeilingNPerKg = 40 * newtonPerKgf
+
 // fishPullParam 逐鱼种拉力参数：f8 = w_kg × (K0 + Slope·ln(w_kg))（牛）。
 // K0 = 1kg 体重时的 k（N/kg）；Slope = k 对 ln(w_kg) 的斜率。
 // 2026-11-16/17 断电抢救包 53 条 14/14 A 级样本（累计 84 条）发现鱼种分两类：
@@ -1163,10 +1174,10 @@ func (s *Server) fishFightPullFor(f *RolledFish) float64 {
 			pull = verifiedForcePerGram * float64(f.WeightG)
 		}
 		if k := s.tunableF("fight_power_scale", 1.0); k > 0 && k != 1.0 {
-			pull = math.Max(0.5, math.Round(pull*k*10000)/10000)
+			pull = math.Max(fishPullFloorN, math.Round(pull*k*10000)/10000)
 		}
 		profile := s.fishFightProfileFor(f)
-		return math.Max(0.5, math.Round(pull*profile.ForceScale*10000)/10000)
+		return fishPullFinalize(pull*profile.ForceScale, f.WeightG)
 	}
 	if pull <= 0 {
 		wKg := math.Max(0.01, float64(f.WeightG)/1000)
@@ -1178,14 +1189,27 @@ func (s *Server) fishFightPullFor(f *RolledFish) float64 {
 		pull = wKg * (p.K0 + slope*math.Log(wKg))
 	}
 	if k := s.tunableF("fight_power_scale", 1.0); k > 0 && k != 1.0 {
-		// 与主路径同为 0.05N 浮点保护下限（PR #516 复审 P2-3）：官方 10g
+		// 与主路径同为浮点保护下限（PR #516 复审 P2-3）：官方 10g
 		// 棱鲱 f8=0.186N，scale=0.5 应得 0.093N，0.5N 旧下限会把小鱼抬回。
-		pull = math.Max(0.05, math.Round(pull*k*10000)/10000)
+		pull = math.Max(fishPullFloorN, math.Round(pull*k*10000)/10000)
 	}
 	// 官方无 0.5N 下限：2026-11-16 抓包 10g 棱鲱 f8=0.186N、24g 欧鲌 0.424N。
-	// 下限只防浮点归零（最小 wKg 0.01kg×K0≈0.19N，实际到不了），legacy 分支
-	// 的旧 0.5N 下限保持不动。
-	return math.Max(0.05, math.Round(pull*10000)/10000)
+	// 下限只防浮点归零。
+	return fishPullFinalize(pull, f.WeightG)
+}
+
+// fishPullFinalize 是 obj27#8 拉力（牛）的公共收尾：物理上界 → 浮点保护下限 → 四位小数。
+//
+// 官方与 legacy 两个分支都必须经过它。上界（fishPullCeilingNPerKg）兜的是客户端行为 400
+// 兜底行的力度量级：f8 一旦远超「体重×30×g」，力度条就会表现成远大于该体重的鱼。
+// legacy 分支同样是 Force 残留、fight_power_scale 误配的入口，漏过收尾会让
+// fight_legacy_model=1 时异常 f8 直接下发（PR #645 复审 P2-1）。
+func fishPullFinalize(pull float64, weightG int64) float64 {
+	wKg := math.Max(0.01, float64(weightG)/1000)
+	if pull > wKg*fishPullCeilingNPerKg {
+		pull = wKg * fishPullCeilingNPerKg
+	}
+	return math.Max(fishPullFloorN, math.Round(pull*10000)/10000)
 }
 
 // fishFightPullKgfFor 把 27.f8 的鱼拉力（牛）换算成公斤力，供与渔轮泄力、锁轮承力
@@ -3043,11 +3067,17 @@ func (s *Session) Push14_14(f *RolledFish, hookGUID, gearGuid string, rigType in
 	}
 	initialStamina := s.Srv.fishF6For(f)
 	force := s.Srv.fishFightPullFor(f)
+	// 诊断：小鱼出现大鱼力度条时，靠这几个量区分是 f8 异常、曲线缩放异常，
+	// 还是客户端曲线兜底行（模型族/体长）导致的。只读，不参与结算。
+	curvePool, curveBase, curveScale, curveMax := s.Srv.fightCurveDebugFor(f.Species, force)
+	modelVariant := s.Srv.fishModelVariantFor(f)
 	s.log.Info("14/14 发鱼",
 		"rod", shortGUID(gearGuid), "fish", shortGUID(f.FishGUID), "hook", shortGUID(hookGUID),
 		"鱼种", f.Species, "重量_g", f.WeightG, "体力池", stamina,
 		"初始体力", initialStamina, "拉力", force, "体型比例", profile.SizeRatio,
-		"拉力K0", s.Srv.fishPullK0For(f.Species), "耐力倍率", profile.StaminaScale)
+		"拉力K0", s.Srv.fishPullK0For(f.Species), "耐力倍率", profile.StaminaScale,
+		"曲线池", curvePool, "池基准F8", curveBase, "曲线缩放", curveScale,
+		"曲线最大F8", curveMax, "模型族", modelVariant, "体长_m", f.LengthM, "Force覆盖", f.Force)
 	return s.Push(14, 14, proto.Args524(
 		proto.Guid(gearGuid),
 		s.Srv.buildFish27(f, hookGUID, gearGuid, rigType),
