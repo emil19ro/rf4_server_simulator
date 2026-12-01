@@ -2703,9 +2703,11 @@ html[data-route=dashboard] #work .brief{display:none!important}
 .hero .factbar{padding-top:11px!important;padding-bottom:13px!important}
 
 /* ===== 第一百四十一版：顶栏元素在照片上"看不见 + 被圆角切"
-   → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。 ===== */
+   → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。
+   注：padding-right 要同时容纳固定定位的 .lang-switch
+   （5 个按钮 ≈ 240px），否则会盖住"刷新本页"。 ===== */
 .top{padding:0 clamp(16px,1.8vw,26px)!important;height:52px!important;
-  padding-right:130px!important;align-items:center!important}
+  padding-right:260px!important;align-items:center!important}
 .top .crumb{font-size:11px!important;letter-spacing:.04em!important;color:rgba(233,240,232,.70)!important;
   text-shadow:0 1px 6px rgba(2,10,8,.55)!important}
 .top .crumb b{color:rgba(255,253,242,.92)!important}
