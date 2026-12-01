@@ -483,6 +483,28 @@ var reelWearTunableRanges = map[string]tunableRange{
 	"reel_load_max_tick_seconds": {min: 0.01, max: 600},
 }
 
+// boolTunableKeys 是只接受 "0"/"1" 的开关型 tunable。
+//
+// 集中成一张表而不是逐个 req.Key == "..." 串联：新增开关只需在这里加一行，
+// 不用改 handleTunableSet 的判断链，也不会漏掉值域校验。
+var boolTunableKeys = map[string]bool{
+	"fish_ecology_enabled":            true,
+	"fish_bait_rules_enabled":         true,
+	"fish_distribution_enabled":       true,
+	"fish_weather_enabled":            true,
+	"marine_layer_enabled":            true,
+	"happy_hour_enabled":              true,
+	"grade_ratio_enabled":             true,
+	"fish_hunt_enabled":               true,
+	"two_stage_hunt_enabled":          true,
+	"hook_nibble_enabled":             true,
+	"event_anniversary_enabled":       true,
+	"event_newyear_enabled":           true,
+	"condition_health_enabled":        true,
+	"condition_fishing_pause_enabled": true,
+	"bite_pace_enabled":               true,
+}
+
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Key   string `json:"key"`
@@ -492,7 +514,7 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "参数错误")
 		return
 	}
-	if (req.Key == "fish_ecology_enabled" || req.Key == "fish_bait_rules_enabled" || req.Key == "fish_distribution_enabled" || req.Key == "fish_weather_enabled" || req.Key == "marine_layer_enabled" || req.Key == "happy_hour_enabled" || req.Key == "grade_ratio_enabled" || req.Key == "fish_hunt_enabled" || req.Key == "two_stage_hunt_enabled" || req.Key == "hook_nibble_enabled" || req.Key == "event_anniversary_enabled" || req.Key == "event_newyear_enabled" || req.Key == "condition_health_enabled" || req.Key == "condition_fishing_pause_enabled" || req.Key == "bite_pace_enabled") && req.Value != "0" && req.Value != "1" {
+	if boolTunableKeys[req.Key] && req.Value != "0" && req.Value != "1" {
 		httpError(w, 400, "开关只能为 0 或 1")
 		return
 	}
