@@ -11,7 +11,8 @@
     [/(\d+) 分钟前/g, "$1 min ago"],
     [/(\d+) 小时前/g, "$1 h ago"],
     [/(\d+) 天前/g, "$1 d ago"],
-    [/轮换 (\d+) 组/g, "rotation: $1 groups"]
+    [/轮换 (\d+) 组/g, "rotation: $1 groups"],
+    [/等待服务器确认删除失败：/g, "Failed waiting for the server to confirm the deletion: "]
   ];
 
   var DICT = {
@@ -36,6 +37,11 @@
     "登录": "Sign in",
     "已登录": "Signed in",
     "账号或密码不对。": "Wrong username or password.",
+    "玩家不存在": "Player not found",
+    "参数错误": "Invalid parameters",
+    "读取玩家档案失败": "Failed to read the player profile",
+    "删除指令已提交，但服务器尚未确认完成；请稍后刷新列表核对，避免重复提交": "Delete command submitted, but the server has not confirmed it yet; refresh the list later to check, and avoid submitting again",
+    "（档案已删除）": "(profile deleted)",
     "在线玩家": "Online players",
     "档案": "Profiles",
     "可调参数": "Tunables",
