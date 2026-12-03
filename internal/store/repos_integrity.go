@@ -40,6 +40,9 @@ var RuntimeTables = []string{
 	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
 	"fish_ecology", "skill_fish_effect_def", "skill_cast_effect_def", "hook_bite_profile", "fish_bait_override",
 	"fish_zone", "fish_zone_fish",
+	// 生态编辑器：手涂鱼群/水域/热点、活跃度快照、权重刻度与热点倍率真源。
+	"fish_paint", "brush_weight_preset", "fish_active_zone", "fish_water_mask",
+	"fish_global_zone_points", "fish_active_boost",
 	// rf4records 官方周纪录捕获表：tools/fetch_rf4records.py（外部证据管道）写入，
 	// 运营数据，非静态资料也非玩家存档。
 	"rf4records_catch",
