@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"rf4server/internal/i18n"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -3598,17 +3599,17 @@ func formatWeightG(g int64) string {
 	return fmt.Sprintf("%dg", g)
 }
 
-// gradeZhName 档位中文名（1 普通 / 2 达标 / 3 奖杯 / 4 蓝冠）。
-func gradeZhName(grade int64) string {
+// gradeMessageID selects display text without changing the fish grade.
+func gradeMessageID(grade int64) i18n.MessageID {
 	switch grade {
 	case 2:
-		return "达标"
+		return msgGradeQualified
 	case 3:
-		return "奖杯"
+		return msgGradeTrophy
 	case 4:
-		return "蓝冠"
+		return msgGradeSuperTrophy
 	}
-	return "普通"
+	return msgGradeOrdinary
 }
 
 // fishLandedText 钓获结算提示文本（KV 模板未启用时的降级文案）：
@@ -3622,21 +3623,13 @@ func (s *Server) fishLandedText(f *RolledFish, newRecord bool) string {
 	weight := formatWeightG(f.WeightG)
 	switch {
 	case f.Grade >= 2:
-		text := fmt.Sprintf(s.tr("钓获%s：%s %s", "Caught %s: %s %s"), s.gradeChatName(f.Grade), name, weight)
+		text := fmt.Sprintf(s.chatText(msgFishLanded), s.chatText(gradeMessageID(f.Grade)), name, weight)
 		if newRecord {
-			text += s.tr("（新纪录）", " (new record)")
+			text += s.chatText(msgFishNewRecord)
 		}
 		return text
 	}
 	return ""
-}
-
-// fishKeptText 入护提示文本。
-func (s *Server) fishKeptText(f *RolledFish) string {
-	if s == nil || f == nil {
-		return ""
-	}
-	return fmt.Sprintf("入护：%s %s", s.speciesZhName(s.dbCtx(), f.Species), formatWeightG(f.WeightG))
 }
 
 // fishReleasedText 放生提示文本；奖杯/蓝冠附档位。
@@ -3647,21 +3640,9 @@ func (s *Server) fishReleasedText(f *RolledFish) string {
 	name := s.speciesChatName(s.dbCtx(), f.Species)
 	weight := formatWeightG(f.WeightG)
 	if f.Grade >= 3 {
-		return fmt.Sprintf(s.tr("放生%s：%s %s", "Released %s: %s %s"), s.gradeChatName(f.Grade), name, weight)
+		return fmt.Sprintf(s.chatText(msgFishReleasedGrade), s.chatText(gradeMessageID(f.Grade)), name, weight)
 	}
-	return fmt.Sprintf(s.tr("放生：%s %s", "Released: %s %s"), name, weight)
-}
-
-// fishEscapeText 跑鱼提示文本；f 为 nil 时只提示原因。
-func (s *Server) fishEscapeText(f *RolledFish, reason string) string {
-	if s == nil {
-		return ""
-	}
-	if f == nil {
-		return "跑鱼（" + reason + "）"
-	}
-	return fmt.Sprintf("跑鱼：%s %s（%s）",
-		s.speciesZhName(s.dbCtx(), f.Species), formatWeightG(f.WeightG), reason)
+	return fmt.Sprintf(s.chatText(msgFishReleased), name, weight)
 }
 
 // fishAnnouncementKind 返回落地播报使用的聊天模板类型；0 表示不发模板。
@@ -3727,45 +3708,36 @@ func (s *Server) notifyFishReleased(sess *Session, f *RolledFish) {
 	}
 }
 
-// escapeTemplateKind 跑鱼原因 → 官方聊天模板类型（401.f0）。
-// 客户端内置本地化模板：4=鱼线轮损坏 5=鱼竿损坏 6=鱼线拉断
-// 7=鱼脱钩 10=牙齿咬断钓组 30=引线(子线)断了。
-// 当前跑鱼提示统一改用 kind3 蓝色自由文案（见 notifyFishEscape），
-// 本映射保留备查；恢复官方分原因文案时改回对应 pushChatProbe 即可。
-var escapeTemplateKind = map[string]int{
-	"脱钩离开": 7,
-	"断主线":  6, "断子线": 30,
-	"断竿":     5,
-	"渔线轮超载":  4,
-	"钓组组件断裂": 10,
-	"牙齿咬断钓组": 10,
+// Escape reasons are domain identifiers shared by official templates and chat messages.
+var escapeReasons = map[string]struct {
+	kind      int
+	messageID i18n.MessageID
+}{
+	"脱钩离开":   {7, msgEscapeUnhooked},
+	"断主线":    {6, msgEscapeMainLine},
+	"断子线":    {30, msgEscapeLeader},
+	"断竿":     {5, msgEscapeRod},
+	"渔线轮超载":  {4, msgEscapeReel},
+	"钓组组件断裂": {10, msgEscapeComponent},
+	"牙齿咬断钓组": {10, msgEscapeTeeth},
+	"泄力失效":   {7, msgEscapeDragFailure},
+	"泄力打滑":   {7, msgEscapeDragSlip},
+	"剪线跑鱼":   {7, msgEscapeLineCut},
 }
 
 // fishEscapeTaunts 跑鱼语气词池：随机抽一条拼进跑鱼提示。
-var fishEscapeTaunts = []string{
-	"真是FW啊",
-	"这都能跑",
-	"煮熟的鸭子飞了",
-	"手滑了吧",
-	"竿子太拉了",
-	"鱼比人聪明",
-	"白忙活一场",
-	"差亿点点",
-	"又给跑了",
-	"空军预定",
-	"打龟佬",
-}
-
-// fishEscapeTauntsEN 英文服的跑鱼语气词池。
-var fishEscapeTauntsEN = []string{
-	"So close",
-	"Butterfingers",
-	"Not again",
-	"Smarter than you",
-	"That one got away",
-	"Better luck next cast",
-	"Line check, anyone",
-	"All that for nothing",
+var fishEscapeTaunts = []i18n.MessageID{
+	msgTauntBadLuck,
+	msgTauntGotAway,
+	msgTauntAlmostCaught,
+	msgTauntLostGrip,
+	msgTauntWeakGear,
+	msgTauntCleverFish,
+	msgTauntWastedEffort,
+	msgTauntSoClose,
+	msgTauntAgain,
+	msgTauntNoCatch,
+	msgTauntNextTime,
 }
 
 // notifyFishEscape 跑鱼提示：类型3（蓝色 KV 模板），文案带随机语气词，
@@ -3776,8 +3748,8 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 		return
 	}
 	officialKind := 7
-	if kind, ok := escapeTemplateKind[reason]; ok {
-		officialKind = kind
+	if info, ok := escapeReasons[reason]; ok {
+		officialKind = info.kind
 	}
 	if f == nil || s.tunableF("fish_escape_taunt", 1) == 0 {
 		sess.pushChatProbe(27, officialKind, "", nil)
@@ -3795,23 +3767,16 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 			name = f.Species
 		}
 		if f.Grade >= 4 {
-			tier = s.tr("超级稀有 ", "super rare ")
+			tier = s.chatText(msgEscapeSuperTrophy)
 		} else if f.Grade == 3 {
-			tier = s.tr("稀有 ", "rare ")
+			tier = s.chatText(msgEscapeTrophy)
 		}
 	}
+	taunt := fishEscapeTaunts[rand.Intn(len(fishEscapeTaunts))]
 	// 客户端 KV 模板恒在文案末尾追加“X 克/公斤”（缺键2 显示“0 克”），
 	// 服务端无法把重量插到句子中间。想让重量紧跟鱼名，只能把鱼名放到句尾：
 	//   "这都能跑！你的 稀有 丁鱵" + 客户端追加 " 1.5 千克"
-	var text string
-	if s.langEN() {
-		taunt := fishEscapeTauntsEN[rand.Intn(len(fishEscapeTauntsEN))]
-		// 同样把鱼名放句尾："So close! Lost your rare Tench" + 客户端追加 " 1.5 kg"
-		text = taunt + "! Lost your " + tier + name
-	} else {
-		taunt := fishEscapeTaunts[rand.Intn(len(fishEscapeTaunts))]
-		text = "你的 " + tier + name + "，跑掉了，" + taunt + "！"
-	}
+	text := fmt.Sprintf(s.chatText(msgFishEscapedTaunt), tier, name, s.chatText(taunt), s.chatEscapeReason(reason))
 	sess.pushChatProbe(27, 3, "", fishTVKv(text, weight))
 }
 

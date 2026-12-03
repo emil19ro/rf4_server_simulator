@@ -497,17 +497,60 @@ main{padding:0 clamp(18px,2.4vw,40px) 30px}
 /* 语言切换控件由 renderIndex 注入成 <body> 的第一个子元素，而 body 是上面这条两列
    网格（.rail + .main）。nav 若不脱离网格流就会占掉第 1 列，把 .main 挤出可视区，
    控件自己退化成左上角一行裸文字。放在这里而不是文件末尾：改的就是这条网格，
-   语义同源；也避开多人都在末尾追加时必然产生的合并冲突。 */
-.lang-switch{position:fixed;top:10px;right:14px;z-index:240;
-  display:flex;align-items:center;gap:2px;padding:3px;line-height:1;
-  font-size:12px;font-family:var(--sans);
-  border:1px solid var(--line);border-radius:3px;
-  background:color-mix(in srgb,var(--raise) 90%,transparent);
-  box-shadow:0 2px 8px -4px rgba(15,26,22,.5)}
-.lang-switch a{color:var(--muted);text-decoration:none;padding:3px 8px;
-  border:1px solid transparent;border-radius:2px;transition:color .12s,background .12s}
-.lang-switch a:hover{color:var(--ink);border-color:var(--line)}
-.lang-switch a[aria-current=true]{color:var(--accent-ink);background:var(--accent);border-color:var(--accent)}
+   语义同源；也避开多人都在末尾追加时必然产生的合并冲突。
+   控件是「国旗 + 本语言名」的下拉而不是平铺链接：平铺宽约 240px，会盖住工具条
+   里的「刷新本页」，还要靠加大 .top 的右侧留白腾地方；收成按钮后宽约 120px，
+   .top 的 padding-right 定在 130px（见文件末尾那条 .top 规则，改控件宽度要同步改它）。
+   结构与 9500 控制面板同一套类名（.ls / .ls-btn / .ls-menu / .ls-item）。 */
+/* 窄屏只留国旗：顶栏右侧本来就紧，语言名这时是纯占宽。 */
+@media(max-width:880px){.lang-switch .ls-name{display:none}}
+.lang-switch{position:fixed;top:12px;right:14px;z-index:240;line-height:1;
+  font-size:12px;font-family:var(--sans)}
+.lang-switch .ls{position:relative}
+/* 按钮落在照片带上，所以用半透明深底 + 发丝边，跟同排的胶囊按钮一致；
+   底色不跟主题翻转（照片带自身不随主题变），两种主题下都是浅字深底。 */
+.lang-switch .ls-btn{display:inline-flex;align-items:center;gap:7px;height:30px;
+  padding:0 10px 0 8px;border-radius:999px;cursor:pointer;list-style:none;user-select:none;
+  font-weight:600;color:#f2f6f1;
+  border:1px solid rgba(233,240,232,.30);background:rgba(8,20,16,.42);
+  transition:background .14s,border-color .14s}
+.lang-switch .ls-btn::-webkit-details-marker{display:none}
+.lang-switch .ls-btn::marker{content:""}
+.lang-switch .ls-btn:hover{background:rgba(8,20,16,.66);border-color:rgba(233,240,232,.52)}
+.lang-switch .ls-btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.lang-switch .ls[open] .ls-btn{background:rgba(8,20,16,.72);border-color:rgba(233,240,232,.6)}
+.lang-switch .ls-flag{width:19px;height:14px;flex:none;border-radius:2px;
+  box-shadow:0 0 0 1px rgba(255,253,242,.36),0 1px 3px rgba(2,10,8,.5)}
+.lang-switch .ls-name{letter-spacing:.01em}
+.lang-switch .ls-caret{width:9px;height:6px;flex:none;opacity:.7;transition:transform .16s ease}
+.lang-switch .ls-caret path{fill:none;stroke:currentColor;stroke-width:1.6;
+  stroke-linecap:round;stroke-linejoin:round}
+.lang-switch .ls[open] .ls-caret{transform:rotate(180deg)}
+/* 菜单挂在 <details> 上做绝对定位，不用 fixed、也不靠脚本算坐标：
+   脚本算错或没跑时，fixed 版本会把菜单丢到视口外。右缘对齐按钮右缘，
+   控件本身 fixed 在右上角，所以菜单永远跟着它走。
+   纸面底色是实色，项文字显式给 var(--ink)，不继承照片带上的浅色字。 */
+.lang-switch .ls-menu{position:absolute;top:calc(100% + 8px);right:0;z-index:9999;
+  min-width:184px;max-height:min(70vh,420px);overflow:auto;
+  padding:5px;display:flex;flex-direction:column;gap:1px;
+  background:var(--raise);border:1px solid var(--line);border-radius:12px;
+  box-shadow:0 22px 44px -20px rgba(6,14,11,.62),0 2px 6px rgba(6,14,11,.12);
+  font-size:13.2px;color:var(--ink)}
+.lang-switch .ls-item{display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:8px;
+  text-decoration:none;color:var(--ink);transition:background .12s}
+.lang-switch .ls-menu .ls-label,.lang-switch .ls-menu .ls-code{color:inherit}
+.lang-switch .ls-item:hover{background:rgba(168,118,42,.14)}
+.lang-switch .ls-item:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
+.lang-switch .ls-item[aria-checked=true]{background:rgba(168,118,42,.18);color:#6f4a12;font-weight:650}
+.lang-switch .ls-label{flex:1;min-width:0;white-space:nowrap}
+.lang-switch .ls-code{font-family:ui-monospace,'Cascadia Mono',monospace;font-size:10.5px;
+  letter-spacing:.06em;color:var(--muted)}
+.lang-switch .ls-item[aria-checked=true] .ls-code{color:var(--accent)}
+:root[data-theme=dark] .lang-switch .ls-menu{background:#1b2420;border-color:rgba(233,240,232,.20)}
+:root[data-theme=dark] .lang-switch .ls-item{color:#e6ede7}
+:root[data-theme=dark] .lang-switch .ls-item:hover{background:rgba(216,180,90,.16)}
+:root[data-theme=dark] .lang-switch .ls-item[aria-checked=true]{background:rgba(216,180,90,.20);color:#f0dfae}
+
 .hero{background:url('bg-biwa.jpg') 52% 62%/cover;
   filter:grayscale(.10) contrast(1.14) saturate(1.08) brightness(.98);
   min-height:clamp(196px,17.5vw,262px);border-bottom:2px solid #101d19}
@@ -2704,10 +2747,10 @@ html[data-route=dashboard] #work .brief{display:none!important}
 
 /* ===== 第一百四十一版：顶栏元素在照片上"看不见 + 被圆角切"
    → 面包屑与工具都做成半透明胶囊，且整条让开右上圆角。
-   注：padding-right 要同时容纳固定定位的 .lang-switch
-   （5 个按钮 ≈ 240px），否则会盖住"刷新本页"。 ===== */
+   注：padding-right 要容纳固定定位的 .lang-switch（一颗下拉按钮 ≈120px）。
+   改控件宽度时这条要跟着改，否则不是盖住"刷新本页"就是白留一大条。 ===== */
 .top{padding:0 clamp(16px,1.8vw,26px)!important;height:52px!important;
-  padding-right:260px!important;align-items:center!important}
+  padding-right:130px!important;align-items:center!important}
 .top .crumb{font-size:11px!important;letter-spacing:.04em!important;color:rgba(233,240,232,.70)!important;
   text-shadow:0 1px 6px rgba(2,10,8,.55)!important}
 .top .crumb b{color:rgba(255,253,242,.92)!important}
@@ -4208,6 +4251,12 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
   display:flex;flex-direction:column;overflow:hidden;background:var(--paper);color:var(--ink);border-inline-start:1px solid var(--line);
   transform:translateX(100%);transition:transform var(--side-exit-duration) var(--side-exit-easing)}
 .side-page.is-open{transform:translateX(0);transition-duration:var(--side-enter-duration);transition-timing-function:var(--side-enter-easing)}
+
+/* 等待服务器确认的破坏性操作：禁用期间显示旋转指示，避免只剩灰按钮看不出在等。 */
+#app .btn.is-loading::before{content:'';width:12px;height:12px;flex:none;border:2px solid currentColor;
+  border-right-color:transparent;border-radius:50%;animation:rf4-btn-spin .7s linear infinite}
+#app .btn.is-loading svg{display:none}
+@keyframes rf4-btn-spin{to{transform:rotate(360deg)}}
 .side-page[hidden]{display:none}
 .side-page-head,.side-page-foot{flex:none;display:flex;align-items:center;gap:12px;padding:14px 20px;background:var(--raise)}
 .side-page-head{justify-content:space-between;border-bottom:1px solid var(--line)}

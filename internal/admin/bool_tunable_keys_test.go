@@ -35,6 +35,7 @@ var expectedBoolTunableKeys = []string{
 	"condition_health_enabled",
 	"condition_fishing_pause_enabled",
 	"bite_pace_enabled",
+	"sonar_echo",
 }
 
 func TestBoolTunableKeysCoverExpectedSwitches(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"rf4server/internal/i18n"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
@@ -25,41 +26,32 @@ import (
 type qualificationCup struct {
 	ItemID string
 	NameZh string
-	NameEn string // 英文服播报名
 }
 
 var qualificationCupByBranch = map[int64]qualificationCup{
-	1:  {"qual_spin_cup", "纺车竿高手", "Spinning Master"},
-	2:  {"qual_jig_cup", "汲钩钓(jigging)高手", "Jigging Master"},
-	3:  {"qual_l_ul_cup", "轻渔具高手", "Light Tackle Master"},
-	4:  {"qual_tele_cup", "手竿高手", "Telescopic Rod Master"},
-	5:  {"qual_bolo_match_cup", "博洛尼亚和赛竿高手", "Bolognese and Match Master"},
-	6:  {"qual_feeder_cup", "飞德竿高手", "Feeder Master"},
-	7:  {"qual_carp_cup", "鲤鱼高手", "Carp Master"},
-	8:  {"qual_mlo_cup", "海洋钓鱼高手", "Sea Fishing Master"},
-	9:  {"ny_2024_cup", "新年奖品 MMXXIV", "New Year Prize MMXXIV"},
-	10: {"ny_2024_extra_cup", "新年奖品 MMXXIV EXTRA", "New Year Prize MMXXIV EXTRA"},
-	11: {"reward_bday24", "RF4-七周年纪念", "RF4 7th Anniversary"},
-	12: {"reward_bday24_prem", "RF4-七周年纪念-特别版", "RF4 7th Anniversary Special"},
-	13: {"ny_2025_cup", "新年大奖 2025", "New Year Grand Prize 2025"},
-	14: {"ny_2025_extra_cup", "新年大奖 2025 特别版", "New Year Grand Prize 2025 Special"},
-	15: {"reward_bday25", "俄钓8周年纪念", "RF4 8th Anniversary"},
-	16: {"reward_bday25_prem", "俄钓8周年纪念-特别版", "RF4 8th Anniversary Special"},
-	17: {"ny_2026_cup", "新年奖品 2026", "New Year Prize 2026"},
-	18: {"ny_2026_extra_cup", "新年奖品 2026 特别奖", "New Year Prize 2026 Special"},
-	19: {"reward_bday26", "俄钓4-九周年纪念", "RF4 9th Anniversary"},
-	20: {"reward_bday26_prem", "俄钓4-九周年特别纪念", "RF4 9th Anniversary Special"},
+	1:  {"qual_spin_cup", "纺车竿高手"},
+	2:  {"qual_jig_cup", "汲钩钓(jigging)高手"},
+	3:  {"qual_l_ul_cup", "轻渔具高手"},
+	4:  {"qual_tele_cup", "手竿高手"},
+	5:  {"qual_bolo_match_cup", "博洛尼亚和赛竿高手"},
+	6:  {"qual_feeder_cup", "飞德竿高手"},
+	7:  {"qual_carp_cup", "鲤鱼高手"},
+	8:  {"qual_mlo_cup", "海洋钓鱼高手"},
+	9:  {"ny_2024_cup", "新年奖品 MMXXIV"},
+	10: {"ny_2024_extra_cup", "新年奖品 MMXXIV EXTRA"},
+	11: {"reward_bday24", "RF4-七周年纪念"},
+	12: {"reward_bday24_prem", "RF4-七周年纪念-特别版"},
+	13: {"ny_2025_cup", "新年大奖 2025"},
+	14: {"ny_2025_extra_cup", "新年大奖 2025 特别版"},
+	15: {"reward_bday25", "俄钓8周年纪念"},
+	16: {"reward_bday25_prem", "俄钓8周年纪念-特别版"},
+	17: {"ny_2026_cup", "新年奖品 2026"},
+	18: {"ny_2026_extra_cup", "新年奖品 2026 特别奖"},
+	19: {"reward_bday26", "俄钓4-九周年纪念"},
+	20: {"reward_bday26_prem", "俄钓4-九周年特别纪念"},
 }
 
-var qualificationTotalCup = qualificationCup{"qual_total_cup", "超级高手", "Grand Master"}
-
-// chatName 播报用奖杯名。
-func (c qualificationCup) chatName(en bool) string {
-	if en && c.NameEn != "" {
-		return c.NameEn
-	}
-	return c.NameZh
-}
+var qualificationTotalCup = qualificationCup{"qual_total_cup", "超级高手"}
 
 // qualificationCupKey 幂等键；branch=0 表示全 8 分支的总杯。
 func qualificationCupKey(uid, branch int64) string {
@@ -114,13 +106,13 @@ func (s *Server) ensureQualificationCups(ctx context.Context, uid int64) []*stor
 		}
 		if it := s.grantQualificationCup(ctx, uid, branch, cup); it != nil {
 			granted = append(granted, it)
-			names = append(names, cup.chatName(s.langEN()))
+			names = append(names, i18n.ItemName(s.chatLanguage(), cup.ItemID, cup.NameZh))
 		}
 	}
 	if permanentDone == qualificationBranches {
 		if it := s.grantQualificationCup(ctx, uid, 0, qualificationTotalCup); it != nil {
 			granted = append(granted, it)
-			names = append(names, qualificationTotalCup.chatName(s.langEN()))
+			names = append(names, i18n.ItemName(s.chatLanguage(), qualificationTotalCup.ItemID, qualificationTotalCup.NameZh))
 		}
 	}
 	if len(names) > 0 {
@@ -132,10 +124,7 @@ func (s *Server) ensureQualificationCups(ctx context.Context, uid int64) []*stor
 // broadcastQualificationCups 把一次巡检新发的奖杯合并成一条聊天播报。
 // 老档首次登录（28/2 兜底）可能一次补发多枚，逐条播报会刷屏，故合并。
 func (s *Server) broadcastQualificationCups(uid int64, names []string) {
-	text := qualificationCupsBroadcastText(names)
-	if s.langEN() {
-		text = qualificationCupsBroadcastTextEN(names)
-	}
+	text := qualificationCupsBroadcastText(names, s.chatLanguage())
 	if text == "" {
 		return
 	}
@@ -145,30 +134,16 @@ func (s *Server) broadcastQualificationCups(uid int64, names []string) {
 }
 
 // qualificationCupsBroadcastText 把若干奖杯名拼成一条播报；空输入返回空串。
-func qualificationCupsBroadcastText(names []string) string {
+func qualificationCupsBroadcastText(names []string, language string) string {
 	if len(names) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("获得奖赏：")
+	b.WriteString(chatText(language, msgRewardReceived))
 	for _, n := range names {
-		b.WriteString("「")
-		b.WriteString(n)
-		b.WriteString("」")
+		b.WriteString(fmt.Sprintf(chatText(language, msgRewardName), n))
 	}
 	return b.String()
-}
-
-// qualificationCupsBroadcastTextEN 英文服播报："Rewards received: "A", "B""。
-func qualificationCupsBroadcastTextEN(names []string) string {
-	if len(names) == 0 {
-		return ""
-	}
-	quoted := make([]string, len(names))
-	for i, n := range names {
-		quoted[i] = `"` + n + `"`
-	}
-	return "Rewards received: " + strings.Join(quoted, ", ")
 }
 
 // grantQualificationCup 单杯发放：幂等键与物品同事务提交，先到先得；

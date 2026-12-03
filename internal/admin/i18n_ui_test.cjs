@@ -14,6 +14,15 @@ const { chromium } = require('playwright');
 const webRoot = path.join(__dirname, 'web');
 const read = (p) => fs.readFileSync(path.join(webRoot, p), 'utf8');
 
+// 浏览器用例跑的是生产注入脚本，不在测试里另抄一份：
+// 从 langSwitchScript() 的 Go 源码里取出 <script> 内容，后续改脚本会一起生效。
+function productionLangSwitchScript() {
+  const src = fs.readFileSync(path.join(__dirname, 'lang_page.go'), 'utf8');
+  const m = src.match(/func langSwitchScript\(\) string \{\s*return `([\s\S]*?)`\s*\}/);
+  assert.ok(m, 'lang_page.go 里找不到 langSwitchScript 的生产脚本');
+  return m[1];
+}
+
 // locales.data.js 是 ESM（export const ...），这里去掉 export 关键字后在本地求值。
 function loadDict() {
   const src = read('app/locales.data.js').replace(/^export const /gm, 'const ');
@@ -191,21 +200,30 @@ test('模板各语言列数对齐且都非空', () => {
 });
 
 // 以下两项按 Go renderIndex 的同一口径拼页面壳，跑真实 ES 模块与字典资源。
+//
+// 控件是「国旗 + 本语言名」的收起按钮 + 展开菜单（生产结构见 lang_page.go）：
+// 页面壳只负责把按钮渲染成当前语言；菜单是各语言的自称，里面有中文是设计。
+// 这里不画国旗 SVG，本文件的用例只关心文字与语言码，用 <i> 占位不影响判据。
 const SHELL = {
-  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', native: '中文' },
-  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', native: 'EN' },
-  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', native: 'RU' },
-  ja: { htmlLang: 'ja', title: 'RF4 管理コンソール', aria: '言語', native: '日本語' },
-  fr: { htmlLang: 'fr', title: "RF4 Console d'administration", aria: 'Langue', native: 'FR' },
+  zh: { htmlLang: 'zh-CN', title: 'RF4 管理后台', aria: '语言 / Language', menu: '简体中文' },
+  en: { htmlLang: 'en', title: 'RF4 Admin Console', aria: 'Language', menu: 'English' },
+  ru: { htmlLang: 'ru', title: 'RF4 · Панель управления', aria: 'Язык', menu: 'Русский' },
+  ja: { htmlLang: 'ja', title: 'RF4 管理コンソール', aria: '言語', menu: '日本語' },
+  fr: { htmlLang: 'fr', title: "RF4 Console d'administration", aria: 'Langue', menu: 'Français' },
 };
 
 function langSwitch(lang) {
-  const links = ['zh', 'en', 'ru', 'ja', 'fr'].map((code) => {
-    const label = code === lang ? SHELL[lang].native : code.toUpperCase();
-    const current = code === lang ? ' aria-current="true"' : '';
-    return `<a href="?lang=${code}" hreflang="${code}"${current}>${label}</a>`;
+  const items = ['zh', 'en', 'ru', 'ja', 'fr'].map((code) => {
+    const checked = code === lang ? 'true' : 'false';
+    return `<a class="ls-item" role="menuitemradio" aria-checked="${checked}" data-lang="${code}" href="?lang=${code}" hreflang="${code}">` +
+      `<i class="ls-flag"></i><span class="ls-label">${SHELL[code].menu}</span>` +
+      `<span class="ls-code">${code.toUpperCase()}</span></a>`;
   }).join('');
-  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">${links}</nav>`;
+  return `<nav id="lang-switch" class="lang-switch" aria-label="${SHELL[lang].aria}">` +
+    `<details class="ls"><summary class="ls-btn">` +
+    `<i class="ls-flag"></i><span class="ls-name">${SHELL[lang].menu}</span>` +
+    `<svg class="ls-caret" viewBox="0 0 10 6" aria-hidden="true"></svg></summary>` +
+    `<div class="ls-menu" role="menu">${items}</div></details></nav>`;
 }
 
 function shellFor(lang) {
@@ -215,7 +233,7 @@ function shellFor(lang) {
     .replace('<title>RF4 管理后台</title>', `<title>${spec.title}</title>`)
     .replace('<script type="module" src="app/main.js"></script>',
       `<script>window.__LANG__="${lang}";</script>\n<script type="module" src="app/main.js"></script>`)
-    .replace('<body>', `<body>\n${langSwitch(lang)}`);
+    .replace('<body>', `<body>\n${productionLangSwitchScript()}\n${langSwitch(lang)}`);
 }
 
 async function openDashboard(browser, lang) {
@@ -264,6 +282,10 @@ async function scanResidue(browser, lang, patternSource, label) {
       if (!node.nodeValue || !node.nodeValue.trim()) continue;
       const parent = node.parentElement;
       if (!parent || ['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(parent.tagName)) continue;
+      // 语言切换菜单按「各语言用自己的话写」的规矩列 简体中文 / English / Русский /
+      // 日本語 / Français：它是语言清单而不是本页文案，里面有中文正是设计。
+      // 排除它，否则每种非中文语言都会把自己的菜单判成漏翻。
+      if (parent.closest && parent.closest('#lang-switch .ls-menu')) continue;
       if (visible(parent) && re.test(node.nodeValue)) found.push(node.nodeValue.trim());
     }
     return found;
@@ -310,6 +332,48 @@ test('zh / en / ru / ja / fr 总览的刷新按钮都能真实点击', async () 
       const { context, page, errors } = await openDashboard(browser, lang);
       await page.locator('#reload').click({ timeout: 3000 });
       assert.deepEqual(errors, [], `${lang} 点击刷新时出现页面错误`);
+      await context.close();
+    }
+  } finally {
+    await browser.close();
+  }
+});
+
+// 键盘回归：<details>/<summary> 用 Enter/Space 展开，脚本把焦点带到当前语言项；
+// Esc 收起后必须把焦点还给按钮，否则键盘用户会掉回 body 丢失位置。
+// 菜单命中测试同时锁住 CSS 定位与 z-index：展开后的入口不能被正文盖住。
+test('五语下拉菜单可键盘开合并由 Esc 回到按钮', async () => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  try {
+    for (const lang of ['zh', 'en', 'ru', 'ja', 'fr']) {
+      const { context, page, errors } = await openDashboard(browser, lang);
+      const details = page.locator('#lang-switch details.ls');
+      const summary = page.locator('#lang-switch summary.ls-btn');
+
+      await summary.focus();
+      await page.keyboard.press('Enter');
+      assert.equal(await details.evaluate((e) => e.open), true, `${lang} Enter 未展开菜单`);
+      await page.waitForFunction(() => document.activeElement?.classList.contains('ls-item'));
+      assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ls-item')), true,
+        `${lang} 展开后焦点未落到当前语言项`);
+
+      await page.keyboard.press('Escape');
+      assert.equal(await details.evaluate((e) => e.open), false, `${lang} Esc 未收起菜单`);
+      await page.waitForFunction(() => document.activeElement?.matches('#lang-switch summary.ls-btn'));
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('#lang-switch summary.ls-btn')), true,
+        `${lang} Esc 后焦点未回到语言按钮`);
+
+      await page.keyboard.press('Space');
+      assert.equal(await details.evaluate((e) => e.open), true, `${lang} Space 未展开菜单`);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.matches('#lang-switch summary.ls-btn'));
+      assert.equal(await page.evaluate(() => document.activeElement?.matches('#lang-switch summary.ls-btn')), true,
+        `${lang} Space 展开后 Esc 焦点未回到语言按钮`);
+
+      // Playwright 的 click 会做真实命中检测：菜单若被正文盖住会在这里超时。
+      await page.keyboard.press('Enter');
+      await page.locator('#lang-switch .ls-item').first().click({ timeout: 3000 });
+      assert.deepEqual(errors, [], `${lang} 键盘操作时出现页面错误`);
       await context.close();
     }
   } finally {

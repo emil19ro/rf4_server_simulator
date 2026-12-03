@@ -118,6 +118,46 @@ func navBlock(t *testing.T, page string) string {
 	return page[start : start+end+len("</nav>")]
 }
 
+// 切换控件现在是「国旗 + 本语言名」的收起按钮 + 展开菜单：
+// 按钮块才是「用户此刻看到的这门语言」，非 zh 页在这里必须零 CJK；
+// 菜单块是语言清单，按「各语言用自己的话写」的规矩列 简体中文 / English / …，
+// 里面有中文是设计，不是漏翻。分开断言，才不会为了过测试把菜单压成一种语言。
+func buttonBlock(t *testing.T, nav string) string {
+	t.Helper()
+	start := strings.Index(nav, "<summary")
+	if start < 0 {
+		t.Fatalf("切换控件里没有收起按钮（summary）：%s", nav)
+	}
+	end := strings.Index(nav[start:], "</summary>")
+	if end < 0 {
+		t.Fatalf("切换控件按钮没有闭合：%s", nav)
+	}
+	return nav[start : start+end+len("</summary>")]
+}
+
+// 菜单必须同时给出全部语言入口，且当前语言被标成选中。
+func assertMenuHasAllLangs(t *testing.T, nav, cur string) {
+	t.Helper()
+	for _, spec := range []struct{ code, native string }{
+		{"zh", "简体中文"},
+		{"en", "English"},
+		{"ru", "Русский"},
+		{"ja", "日本語"},
+		{"fr", "Français"},
+	} {
+		code := spec.code
+		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
+			t.Fatalf("切换菜单缺少 %s 入口：%s", code, nav)
+		}
+		if !strings.Contains(nav, `>`+spec.native+`</span>`) {
+			t.Fatalf("切换菜单缺少 %s 自称 %q：%s", code, spec.native, nav)
+		}
+	}
+	if !strings.Contains(nav, `aria-checked="true" data-lang="`+cur+`"`) {
+		t.Fatalf("切换菜单没有把 %s 标为当前语言：%s", cur, nav)
+	}
+}
+
 // 页面壳按语言改写：<html lang>、<title>、window.__LANG__、切换控件。
 func TestRenderIndexShellByLang(t *testing.T) {
 	raw := readIndexHTML(t)
@@ -133,9 +173,10 @@ func TestRenderIndexShellByLang(t *testing.T) {
 		t.Fatal("zh 页面壳缺少 window.__LANG__=\"zh\"")
 	}
 	zhNav := navBlock(t, zh)
-	if !strings.Contains(zhNav, `aria-current="true">中文</a>`) {
-		t.Fatalf("zh 切换控件应把中文标为当前语言，实际：%s", zhNav)
+	if !strings.Contains(buttonBlock(t, zhNav), "简体中文") {
+		t.Fatalf("zh 切换按钮应显示「简体中文」，实际：%s", zhNav)
 	}
+	assertMenuHasAllLangs(t, zhNav, "zh")
 	// zh 页的 aria-label 与修复前一致（中文页不出现英文译名以外的改动）。
 	if !strings.Contains(zhNav, `aria-label="语言 / Language"`) {
 		t.Fatalf("zh 切换控件的 aria-label 应与修复前一致，实际：%s", zhNav)
@@ -152,19 +193,18 @@ func TestRenderIndexShellByLang(t *testing.T) {
 		t.Fatal("en 页面壳缺少 window.__LANG__=\"en\"")
 	}
 	nav := navBlock(t, en)
-	if !strings.Contains(nav, `aria-current="true">EN</a>`) {
-		t.Fatalf("en 切换控件应把 EN 标为当前语言，实际：%s", nav)
+	if !strings.Contains(nav, `aria-checked="true" data-lang="en"`) {
+		t.Fatalf("en 切换菜单应把 English 标为当前语言，实际：%s", nav)
 	}
-	if strings.Contains(nav, "中文") {
-		t.Fatalf("en 切换控件不应出现中文，实际：%s", nav)
-	}
-	// 用户看得见的字里零 CJK：切换控件整体（含 aria-label）不允许中文。
+	// 按钮是用户此刻看到的这门语言：不允许中文。
+	btn := buttonBlock(t, nav)
 	if !strings.Contains(nav, `aria-label="Language"`) {
 		t.Fatalf("en 切换控件的 aria-label 应为英文，实际：%s", nav)
 	}
-	if cjkRE.MatchString(nav) {
-		t.Fatalf("en 切换控件仍含 CJK，实际：%s", nav)
+	if cjkRE.MatchString(btn) {
+		t.Fatalf("en 切换按钮仍含 CJK，实际：%s", btn)
 	}
+	assertMenuHasAllLangs(t, nav, "en")
 	if cjkRE.MatchString(strings.SplitN(strings.SplitN(en, "<title>", 2)[1], "</title>", 2)[0]) {
 		t.Fatalf("en 页面壳 title 仍含 CJK")
 	}
@@ -191,9 +231,10 @@ func TestRenderIndexRussianShell(t *testing.T) {
 		}
 	}
 	nav := navBlock(t, ru)
-	if !strings.Contains(nav, `aria-current="true">RU</a>`) {
-		t.Fatalf("ru 切换控件应把 RU 标为当前语言，实际：%s", nav)
+	if !strings.Contains(buttonBlock(t, nav), "Русский") {
+		t.Fatalf("ru 切换按钮应显示「Русский」，实际：%s", nav)
 	}
+	assertMenuHasAllLangs(t, nav, "ru")
 	if !strings.Contains(nav, `href="?lang=ru"`) {
 		t.Fatalf("ru 切换控件缺少指向 ?lang=ru 的链接，实际：%s", nav)
 	}
@@ -203,8 +244,8 @@ func TestRenderIndexRussianShell(t *testing.T) {
 			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
 		}
 	}
-	if cjkRE.MatchString(nav) {
-		t.Fatalf("ru 切换控件仍含 CJK，实际：%s", nav)
+	if cjkRE.MatchString(buttonBlock(t, nav)) {
+		t.Fatalf("ru 切换按钮仍含 CJK，实际：%s", nav)
 	}
 	title := strings.SplitN(strings.SplitN(ru, "<title>", 2)[1], "</title>", 2)[0]
 	if cjkRE.MatchString(title) {
@@ -228,9 +269,10 @@ func TestRenderIndexJapaneseShell(t *testing.T) {
 		}
 	}
 	nav := navBlock(t, ja)
-	if !strings.Contains(nav, `aria-current="true">日本語</a>`) {
-		t.Fatalf("ja 切换控件应把 日本語 标为当前语言，实际：%s", nav)
+	if !strings.Contains(buttonBlock(t, nav), "日本語") {
+		t.Fatalf("ja 切换按钮应显示「日本語」，实际：%s", nav)
 	}
+	assertMenuHasAllLangs(t, nav, "ja")
 	if !strings.Contains(nav, `href="?lang=ja"`) {
 		t.Fatalf("ja 切换控件缺少指向 ?lang=ja 的链接，实际：%s", nav)
 	}
@@ -240,8 +282,8 @@ func TestRenderIndexJapaneseShell(t *testing.T) {
 			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
 		}
 	}
-	if simplifiedRE.MatchString(nav) {
-		t.Fatalf("ja 切换控件仍含简体字形，实际：%s", nav)
+	if simplifiedRE.MatchString(buttonBlock(t, nav)) {
+		t.Fatalf("ja 切换按钮仍含简体字形，实际：%s", nav)
 	}
 	title := strings.SplitN(strings.SplitN(ja, "<title>", 2)[1], "</title>", 2)[0]
 	if simplifiedRE.MatchString(title) {
@@ -265,9 +307,10 @@ func TestRenderIndexFrenchShell(t *testing.T) {
 		}
 	}
 	nav := navBlock(t, fr)
-	if !strings.Contains(nav, `aria-current="true">FR</a>`) {
-		t.Fatalf("fr 切换控件应把 FR 标为当前语言，实际：%s", nav)
+	if !strings.Contains(buttonBlock(t, nav), "Français") {
+		t.Fatalf("fr 切换按钮应显示「Français」，实际：%s", nav)
 	}
+	assertMenuHasAllLangs(t, nav, "fr")
 	if !strings.Contains(nav, `href="?lang=fr"`) {
 		t.Fatalf("fr 切换控件缺少指向 ?lang=fr 的链接，实际：%s", nav)
 	}
@@ -280,8 +323,8 @@ func TestRenderIndexFrenchShell(t *testing.T) {
 	if !strings.Contains(nav, `aria-label="Langue"`) {
 		t.Fatalf("fr 切换控件的 aria-label 应为法文，实际：%s", nav)
 	}
-	if cjkRE.MatchString(nav) {
-		t.Fatalf("fr 切换控件仍含 CJK，实际：%s", nav)
+	if cjkRE.MatchString(buttonBlock(t, nav)) {
+		t.Fatalf("fr 切换按钮仍含 CJK，实际：%s", nav)
 	}
 	title := strings.SplitN(strings.SplitN(fr, "<title>", 2)[1], "</title>", 2)[0]
 	if cjkRE.MatchString(title) {
@@ -370,6 +413,47 @@ func TestHandleIndexPageSetsCookieFromQuery(t *testing.T) {
 // 侧栏还在原位、主内容被挤出视口、控件自己变成左上角一行裸文字。
 // 这条断言锁住「主题里有 .lang-switch 且它 position:fixed」，改注入点或删样式先红。
 // 语言越多控件越宽，越容易把网格挤坏，所以这条断言随语言数一起变得更重要。
+
+// 控件是「一颗按钮 + 展开菜单」而不是平铺链接：顶栏右侧只剩 ~200px，
+// 摊平会把同行按钮挤走，还要反过来加大顶栏内边距腾地方。
+// 这条断言锁住结构，避免有人图省事又把它摊回一行。
+func TestLangSwitchIsCollapsedMenu(t *testing.T) {
+	nav := navBlock(t, string(renderIndex(readIndexHTML(t), "zh")))
+	if !strings.Contains(nav, "<details") || !strings.Contains(nav, "<summary") {
+		t.Fatalf("切换控件应是可展开的按钮，实际：%s", nav)
+	}
+	want := len(langCodes())
+	if n := strings.Count(nav, `class="ls-item"`); n != want {
+		t.Fatalf("菜单里应有 %d 个语言入口，实际 %d：%s", want, n, nav)
+	}
+	// 国旗必须是内联 SVG：Windows 的 Emoji 字体没有国旗字形，emoji 等于不显示。
+	if strings.Contains(nav, "🇨🇳") || strings.Contains(nav, "🇬🇧") {
+		t.Fatalf("不要用国旗 emoji：Windows 上没有字形")
+	}
+	if n := strings.Count(nav, `class="ls-flag"`); n != want+1 {
+		t.Fatalf("按钮加菜单共应有 %d 面国旗，实际 %d", want+1, n)
+	}
+}
+
+// 行为脚本只注入一次，且必须出现在控件之前：先有 DOM 再有脚本，
+// 顺序反了脚本跑起来也找不到控件，展开时不会定位。
+func TestLangSwitchScriptInjectedOnce(t *testing.T) {
+	page := string(renderIndex(readIndexHTML(t), "en"))
+	marker := "<script>(function(){var d=document;function box()"
+	if n := strings.Count(page, marker); n != 1 {
+		t.Fatalf("行为脚本应只注入一次，实际 %d 次", n)
+	}
+	iScript := strings.Index(page, marker)
+	iNav := strings.Index(page, `<nav id="lang-switch"`)
+	if iScript < 0 || iNav < 0 || iScript > iNav {
+		t.Fatal("行为脚本必须出现在控件之前")
+	}
+	for _, want := range []string{"restoreFocus", "close(true)", "querySelector('summary')"} {
+		if !strings.Contains(page, want) {
+			t.Fatalf("行为脚本缺少 Esc 焦点回退逻辑 %q", want)
+		}
+	}
+}
 func TestLangSwitchDoesNotTakeGridColumn(t *testing.T) {
 	raw, err := fs.ReadFile(WebFS(), "app/theme-aerial.css")
 	if err != nil {

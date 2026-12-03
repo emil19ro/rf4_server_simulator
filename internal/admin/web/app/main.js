@@ -428,11 +428,23 @@ onAuth(async signedIn => {
   const previousUser = me?.username;
   try { const user = await api('/api/me'); if (getToken() !== session) return; me = user; }
   catch (e) { if (getToken() !== session) return; }
+  // 登录态变了要重取首页统计：hero 四个数字、「未登录时只显示数据库连接状态」
+  // 横幅和更新提示都是按鉴权状态渲染的，只换侧栏身份会让界面停在登录前的样子。
+  try { stats = await api('/api/dashboard'); } catch (e) { stats = null; }
+  if (getToken() !== session) return;
+  setHeroStats(stats);
   $('.rail .who')?.replaceWith(rail().querySelector('.who'));
   $('#loginBtn')?.remove();
   closeNavigation();
-  if (parseHash().name === 'players' && (!previousUser || me?.username !== previousUser)) render();
-  else document.dispatchEvent(new Event('rf4:login'));
+  updateBanner((me && me.update) || (stats && stats.update));
+  // 总览页与只读的审计页需要整页重绘：审计页未登录时只渲染登录提示，不重建
+  // DOM 会一直停在提示上。其余页面保持原地：邮件页与玩家页靠 rf4:login 恢复
+  // 收件人和会话状态，六个带草稿保护的页面（mail/rules/shop/tuning/waters/zones）
+  // 不能重建 DOM，否则未保存内容会丢。
+  document.dispatchEvent(new Event('rf4:login'));
+  const route = parseHash().name;
+  if (route === 'dashboard' || route === 'audit') render();
+  else if (route === 'players' && (!previousUser || me?.username !== previousUser)) render();
 });
 boot();
 export function currentUser() { return me; }

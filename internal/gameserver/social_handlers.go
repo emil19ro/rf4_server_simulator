@@ -53,7 +53,7 @@ func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
 		var err error
 		decks, err = s.playerTradingDecks(ctx.Sess.pushCtx(), uid)
 		if err != nil {
-			ctx.ReplyFailure("System.IO.IOException", "卡册记录读取失败")
+			ctx.ReplyFailure("System.IO.IOException", s.chatText(msgCardAlbumReadFailed))
 			return nil, true
 		}
 	}
@@ -74,7 +74,7 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	if isVirtualContact(uid) {
 		name := fishQueryContactName
 		if uid == gearAssistantUID {
-			name = gearAssistantName
+			name = ctx.Sess.Srv.chatText(msgGearAssistantName)
 		}
 		outer, err := bytesWrappedObject(virtualContactCard(uid, name), ctx.Sess.Table())
 		if err != nil {

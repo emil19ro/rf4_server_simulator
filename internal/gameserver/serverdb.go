@@ -407,7 +407,8 @@ func (s *Server) EnsurePlayer(ctx context.Context, uid int64) error {
 	if s.DB == nil {
 		return nil
 	}
-	if _, err := s.DB.EnsureProfile(ctx, uid); err != nil {
+	// 登录建号是唯一允许清墓碑、重建已删除 uid 的入口。
+	if _, err := s.DB.EnsureLoginProfile(ctx, uid); err != nil {
 		return err
 	}
 	if _, _, err := s.removeItemsAndRepairRigs(ctx, uid, nil); err != nil {

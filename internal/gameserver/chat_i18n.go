@@ -2,60 +2,51 @@ package gameserver
 
 import (
 	"context"
-	"fmt"
-	"time"
+	_ "embed"
+	"strings"
 
-	"rf4server/internal/config"
+	"rf4server/internal/i18n"
 )
 
-// 服务端拼装的聊天文案按 game.language 二选一（见 specs/changes/ui-english-i18n）。
-// 中文文案保持原字面量，英文为并列分支；未配置（测试里直接构造的 config.Game）
-// 按中文处理，保持旧行为。
+//go:embed locales/chat.zh.json
+var chatChineseJSON []byte
 
-// langEN 是否使用英文文案。
-func (s *Server) langEN() bool {
-	return s != nil && s.cfg.Language == config.LanguageEN
-}
+//go:embed locales/chat.en.json
+var chatEnglishJSON []byte
 
-// tr 按当前语言二选一。
-func (s *Server) tr(zh, en string) string {
-	if s.langEN() {
-		return en
-	}
-	return zh
-}
+//go:embed locales/chat.ru.json
+var chatRussianJSON []byte
 
-// speciesChatName 聊天显示用鱼名：英文服取官方英文名，缺失回退中文名，再回退 key。
-func (s *Server) speciesChatName(ctx context.Context, key string) string {
-	if s.langEN() {
-		if name, ok := fishNamesEN[key]; ok {
-			return name
+var chatCatalog = i18n.MustLoad(map[string][]byte{"zh": chatChineseJSON, "en": chatEnglishJSON, "ru": chatRussianJSON})
+
+func chatText(language string, id i18n.MessageID) string { return chatCatalog.Text(language, id) }
+
+func (s *Server) chatLanguage() string {
+	if s != nil {
+		switch strings.ToUpper(strings.TrimSpace(s.cfg.Region)) {
+		case "RU":
+			return "ru"
+		case "EN", "US":
+			return "en"
 		}
 	}
-	return s.speciesZhName(ctx, key)
+	return "zh"
 }
 
-// gradeChatName 档位显示名（1 普通 / 2 达标 / 3 奖杯 / 4 蓝冠）。
-func (s *Server) gradeChatName(grade int64) string {
-	if !s.langEN() {
-		return gradeZhName(grade)
-	}
-	switch grade {
-	case 2:
-		return "qualifying"
-	case 3:
-		return "trophy"
-	case 4:
-		return "unique trophy"
-	}
-	return "regular"
+func (s *Server) chatText(id i18n.MessageID) string { return chatText(s.chatLanguage(), id) }
+
+func (s *Server) speciesChatName(ctx context.Context, key string) string {
+	return i18n.FishName(s.chatLanguage(), key, s.speciesZhName(ctx, key))
 }
 
-// drinkReportTextEN drinkReportText 的英文版，取整与空串规则一致。
-func drinkReportTextEN(bottles int, longest time.Duration) string {
-	if drinkReportText(bottles, longest) == "" {
-		return ""
+func (s *Server) chatItemName(ctx context.Context, key string) string {
+	return i18n.ItemName(s.chatLanguage(), key, s.lootItemName(ctx, key))
+}
+
+// Escape reasons are existing domain identifiers; translate them only for display.
+func (s *Server) chatEscapeReason(reason string) string {
+	if info, ok := escapeReasons[reason]; ok {
+		return s.chatText(info.messageID)
 	}
-	totalSec := int64((longest + time.Second - 1) / time.Second)
-	return fmt.Sprintf("[Drink] %d bottle(s) · %02dm%02ds left", bottles, totalSec/60, totalSec%60)
+	return reason
 }
