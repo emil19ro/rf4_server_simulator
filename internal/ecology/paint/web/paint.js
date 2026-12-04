@@ -139,9 +139,9 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     baitPage: { cat: 0, sub: 0, q: '', items: [], categories: [], loading: false, selected: null },
     // 鱼情浮框：view=cell 点位全部鱼 / bait 该饵的鱼 / fish 该鱼的适口饵排名。
     inspect: { open: false, gx: 0, gz: 0, view: 'cell', bait: '', baitName: '', fishKey: '', fishName: '',
-      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0,
+      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0, denomBase: 0,
       presentWeight: 0, totalWeight: 0, pointWeight: 0, total: 0, active: false,
-      expect: null, expectSeq: 0,
+      expect: null, expectSeq: 0, expectOpen: false, helpOpen: false,
       pos: null, drag: null },
   };
   setLeaveGuard(() => S.dirty || S.waterDirty);
@@ -975,6 +975,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       ins.active = !!d.active;
       ins.denomFloor = Number(d.denom_floor) || 0;
       ins.denom = Number(d.denom) || 0;
+      ins.denomBase = Number(d.denom_base) || 0;
       ins.presentWeight = Number(d.present_weight) || 0;
       ins.totalWeight = Number(d.total_weight) || 0;
       ins.pointWeight = Number(d.point_weight) || 0;
@@ -1036,6 +1037,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         h('span', { class: 'muted small', text: `${n} ${unit}` })),
       h('div', { style: { height: '3px', background: inspectTierColors[tier], borderRadius: '2px', margin: '6px 0 8px' } }));
   }
+  function foldBlock(title, openKey, body) {
+    const details = h('details', {
+      style: { margin: '6px 12px 0', border: '1px solid var(--line)', borderRadius: '8px', background: 'var(--surface-2)' },
+      open: S.inspect[openKey] || null,
+      ontoggle: (e) => { S.inspect[openKey] = e.currentTarget.open; },
+    });
+    details.append(h('summary', { style: { cursor: 'pointer', padding: '7px 10px', fontSize: '12px', color: 'var(--muted)' } }, title));
+    details.append(h('div', { style: { padding: '0 10px 8px' } }, body));
+    return details;
+  }
   function renderInspect() {
     const ins = S.inspect;
     const title = ins.view === 'fish'
@@ -1048,9 +1059,10 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       h('b', { class: 'grow', text: title }),
       h('button', { type: 'button', class: 'btn ghost sm', title: t('admin.ecology.text_094'), 'aria-label': t('admin.ecology.text_094'), style: { padding: '0 8px' },
         onpointerdown: (e) => e.stopPropagation(), onclick: closeInspect }, svg(SVG.close, 15)));
-    // 常驻信息：格子中心映射坐标 + 本格全部鱼的真实权重总和。
+    // 常驻信息：格子坐标 + 判鱼概率分母 + 诊断用真实权重和。
     const info = h('div', { class: 'row', style: { gap: '6px', flexWrap: 'wrap', padding: '6px 12px', borderBottom: '1px solid var(--line)' } },
       badge(inspectCellLabel()),
+      badge(t('admin.ecology.text_277', { v0: fmtW(ins.denom) })),
       badge(t('admin.ecology.text_095', { v0: fmtW(ins.presentWeight) })),
       ins.view === 'fish' ? badge(t('admin.ecology.text_096', { v0: fmtW(ins.pointWeight) })) : null,
       badge(t('admin.ecology.text_097', { v0: ins.hour })));
@@ -1071,15 +1083,16 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     }
     const ctx = h('div', { class: 'row', style: { gap: '6px', alignItems: 'center', padding: '6px 12px', flexWrap: 'wrap', background: 'var(--surface-2)' } }, ...ctxChildren);
 
-    // 浮框顶部：当前查询格的一昼夜鱼获预期。鱼种视角=这条鱼，鱼饵视角=这款饵。
+    // 一昼夜鱼获预期与口径说明默认收起，让饵效统计优先占满浮框。
     // 逐格独立计算，不列杂鱼；点热点格、非热点格、活动区外格会得到各自的数值。
-    let expectCard = null;
+    let expectFold = null;
     if (ins.view === 'fish' || ins.view === 'bait') {
       const isFish = ins.view === 'fish';
       const exp = ins.expect;
       if (!exp) {
-        expectCard = h('div', { class: 'muted small', style: { padding: '8px 12px 0' },
-          text: isFish ? t('admin.ecology.text_103') : t('admin.ecology.text_104') });
+        expectFold = foldBlock(t('admin.ecology.text_112'), 'expectOpen',
+          h('div', { class: 'muted small', style: { padding: '4px 0 0' },
+            text: isFish ? t('admin.ecology.text_103') : t('admin.ecology.text_104') }));
       } else if (exp.ok) {
         const segLine = (label, seg) => h('div', { style: { flex: '1', minWidth: '126px' } },
           h('div', { class: 'muted small', text: `${label} ${seg.hours}h` }),
@@ -1088,9 +1101,8 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         const detail = isFish
           ? t('admin.ecology.text_106', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_107', { v0: exp.zone_cells, v1: exp.effective_boost, v2: exp.cell_factor }) : t('admin.ecology.text_108'), v1: exp.bait_name || exp.bait })
           : t('admin.ecology.text_109', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_110', { v0: exp.zone_cells }) : t('admin.ecology.text_111') });
-        expectCard = h('div', { style: { margin: '8px 12px 0', padding: '8px 10px', borderRadius: '8px', background: 'var(--surface-2)', border: '1px solid var(--line)' } },
-          h('div', { class: 'row', style: { justifyContent: 'space-between', alignItems: 'baseline', gap: '6px' } },
-            h('b', { text: t('admin.ecology.text_112') }),
+        expectFold = foldBlock(t('admin.ecology.text_112'), 'expectOpen',
+          h('div', { style: { paddingTop: '6px' } },
             h('span', { class: 'muted small', text: t('admin.ecology.text_113', { v0: targetName, v1: tr(exp.method), v2: exp.rods, v3: n1(exp.cycle_sec) }) })),
           h('div', { class: 'row', style: { gap: '8px', flexWrap: 'wrap', marginTop: '6px' } },
             segLine(t('admin.ecology.text_114'), exp.day), segLine(t('admin.ecology.text_115'), exp.night),
@@ -1148,14 +1160,14 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     const list = h('div', { style: { overflow: 'auto', flex: '1', minHeight: 0, margin: '8px 12px' } }, ...items);
     let helpText;
     if (ins.view === 'fish') {
-      helpText = t('admin.ecology.text_135', { v0: fmtW(ins.denom) });
+      helpText = t('admin.ecology.text_135', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase) });
     } else if (ins.view === 'bait') {
-      helpText = t('admin.ecology.text_136', { v0: fmtW(ins.denom), v1: fmtW(ins.presentWeight), v2: fmtW(ins.totalWeight) });
+      helpText = t('admin.ecology.text_136', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase), v2: fmtW(ins.totalWeight), v3: fmtW(ins.presentWeight) });
     } else {
-      helpText = t('admin.ecology.text_137', { v0: fmtW(ins.denom), v1: fmtW(ins.presentWeight), v2: ins.denomFloor > 0 ? t('admin.ecology.text_138', { v0: fmtW(ins.denomFloor) }) : t('admin.ecology.text_139'), v3: ins.rows.some((r) => r.active) ? t('admin.ecology.text_140') : '' });
+      helpText = t('admin.ecology.text_137', { v0: fmtW(ins.denom), v1: fmtW(ins.denomBase), v2: ins.denomFloor > 0 ? t('admin.ecology.text_138', { v0: fmtW(ins.denomFloor) }) : t('admin.ecology.text_139'), v3: ins.rows.some((r) => r.active) ? t('admin.ecology.text_140') : '', v4: fmtW(ins.presentWeight) });
     }
-    const help = h('div', { class: 'help', style: { padding: '0 12px 10px' }, text: helpText });
-    inspectBox.replaceChildren(...[head, info, ctx, expectCard, list, help].filter(Boolean));
+    const help = foldBlock(t('admin.ecology.text_278'), 'helpOpen', h('div', { class: 'help', text: helpText }));
+    inspectBox.replaceChildren(...[head, info, ctx, list, expectFold, help].filter(Boolean));
   }
   // 用鼠标箭头 / 鱼情工具点格，或从右侧拖饵到地图格：打开同一个浮框。
   async function queryCell(gx, gz, baitOverride) {
