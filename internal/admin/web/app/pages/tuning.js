@@ -71,6 +71,12 @@ const G = {
       ['fish_initial_stamina_ratio', '未测鱼种的耐力', '越大越不容易累。只影响没有实测数据的淡水鱼。', 0.5628, 'float', '', 0, 1],
     ],
   },
+  happy: {
+    title: '欢乐时光', desc: '会员每天可用的欢乐时光时长。总开关在「玩法规则」页独立控制。',
+    main: [
+      ['happy_hour_daily_minutes', '每日时长', '每名有资格的会员每天最多可用的欢乐时光分钟数；当天首次抛竿/挖饵/制作后开始倒计时，离线暂停，按上海自然日重置。', 60, 'int', '分钟', 1, 1440],
+    ],
+  },
   wear: {
     title: '装备磨损', desc: '搏鱼时渔线轮、鱼竿和前导的损耗速度。默认值对齐官服实测，一般不需要改。',
     main: [
@@ -122,9 +128,9 @@ const G = {
 };
 // 与演示页一致的三个二级页签；每个页签下面按主题拼多个 .pblock
 const CATS = [['gameplay', '玩法与钓组'], ['reward', '收益与通知'], ['event', '限时活动']];
-const TAB_GROUPS = { gameplay: ['bite', 'bait', 'fish', 'wear'], reward: ['reward', 'chat'], event: ['event'] };
+const TAB_GROUPS = { gameplay: ['bite', 'bait', 'fish', 'wear', 'happy'], reward: ['reward', 'chat'], event: ['event'] };
 const TAB_DESC = {
-  gameplay: '玩法手感、钩型咬口、电轮与磨损、负载与角色状态。改完最多 30 秒生效，不用重启服务。',
+  gameplay: '玩法手感、钩型咬口、电轮与磨损、欢乐时光时长、负载与角色状态。改完最多 30 秒生效，不用重启服务。',
   reward: '经验、熟练度与聊天提示。改完最多 30 秒生效；技能概率模式切换是独立保存的。',
   event: '新年与周年活动。玩家须重启游戏客户端并重新登录，才能看到活动变化。',
 };

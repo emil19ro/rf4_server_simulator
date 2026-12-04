@@ -181,7 +181,7 @@ export default async function players(params, scope) {
       ['物品', String(p.item_count || 0) + ' 件'],
       ['鱼护', String(p.keepnet_count || 0) + ' 条'],
       ['邮箱', String(p.mail_count || 0) + ' 封'],
-    ]), hint(hh.enabled === false ? '欢乐时光已在「钓场与鱼口」里关闭。' : !hh.qualified ? '开通会员后可以享受欢乐时光加成。' : hh.unlimited ? '永久会员，欢乐时光一直有效。' : '欢乐时光有效，剩余约 ' + Math.ceil((hh.remaining_seconds || 0) / 60) + ' 分钟。')),
+    ]), hint(hh.enabled === false ? '欢乐时光已在「钓场与鱼口」里关闭。' : !hh.qualified ? '开通会员后可以享受欢乐时光加成。' : hh.started === false ? '欢乐时光就绪，首次抛竿/挖饵/制作后激活。' : '欢乐时光进行中，剩余约 ' + Math.ceil((hh.remaining_seconds || 0) / 60) + ' 分钟。')),
     ib('相关操作', null, h('div', { class: 'pills' },
       h('a', { class: 'pill', href: '#mail/' + p.uid, text: '给这个人发邮件' }),
       h('a', { class: 'pill', href: '#audit', text: '看他改过什么' })),
@@ -230,13 +230,23 @@ function profile(p, reload, setDirty) {
   seg.classList.add('membership-options');
   const hh = p.happy_hour || {};
   const hhText = hh.enabled === false ? '欢乐时光已在「玩法规则」里关闭。' : !hh.qualified ? '开通会员后可以享受欢乐时光加成。'
-    : hh.unlimited ? '永久会员，欢乐时光一直有效。' : `欢乐时光有效，剩余约 ${Math.ceil((hh.remaining_seconds || 0) / 60)} 分钟。`;
+    : hh.started === false ? '欢乐时光就绪，首次抛竿/挖饵/制作后激活。'
+    : `欢乐时光进行中，剩余约 ${Math.ceil((hh.remaining_seconds || 0) / 60)} 分钟。`;
   const memberRow = h('div', { class: 'row' }, h('span', { class: 'lab' },
     h('b', { text: '会员' }), h('small', { text: '限时需填到期' })),
     h('span', { class: 'ctrl' }, seg));
   const expRow = h('div', { class: 'row', hidden: String(p.membership) !== '1' }, h('span', { class: 'lab' }, h('b', { text: '会员到期' })),
     h('span', { class: 'ctrl' }, expInput));
-  const hhNote = h('p', { class: 'hint', style: { margin: '10px 0 0' }, text: hhText });
+  const hhNote = h('p', { class: 'hint', style: { margin: '0', flex: '1' }, text: hhText });
+  const resetHappyHour = btn('重置', async () => {
+    if (!(await confirmDialog({ title: `重置「${p.name}」的欢乐时光？`, desc: '恢复到今天首次登录、尚未激活的状态，今天的已用时长会清零。', confirm: '重置', danger: true }))) return;
+    try {
+      await post('/api/players/happy-hour/reset', { uid: p.uid });
+      toast('已重置，约 2 秒后生效');
+      setTimeout(reload, 2300);
+    } catch (e) { toast(errText(e), 'bad'); }
+  }, 'ghost sm');
+  const hhRow = h('div', { class: 'row', style: { margin: '10px 0 0', alignItems: 'center' } }, hhNote, resetHappyHour);
   const resetExp = () => { expRow.hidden = memberField.input.value !== '1'; };
   seg.addEventListener('click', () => setTimeout(resetExp, 0), true);
   resetExp();
@@ -249,7 +259,7 @@ function profile(p, reload, setDirty) {
       form.row({ key: 'gold', label: '金币（分）', kind: 'float', min: 0 }, cents(p.gold)),
       form.row({ key: 'bank', label: '银行（分）', kind: 'float', min: 0 }, cents(p.bank)),
       memberRow, expRow),
-    hhNote,
+    hhRow,
     actions);
 }
 

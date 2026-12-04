@@ -3,6 +3,7 @@ export const AUDIT_LABELS = {
   login: '登录后台', tunable: '修改数值', player_update: '修改角色', grant_item: '发放物品', item_delete: '删除物品',
   keepnet_add: '放入护鱼网', keepnet_delete: '移出护鱼网', mail_send: '发送邮件', mail_delete: '删除邮件',
   skill_points: '修改技能点', skill_proficiency: '修改技能熟练度', kick: '踢下线', ban: '封禁',
+  happy_hour_reset: '重置欢乐时光',
   delete_player: '删除玩家档案', delete_player_done: '删除玩家档案（完成）',
   shop_override: '修改商品', shop_override_reset: '商品恢复默认', fish_config: '修改水域鱼种', fish_config_reset: '水域恢复默认',
   fish_zone_save: '保存鱼群区域', fish_zone_delete: '删除鱼群区域', bite_mode: '切换玩法风格', spawn_mode: '切换出鱼方式',
