@@ -30,25 +30,28 @@ Status: done
 
 ## Implementation Decisions
 
-- 存储层 `internal/store/repos_happy_hour.go`：`AdvanceHappyHour` 增加 `start` / `online` 语义；`start` 表示当天首次动作触发激活，激活后只要会话在线就按真实时间累计，离线不补扣；跨本地日（Asia/Shanghai）重置并回到未激活；每日额度从 `tunables.happy_hour_daily_minutes` 读取（非法值回退 60）。`HappyHourStatus.Started` 区分“已激活”与“仅在线”。
+- 存储层 `internal/store/repos_happy_hour.go`：`AdvanceHappyHour` 增加 `start` / `online` 语义；`start` 表示当天首次动作触发激活，激活后只要会话在线就按真实时间累计，离线不补扣；跨本地日（Asia/Shanghai）重置并回到未激活；每日额度从 `tunables.happy_hour_daily_minutes` 读取（非法值回退 60）。`HappyHourStatus.Started` 区分“已激活”与“仅在线”，其值来自显式持久化的 `happy_hour_state.started`，不再用“当天有行”推断。`AdvanceHappyHour` 同时在同一事务里返回 `ActivatedNow`，多会话同时触发时只有真正翻转状态的会话拿到 true，避免重复播报。
 - 资格层：`HappyHourEntitled` 仍只按 `membership` / `membership_exp` 判定资格；永久会员保留 `Unlimited` 标记仅表示会员类型，不再表示时长无限。
 - 会话层 `internal/gameserver/happy_hour.go`：`updateHappyHour` 只推进在线时间；新增 `startHappyHour` / `startHappyHourForAction`，首次动作时激活并返回是否需要刷新档案。
-- 触发点：抛竿（`handlers_game.go`）、挖饵（`baitdig.go`）、制作（`craft_ops.go`）成功后调用激活；激活后通过 `Push2_1` 补推 307，让客户端右下角立即从“就绪”切到“进行中”；同时在应答后经系统聊天通道播报 `chat.happy_hour.started`（中/英/俄），提示“欢乐时光已激活”。
+- 触发点：抛竿（`handlers_game.go`）、挖饵（`baitdig.go`）、制作（`craft_ops.go`）成功后调用激活；抛竿的激活放在排鱼失败检查之后、鱼种预抽之前，保证 `bait_first_roll_enabled=1` 时首杆预抽读到的 `BiteBonus` 已是激活值。激活后通过 `Push2_1` 补推 307，让客户端右下角立即从“就绪”切到“进行中”；同时在应答后经系统聊天通道播报 `chat.happy_hour.started`（中/英/俄），提示“欢乐时光已激活”。
 - 协议层 `internal/gameserver/profilebuild.go`：307.f24 未激活走状态 1；激活后按剩余额度走状态 3；额度为 0 或开关关闭走状态 4。客户端倒计时公式与 f1/f2 语义不变（f1 = W + ceil(剩余秒/60)×24）。
 - 管理端：
   - `internal/admin/api.go` 校验 `happy_hour_daily_minutes` 为 1~1440 的整数。
   - `internal/admin/web/app/pages/tuning.js` 在「玩法与钓组」新增「欢乐时光」分组与「每日时长」输入，默认 60 分钟。
   - `players.js`、`legacy.html`、`rules.js` 不再写死 1 小时，并说明首次动作后激活。
-- 数据与迁移：新增 `00100_happy_hour_daily_minutes.sql`，重建 `happy_hour_state` 去掉 `used_millis` 的 60 分钟 CHECK 上限（保留非负校验），复制旧行，并写入默认参数 `happy_hour_daily_minutes=60`。旧库升级不丢当天已用额度。
+- 数据与迁移：新增 `00100_happy_hour_daily_minutes.sql`，重建 `happy_hour_state` 去掉 `used_millis` 的 60 分钟 CHECK 上限（保留非负校验），复制旧行，并写入默认参数 `happy_hour_daily_minutes=60`。新增 `00101_happy_hour_started.sql` 重建表并加 `started` 列（`0/1`，默认 0）；升级时同日且已用时间或在线 active 的行标记为已激活，其余保持未激活，避免把旧 bug 写出的挂机行当成已激活。旧库升级不丢当天已用额度。
 - 兼容与回滚：客户端版本基线 4.0.25034；307.f24 字段形状不变，只改状态取值条件。回滚时恢复 `profilebuild.go` 的状态映射与存储层累计逻辑即可；迁移只放宽约束，回滚代码后旧表仍可用。
 
 ## Testing Decisions
 
 - 存储层（真实 SQLite）：
   - `repos_happy_hour_test.go` 覆盖“未激活不扣时间”“首次动作激活”“激活后按在线时间累计”“额度上限”“跨日回到未激活”“限时会员到期失效”“多会话不互相偷时长”“总开关关闭不消耗”。
+  - 跨日回归：第一天激活后跨日连续多次空闲 keepalive 必须始终 `Started=false`、不扣额度，直到新一天的动作触发。
+  - 原子激活回归：同一事务返回的 `ActivatedNow` 只允许第一个会话为 true，后续会话即使带 `start` 也只能拿到 false。
   - 新增配置用例：把 `happy_hour_daily_minutes` 改为 2 分钟后额度按 2 分钟耗尽，改回更大值后剩余额度按新值计算。
   - 新增迁移用例：模拟 00100 之前的旧表（`CHECK 0..3600000`）与已用 60 分钟行，升级后行保留、可写入超过 3,600,000 毫秒、默认参数落库。
 - 协议层：`happy_hour_test.go::TestProfile307HappyHourState` 断言未激活为状态 1，激活后为状态 3 + 默认 60 分钟，额度耗尽为状态 4，开关关闭为状态 4。
+- 抛竿时序：`happy_hour_test.go` 覆盖首次抛竿在鱼种预抽前激活（预抽真的执行并读到 `BiteBonus=.1`），以及双会话只播报一次激活。
 - 管理端：`happy_hour_ui_test.cjs` 保持剩余分钟展示与布局断言，并覆盖永久会员也显示剩余额度；参数接口测试覆盖 1/60/1440 可写、0/1441/非数字拒绝。
 - 期望值来源：默认 60 分钟来自真实游戏规则与 `05d3014` 的既有实现；首次动作激活与离线暂停来自官服 Premium 说明与玩家实测（Steam 讨论区，2023-06-26）；307 倒计时公式来自客户端逆向结论（24 游戏分钟 = 1 真实分钟）。
 - 回滚后：永久会员 307 断言会从状态 1/就绪退回状态 3/倒计时，存储层“未激活不扣时间”与 1~1440 参数校验断言会变红。

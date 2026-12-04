@@ -222,7 +222,7 @@ func TestProfile307HappyHourState(t *testing.T) {
 	}
 	start := func() {
 		t.Helper()
-		if _, err := db.AdvanceHappyHour(ctx, uid, "test", time.Now(), true, true, true, 0); err != nil {
+		if _, _, err := db.AdvanceHappyHour(ctx, uid, "test", time.Now(), true, true, true, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -320,5 +320,97 @@ func TestResetHappyHourAdminCommand(t *testing.T) {
 	var n int
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM happy_hour_state WHERE uid=?`, uid).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("reset command left state rows=%d err=%v", n, err)
+	}
+}
+
+// 另一会话已经把当天状态激活时，当前会话缓存过期也不能重复播报“已激活”。
+func TestHappyHourActivationAnnouncedOnceAcrossSessions(t *testing.T) {
+	s, db := newRigTestServer(t)
+	const uid = int64(1000001)
+	grantHappyHourTestProfile(t, db, uid)
+	first := registerHappyHourTestSession(t, s, 831)
+	second := registerHappyHourTestSession(t, s, 832)
+	if !first.startHappyHourForAction() {
+		t.Fatal("first session did not activate")
+	}
+	if second.currentHappyHour().Started {
+		t.Fatal("second session cache unexpectedly already started")
+	}
+	if second.startHappyHourForAction() {
+		t.Fatal("second session announced activation again")
+	}
+	if r := second.currentHappyHour(); !r.Started {
+		t.Fatalf("second session did not refresh started state: %+v", r)
+	}
+}
+
+// 首次抛竿的欢乐时光激活必须早于鱼种预抽：预抽上下文会读 BiteBonus，
+// 晚激活会让首杆拿不到 +10% 鱼口。这里用 hook 在预抽前补 st.Bait，
+// 预抽真的跑过时会写 BaitFirstGeneration；顺序反了则不会写。
+func TestHappyHourActivationRunsBeforeBaitFirstPreRoll(t *testing.T) {
+	s, db := newRigTestServer(t)
+	const uid = int64(1000001)
+	grantHappyHourTestProfile(t, db, uid)
+	setBaitRuleTunable(t, s, "bait_first_roll_enabled", "1")
+	sess := registerHappyHourTestSession(t, s, 833)
+	st := s.fishingState(uid)
+	st.mu.Lock()
+	st.Loc = "level_900_rules"
+	st.Bait = ""
+	st.Armed = nil
+	st.mu.Unlock()
+	activated := false
+	ok := s.scheduleBiteWithHook(sess, st, func() {
+		// 已持 st.mu，不能再加锁；写入的 Bait 决定预抽是否执行。
+		activated = sess.startHappyHourForAction()
+		st.Bait = "worm_01"
+	})
+	if !ok {
+		t.Fatal("scheduleBiteWithHook rejected")
+	}
+	st.mu.Lock()
+	generation, castGeneration := st.BaitFirstGeneration, st.castGeneration
+	st.mu.Unlock()
+	if !activated || !sess.currentHappyHour().Active {
+		t.Fatalf("happy hour not active before pre-roll: active=%v status=%+v", activated, sess.currentHappyHour())
+	}
+	if generation == 0 || generation != castGeneration {
+		t.Fatalf("bait-first pre-roll did not run after activation: generation=%d cast=%d", generation, castGeneration)
+	}
+	if got := sess.currentHappyHour().BiteBonus; got != .1 {
+		t.Fatalf("pre-roll bonus=%v want .1", got)
+	}
+}
+
+// 首杆真实走 14/2：激活发生在排鱼内部、预抽之前，且抛竿完成后状态已生效。
+func TestFirstCastActivatesHappyHourBeforeBaitFirstRoll(t *testing.T) {
+	s, db := newRigTestServer(t)
+	const uid = int64(1000001)
+	grantHappyHourTestProfile(t, db, uid)
+	setBaitRuleTunable(t, s, "bait_first_roll_enabled", "1")
+	rod := baitTestRod(t, s)
+	baitTestMount(t, s, rod, "worm_01", 2, 350)
+	sess := newProbeSess(s)
+	fields := make([]proto.Field, 8)
+	for i := range fields {
+		fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
+	}
+	fields[0] = proto.Field{Op: "U32", Num: ptrU64(uint64(proto.F32Bits(30)))}
+	tree := proto.Args524(proto.Guid(rod), proto.Obj("olieodeoaof", 0, fields...))
+	c := &Ctx{Sess: sess, Main: 14, Sub: 2, Tree: tree,
+		DecodeOK: true, ExpectResponse: true, Log: sess.log}
+	if body, ok := hCast(c); !ok || len(body) == 0 {
+		t.Fatalf("first cast failed: handled=%v len=%d", ok, len(body))
+	}
+	hh := sess.currentHappyHour()
+	if !hh.Started || !hh.Active || hh.BiteBonus != .1 {
+		t.Fatalf("happy hour not active after first cast: %+v", hh)
+	}
+	st := s.fishingState(uid)
+	st.mu.Lock()
+	generation, castGeneration := st.BaitFirstGeneration, st.castGeneration
+	st.mu.Unlock()
+	if generation != castGeneration {
+		t.Fatalf("bait-first pre-roll did not use activated bonus: generation=%d cast=%d", generation, castGeneration)
 	}
 }

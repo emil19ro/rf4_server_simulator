@@ -14,7 +14,8 @@ func (sess *Session) updateHappyHour(now time.Time, closing bool) store.HappyHou
 		return store.HappyHourStatus{}
 	}
 	closing = closing || sess.Closed()
-	return sess.advanceHappyHour(now, false, !closing)
+	status, _ := sess.advanceHappyHour(now, false, !closing)
+	return status
 }
 
 // startHappyHour 由当天首次抛竿/挖饵/制作触发；已激活时等价于一次普通推进。
@@ -22,18 +23,19 @@ func (sess *Session) startHappyHour(now time.Time) store.HappyHourStatus {
 	if sess == nil || sess.Srv == nil || sess.Srv.DB == nil || sess.Closed() {
 		return store.HappyHourStatus{}
 	}
-	return sess.advanceHappyHour(now, true, true)
+	status, _ := sess.advanceHappyHour(now, true, true)
+	return status
 }
 
 // startHappyHourForAction 在当天首次抛竿/挖饵/制作时激活欢乐时光；
-// 返回 true 表示状态从"就绪"切到"进行中"，调用方应在应答后补推 307 并提示。
+// 返回 true 表示本次调用真正把状态从“就绪”翻到“进行中”，调用方应在应答后
+// 补推 307 并提示。该判定由存储层在同一事务里完成，避免多会话重复播报。
 func (sess *Session) startHappyHourForAction() bool {
 	if sess == nil {
 		return false
 	}
-	before := sess.currentHappyHour().Started
-	status := sess.startHappyHour(time.Now())
-	return status.Started && !before
+	_, activated := sess.advanceHappyHour(time.Now(), true, true)
+	return activated
 }
 
 // announceHappyHour 在聊天框提示玩家欢乐时光已激活，避免无感知消耗。
@@ -70,21 +72,21 @@ func (sess *Session) resetHappyHour() {
 	sess.Push2_1()
 }
 
-func (sess *Session) advanceHappyHour(now time.Time, start, online bool) store.HappyHourStatus {
+func (sess *Session) advanceHappyHour(now time.Time, start, online bool) (store.HappyHourStatus, bool) {
 	s := sess.Srv
 	sess.happyOpMu.Lock()
 	defer sess.happyOpMu.Unlock()
 	owner := fmt.Sprintf("%d:%d", sess.ID, sess.startedAt.UnixNano())
-	status, err := s.DB.AdvanceHappyHour(s.dbCtx(), sess.Userid, owner, now, start, online, online,
+	status, activated, err := s.DB.AdvanceHappyHour(s.dbCtx(), sess.Userid, owner, now, start, online, online,
 		max(30*time.Second, 3*s.cfg.KeepaliveInterval()))
 	if err != nil {
 		s.log.Warn("欢乐时光状态未保存", "err", err)
-		return store.HappyHourStatus{}
+		return store.HappyHourStatus{}, false
 	}
 	sess.happyMu.Lock()
 	sess.happyStatus = status
 	sess.happyMu.Unlock()
-	return status
+	return status, activated
 }
 
 func (sess *Session) currentHappyHour() store.HappyHourStatus {

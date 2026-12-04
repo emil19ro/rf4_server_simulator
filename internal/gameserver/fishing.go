@@ -3184,6 +3184,13 @@ func (s *Server) scheduleBite(sess *Session, st *FishState) bool {
 	return s.scheduleBiteState(sess, st, false, true)
 }
 
+// scheduleBiteWithHook 与 scheduleBite 相同，但在所有失败检查与状态重置之后、
+// 鱼种预抽之前调用一次 beforeRoll。抛竿用它先激活欢乐时光，保证首次预抽
+// 读到的 BiteBonus 已是激活后的值；beforeRoll 在 st 锁内执行，不得再取 st 锁。
+func (s *Server) scheduleBiteWithHook(sess *Session, st *FishState, beforeRoll func()) bool {
+	return s.scheduleBiteStateWithHook(sess, st, false, true, beforeRoll)
+}
+
 // scheduleBiteForHooked 在 14/14 尚未到达时补排判鱼，保留 Hooked 和原 CastTs，
 // 不按新抛竿重置落水保护。
 func (s *Server) scheduleBiteForHooked(sess *Session, st *FishState) {
@@ -3191,6 +3198,10 @@ func (s *Server) scheduleBiteForHooked(sess *Session, st *FishState) {
 }
 
 func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked, resetCast bool) bool {
+	return s.scheduleBiteStateWithHook(sess, st, preserveHooked, resetCast, nil)
+}
+
+func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserveHooked, resetCast bool, beforeRoll func()) bool {
 	if sess == nil || st == nil {
 		return false
 	}
@@ -3261,6 +3272,11 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	}
 	st.Bonus = bonus
 	st.storePaceState(pace)
+	// 首次动作激活等前置副作用必须排在鱼种预抽之前：预抽上下文会读
+	// currentHappyHour().BiteBonus，晚于这里激活会让首杆拿不到鱼口加成。
+	if beforeRoll != nil {
+		beforeRoll()
+	}
 	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种；抽空后按三档检查点
 	// （路亚走独立重排间隔）分别重抽，基准不再重新起算。
 	if s.baitFirstEnabled() && st.Armed == nil && st.Bait != "" {

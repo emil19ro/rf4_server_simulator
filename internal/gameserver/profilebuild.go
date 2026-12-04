@@ -264,10 +264,10 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		switch {
 		case !hh.Enabled:
 			hhState = 4
-		case !hh.Started:
-			hhState = 1
 		case hh.RemainingSeconds <= 0:
 			hhState = 4
+		case !hh.Started:
+			hhState = 1
 		default:
 			hhMinutes = wNow + (hh.RemainingSeconds+59)/60*24
 			if hhMinutes > math.MaxUint32 {

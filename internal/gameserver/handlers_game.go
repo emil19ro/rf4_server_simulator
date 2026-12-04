@@ -1090,6 +1090,8 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	st.mu.Lock()
 	hasPos, px, pz, locNow := st.HasPos, st.PosX, st.PosZ, st.Loc
 	st.mu.Unlock()
+	activated := false
+	scheduled := false
 	if hasPos {
 		const waterReachM = 15.0
 		nearWater, hasData := waterWithin(locNow, px, pz, waterReachM)
@@ -1097,18 +1099,29 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		if hasData && !nearWater {
 			ctx.Log.Info("距水体过远，本杆不派鱼", "loc", locNow, "x", px, "z", pz, "reach", waterReachM)
 		} else {
-			if !srv.scheduleBite(ctx.Sess, st) {
+			scheduled = true
+			// 激活排在排鱼失败检查之后、鱼种预抽之前：首杆预抽要吃到
+			// 欢乐时光鱼口加成，同时不会因为“请先处理当前鱼获”白激活。
+			if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
+				activated = ctx.Sess.startHappyHourForAction()
+			}) {
 				ctx.ReplyFailure("System.InvalidOperationException", "请先处理当前鱼获")
 				return nil, true
 			}
 		}
 	} else {
-		if !srv.scheduleBite(ctx.Sess, st) {
+		scheduled = true
+		if !srv.scheduleBiteWithHook(ctx.Sess, st, func() {
+			activated = ctx.Sess.startHappyHourForAction()
+		}) {
 			ctx.ReplyFailure("System.InvalidOperationException", "请先处理当前鱼获")
 			return nil, true
 		}
 	}
-	if ctx.Sess.startHappyHourForAction() {
+	if !scheduled {
+		activated = ctx.Sess.startHappyHourForAction()
+	}
+	if activated {
 		ctx.AfterResponse(func() {
 			ctx.Sess.announceHappyHour()
 			ctx.Sess.Push2_1()
