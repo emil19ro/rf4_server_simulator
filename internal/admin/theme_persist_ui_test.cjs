@@ -32,7 +32,7 @@ const themeStored=page=>page.evaluate(()=>localStorage.getItem('rf4.theme'));
 test('theme choice survives reload on a non-dashboard route',async()=>{
  const browser=await launch();
  try{
-  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'});
   await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
   const page=await context.newPage(),errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -82,7 +82,7 @@ test('theme choice survives reload on a non-dashboard route',async()=>{
 test('saved theme is applied before the app module boots',async()=>{
  const browser=await launch();
  try{
-  const context=await browser.newContext({viewport:{width:1280,height:900}});
+  const context=await browser.newContext({viewport:{width:1280,height:900},reducedMotion:'reduce'});
   await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
   const page=await context.newPage();
   // 先正常加载一次并选好浅色，让存储里留下 light。
