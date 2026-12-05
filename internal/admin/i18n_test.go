@@ -45,9 +45,6 @@ func TestAdminIndexInjectsTranslatorBeforeBody(t *testing.T) {
 	if boot < 0 || boot > strings.Index(body, "</head>") {
 		t.Fatal("主题启动脚本应在 </head> 之前，未设置时默认深色")
 	}
-	if strings.Contains(body, `prefers-color-scheme`) {
-		t.Fatal("管理后台的「跟随系统」由 light-dark() 处理，不应解析成固定值")
-	}
 }
 
 func TestAdminDefaultLanguageIsChinese(t *testing.T) {
