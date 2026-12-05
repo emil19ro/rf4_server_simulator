@@ -91,6 +91,7 @@ Status: in-progress
   改法：`finishNibbleHook` 接收 `pending` 入参；清 `Pending/PushSent/Hooked/Resolved/PendingRepush`
   的条件放宽为 `st.Pending == pending || st.Pending == nil`；`st.pushing` 用入参比对；
   补排判据在锁内按实时状态重算，与 `scheduleBiteState` 的守卫逐条对齐（不看 `Resolved`）。
+  （守卫里的 `PushSent` 已在**成因 D** 中移除，此处描述的是当时的旧判据。）
 - **成因 B（迟到的 14/12 掐掉刚 arm 的 timer）**：`hFishingLeft` 的 `f0=1/2/8` 分支先
   `cancelBiteTimerLocked()` 再补排，`f0=3/5` 分支还会累加 `PendingRepush` 并可能置 `Resolved`。
   而 14/15 触发的 `f0=2` / `f0=5` 与 14/11 同毫秒到达，属于**离场回执**，不是真脱钩。
