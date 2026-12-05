@@ -218,7 +218,8 @@ func TestRescueSkipsWaitingForWater(t *testing.T) {
 }
 
 // 自愈遇到轮损必须让出（不 arm），否则留下推不出去的悬空 Pending。
-func TestRescueSkipsBrokenReel(t *testing.T) {	t.Parallel()
+func TestRescueSkipsBrokenReel(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
