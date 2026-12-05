@@ -1580,12 +1580,13 @@ func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string)
 		st.pushing = nil
 	}
 	// 判据取锁内实时状态并与排竿守卫对齐，避免状态清了却没排上 timer 的半死态。
-	needReschedule := st.CastActive && !completedCatchPending(st) &&
-		st.Pending == nil && !st.PushSent && st.pushing == nil
+	// Pending==nil 已经蕴含 completedCatchPending(st)==false（该函数要求 Pending!=nil），
+	// 所以这里不再重复判断。
+	needReschedule := st.CastActive && st.Pending == nil && !st.PushSent && st.pushing == nil
 	st.mu.Unlock()
 	if needReschedule && !srv.scheduleBiteState(ctx.Sess, st, false, false) {
 		ctx.Log.Warn("嘬饵否决后补排咬钩被拒，尝试自愈 arm", "rod", shortGUID(gear))
-		if !srv.rescueRejectedBiteSchedule(ctx.Sess.Userid, st) {
+		if !srv.rescueRejectedBiteSchedule(ctx.Sess, st) {
 			ctx.Log.Warn("嘬饵否决自愈 arm 也被守卫挡下，交巡检兜底", "rod", shortGUID(gear))
 		}
 	}
@@ -1789,7 +1790,7 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		}
 		if castActive && inWater && !srv.scheduleBiteState(ctx.Sess, st, false, false) {
 			ctx.Log.Warn("14/12 离场后补排咬钩被拒，尝试自愈 arm", "rod", shortGUID(rodGUID))
-			if !srv.rescueRejectedBiteSchedule(ctx.Sess.Userid, st) {
+			if !srv.rescueRejectedBiteSchedule(ctx.Sess, st) {
 				ctx.Log.Warn("14/12 离场自愈 arm 也被守卫挡下，交巡检兜底", "rod", shortGUID(rodGUID))
 			}
 		}

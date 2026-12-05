@@ -2,7 +2,8 @@
 
 Status: in-progress
 
-<!-- 成因 A/B 的修复与巡检已落地（2026-12-05），待实机回归后改 done。 -->
+<!-- 成因 A/B 的代码修复已于 2026-12-05 落地；状态保持 in-progress，待维护者评审 +
+     20 分钟实机定时回归后才改 done（本 PR 不下沉能力契约）。 -->
 
 ## Problem Statement
 
@@ -98,22 +99,35 @@ Status: in-progress
   `specs/changes/nibble-veto-fish-leave/` 落地，本次补齐 `f0=1/2/8`。
 - **成因 C（没有任何兜底）**：本仓缺 S 版 1.11 的 `maybeRecoverStalledBite`，任何一处漏 arm 都是
   永久静默。新增 `fishing_watchdog.go`：2 秒巡检所有竿（`fishMu` 下取快照，再逐竿取 `st.mu`），
-  命中 `CastActive ∧ ¬Resolved ∧ biteTimer==nil ∧ Pending==nil ∧ ¬PushSent ∧ pushing==nil ∧
-  ¬completedCatchPending` 时 `armBiteTimerLocked(now+1s)` 并打印 `咬钩链停摆巡检补 arm`；
-  在 `Server.Serve` 内启停（测试不启动）。
-- **成因 A 的二级兜底**：补排被拒时调 `rescueRejectedBiteSchedule`（持锁复核同一组条件后
-  `armBiteTimerLocked(now+1s)`），两级 WARN 区分「被守卫挡下」与「交巡检兜底」。
-  它只补 timer，不伪造鱼、不改概率。
+  停摆判据见下，命中时打印 `咬钩链停摆巡检补 arm`；在 `Server.Serve` 内启停（测试不启动）。
+- **成因 A 的二级兜底**：补排被拒时调 `rescueRejectedBiteSchedule`——先按同一套守卫
+  （轮损 / 在途鱼 / 推送中 / 是否真停摆）复核，再走一次 `scheduleBiteState` 正常排竿；
+  仍被拒就交出，由 2 秒巡检兜底。**不装裸 timer**：`armBiteTimerLocked(now+1s)` 会绕过档位
+  延迟、`Bonus`/pace、饵优先预抽、`castGeneration` 递增与 `Extra/Batch` 清理，等于给这根竿
+  另设一套咬钩节奏；轮损时更会留下推不出去的悬空 Pending（`pushPendingBite` 轮损直接
+  return、不装 `pendingTimer`）。它只补 timer，不伪造鱼、不改概率。
+- **巡检的触发窗口**：`biteChainStalledLocked` 要求 `CastActive && !Resolved && InWater &&
+  !NeedBite`，且 timer / `Pending` / `PushSent` / `pushing` 全空。必须要求 `InWater`：
+  timer 到点但钓组还没入水时 `fishing.go` 的 `if !st.InWater` 分支会置 `NeedBite=true` 后
+  返回，这是**有意的等待态**（等 14/7 / 14/3 入水位；打窝竿更是一直靠「永不入水」挡住发鱼
+  定时器）。不检查它就会把合法等待当停摆：timer 每 2 秒空转、`BiteAt` 反复前移、并刷出
+  本 spec 验收判据要求为 0 的「巡检补 arm」日志。
+- **巡检同样受排竿守卫约束**：轮损一律让出（`rigBrokenReelGUID` 非空直接 continue 并 WARN），
+  钩上无饵（`canFishWithBait=false`）按正常空竿跳过。补排也走 `scheduleBiteState`，不装裸 timer。
+  让出日志按「同竿同原因 60 秒一次」节流（`logWatchdogSkip`）：轮损/无饵的竿可能在水里躺很久，
+  不节流就会每 2 秒刷一行 WARN，把判据 3 的验收信号淹掉。
 - **巡检与概率的关系**：巡检补的是 timer，不是鱼。ticket 照常走落水保护（`paceFloorShrink`）、
   钓组就位守门、节奏档与 `canFishWithBait`，等价于把丢掉的那一次正常判鱼补回来。
-- **彻底删除 14/15 限流**：作者原版无限流，本改动恢复其无条件推送 14/15 的口径（每次
-  `finishNibbleHook` 都推，仅保留 #679 的 pushing 清理与本次实时判据）。此前基于「连续推
-  14/15 会卡死客户端状态机」的 `[假设]`（日志不支持，见 Further Notes）先加了默认限流，
-  后改成 tunable `hook_nibble_departure_throttle`（默认关），现一并删除：连同
-  `NibbleRejects`/`lastNibbleDeparture` 字段、`nibbleDepartureWindow` 常量、3 秒窗口计数逻辑、
-  3 条限流测试与后台开关。理由：默认关闭意味着生产里永不生效，只是死代码 + 后台开关 + 测试，
-  且它带来的风险（达上限后客户端停在搏鱼态、收不到「鱼离场」、新鱼被 `f0=3/5` 拒收）大于收益。
+- **14/15 推送口径**：作者原版无限流，本改动同样不做任何限流——每次 `finishNibbleHook` 都推
+  （仅保留 #679 的 pushing 清理与本次实时判据）。**本 PR 未新增也未删除任何限流代码**：
+  仓库里本来就不存在 `hook_nibble_departure_throttle` / `NibbleRejects` /
+  `lastNibbleDeparture` / `nibbleDepartureWindow` 这些标识符（`git grep` 在基线 `42e977c`
+  与本 PR 头均为 0 命中），此前草稿里「一并删除限流」的描述是错的。
   作者的 `maxPendingRepush`（f0=3/5 拒收重推上限）与本改动无关，保留不动。
+- **f0=1/2/8 早退的副作用**：迟到离场回执走 `Pending == nil` 早退后，不再执行同分支后面的
+  `settleFightReelWearState(..., "14/12")`，这一尾鱼的渔轮受力账顺延到下一次排竿/收竿时
+  才落库。只影响落库时机，不影响磨损量；`TestFishLeftF02AfterNibbleKeepsTimer` 不覆盖该点，
+  实机回归时按「轮子磨损未丢」复核即可。
 - **巡检跳过离线会话**：断线玩家 `CastActive` 会保留，若不跳过则每 2 秒 arm、1 秒后被
   `sess==nil` 分支取消，形成无意义往返（不影响正确性，只减噪音）。已按
   `liveSessionByUID(uid) == nil → continue` 落地；重连后仍由恢复逻辑续上，巡检不替它出鱼。
@@ -128,10 +142,10 @@ Status: in-progress
 
 - 唯一 tunable `bite_watchdog_enabled`（默认 1，关掉即回滚巡检）进 `boolTunableKeys` 与其
   长度断言的预期表（17 项），并在玩法规则页「其他」分组展示、五种语言文案由 i18n 生成器
-  落盘。漏登会让 `"2"` 绕过 400，且回滚只能写库或裸调 API。原 `hook_nibble_departure_throttle`
-  已随限流一并删除，不接线。
-- **约束路径**：本 spec 是改动入口，状态保持 `in-progress`；timer 不变量下沉到
-  `specs/capabilities/bite-and-bait.md` §6，按元规则待维护者评审、实机回归完成后才改 `done`。
+  落盘。漏登会让 `"2"` 绕过 400，且回滚只能写库或裸调 API。本 PR 未新增/删除其它 tunable。
+- **约束路径**：本 spec 是改动入口，状态保持 `in-progress`。**本 PR 不修改
+  `specs/capabilities/`**：timer 不变量属于能力契约，按元规则需维护者评审 + 实机回归后
+  另开 PR 下沉，证据等级届时按 `docs/agents/domain.md` 重新标注。
 
 ## Testing Decisions
 
@@ -146,19 +160,32 @@ Status: in-progress
 | `TestFinishNibbleHookSkipsRescheduleAfterReelIn` | 已收竿不复活 |
 | `TestFinishNibbleHookReschedulesWhenResolved` | `Resolved=true` 也要补排，不留半死态 |
 | `TestFinishNibbleHookKeepsStateWhenBlocked` | `pushing` 指向别的鱼时不抢状态 |
-| `TestRecoverStalledBitesArmsTimer` | 停摆态必须补 arm |
+| `TestRecoverStalledBitesArmsTimer` | 真停摆必须补 arm，且走正常排竿（`castGeneration` 递增，不是裸 timer） |
 | `TestRecoverStalledBitesSkipsInFlight` | 有在途鱼时不得重复 arm |
 | `TestWatchdogSkipsOfflineSession` | 断线会话的竿不得被巡检 arm |
 | `TestWatchdogDisabledByTunable` | `bite_watchdog_enabled=0` 时整体关闭（回滚开关） |
-| `TestRescueRejectedBiteScheduleArms` | 自愈 arm 生效；状态不干净时被拒 |
+| `TestWatchdogSkipsWaitingForWater` | `InWater=false + NeedBite=true` 的等入水态不是停摆，不得补 arm |
+| `TestWatchdogSkipsBrokenReel` | 渔线轮损坏时巡检让出，不留悬空 Pending |
+| `TestRescueRejectedBiteScheduleArms` | 自愈走正常排竿（`castGeneration` 递增） |
+| `TestRescueSkipsWaitingForWater` | 等入水时自愈不得排咬钩 |
+| `TestRescueSkipsBrokenReel` | 轮损时自愈让出 |
 | `TestFishingEndCancelsBiteTicket` | 14/4 递增 `biteTicket`，在途回调失效 |
 
 待补：无。同一条链路的其它分支另有既有用例顶着：`TestNibbleClearsStalePushing`、
 `TestFishLeftClearsStalePushing`、`TestNibbleThenFishLeftReschedulesBite`、
 `TestNibbleVetoLeaveAckBenign`、`TestNibbleVetoPushesFishLeave`。
 
-回滚后变红：`TestFishLeftF02AfterNibbleKeepsTimer`、`TestFinishNibbleHook*`（回到成因 A/B 会红）；
-关掉巡检后 `TestRecoverStalledBitesArmsTimer` / `TestRescueRejectedBiteScheduleArms` 会红。
+回滚后变红（2026-12-05 复审后实测重写）：
+
+- 成因 B（迟到 f0=2 不取消 timer）：用 `go test -overlay` 把 `handlers_game.go` 换回基线
+  `42e977c`，`TestFishLeftF02AfterNibbleKeepsTimer` **FAIL**，报错落在区分性断言上：
+  「迟到 f0=2 不应取消并重装 timer（旧实现会换新 timer）」。旧实现虽然最后也有 timer，
+  但会 cancel→重装，换新 timer、`BiteAt` 前移、`castGeneration` +1，所以断言
+  timer 指针 / `BiteAt` / `castGeneration` 三者任一不变才能区分。
+- 成因 A（实时判据 + 自愈）：`TestFinishNibbleHook*` 直接调 4 参 `finishNibbleHook`，
+  旧实现是 6 参，回滚后是**编译失败而不是行为变红**，因此不把它们当行为级回归证据。
+- 巡检相关：`bite_watchdog_enabled=0` 或直接删掉 `runBiteWatchdog` 启动，
+  `TestRecoverStalledBitesArmsTimer` / `TestRescueRejectedBiteScheduleArms` 会红。
 
 期望值来源：Case 1 的真实时序（`抽档=12:15:38` 未开火）与 `14/15 → 同毫秒 f0=2` 的报文序列，
 不是「用同样代码再算一遍」。

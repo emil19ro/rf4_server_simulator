@@ -156,6 +156,10 @@ type FishState struct {
 	BaitFirstLureReroll bool
 
 	hookedChatFishGUID string // 仅进程内：同一尾鱼的确认与拒收重推共用播报标记。
+	// 仅进程内：停摆巡检让出的最近一次记录（原因 + 时刻），只用于日志节流：
+	// 轮损 / 钩上无饵的竿会一直在水里躺着，不节流就会每 2 秒刷一行 WARN。
+	watchdogSkipAt     time.Time
+	watchdogSkipReason string
 	// 仅进程内：耐力播报的节流时间与鱼标识，不进持久化快照。
 	lastStaminaReportAt time.Time
 	lastStaminaFishGUID string

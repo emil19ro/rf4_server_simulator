@@ -8,21 +8,33 @@ import (
 	"rf4server/internal/logging"
 )
 
-// 咬钩链通用兜底：已抛竿、未结算、无在途鱼且无 timer 时必须补 arm。
+// stalledRod 把一根竿置成「真停摆」：已抛竿、未结算、钓组在水中、无 timer/在途鱼。
+func stalledRod(st *FishState, gear string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	st.GearGuid = gear
+	st.CastActive = true
+	st.Resolved = false
+	st.InWater = true
+	st.NeedBite = false
+	st.biteTimer = nil
+	st.pendingTimer = nil
+	st.Pending = nil
+	st.PushSent = false
+	st.pushing = nil
+}
+
+// 咬钩链通用兜底：真停摆时必须补 arm，且要走正常排竿（generation 递增、按档位延迟），
+// 不是 1 秒裸 timer。
 func TestRecoverStalledBitesArmsTimer(t *testing.T) {
 	srv, _ := newDetachTestServer(t)
 	sess := newProbeSess(srv)
 	srv.sessions[sess.ID] = sess
 	st := srv.stateFor(sess.Userid)
+	stalledRod(st, "rod-watchdog")
 
 	st.mu.Lock()
-	st.GearGuid = "rod-watchdog"
-	st.CastActive = true
-	st.Resolved = false
-	st.biteTimer = nil
-	st.Pending = nil
-	st.PushSent = false
-	st.pushing = nil
+	genBefore := st.castGeneration
 	st.mu.Unlock()
 
 	srv.recoverStalledBites(time.Now())
@@ -33,6 +45,9 @@ func TestRecoverStalledBitesArmsTimer(t *testing.T) {
 	if st.biteTimer == nil {
 		t.Fatal("停摆巡检未补 arm 咬钩 timer")
 	}
+	if st.castGeneration == genBefore {
+		t.Fatal("停摆巡检必须走正常排竿（castGeneration 应递增），不得装裸 timer")
+	}
 }
 
 // 在途鱼或已有 timer 时巡检不得重复 arm，否则会覆盖已推送的鱼。
@@ -41,12 +56,8 @@ func TestRecoverStalledBitesSkipsInFlight(t *testing.T) {
 	sess := newProbeSess(srv)
 	srv.sessions[sess.ID] = sess
 	st := srv.stateFor(sess.Userid)
-
+	stalledRod(st, "rod-watchdog-inflight")
 	st.mu.Lock()
-	st.GearGuid = "rod-watchdog-inflight"
-	st.CastActive = true
-	st.Resolved = false
-	st.biteTimer = nil
 	st.Pending = &RolledFish{FishGUID: newFishGUID()}
 	st.mu.Unlock()
 
@@ -63,16 +74,7 @@ func TestRecoverStalledBitesSkipsInFlight(t *testing.T) {
 func TestWatchdogSkipsOfflineSession(t *testing.T) {
 	srv, _ := newDetachTestServer(t)
 	st := srv.stateFor(1000001)
-
-	st.mu.Lock()
-	st.GearGuid = "rod-watchdog-offline"
-	st.CastActive = true
-	st.Resolved = false
-	st.biteTimer = nil
-	st.Pending = nil
-	st.PushSent = false
-	st.pushing = nil
-	st.mu.Unlock()
+	stalledRod(st, "rod-watchdog-offline")
 
 	srv.recoverStalledBites(time.Now())
 
@@ -90,14 +92,7 @@ func TestWatchdogDisabledByTunable(t *testing.T) {
 	sess := newProbeSess(srv)
 	srv.sessions[sess.ID] = sess
 	st := srv.stateFor(sess.Userid)
-
-	st.mu.Lock()
-	st.GearGuid = "rod-watchdog-off"
-	st.CastActive = true
-	st.Resolved = false
-	st.biteTimer = nil
-	st.Pending = nil
-	st.mu.Unlock()
+	stalledRod(st, "rod-watchdog-off")
 
 	srv.recoverStalledBites(time.Now())
 
@@ -108,31 +103,153 @@ func TestWatchdogDisabledByTunable(t *testing.T) {
 	}
 }
 
-// 补排被守卫拒绝后仍可自愈 arm：状态干净时不能留下永久静默。
-func TestRescueRejectedBiteScheduleArms(t *testing.T) {
+// 等入水位（InWater=false + NeedBite=true）是合法等待态，不是停摆：
+// 巡检不得补 arm，否则 timer 每 2 秒空转、BiteAt 反复前移并刷出告警。
+func TestWatchdogSkipsWaitingForWater(t *testing.T) {
 	srv, _ := newDetachTestServer(t)
 	sess := newProbeSess(srv)
 	srv.sessions[sess.ID] = sess
 	st := srv.stateFor(sess.Userid)
-
 	st.mu.Lock()
-	st.GearGuid = "rod-rescue"
+	st.GearGuid = "rod-waiting-water"
 	st.CastActive = true
 	st.Resolved = false
+	st.InWater = false
+	st.NeedBite = true
 	st.biteTimer = nil
 	st.Pending = nil
 	st.PushSent = false
 	st.pushing = nil
 	st.mu.Unlock()
 
-	if !srv.rescueRejectedBiteSchedule(sess.Userid, st) {
-		t.Fatal("状态干净时自愈 arm 不应被拒")
+	srv.recoverStalledBites(time.Now())
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.biteTimer != nil {
+		t.Fatal("等入水的合法等待态不得被巡检补 arm")
+	}
+}
+
+// 渔线轮已损坏时兜底必须让出：timer 到点也推不出鱼，补 arm 只会留下
+// 无法恢复的悬空 Pending。
+func TestWatchdogSkipsBrokenReel(t *testing.T) {
+	t.Parallel()
+	srv, db := newStaticRigTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000001)
+
+	rod, err := srv.CreateItem(ctx, uid, "feeder_10125_FD360", "backpack", 1)
+	if err != nil {
+		t.Fatalf("造竿失败: %v", err)
+	}
+	reel, err := srv.CreateItem(ctx, uid, "bclp_5004", "backpack", 1)
+	if err != nil {
+		t.Fatalf("造轮失败: %v", err)
+	}
+	mountReelOnRod(t, srv, rod.GUID, reel.GUID)
+	if err := db.SetItemDurability(ctx, reel.GUID, 0); err != nil {
+		t.Fatalf("写耐久失败: %v", err)
+	}
+
+	sess := newProbeSess(srv)
+	sess.Userid = uid
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(uid)
+	stalledRod(st, rod.GUID)
+
+	srv.recoverStalledBites(time.Now())
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.biteTimer != nil {
+		t.Fatal("损坏渔轮的竿不得被巡检 arm")
+	}
+}
+
+// 补排被守卫拒绝后自愈也走正常排竿，且同样受轮损守卫约束。
+func TestRescueRejectedBiteScheduleArms(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(sess.Userid)
+	stalledRod(st, "rod-rescue")
+
+	st.mu.Lock()
+	genBefore := st.castGeneration
+	st.mu.Unlock()
+
+	if !srv.rescueRejectedBiteSchedule(sess, st) {
+		t.Fatal("状态干净时自愈排竿不应被拒")
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	defer st.cancelBiteTimerLocked()
 	if st.biteTimer == nil {
-		t.Fatal("自愈 arm 未安装咬钩 timer")
+		t.Fatal("自愈未安装咬钩 timer")
+	}
+	if st.castGeneration == genBefore {
+		t.Fatal("自愈必须走正常排竿（castGeneration 应递增），不得装裸 timer")
+	}
+}
+
+// 自愈不得给「还没入水」的竿排咬钩。
+func TestRescueSkipsWaitingForWater(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(sess.Userid)
+	st.mu.Lock()
+	st.GearGuid = "rod-rescue-water"
+	st.CastActive = true
+	st.InWater = false
+	st.NeedBite = true
+	st.Pending = nil
+	st.mu.Unlock()
+
+	if srv.rescueRejectedBiteSchedule(sess, st) {
+		t.Fatal("等入水时自愈不得排咬钩")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.biteTimer != nil {
+		t.Fatal("等入水时自愈不得留下 timer")
+	}
+}
+
+// 自愈遇到轮损必须让出（不 arm），否则留下推不出去的悬空 Pending。
+func TestRescueSkipsBrokenReel(t *testing.T) {
+	t.Parallel()
+	srv, db := newStaticRigTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000001)
+
+	rod, err := srv.CreateItem(ctx, uid, "feeder_10125_FD360", "backpack", 1)
+	if err != nil {
+		t.Fatalf("造竿失败: %v", err)
+	}
+	reel, err := srv.CreateItem(ctx, uid, "bclp_5004", "backpack", 1)
+	if err != nil {
+		t.Fatalf("造轮失败: %v", err)
+	}
+	mountReelOnRod(t, srv, rod.GUID, reel.GUID)
+	if err := db.SetItemDurability(ctx, reel.GUID, 0); err != nil {
+		t.Fatalf("写耐久失败: %v", err)
+	}
+
+	sess := newProbeSess(srv)
+	sess.Userid = uid
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(uid)
+	stalledRod(st, rod.GUID)
+
+	if srv.rescueRejectedBiteSchedule(sess, st) {
+		t.Fatal("损坏渔轮时自愈不得 arm")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.biteTimer != nil {
+		t.Fatal("损坏渔轮时自愈不得留下 timer")
 	}
 }
 

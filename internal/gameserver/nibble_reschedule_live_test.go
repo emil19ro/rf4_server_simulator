@@ -195,6 +195,7 @@ func TestFishLeftF02AfterNibbleKeepsTimer(t *testing.T) {
 	}
 	st.mu.Lock()
 	armedBefore := st.biteTimer != nil
+	timerBefore, atBefore, genBefore := st.biteTimer, st.BiteAt, st.castGeneration
 	st.mu.Unlock()
 	if !armedBefore {
 		t.Fatal("14/11 嘬饵否决后没有 arm 咬钩 timer")
@@ -209,5 +210,17 @@ func TestFishLeftF02AfterNibbleKeepsTimer(t *testing.T) {
 	defer st.mu.Unlock()
 	if st.biteTimer == nil || st.BiteAt.IsZero() {
 		t.Fatal("14/12 f0=2 迟到回执取消了嘬饵刚 arm 的 timer，整竿停摆")
+	}
+	// 区分实现的关键判据：迟到回执必须**原样忽略**——
+	// 旧实现先 cancelBiteTimerLocked 再 scheduleBiteState 重排，虽然 timer 又不为 nil，
+	// 但会换成一个新 timer、BiteAt 前移、castGeneration +1。三层断言都能把旧实现打红。
+	if st.biteTimer != timerBefore {
+		t.Fatal("迟到 f0=2 不应取消并重装 timer（旧实现会换新 timer）")
+	}
+	if !st.BiteAt.Equal(atBefore) {
+		t.Fatalf("迟到 f0=2 不应改动咬钩时刻：before=%v after=%v", atBefore, st.BiteAt)
+	}
+	if st.castGeneration != genBefore {
+		t.Fatalf("迟到 f0=2 不应触发重新排竿：generation %d → %d", genBefore, st.castGeneration)
 	}
 }
