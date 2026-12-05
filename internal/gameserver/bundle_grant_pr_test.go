@@ -29,9 +29,20 @@ func bundleTestEnv(t *testing.T, gold int64) (*Server, *store.DB, int64) {
 	return srv, db, uid
 }
 
-func callNorthSeaBuyout(srv *Server, uid, price int64) ([]byte, bool) {
-	tree := proto.Args524(proto.StrVal(bundleTestPlace), proto.U32(3), proto.U64(uint64(price)))
+func callNorthSeaBuyout(srv *Server, uid, packet, price int64) ([]byte, bool) {
+	tree := proto.Args524(proto.StrVal(bundleTestPlace), proto.U32(uint32(packet)), proto.U64(uint64(price)))
 	return hPlaceBuyoutTx(economyTestCtx(srv, uid, tree))
+}
+
+// executeNorthSeaBuyout 走真实 dispatch（ExpectResponse=true + 回包拦截），
+// 用来断言客户端实际收到的成功/失败形状，而不是只查数据库状态。
+func executeNorthSeaBuyout(srv *Server, uid, packet, price int64) requestExecutionResult {
+	sess := &Session{ID: 1, Userid: uid, Srv: srv, log: logging.Discard()}
+	sess.closed.Store(true)
+	tree := proto.Args524(proto.StrVal(bundleTestPlace), proto.U32(uint32(packet)), proto.U64(uint64(price)))
+	ctx := &Ctx{Sess: sess, Main: 3, Sub: 37, CallID: 1, Tree: tree, DecodeOK: true,
+		Log: logging.Discard(), ExpectResponse: true}
+	return srv.dispatch.executeRequest(ctx, true)
 }
 
 func bundleTestGold(t *testing.T, db *store.DB, uid int64) int64 {
@@ -82,11 +93,11 @@ func bundleTestTierRows(t *testing.T, db *store.DB, uid int64, itemID string) in
 	return n
 }
 
-func bundleTestMarked(t *testing.T, db *store.DB, uid, price int64) bool {
+func bundleTestMarked(t *testing.T, db *store.DB, uid int64) bool {
 	t.Helper()
 	var n int
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM kv WHERE k=?`,
-		bundlePurchaseKey(uid, bundleTestPlace, price)).Scan(&n); err != nil {
+		bundlePurchaseKey(uid, bundleTestPlace)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n == 1
@@ -96,9 +107,9 @@ func bundleTestMarked(t *testing.T, db *store.DB, uid, price int64) bool {
 // 物品清单来自 box_sea_baits（12 种海鱼饵）+ 装备 + 技能书 + 10 张船票。
 func TestPlaceBuyoutGrantsNorthSeaBundleAtomically(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 40000)
-	body, ok := callNorthSeaBuyout(srv, uid, 17990)
-	if !ok || len(body) == 0 {
-		t.Fatalf("3/37 买断应回 307: ok=%v body=%x", ok, body)
+	result := executeNorthSeaBuyout(srv, uid, 3, 17990)
+	if result.failed || result.nativeFailure || !result.hasResponse || len(result.body) == 0 {
+		t.Fatalf("买断应回成功 307: %+v", result)
 	}
 	if got := bundleTestGold(t, db, uid); got != 22010 {
 		t.Fatalf("金币扣款不符: got=%d want=22010", got)
@@ -131,18 +142,19 @@ func TestPlaceBuyoutGrantsNorthSeaBundleAtomically(t *testing.T) {
 	if total != distinct {
 		t.Fatalf("槽位有重复：物品 %d 件，不同槽位只有 %d 个", total, distinct)
 	}
-	if !bundleTestMarked(t, db, uid, 17990) {
+	if !bundleTestMarked(t, db, uid) {
 		t.Fatal("购买标记未写入")
 	}
 }
 
-// 已拥有地图再买同一档：按档价收款并发道具；重复请求不再扣款、不再增发。
+// 已拥有地图（旧版本买断）再买一档：按档价收款并发道具；之后同一地图的
+// 其它档与同档重复请求都不再扣款、不再叠加发放（三档共用同一份清单）。
 func TestPlaceBuyoutOwnedMapGrantsBundleOnce(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 40000)
 	if err := db.PlaceAccessInsert(context.Background(), uid, bundleTestPlace, "buyout"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := callNorthSeaBuyout(srv, uid, 17990); !ok {
+	if _, ok := callNorthSeaBuyout(srv, uid, 3, 17990); !ok {
 		t.Fatal("已拥有地图的捆绑包购买应成功")
 	}
 	if got := bundleTestGold(t, db, uid); got != 22010 {
@@ -151,22 +163,28 @@ func TestPlaceBuyoutOwnedMapGrantsBundleOnce(t *testing.T) {
 	if got := bundleTestItemCount(t, db, uid); got != 25 {
 		t.Fatalf("已拥有地图购买应发附赠物品: got=%d want=25", got)
 	}
-	if _, ok := callNorthSeaBuyout(srv, uid, 17990); !ok {
-		t.Fatal("重复购买应回档案")
+	// 同一档重试 + 另外两档都不能再叠加发放。
+	for _, tier := range []struct {
+		packet, price int64
+	}{{3, 17990}, {2, 15990}, {1, 3290}} {
+		if _, ok := callNorthSeaBuyout(srv, uid, tier.packet, tier.price); !ok {
+			t.Fatalf("重复购买应回档案: packet=%d", tier.packet)
+		}
 	}
 	if got := bundleTestGold(t, db, uid); got != 22010 {
-		t.Fatalf("重复购买不得二次扣款: got=%d", got)
+		t.Fatalf("同一地图重复/跨档购买不得二次扣款: got=%d", got)
 	}
 	if got := bundleTestItemCount(t, db, uid); got != 25 {
-		t.Fatalf("重复购买不得二次发放: got=%d", got)
+		t.Fatalf("同一地图重复/跨档购买不得二次发放: got=%d", got)
 	}
 }
 
-// 金币不足：不扣款、不授权、不发奖、不写购买标记。
-func TestPlaceBuyoutInsufficientFundsGrantsNothing(t *testing.T) {
+// 金币不足：明确业务错误，不扣款、不授权、不发奖、不写购买标记。
+func TestPlaceBuyoutInsufficientFundsReturnsBusinessError(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 100)
-	if _, ok := callNorthSeaBuyout(srv, uid, 17990); !ok {
-		t.Fatal("余额不足仍应回档案")
+	result := executeNorthSeaBuyout(srv, uid, 3, 17990)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("余额不足应回业务错误: %+v", result)
 	}
 	if got := bundleTestGold(t, db, uid); got != 100 {
 		t.Fatalf("余额不足不得扣款: got=%d", got)
@@ -177,16 +195,17 @@ func TestPlaceBuyoutInsufficientFundsGrantsNothing(t *testing.T) {
 	if got := bundleTestItemCount(t, db, uid); got != 0 {
 		t.Fatalf("余额不足不得发附赠物品: %d", got)
 	}
-	if bundleTestMarked(t, db, uid, 17990) {
+	if bundleTestMarked(t, db, uid) {
 		t.Fatal("余额不足不得写购买标记")
 	}
 }
 
-// 价格与静态表不符：什么都不发生。
-func TestPlaceBuyoutInvalidPriceGrantsNothing(t *testing.T) {
+// 价格与静态表不符：明确业务错误，什么都不发生。
+func TestPlaceBuyoutInvalidPriceReturnsBusinessError(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 40000)
-	if _, ok := callNorthSeaBuyout(srv, uid, 1234); !ok {
-		t.Fatal("价格不符仍应回档案")
+	result := executeNorthSeaBuyout(srv, uid, 3, 1234)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("价格不符应回业务错误: %+v", result)
 	}
 	if got := bundleTestGold(t, db, uid); got != 40000 {
 		t.Fatalf("价格不符不得扣款: got=%d", got)
@@ -199,15 +218,17 @@ func TestPlaceBuyoutInvalidPriceGrantsNothing(t *testing.T) {
 	}
 }
 
-// 发放中途插入失败：金币、授权、道具、购买标记全部回滚。
+// 发放中途插入失败：业务错误 + 金币、授权、道具、购买标记全部回滚。
 func TestPlaceBuyoutBundleGrantFailureRollsBack(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 40000)
 	if _, err := db.SQL.Exec(`CREATE TRIGGER bundle_ticket_fail BEFORE INSERT ON item
 		WHEN NEW.item_id='ticket_boat_norw_sea_a_120' BEGIN SELECT RAISE(ABORT,'boom'); END`); err != nil {
 		t.Skipf("无法创建测试触发器: %v", err)
 	}
-	// 失败按业务错误返回（不要求回 307），关键是状态全部回滚。
-	_, _ = callNorthSeaBuyout(srv, uid, 17990)
+	result := executeNorthSeaBuyout(srv, uid, 3, 17990)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("发奖失败应回业务错误: %+v", result)
+	}
 	if got := bundleTestGold(t, db, uid); got != 40000 {
 		t.Fatalf("发奖失败必须回滚扣款: got=%d", got)
 	}
@@ -217,7 +238,7 @@ func TestPlaceBuyoutBundleGrantFailureRollsBack(t *testing.T) {
 	if got := bundleTestItemCount(t, db, uid); got != 0 {
 		t.Fatalf("发奖失败必须回滚道具: %d", got)
 	}
-	if bundleTestMarked(t, db, uid, 17990) {
+	if bundleTestMarked(t, db, uid) {
 		t.Fatal("发奖失败不得残留购买标记")
 	}
 }
@@ -231,7 +252,7 @@ func TestPlaceBuyoutAddsFullBaitUnitsToExistingStack(t *testing.T) {
 	if got := bundleTestItemQty(t, db, uid, "fb_lf_makrel"); got != 30 {
 		t.Fatalf("预置堆数量不符: got=%d want=30", got)
 	}
-	if _, ok := callNorthSeaBuyout(srv, uid, 17990); !ok {
+	if _, ok := callNorthSeaBuyout(srv, uid, 3, 17990); !ok {
 		t.Fatal("买断应回档案")
 	}
 	if got := bundleTestItemQty(t, db, uid, "fb_lf_makrel"); got != 60 {
@@ -239,7 +260,7 @@ func TestPlaceBuyoutAddsFullBaitUnitsToExistingStack(t *testing.T) {
 	}
 }
 
-// 热配置里任一内含物构造失败：整单拒绝，不扣款、不授权、不发奖、不写标记。
+// 热配置里任一内含物构造失败：业务错误，不扣款、不授权、不发奖、不写标记。
 func TestPlaceBuyoutRejectsIncompleteBundlePlan(t *testing.T) {
 	srv, db, uid := bundleTestEnv(t, 40000)
 	raw := `[{"place":"level_012_north_sea","price":17990,"name":"坏清单",` +
@@ -248,8 +269,10 @@ func TestPlaceBuyoutRejectsIncompleteBundlePlan(t *testing.T) {
 		ON CONFLICT(k) DO UPDATE SET v=excluded.v`, raw); err != nil {
 		t.Fatal(err)
 	}
-	// 失败按业务错误返回（ExpectResponse=false 时不发送），这里只校验状态未变。
-	_, _ = callNorthSeaBuyout(srv, uid, 17990)
+	result := executeNorthSeaBuyout(srv, uid, 3, 17990)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("清单不完整应回业务错误: %+v", result)
+	}
 	if got := bundleTestGold(t, db, uid); got != 40000 {
 		t.Fatalf("清单不完整不得扣款: got=%d", got)
 	}
@@ -259,8 +282,31 @@ func TestPlaceBuyoutRejectsIncompleteBundlePlan(t *testing.T) {
 	if got := bundleTestItemCount(t, db, uid); got != 0 {
 		t.Fatalf("清单不完整不得发道具: %d", got)
 	}
-	if bundleTestMarked(t, db, uid, 17990) {
+	if bundleTestMarked(t, db, uid) {
 		t.Fatal("清单不完整不得写购买标记")
+	}
+}
+
+// 已购买地图在配置漂移后重试：仍幂等返回 307，不因内含物缺失改回业务错误。
+func TestPlaceBuyoutAlreadyPurchasedSurvivesBundleDrift(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if _, ok := callNorthSeaBuyout(srv, uid, 3, 17990); !ok {
+		t.Fatal("首次买断应回档案")
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO kv(k,v) VALUES('bundle_defs',?)
+		ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
+		`[{"place":"level_012_north_sea","price":17990,"name":"坏清单","items":[{"item_id":"no_such_item","qty":1}]}]`); err != nil {
+		t.Fatal(err)
+	}
+	result := executeNorthSeaBuyout(srv, uid, 3, 17990)
+	if result.nativeFailure || !result.hasResponse || len(result.body) == 0 {
+		t.Fatalf("已购买重试应幂等回 307: %+v", result)
+	}
+	if got := bundleTestGold(t, db, uid); got != 22010 {
+		t.Fatalf("已购买重试不得二次扣款: got=%d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 25 {
+		t.Fatalf("已购买重试不得二次发放: got=%d", got)
 	}
 }
 

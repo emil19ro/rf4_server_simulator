@@ -288,9 +288,10 @@ func treeIntsDeep(v *proto.Value) []uint64 {
 // 已拥有检查、余额条件扣减、授权、附赠物品与流水在同一事务内完成。
 //
 // 附赠物品在事务前只读构造，事务内插入；任一步失败整单回滚，不会出现
-// 「地图已买断、附赠道具没发」。每个（地点 + 价位）由 kv 购买记录只发一次：
-// 首次买断发图并发道具；已拥有地图但该档未买过时按该档价格收款并发道具；
-// 同一档重复请求不再扣款也不再发奖（请求级幂等仍由全局请求回执负责）。
+// 「地图已买断、附赠道具没发」。三档共用同一份清单，因此按地图而不是按价格
+// 记账：同一地图只发一次附赠物品；已拥有地图（旧版本买断、当时还没有附赠
+// 逻辑）但从未发过时允许再买一次并补发。重复请求不再扣款也不再发奖
+//（请求级幂等仍由全局请求回执负责）。
 func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
@@ -307,14 +308,25 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 	place, packet, price := parsePlaceBuyoutArgs(ctx.Tree)
 	tier := placeBuyoutPrice(place, packet)
 	validPrice := tier > 0 && price == tier
+	if !validPrice {
+		tiers, _ := placeBuyoutTiers[place]
+		ctx.Log.Info("3/37 价格与静态表不符或未授权，不扣款", "place", place,
+			"packet", packet, "price", price, "tiers", tiers)
+		return fail("地图价格已变化，请重新打开购买界面")
+	}
 
 	// 捆绑包配置与内含物必须在事务前只读构造：prepareNewItem 构造竿类会读库，
 	// 事务内只允许插入。任一件构造失败都拒绝购买，不能出现「扣款成功、道具不全」。
+	// 已购玩家先读标记跳过构造：配置漂移不应把幂等返回变成业务错误。
 	var bundle *premiumBundleDef
 	var planned []*store.Item
-	if validPrice {
-		if bundle = srv.premiumBundleFor(cctx, place, tier); bundle != nil {
-			var perr error
+	if bundle = srv.premiumBundleFor(cctx, place, tier); bundle != nil {
+		already, perr := srv.bundlePurchased(cctx, uid, place)
+		if perr != nil {
+			ctx.Log.Warn("3/37 预读捆绑包购买记录失败", "place", place, "err", perr)
+			return fail("购买失败，请重试")
+		}
+		if !already {
 			planned, perr = srv.preparePremiumBundleItems(cctx, uid, bundle)
 			if perr != nil {
 				ctx.Log.Warn("3/37 捆绑包含内物构造失败，拒绝购买", "bundle", bundle.Name,
@@ -344,14 +356,20 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 	}
 	bought := false
 	if bundle != nil {
-		bought, err = bundlePurchasedTx(cctx, tx, uid, place, tier)
+		bought, err = bundlePurchasedTx(cctx, tx, uid, place)
 		if err != nil {
-			ctx.Log.Warn("3/37 读取捆绑包购买记录失败", "place", place, "price", tier, "err", err)
+			ctx.Log.Warn("3/37 读取捆绑包购买记录失败", "place", place, "err", err)
 			return fail("购买失败，请重试")
 		}
 	}
-	// 需要付款：首次买断地图，或已拥有地图但该档附赠物品尚未买过。
-	needCharge := validPrice && !bought && (owned == 0 || bundle != nil)
+	// 预读与事务内复核不一致（标记被并发删除）时 planned 可能为空：
+	// 此时拒绝购买，绝不按「零道具」扣款。
+	if bundle != nil && !bought && len(bundle.Items) > 0 && len(planned) == 0 {
+		ctx.Log.Warn("3/37 购买状态复核不一致，拒绝购买", "place", place, "price", tier)
+		return fail("购买失败，请重试")
+	}
+	// 需要付款：首次买断地图，或已拥有地图但从未购买过捆绑包。
+	needCharge := !bought && (owned == 0 || bundle != nil)
 	paid := false
 	if needCharge {
 		if walletErr := applyWalletTx(cctx, tx, uid, 0, -tier, "buy", place, "", "place_buyout"); walletErr != nil {
@@ -360,20 +378,14 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 				return fail("购买失败，请重试")
 			}
 			ctx.Log.Info("3/37 金币余额不足，不扣款", "place", place, "tier", packet)
-		} else {
-			paid = true
+			return fail("余额不足，未购买地图捆绑包")
 		}
+		paid = true
 	}
 	var granted []*store.Item
 	switch {
-	case !validPrice:
-		tiers, _ := placeBuyoutTiers[place]
-		ctx.Log.Info("3/37 价格与静态表不符或未授权，不扣款", "place", place,
-			"packet", packet, "price", price, "tiers", tiers)
 	case bought && owned != 0:
-		ctx.Log.Info("3/37 该档捆绑包已购买，跳过重复发放", "place", place, "price", tier)
-	case needCharge && !paid:
-		// 余额不足：不授权、不发奖。
+		ctx.Log.Info("3/37 该地图捆绑包已购买，跳过重复发放", "place", place, "price", tier)
 	default:
 		if owned == 0 {
 			if _, err := tx.ExecContext(cctx, `
@@ -393,7 +405,7 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 				ctx.Log.Warn("3/37 捆绑包附赠物品发放失败，整单回滚", "place", place, "price", tier, "err", gerr)
 				return fail("购买失败，请重试")
 			}
-			if merr := markBundlePurchasedTx(cctx, tx, uid, place, tier); merr != nil {
+			if merr := markBundlePurchasedTx(cctx, tx, uid, place); merr != nil {
 				ctx.Log.Warn("3/37 捆绑包购买记录写入失败，整单回滚", "place", place, "price", tier, "err", merr)
 				return fail("购买失败，请重试")
 			}
