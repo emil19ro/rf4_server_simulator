@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"slices"
 	"strconv"
 	"testing"
 	"time"
@@ -289,6 +290,14 @@ func TestQualificationMatchRodCarpSpeciesFollowsWireList(t *testing.T) {
 	}
 	if n, ts := state(); n != 1 || ts == 0 {
 		t.Fatalf("5603 应为 1/已完成，实得 %d/%g", n, ts)
+	}
+}
+
+// matchRodCarpKeys 是 5007 的判定投影，逐项锁定顺序与内容，防止后续静态表更新后再次漂移。
+func TestQualificationMatchRodCarpSpeciesMatchesWireRule(t *testing.T) {
+	want := qualificationRuleWireByID[5603].F16
+	if !slices.Equal(matchRodCarpKeys, want) {
+		t.Fatalf("5603 服务端鱼种名单与 5007 不一致:\nserver=%v\nwire=%v", matchRodCarpKeys, want)
 	}
 }
 
