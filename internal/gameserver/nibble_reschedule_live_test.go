@@ -224,3 +224,60 @@ func TestFishLeftF02AfterNibbleKeepsTimer(t *testing.T) {
 		t.Fatalf("迟到 f0=2 不应触发重新排竿：generation %d → %d", genBefore, st.castGeneration)
 	}
 }
+
+// 复现复审 P1：Pending 已空的迟到 14/12 f0=6 不得把 PushSent 置真。
+// 一旦置真，判鱼回调、排竿守卫与 2 秒巡检都不再接受这根竿（Pending=nil +
+// PushSent=true 是非法组合），整竿永久静默。
+func TestFishLeftF06LateReceiptLeavesNoPushSent(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(sess.Userid)
+	stalledRod(st, "rod-f06-late")
+
+	obj := proto.Obj("lhicjpmglbo", 0, proto.Field{Op: "U32", Num: ptrU64(6)})
+	tree := proto.Args524(obj)
+	Ctx14_12 := &Ctx{Sess: sess, Main: 14, Sub: 12, Tree: tree, DecodeOK: true, Log: logging.Discard()}
+	if _, ok := hFishingLeft(Ctx14_12); !ok {
+		t.Fatal("14/12 未处理")
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	defer st.cancelBiteTimerLocked()
+	if st.PushSent {
+		t.Fatal("Pending 为空的迟到 f0=6 把 PushSent 置真，留下无法自愈的非法组合")
+	}
+	if st.Pending != nil {
+		t.Fatal("迟到 f0=6 不该凭空造出在途鱼")
+	}
+}
+
+// 与上一条互补：有了 Pending 的 f0=6 仍按原语义标记「已推送、等刺鱼」。
+func TestFishLeftF06WithPendingStillMarksPushed(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(sess.Userid)
+	stalledRod(st, "rod-f06-pending")
+	fish := &RolledFish{FishGUID: newFishGUID(), Species: "pike"}
+	st.mu.Lock()
+	st.Pending = fish
+	st.mu.Unlock()
+
+	obj := proto.Obj("lhicjpmglbo", 0, proto.Field{Op: "U32", Num: ptrU64(6)})
+	tree := proto.Args524(obj)
+	Ctx14_12 := &Ctx{Sess: sess, Main: 14, Sub: 12, Tree: tree, DecodeOK: true, Log: logging.Discard()}
+	if _, ok := hFishingLeft(Ctx14_12); !ok {
+		t.Fatal("14/12 未处理")
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !st.PushSent {
+		t.Fatal("有在途鱼时 f0=6 仍应标记已推送（等玩家刺鱼）")
+	}
+	if st.Pending != fish {
+		t.Fatal("f0=6 不得清掉在途鱼")
+	}
+}

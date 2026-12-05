@@ -218,8 +218,7 @@ func TestRescueSkipsWaitingForWater(t *testing.T) {
 }
 
 // 自愈遇到轮损必须让出（不 arm），否则留下推不出去的悬空 Pending。
-func TestRescueSkipsBrokenReel(t *testing.T) {
-	t.Parallel()
+func TestRescueSkipsBrokenReel(t *testing.T) {	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
@@ -291,5 +290,55 @@ func TestFishingEndCancelsBiteTicket(t *testing.T) {
 	}
 	if st.biteTicket == ticket {
 		t.Fatal("收竿未递增 biteTicket，迟到回调仍可能命中")
+	}
+}
+
+// Pending=nil + PushSent=true 是迟到 14/12 f0=6 会留下的非法组合。
+// 巡检必须把它当停摆自愈（走正常排竿，顺手把 PushSent 清回 false），
+// 否则这根竿会被判成「有在途鱼」永久静默。
+func TestWatchdogHealsStalePushSent(t *testing.T) {
+	srv, _ := newDetachTestServer(t)
+	sess := newProbeSess(srv)
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(sess.Userid)
+	stalledRod(st, "rod-watchdog-stale-push")
+	st.mu.Lock()
+	st.PushSent = true // 非法残留：没有 Pending 却标着「已推送」
+	st.mu.Unlock()
+
+	srv.recoverStalledBites(time.Now())
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	defer st.cancelBiteTimerLocked()
+	if st.biteTimer == nil {
+		t.Fatal("Pending=nil 的 PushSent 残留被当成在途鱼，巡检没有自愈")
+	}
+	if st.PushSent {
+		t.Fatal("正常排竿应把非法残留的 PushSent 清回 false")
+	}
+}
+
+// 钩上已无饵（嘬饵把最后一份饵扣光）时自愈不得排咬钩：那只会排出一个
+// 到点必然走空竿分支的 timer，并刷出「补排被拒」的噪声。
+func TestRescueSkipsNoBait(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	rod := baitTestRod(t, srv) // 有竿、钩上无饵
+	sess := newProbeSess(srv)
+	sess.Userid = 1000001
+	srv.sessions[sess.ID] = sess
+	st := srv.stateFor(1000001)
+	stalledRod(st, rod)
+
+	if srv.canFishWithBait(t.Context(), 1000001, rod) {
+		t.Fatal("前置条件失败：钩上应当没有饵")
+	}
+	if srv.rescueRejectedBiteSchedule(sess, st) {
+		t.Fatal("钩上无饵时自愈不得 arm")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.biteTimer != nil {
+		t.Fatal("钩上无饵时自愈不得留下 timer")
 	}
 }

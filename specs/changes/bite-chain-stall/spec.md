@@ -101,13 +101,14 @@ Status: in-progress
   永久静默。新增 `fishing_watchdog.go`：2 秒巡检所有竿（`fishMu` 下取快照，再逐竿取 `st.mu`），
   停摆判据见下，命中时打印 `咬钩链停摆巡检补 arm`；在 `Server.Serve` 内启停（测试不启动）。
 - **成因 A 的二级兜底**：补排被拒时调 `rescueRejectedBiteSchedule`——先按同一套守卫
-  （轮损 / 在途鱼 / 推送中 / 是否真停摆）复核，再走一次 `scheduleBiteState` 正常排竿；
+  （轮损 / 无饵 / 在途鱼 / 推送中 / 是否真停摆）复核，再走一次 `scheduleBiteState` 正常排竿；
   仍被拒就交出，由 2 秒巡检兜底。**不装裸 timer**：`armBiteTimerLocked(now+1s)` 会绕过档位
   延迟、`Bonus`/pace、饵优先预抽、`castGeneration` 递增与 `Extra/Batch` 清理，等于给这根竿
   另设一套咬钩节奏；轮损时更会留下推不出去的悬空 Pending（`pushPendingBite` 轮损直接
   return、不装 `pendingTimer`）。它只补 timer，不伪造鱼、不改概率。
 - **巡检的触发窗口**：`biteChainStalledLocked` 要求 `CastActive && !Resolved && InWater &&
-  !NeedBite`，且 timer / `Pending` / `PushSent` / `pushing` 全空。必须要求 `InWater`：
+  !NeedBite`，且 timer / 有当前鱼（`Pending != nil`）/ `pushing` 全空。`PushSent` **不作为独立轴**
+  （见下条成因 D），只在 `Pending != nil` 时才有意义。必须要求 `InWater`：
   timer 到点但钓组还没入水时 `fishing.go` 的 `if !st.InWater` 分支会置 `NeedBite=true` 后
   返回，这是**有意的等待态**（等 14/7 / 14/3 入水位；打窝竿更是一直靠「永不入水」挡住发鱼
   定时器）。不检查它就会把合法等待当停摆：timer 每 2 秒空转、`BiteAt` 反复前移、并刷出
@@ -135,6 +136,20 @@ Status: in-progress
 - **顺带修一处不一致**：`fishingEndSettle` 原用裸 `st.biteTimer.Stop()`，不递增 `biteTicket`；
   已改为 `st.cancelBiteTimerLocked()`，与全仓其它取消路径一致，迟到回调不会再撞上重抛的新状态。
   `TestFishingEndCancelsBiteTicket` 锁住。
+- **成因 D（迟到 14/12 f0=6 留下非法 PushSent）**：`hFishingLeft` 的 `f0=6` 分支原先无条件
+  `st.PushSent = true`。14/15 推鱼离场后客户端会补报一次实体状态，若此刻 `Pending` 已被清空，
+  就形成 `Pending=nil + PushSent=true` 的非法组合，而判鱼回调、排竿守卫与巡检三处都把它当
+  「有在途鱼」跳过——整竿永久静默，恰好是本 spec 要消灭的现象。
+  改法两层：①`f0=6` 在 `Pending == nil` 时按迟到回执提前返回（与 `f0=3/5`、`f0=1/2/8` 同构）；
+  ②把 `PushSent` 的「在途」语义统一收敛为「必须有 `Pending`」——排竿守卫
+  （`scheduleBiteStateWithHook`）、判鱼回调（`onRodBiteTimerTicket`）、路亚动作重排
+  （`paceLureActionRearm` 两处复核）、断线恢复（`resumeFishingState`）与巡检判据
+  （`biteChainStalledLocked`）都改为只看 `Pending`/`pushing`，非法残留由下一次正常排竿清回
+  false 自愈。`TestFishLeftF06LateReceiptLeavesNoPushSent`、
+  `TestFishLeftF06WithPendingStillMarksPushed`、`TestWatchdogHealsStalePushSent` 锁住。
+- **自愈同样要查无饵**：`rescueRejectedBiteSchedule` 补 `canFishWithBait` 守卫（嘬饵扣光最后
+  一份饵后，自愈再排只会排出一个到点必然走空竿分支的 timer），跳过时打
+  `嘬饵否决后自愈 arm 跳过：钩上无饵` 的 WARN。`TestRescueSkipsNoBait` 锁住。
 - 数据与迁移：无表变更、无迁移。
 - 兼容：不改协议、不改客户端；回滚方式见 Testing Decisions。
 

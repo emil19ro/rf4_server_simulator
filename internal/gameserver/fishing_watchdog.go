@@ -14,8 +14,11 @@ const biteWatchdogPeriod = 2 * time.Second
 // 把这种状态当停摆去补 arm，会让 timer 每 2 秒空转一次、BiteAt 反复前移，
 // 还会刷出本 PR 自己要求为 0 的「巡检补 arm」日志。
 func biteChainStalledLocked(st *FishState) bool {
+	// PushSent 单独不作为「在途」：它只在存在当前鱼（Pending != nil）时才有意义。
+	// Pending=nil + PushSent=true 是迟到 14/12 f0=6 留下的非法残留（修复前会
+	// 永久静默），这里必须把它当停摆去重排——正常排竿会顺手把 PushSent 清回 false。
 	return st.CastActive && !st.Resolved && st.InWater && !st.NeedBite &&
-		st.biteTimer == nil && st.Pending == nil && !st.PushSent && st.pushing == nil
+		st.biteTimer == nil && st.Pending == nil && st.pushing == nil
 }
 
 // logWatchdogSkip 记录一次巡检让出（轮损 / 无饵 / 排竿被守卫拒）。同一根竿同一原因
@@ -132,6 +135,14 @@ func (s *Server) rescueRejectedBiteSchedule(sess *Session, st *FishState) bool {
 		if s.log != nil {
 			s.log.Warn("嘬饵否决后自愈 arm 跳过：渔线轮已损坏", "rod", shortGUID(gear),
 				"reel", shortGUID(reelGUID))
+		}
+		return false
+	}
+	// 钩上已无饵（典型：嘬饵否决把最后一份饵扣光）：排上去的 timer 到点只会走
+	// 空竿分支，等于每次自愈都给这根竿添一次无意义空转，且留下「补排被拒」的噪声。
+	if !s.canFishWithBait(sess.pushCtx(), sess.Userid, gear) {
+		if s.log != nil {
+			s.log.Warn("嘬饵否决后自愈 arm 跳过：钩上无饵", "rod", shortGUID(gear))
 		}
 		return false
 	}
