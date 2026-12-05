@@ -179,7 +179,7 @@ go test -mod=readonly ./internal/gameserver -run '^(TestEffectiveFishingSkillsUs
 
 ```text
 go run ./tools/doccheck
-doccheck: docs=58 specs=191 links=154 refs=180 issues=0 notes=0
-git diff --check
+doccheck: docs=57 specs=191 links=148 refs=180 issues=0 notes=0
+git diff origin/main...HEAD --check
 （无输出）
 ```
