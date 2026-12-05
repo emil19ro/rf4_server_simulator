@@ -291,7 +291,7 @@ func treeIntsDeep(v *proto.Value) []uint64 {
 // 「地图已买断、附赠道具没发」。三档共用同一份清单，因此按地图而不是按价格
 // 记账：同一地图只发一次附赠物品；已拥有地图（旧版本买断、当时还没有附赠
 // 逻辑）但从未发过时允许再买一次并补发。重复请求不再扣款也不再发奖
-//（请求级幂等仍由全局请求回执负责）。
+// （请求级幂等仍由全局请求回执负责）。
 func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
