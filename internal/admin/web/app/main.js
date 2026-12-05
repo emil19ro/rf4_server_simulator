@@ -174,10 +174,18 @@ function savedTheme() {
   } catch (e) { return 'system'; }
 }
 
-// 主题只作用于 <html data-theme>，「跟随系统」时摘掉属性交给 CSS 的 light-dark()。
+// 主题只作用于 <html data-theme>。
+// 「跟随系统」时也设置 data-theme（light 或 dark），
+// 这样 CSS 中所有 html[data-theme=dark/light] 的覆盖规则都能命中，
+// 不会出现"硬编码浅色背景 + light-dark() 自动选的浅色文字"这类对比度灾难。
 function applyThemeAttr(v) {
   const root = document.documentElement;
-  if (v === 'system') delete root.dataset.theme; else root.dataset.theme = v;
+  if (v === 'system') {
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    root.dataset.theme = prefersDark ? 'dark' : 'light';
+  } else {
+    root.dataset.theme = v;
+  }
 }
 // 只改页面状态，不碰任何节点：这样没挂进 DOM 的控件也能先算好文案。
 function applyThemeState(v) {
@@ -185,10 +193,24 @@ function applyThemeState(v) {
   try { localStorage.setItem(THEME_KEY, v); } catch (e) {}
 }
 
+// 系统主题变化时，如果当前是"跟随系统"，自动同步 data-theme。
+// 这样用户不切回主题菜单也能看到界面随系统切换。
+function installSystemThemeListener() {
+  try {
+    const mql = window.matchMedia('(prefers-color-scheme: dark)');
+    const handler = () => {
+      if (savedTheme() === 'system') applyThemeAttr('system');
+    };
+    if (mql.addEventListener) mql.addEventListener('change', handler);
+    else mql.addListener(handler); // 老浏览器兜底
+  } catch (e) {}
+}
+
 // 启动即恢复：主题挂在文档根上，不该等某个页面渲染才生效。
 // 之前只有总览页的 themeMenu() 会写这个属性，所以在别的路由刷新会丢主题、
 // 必须回一次总览才恢复正常。这里在首次 render 之前统一应用一次。
 applyThemeAttr(savedTheme());
+installSystemThemeListener();
 // 把某个值画到具体的按钮/菜单上（不按 id 全局找，页面重渲染时旧节点已经不在文档里了）。
 function paintTheme(v, btn, menu) {
   const now = btn && btn.querySelector('#themeNow');

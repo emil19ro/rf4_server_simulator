@@ -390,7 +390,7 @@ func (s *Server) armBaitFirstLureRerollLocked(sess *Session, st *FishState, now 
 	st.BaitFirstLureReroll = true
 	st.BaitFirstRerollStage = 0
 	st.BaitFirstRerollBase = time.Time{}
-	st.BaitFirstRerollDone = 0
+	st.BaitFirstTierTries = [3]uint32{}
 	sec := s.baitFirstLureRerollSec()
 	due := now.Add(time.Duration(sec * float64(time.Second)))
 	s.armBiteTimerLocked(sess.Userid, st, due)
@@ -425,7 +425,7 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	st.BaitFirstLureReroll = false
 	st.BaitFirstRerollStage = 0
 	st.BaitFirstRerollBase = time.Time{}
-	st.BaitFirstRerollDone = 0
+	st.BaitFirstTierTries = [3]uint32{}
 	s.applyFishPaceTier(st, pick.Tier)
 	if s.log != nil {
 		s.log.Info("饵优先路亚重排抽中，到点咬钩", "rod", shortGUID(st.GearGuid),
@@ -434,8 +434,8 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	return true, false
 }
 
-// checkpointMaxSec 某档检查点的最大等待上限（秒）。三档定时器并行，各自截止
-// 时刻都从同一基准算起；路亚族已改走独立轮空重排，这里只服务底钓/浮钓等非路亚族。
+// checkpointMaxSec 某档检查点的独立重抽周期（秒）。三档从同一落饵基准起，
+// 各自每隔一个自身上限抽一次自己那档的鱼；路亚族走独立轮空重排，不进这里。
 func (s *Server) checkpointMaxSec(st *FishState, stage int) float64 {
 	var maxSec float64
 	switch stage {
@@ -461,16 +461,21 @@ func (s *Server) checkpointMaxSec(st *FishState, stage int) float64 {
 	return maxSec
 }
 
-// nextCheckpointStage 从本轮尚未抽过的档里，挑理论截止时刻（base+上限）最早的一档。
-// 正常配置下好档上限最小，顺序即好→中→差；用户配成倒序时也按"哪个定时器先结束
-// 就抽哪档"处理。全部抽过返回 0，表示本轮三档轮空、要重新起算。
+// checkpointDueForStage 该档下一次到期的理论时刻。三档共用落饵基准，
+// 第 n 次到期 = 基准 + n×本档上限，某档轮空只递增自己的 n。
+func (s *Server) checkpointDueForStage(st *FishState, stage int) time.Time {
+	if st == nil || stage < 1 || stage > 3 {
+		return time.Time{}
+	}
+	period := time.Duration(s.checkpointMaxSec(st, stage) * float64(time.Second))
+	return st.BaitFirstRerollBase.Add(time.Duration(uint64(st.BaitFirstTierTries[stage-1])+1) * period)
+}
+
+// nextCheckpointStage 挑下一次到期最早的档，三档每轮都参与竞争。
 func (s *Server) nextCheckpointStage(st *FishState) int {
 	best, bestDue := 0, time.Time{}
 	for stage := 1; stage <= 3; stage++ {
-		if st.BaitFirstRerollDone&(1<<uint(stage-1)) != 0 {
-			continue
-		}
-		due := st.BaitFirstRerollBase.Add(time.Duration(s.checkpointMaxSec(st, stage) * float64(time.Second)))
+		due := s.checkpointDueForStage(st, stage)
 		if best == 0 || due.Before(bestDue) {
 			best, bestDue = stage, due
 		}
@@ -478,18 +483,17 @@ func (s *Server) nextCheckpointStage(st *FishState) int {
 	return best
 }
 
-// armBaitFirstCheckpointLocked 把定时器 arm 到 stage 档的截止时刻。三档定时器从
-// resetBase 那一刻并行起算：截止 = BaitFirstRerollBase + 该档上限，单档轮空不改基准。
-// resetBase=true 表示开启新一轮（落饵轮空或三档全空）：重置基准与已抽掩码，并自动
-// 选截止最早的档。上限配成相同或倒序时多档会落在同一瞬间，相对当前定时器与 now
-// 顺延 500ms，保证每个检查点有独立窗口。调用方需持有 st.mu。
+// armBaitFirstCheckpointLocked 把定时器 arm 到下一档的到期时刻。三档从同一基准
+// 各自按自身周期独立到期。
+// resetBase=true 重置基准与三档计数并选最早到期的档；
+// 多档同一瞬间到期时相对当前定时器顺延 500ms，保证每档有独立窗口。调用方持 st.mu。
 func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now time.Time, stage int, resetBase bool) {
 	if sess == nil || st == nil {
 		return
 	}
 	if resetBase || st.BaitFirstRerollBase.IsZero() {
 		st.BaitFirstRerollBase = now
-		st.BaitFirstRerollDone = 0
+		st.BaitFirstTierTries = [3]uint32{}
 		stage = s.nextCheckpointStage(st)
 	}
 	if stage < 1 || stage > 3 {
@@ -498,7 +502,7 @@ func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now 
 	st.BaitFirstRerollStage = stage
 	maxSec := s.checkpointMaxSec(st, stage)
 	name := [...]string{"", "好", "中", "差"}[stage]
-	due := st.BaitFirstRerollBase.Add(time.Duration(maxSec * float64(time.Second)))
+	due := s.checkpointDueForStage(st, stage)
 	if !resetBase && !due.After(st.BiteAt.Add(500*time.Millisecond)) {
 		due = st.BiteAt.Add(500 * time.Millisecond)
 	}
@@ -508,23 +512,20 @@ func (s *Server) armBaitFirstCheckpointLocked(sess *Session, st *FishState, now 
 	s.armBiteTimerLocked(sess.Userid, st, due)
 	if s.log != nil {
 		s.log.Info("饵优先空轮检查点", "rod", shortGUID(st.GearGuid), "档", name,
-			"上限秒", roundTo(maxSec, 2), "抽档", due.Format(time.RFC3339),
-			"基准", st.BaitFirstRerollBase.Format(time.RFC3339), "已抽掩码", st.BaitFirstRerollDone)
+			"周期秒", roundTo(maxSec, 2), "第几次", st.BaitFirstTierTries[stage-1]+1,
+			"抽档", due.Format(time.RFC3339),
+			"基准", st.BaitFirstRerollBase.Format(time.RFC3339))
 	}
 }
 
-// advanceBaitFirstCheckpointLocked 本档到点抽空：只标记本档已抽过，基准不变，
-// 等下一个到期的档；三档全空才以 now 为新基准重新并行起算。调用方需持有 st.mu。
+// advanceBaitFirstCheckpointLocked 本档到期轮空：只把本档计数 +1，基准与其它档不动，
+// 再 arm 到下一次到期最早的档。任一档抽中不走这里，由调用方结束等待。调用方持 st.mu。
 func (s *Server) advanceBaitFirstCheckpointLocked(sess *Session, st *FishState, now time.Time) {
-	if st.BaitFirstRerollStage >= 1 && st.BaitFirstRerollStage <= 3 {
-		st.BaitFirstRerollDone |= 1 << uint(st.BaitFirstRerollStage-1)
+	stage := st.BaitFirstRerollStage
+	if stage >= 1 && stage <= 3 {
+		st.BaitFirstTierTries[stage-1]++
 	}
-	next := s.nextCheckpointStage(st)
-	if next == 0 {
-		s.armBaitFirstCheckpointLocked(sess, st, now, 0, true)
-		return
-	}
-	s.armBaitFirstCheckpointLocked(sess, st, now, next, false)
+	s.armBaitFirstCheckpointLocked(sess, st, now, s.nextCheckpointStage(st), false)
 }
 
 // baitFirstBaseActivity 返回鱼种自身的基础活跃度，供开口率使用。

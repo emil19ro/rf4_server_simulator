@@ -1614,6 +1614,10 @@ func finishNibbleHook(ctx *Ctx, st *FishState, pending *RolledFish, gear string,
 		st.Resolved = false
 		st.PendingRepush = 0
 	}
+	// 否决鱼的同时清掉指向它的 pushing，使本次抛竿可被重新排咬钩。
+	if st.pushing == pending {
+		st.pushing = nil
+	}
 	st.mu.Unlock()
 	if castActive && !resolved {
 		srv.scheduleBiteState(ctx.Sess, st, false, false)
@@ -1764,6 +1768,10 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		st.PushSent = false
 		st.Hooked = false
 		st.Resolved = false
+		// 离场时清掉指向它的 pushing，使本次抛竿可被重新排咬钩。
+		if st.pushing == pending {
+			st.pushing = nil
+		}
 		castActive := st.CastActive
 		inWater := st.InWater
 		loc, spot := st.Loc, st.Spot
