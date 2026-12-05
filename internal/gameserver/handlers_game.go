@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -438,47 +439,6 @@ func hRigSyncRig(ctx *Ctx) ([]byte, bool) {
 }
 
 // ---- 3/37 金币买断地图 ----
-
-// hPlaceBuyout 处理 3/37 地图买断。
-// 请求参数为 [place, packetId, price]，响应为 307 玩家档案。
-//
-// 价格必须等于静态买断价才扣金币，防止客户端改价。成功后写入 place_access
-// 和交易流水；档案 307 的字段 22 用于向客户端表示已买断。
-func hPlaceBuyout(ctx *Ctx) ([]byte, bool) {
-	srv := ctx.Sess.Srv
-	if !srv.requireDB(ctx) {
-		return nil, false
-	}
-	place, packet, price := parsePlaceBuyoutArgs(ctx.Tree)
-	cctx := ctx.Sess.pushCtx()
-	uid := ctx.Sess.Userid
-	if tier := placeBuyoutPrice(place, packet); tier > 0 && price == tier {
-		// 金币买断（百分位）：扣款 → 授予 → 流水
-		if p, err := srv.DB.EnsureProfile(cctx, uid); err == nil && p != nil {
-			_ = srv.DB.UpdateBalance(cctx, uid, p.Silver, p.Gold-tier, p.Bank)
-		}
-		if err := srv.DB.PlaceAccessInsert(cctx, uid, place, "buyout"); err != nil {
-			ctx.Log.Warn("3/37 授予地点失败", "place", place, "err", err)
-		}
-		_ = srv.DB.AddTxn(cctx, uid, "buy", place, "", 0, -tier, "place_buyout")
-		ctx.Log.Info("3/37 金币买断地图", "place", place, "tier", packet,
-			"gold", -tier, "gold_yuan", float64(tier)/100.0)
-	} else {
-		tiers, _ := placeBuyoutTiers[place]
-		ctx.Log.Info("3/37 价格与静态表不符，不扣款", "place", place,
-			"packet", packet, "price", price, "tiers", tiers)
-	}
-	p, err := srv.BuildProfile307W(cctx, uid, worldTotalGameMin(time.Now()))
-	if err != nil {
-		ctx.Log.Warn("3/37 档案构造失败", "err", err)
-		return nil, false
-	}
-	body, err := proto.EncodeValue(p, ctx.Sess.Table())
-	if err != nil {
-		return nil, false
-	}
-	return body, true
-}
 
 // parsePlaceBuyoutArgs 顶层 args 位置取参：[0]=place 字符串、[1]=packetId、
 // [2]=price（long）。缺参按零值处理（调用方走"价格不符"分支）。
@@ -1927,7 +1887,6 @@ func registerSessionHandlers(d *Dispatch) {
 	d.Register(3, 13, hKitchenEat)    // 3/13 player/kitchen_eat：野外厨房进食，恢复饱食度
 	d.Register(3, 30, hRigSyncBackpack)
 	d.Register(3, 31, hRigSyncRig)
-	d.Register(3, 37, hPlaceBuyout)
 	d.Register(1, 12, hPlace)
 	d.Register(1, 13, hEnterMap)
 	d.Register(1, 14, hTravel)
@@ -2089,8 +2048,8 @@ var defaultPremiumBundleDefs = []premiumBundleDef{
 
 // northSeaBundleItems 北海捆绑包附赠物品。
 //
-// 海鱼饵按 box_sea_baits 的盒内清单逐件发放：该套盒物品在 4.0.25034 客户端里加载不出来，
-// 整盒发放会让背包显示"正在下载"。
+// 海鱼饵按 box_sea_baits 的盒内清单逐件发放（12 种）：该套盒物品在 4.0.25034
+// 客户端里加载不出来，整盒发放会让背包显示"正在下载"。
 var northSeaBundleItems = []premiumBundleItem{
 	{ItemID: "pilkr_10208_fu88_sbtn", Qty: 1},
 	{ItemID: "spin_5140_sbtn", Qty: 1},
@@ -2103,6 +2062,10 @@ var northSeaBundleItems = []premiumBundleItem{
 	{ItemID: "fb_bf_seld", Qty: 1},
 	{ItemID: "fb_shrimp", Qty: 1},
 	{ItemID: "fb_nereis", Qty: 1},
+	{ItemID: "fb_lugworm", Qty: 1},
+	{ItemID: "fb_squid", Qty: 1},
+	{ItemID: "fb_mussel", Qty: 1},
+	{ItemID: "fb_scallop", Qty: 1},
 	{ItemID: "ticket_boat_norw_sea_a_120", Qty: 10},
 }
 
@@ -2121,10 +2084,8 @@ func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 	return defaultPremiumBundleDefs
 }
 
-// grantPremiumBundle 在 3/37 买断成功后，按（地图 + 价位）发放捆绑包附赠物品。
-// 物品是直接落库的，客户端不会自动刷新，因此逐件通过 4/22 推送。
-func (s *Server) grantPremiumBundle(ctx context.Context, c *Ctx, uid int64, place string, price int64) {
-	var hit *premiumBundleDef
+// premiumBundleFor 按（地点 + 价位）取当前生效的捆绑包档位；无匹配返回 nil。
+func (s *Server) premiumBundleFor(ctx context.Context, place string, price int64) *premiumBundleDef {
 	for _, def := range s.bundleDefs(ctx) {
 		if def.Price != price {
 			continue
@@ -2133,45 +2094,96 @@ func (s *Server) grantPremiumBundle(ctx context.Context, c *Ctx, uid int64, plac
 			continue
 		}
 		d := def
-		hit = &d
-		break
+		return &d
 	}
-	if hit == nil {
-		c.Log.Info("捆绑包未配置，跳过发放", "place", place, "price", price)
-		return
-	}
-	name := hit.Name
-	if name == "" {
-		name = place
-	}
-	slot, err := s.DB.NextFreeSlot(ctx, uid, "backpack")
-	if err != nil {
-		c.Log.Warn("捆绑包发放取空槽失败", "bundle", name, "err", err)
-		return
-	}
-	granted := 0
-	for _, it := range hit.Items {
-		rows, gerr := s.grantItemUnits(ctx, uid, it.ItemID, "backpack", it.Qty)
-		if gerr != nil {
-			c.Log.Warn("捆绑包物品发放失败", "bundle", name, "item", it.ItemID, "err", gerr)
-			continue
+	return nil
+}
+
+// preparePremiumBundleItems 在开启买断事务前只读构造附赠物品：可堆叠条目按
+// 「定义单位量 × 条目数量」合成一行，其余条目按条目数量逐件建实例
+// （船票 10 张不再退化成 1 张）。任一条目定义缺失、数量非法、构造失败或实例数
+// 超上限都返回错误，由调用方在扣款前整单拒绝，避免「付了钱、道具不全」。
+func (s *Server) preparePremiumBundleItems(ctx context.Context, uid int64, def *premiumBundleDef) ([]*store.Item, error) {
+	items := make([]*store.Item, 0, len(def.Items))
+	for _, entry := range def.Items {
+		if entry.Qty <= 0 {
+			return nil, fmt.Errorf("捆绑包条目数量非法: %s: %d", entry.ItemID, entry.Qty)
 		}
-		for _, row := range rows {
-			if row == nil {
-				continue
+		child, err := s.DB.GetItemDefByItemID(ctx, entry.ItemID)
+		if err != nil || child == nil {
+			return nil, fmt.Errorf("捆绑包内含物定义不存在: %s: %w", entry.ItemID, err)
+		}
+		count, units := entry.Qty, entry.Qty
+		if countableCategories[child.Category] {
+			count = 1
+		} else {
+			// 不可堆叠条目逐件建实例，数量由行数表达。
+			units = 1
+		}
+		if int64(len(items))+count > maxBundlePreparedItems {
+			return nil, fmt.Errorf("捆绑包内含物实例数超过上限 %d: %s", maxBundlePreparedItems, def.Name)
+		}
+		for i := int64(0); i < count; i++ {
+			if err := ctx.Err(); err != nil {
+				return nil, err
 			}
-			if serr := s.DB.SetItemSlot(ctx, row.GUID, slot); serr != nil {
-				c.Log.Warn("捆绑包物品槽位设置失败", "item", it.ItemID, "slot", slot, "err", serr)
+			it, err := s.prepareNewItem(ctx, uid, entry.ItemID, "backpack", units, "")
+			if err != nil {
+				return nil, fmt.Errorf("捆绑包内含物构造失败: %s: %w", entry.ItemID, err)
 			}
-			slot++
-			granted++
-			if c.Sess != nil {
-				s.pushItemUpdate(c.Sess.Userid, row)
-			}
+			items = append(items, it)
 		}
 	}
-	c.Log.Info("捆绑包附赠物品已发放", "bundle", name, "place", place, "price", price,
-		"granted", granted, "total", len(hit.Items))
+	return items, nil
+}
+
+// grantPremiumBundleTx 在买断同一事务内插入已构造的附赠物品：每件按自身实际
+// 容器取空槽（卡片类构造时已改到 native:18），互不重复；可堆叠物品并入同类堆。
+// 任一件插入失败返回错误，由调用方整单回滚。
+func (s *Server) grantPremiumBundleTx(ctx context.Context, tx *sql.Tx, uid int64, items []*store.Item) ([]*store.Item, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	rows := make([]*store.Item, 0, len(items))
+	for _, it := range items {
+		slot, err := nextFreeSlotTx(ctx, tx, uid, it.Container)
+		if err != nil {
+			return nil, err
+		}
+		it.Slot = slot
+		row, _, err := grantPreparedItemTx(ctx, tx, it, true)
+		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, row)
+	}
+	return rows, nil
+}
+
+// bundlePurchaseKey 记录某玩家在某地图买过某档捆绑包（含附赠物品）。
+// 请求级幂等仍由全局请求回执负责；这个键只阻止同一档重复扣款/重复发奖。
+// 末尾固定 done 后缀：删档清理用 `%:<uid>` 匹配键尾，价格不能被误认成 uid。
+func bundlePurchaseKey(uid int64, place string, price int64) string {
+	return fmt.Sprintf("place-bundle:%d:%s:%d:done", uid, place, price)
+}
+
+// bundlePurchasedTx 在买断事务内判断该档是否已购买。
+func bundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string, price int64) (bool, error) {
+	var v string
+	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
+		bundlePurchaseKey(uid, place, price)).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// markBundlePurchasedTx 在买断事务内记录该档已购买，和扣款/发奖一起提交。
+func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string, price int64) error {
+	_, err := tx.ExecContext(ctx,
+		`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
+		bundlePurchaseKey(uid, place, price), "1")
+	return err
 }
 
 var _ = context.Background
