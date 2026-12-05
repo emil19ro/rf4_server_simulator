@@ -92,6 +92,10 @@
   客户端两阶段模型（f0=1 叼住吐出 / f0=2 真脱钩）；结论已正式化为
   specs/changes/lure-f0-1-silent-spit-out/spec.md。
 
+## 数据与字段
+
+- [装备字段路径清单与社区用法（2026-12-05）](analysis-equipment-fields-2026-12-05/README.md)：按物品类别整理字段路径、社区读法和待核项；不导入数据，不改服务端代码。
+
 ## 工程约定
 
 - [仓库入口](../CLAUDE.md)：硬约束（红线）与事实入口表，Agent 必读。
