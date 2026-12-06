@@ -151,6 +151,30 @@ func TestCafeNativeFlowPaysAndPushesRemoval(t *testing.T) {
 	if err != nil || n != len(resp.Body) || result.Class != "imhmlbejglk" || *result.Field(1).Num != 0 || *result.Field(0).Num != uint64(reward) {
 		t.Fatalf("结算响应错误: %+v %v", result, err)
 	}
+	// 交单后的 2/1 档案推送必须带上新的完成单数：统计页「完成咖啡订购」
+	// 读 307.f13.f5，重登只是兜底，不能依赖它才刷新。2/1 在 4/21 之前发出，
+	// 所以必须先取 2/1，否则会被 waitPushCmd 跳过。
+	profilePush := waitPushCmd(t, fc, 2, 1, 3*time.Second)
+	if profilePush == nil {
+		t.Fatal("交单后缺少 2/1 档案推送")
+	}
+	wrap, _, err := proto.DecodeValue(profilePush.Body, 0, table)
+	if err != nil {
+		t.Fatalf("2/1 推送不可解码: %v", err)
+	}
+	prof := wrap.ArgItem(0)
+	if prof == nil {
+		t.Fatal("2/1 推送缺少档案对象")
+	}
+	f13 := prof.Field(13)
+	stats := f13.Tree()
+	if stats == nil || stats.Class != "kkmhfbeldpg" {
+		t.Fatalf("2/1 档案 307.f13 应为 kkmhfbeldpg，实得 %+v", stats)
+	}
+	f5 := stats.Field(5)
+	if got := f5.U32(); got != 1 {
+		t.Fatalf("2/1 推送 322.f5 完成咖啡订购=%d，期望 1", got)
+	}
 	removed := waitPushCmd(t, fc, 4, 21, 3*time.Second)
 	push, _, err := proto.DecodeValue(removed.Body, 0, table)
 	if err != nil || !reflect.DeepEqual(deepGUIDs(push), gs) {
@@ -165,6 +189,9 @@ func TestCafeNativeFlowPaysAndPushesRemoval(t *testing.T) {
 	p2, _ := db.GetProfile(ctx, uid)
 	if p2.Silver != p1.Silver {
 		t.Fatal("网络重试重复付款")
+	}
+	if n, err := db.CafeOrdersCompleted(ctx, uid); err != nil || n != 1 {
+		t.Fatalf("重放后完成单数=%d err=%v，期望 1", n, err)
 	}
 	fc.SendRequest(803, 20, 3, req...)
 	resp = fc.WaitResponse(3 * time.Second)
@@ -199,5 +226,64 @@ func TestCafeAndFishMarketKeepPlayerTradeLocks(t *testing.T) {
 	var n int
 	if err := db.SQL.QueryRow("SELECT COUNT(*) FROM keepnet_items WHERE uid=?", uid).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("挂单鱼被删除: %d %v", n, err)
+	}
+}
+
+// TestProfile307CafeOrdersCompleted 锁定统计页「完成咖啡订购」的承载槽位：
+// 307.f13（322）f5 = cafe_order_completion 行数；他玩家的完成单不计入。
+func TestProfile307CafeOrdersCompleted(t *testing.T) {
+	t.Parallel()
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000001)
+	const peer = int64(1000002)
+	insert := func(owner int64, orderID string, completedAt int64) {
+		t.Helper()
+		if _, err := db.SQL.Exec(`INSERT INTO cafe_order_completion(uid,order_id,reward_cents,fish_guids_json,completed_at) VALUES(?,?,?,?,?)`,
+			owner, orderID, 100, `[]`, completedAt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert(uid, "cafe_order_a", 0)
+	insert(uid, "cafe_order_b", 1)
+	insert(peer, "cafe_order_peer", 2)
+
+	profile, err := srv.BuildProfile307(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f13 := profile.Field(13)
+	stats := f13.Tree()
+	if stats == nil || stats.Class != "kkmhfbeldpg" {
+		t.Fatalf("307.f13 应为 kkmhfbeldpg，实得 %+v", stats)
+	}
+	f5 := stats.Field(5)
+	if got := f5.U32(); got != 2 {
+		t.Fatalf("322.f5 完成咖啡订购=%d，期望 2", got)
+	}
+}
+
+// TestProfile307SurvivesCafeCountFailure 锁定失败路径：完成单数查询出错时
+// 307 仍正常返回，322.f5 按 0 下发，不影响档案其它字段。
+func TestProfile307SurvivesCafeCountFailure(t *testing.T) {
+	t.Parallel()
+	srv, db := newEconomyTxTestServer(t)
+	ctx := context.Background()
+	const uid = int64(1000001)
+	if _, err := db.SQL.Exec(`DROP TABLE cafe_order_completion`); err != nil {
+		t.Fatal(err)
+	}
+	profile, err := srv.BuildProfile307(ctx, uid)
+	if err != nil {
+		t.Fatalf("计数查询失败不应拖垮档案: %v", err)
+	}
+	f13 := profile.Field(13)
+	stats := f13.Tree()
+	if stats == nil || stats.Class != "kkmhfbeldpg" {
+		t.Fatalf("307.f13 应为 kkmhfbeldpg，实得 %+v", stats)
+	}
+	f5 := stats.Field(5)
+	if got := f5.U32(); got != 0 {
+		t.Fatalf("失败路径 322.f5=%d，期望 0", got)
 	}
 }
