@@ -57,15 +57,21 @@
   `hook_nibble_rate` 的补数，默认嘬饵 4%，与鱼重、钩号、钩门容量都无关。嘬饵是鱼
   对饵料的试探行为，钩号大小不改变鱼想不想嘬一口；型号级差异只走钩型档案的
   `solid_scale`。
+  （本条由 `specs/changes/hook-nibble-decoupled-from-geometry/spec.md` 引入，
+  放松了原「不得顺手改 `hookSolidHold` 绝对概率曲线」的 ❌；放松理由、代价与
+  回退方式见该 spec 的「放松约束声明」节。）
   - ❌ 用 `r = 鱼重 / hookGapeG`（钩体容量 × 1.35）压 `solidP`（旧实现压到下限 0.15）→
-    新手 3.3mm 钩（`hookGapeG≈388g`）遇上 500g 鱼嘬饵 26%、860g 鱼 68%、995g 鱼 83%，
-    而 500g~1kg 正是站内 47.5% 的发鱼区间，钩越小越没法玩。
+    新手 3.3mm 钩（`hookGapeG≈388g`）遇上 500g 鱼嘬饵 26%、860g 鱼 68%、995g 鱼 83%
+    （`hookSolidHoldAt` 旧公式，见 `specs/changes/hook-nibble-decoupled-from-geometry/spec.md`
+    的 `[事实]` 数值表），钩越小越没法玩。
   - ❌ 大钩配小鱼也按几何压 `solidP`（r<0.25 时乘 `0.55+1.8r`）→ 小鱼的抬竿同样
     大批空竿；"鱼不吃大钩"属于发鱼端 `hookSpawnCompatibility` 的选择性，不是惩罚。
 - ✅ 中钩后保持率 `hold` 仍然读几何：`r>1` 时按超载程度下降，下限 0.75，且只在
   本尾鱼发鱼端真的经过钩型软匹配（`RolledFish.HookSpawnMatched`）时生效，否则固定为
   1。超载的主要后果交给钩条强度（`HookStrengthKg` 断件路径）。管理员打开
   `hook_spawn_match_strength` 并关闭档位比例后保持率惩罚按原公式恢复。
+  - ⚠️ 钩型档案的 `over_capacity_hold_floor` 只做抬高：保持倍率为 1 时基础值恒 ≥ 0.75，
+    所以该值 < 0.75 不生效（倍率 < 1 时仍可用）。后台说明已写明这一点。
   - ❌ 用 `effectiveHookSpawnMatchStrength() > 0` 当作「本尾是否被筛选」的代理 → 保底
     奖杯走 `force` 分支绕过软匹配，仍会被单边惩罚。
   - ❌ 让 `solidP` 也跟着这条闸门归零 → 默认配置（档位比例开启）下嘬饵开关完全空转，

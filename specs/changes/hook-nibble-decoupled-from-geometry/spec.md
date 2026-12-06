@@ -49,6 +49,24 @@ Status: in-progress
 - `TestHookRetentionGatedBySpawnMatch`：未筛选时 `HookHoldP=1`；软匹配生效后 995g+3.3mm 的保持率必须掉到 0.75（新下限）而不是 0.511。
 - 回滚后变红：删掉 `hookSolidP()` 改用固定 `hookVacuousSolid` 后 `TestHookNibbleRateTunable` 红；把 `solid` 重新按 `r` 压回 `hookSolidHoldAt` 后 `TestHookNibbleRateIndependentOfHookGeometry` 与 `TestStrikeHookGateEndToEnd` 红。
 
+## 放松约束声明
+
+本 spec **放松了 `specs/capabilities/bite-and-bait.md` 的一条现有 ❌**，按 `CLAUDE.md`
+元规则（「放松现有红线或门禁的改动，需维护者 + 至少一名相关领域核心贡献者确认」）
+需要在合入前取得双确认，记录如下。
+
+- 被放松的旧 ❌（本次改动前位于该文件第 5 节）：「❌ 顺手改 `hookSolidHold` 的绝对
+  概率曲线来"修"这个不一致 → 钩型档案里配的咬口/保持倍率与
+  `over_capacity_hold_floor` 一起失真，失去可回退性」。
+- 本 PR 做的正是这条 ❌ 所禁止的事：把 `solidP` 从"鱼重 / 钩门容量"的几何抽样改成
+  与钩型无关的固定基线（默认 4%）。
+- 放松的理由与代价：旧曲线把小钩翻译成"八成空竿"，而钩号在官方本体里只决定钩条强度
+  与外观；代价是钩型档案 `solid_scale` 从此直接乘在固定基线上，旧的"按钩号自动变严"
+  不再存在，改回旧行为只能靠改代码（`hookSolidHold` 薄壳已保留原签名，回退时把
+  `hookSolidHoldAt` 的 `solid` 参数重新按 `r` 计算即可）。
+- 确认状态：**待维护者与领域核心贡献者确认**（见 PR 描述第 1 节）。未取得双确认前
+  本 PR 不应合入。
+
 ## Out of Scope
 
 - 不改客户端协议、14/15 推送语义与 14/9/14/11 判定流程。
@@ -64,3 +82,12 @@ Status: in-progress
 - `[事实]` 本体规则里钩号只决定强度与外观，`gear_physics.go` 注释自认"鱼嘴太大咬不住小钩"是假想模型、默认关闭。
 - `[假设]` 4% 的默认嘬饵率与玩家"偶尔空一竿"的手感一致；若服务器想更严厉，可由管理员上调 `hook_nibble_rate`，不需要改代码。
 - `[假设]` 保持率下限取 0.75：超容量鱼仍有可见的跑鱼率，但不会把"钩太小"变成主要失败原因。该值没有官方对照样本，是按"超载后果应由断钩/拉直承担"定的手感下限。
+- `[事实]` `hookSolidHoldAt` 的 `weightG <= 0 || !spec.HookPresent` 与 `gape <= 0` 早退分支
+  返回 `hold = 1.0`（旧实现返回 0.98）、`solid` 为调用方传入的基线（旧实现返回 0.98）。
+  这两条分支在钓组有钩且 `weightG > 0` 时不可达，属防御性早退；取值变化不影响任何
+  现有路径，记录在此以备查。
+- `[事实]` `over_capacity_hold_floor` 只做"抬高"（`internal/gameserver/hook_profiles.go:130-132`
+  的 `if hold < p.OverCapacityHoldFloor { hold = p.OverCapacityHoldFloor }`）。保持倍率为
+  出厂值 1 时基础保持率现在恒 ≥ 0.75，因此该档案值 < 0.75 时不再产生效果（倍率小于 1
+  时基础值可低于 0.75，下限仍可用），后台说明已同步改为「出厂保持倍率为 1 时基础下限
+  已是 0.75，低于 0.75 的值因此不生效；0 表示不启用」。
