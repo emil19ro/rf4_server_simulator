@@ -372,6 +372,31 @@ func TestHookNibbleRateTunable(t *testing.T) {
 	}
 }
 
+// 后台可能被写入非有限值（NaN/Inf）或越界值：hookSolidP 必须回退到默认基线，
+// 而不是把 NaN 传给 `rand > solid` 让整条嘬饵判定静默失效。
+func TestHookSolidPRejectsNonFiniteRate(t *testing.T) {
+	cases := []struct {
+		name string
+		rate float64
+		want float64
+	}{
+		{"NaN", math.NaN(), hookVacuousSolid},
+		{"+Inf", math.Inf(1), hookVacuousSolid},
+		{"-Inf", math.Inf(-1), hookVacuousSolid},
+		{"越界上限", 2.5, 0},
+		{"越界下限", -0.5, 1},
+		{"正常值", .30, .70},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := &Server{tunCache: map[string]float64{tunableHookNibbleRate: c.rate}, tunAt: time.Now()}
+			if got := s.hookSolidP(); math.Abs(got-c.want) > 1e-9 {
+				t.Fatalf("hookSolidP 嘬饵率 %v 应得 %.4f，实得 %.4f", c.rate, c.want, got)
+			}
+		})
+	}
+}
+
 func TestLuckProtectedBlueBypassesHookQuality(t *testing.T) {
 	tiny := gearPhysicsSpec{HookPresent: true, HookSize: 0, HookLengthMM: 1.8}
 	f := &RolledFish{Grade: 4, WeightG: 500_000}
