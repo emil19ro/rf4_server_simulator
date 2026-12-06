@@ -569,6 +569,14 @@ func (s *Server) applyHookBiteQuality(f *RolledFish, spec gearPhysicsSpec) {
 		return
 	}
 	solid, hold := hookSolidHold(f.WeightG, spec)
+	// 钩型几何（入口稳定率 solid 与中钩后保持率 hold 同出一处）只在发鱼端的钩型
+	// 筛选同样作用于本尾鱼时才允许惩罚抬竿端。档位比例独占发鱼权重（默认配置）
+	// 或奖杯保底跳过软匹配时，钩型从未参与筛选，若仍按同一几何压 solid/hold，
+	// 小钩遇到超容量鱼会被静默判成嘬饵，黑漂永远上不来鱼；此时两条路径一起
+	// 交还给钓组物理（竿/线/轮）裁决。
+	if !f.HookSpawnMatched {
+		solid, hold = 1, 1
+	}
 	if p, ok := s.hookBiteProfileFor(spec.HookItemID); ok {
 		solid, hold = applyHookBiteProfile(f.WeightG, spec, p, solid, hold)
 	}
@@ -811,20 +819,22 @@ func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, mo
 }
 
 func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, scale, capG float64, c fishRollContext,
-	h *fishHuntState) (int64, int64, fishHuntReadiness) {
+	h *fishHuntState) (int64, int64, fishHuntReadiness, bool) {
 	readiness := s.fishHuntReadiness(ctx, key, c, h)
+	hookMatched := false
 	if s.gradeRatioEnabled() {
 		// 档位比例是总开关：不得再叠加鱼猎阶段、奖杯保底/补偿或钩型软匹配。
 		weight := s.sampleWeightDB(ctx, key, modeMult, scale, capG, c)
 		if weight <= 0 {
-			return 0, 0, readiness
+			return 0, 0, readiness, false
 		}
-		return weight, s.rollGradeForRoll(ctx, key, weight, c), readiness
+		return weight, s.rollGradeForRoll(ctx, key, weight, c), readiness, false
 	}
 	w1, w2, w3, w4, force := s.fishHuntWeights(readiness.Mode, readiness.Stage, h, c.skill.TrophyLuck, readiness.Comp)
 	if strength := s.effectiveHookSpawnMatchStrength(); strength > 0 && !force {
 		compat := s.hookSpawnCompatibilityByGrade(ctx, c, key, scale, modeMult)
 		applyHookSpawnMatch(&w1, &w2, &w3, &w4, compat, strength)
+		hookMatched = true
 	}
 	if capG > 0 {
 		lines := s.cachedSettleStatics(ctx, c, key)
@@ -865,7 +875,7 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 	if capG > 0 && weight > int64(capG) {
 		weight = int64(capG)
 	}
-	return weight, selectedGrade, readiness
+	return weight, selectedGrade, readiness, hookMatched
 }
 
 func (s *Server) recordHuntBite(ctx context.Context, h *fishHuntState) {

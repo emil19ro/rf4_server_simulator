@@ -284,8 +284,65 @@ func TestHookNibbleSwitchKeepsProfileHoldMultiplier(t *testing.T) {
 	if f.BiteQuality != "solid" {
 		t.Fatalf("关闭嘬饵后不得再产生 nibble: %+v", f)
 	}
-	if math.Abs(f.HookHoldP-.25) > 1e-9 {
-		t.Fatalf("后台保持率倍率仍应生效，HookHoldP=%.4f", f.HookHoldP)
+	if math.Abs(f.HookHoldP-.5) > 1e-9 {
+		t.Fatalf("后台保持率倍率仍应生效（几何惩罚未启用时基线为 1），HookHoldP=%.4f", f.HookHoldP)
+	}
+}
+
+// 钩型几何的抬竿惩罚必须与发鱼端的钩型筛选同源开关：档位比例独占发鱼权重
+// （默认配置）时钩型从未参与筛选，抬竿端不得再按同一几何单边惩罚，否则小钩
+// 遇超容量鱼会被静默判嘬饵，黑漂永远上不来鱼。solid（入口）与 hold（保持）
+// 同出 hookSolidHold，必须一起放开，只放一半仍会走 nibble 静默离场。
+func TestHookRetentionGatedBySpawnMatch(t *testing.T) {
+	spec := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
+	off := &Server{tunCache: map[string]float64{"grade_ratio_enabled": 1}, tunAt: time.Now()}
+	f := &RolledFish{Grade: 2, WeightG: 995}
+	off.applyHookBiteQuality(f, spec)
+	if f.HookHoldP != 1 {
+		t.Fatalf("钩型未参与发鱼时超容量鱼必须 100%% 入口，HookHoldP=%.3f", f.HookHoldP)
+	}
+	on := &Server{
+		tunCache: map[string]float64{"grade_ratio_enabled": 0, tunableHookSpawnMatchStrength: 2},
+		tunAt:    time.Now(),
+	}
+	g := &RolledFish{Grade: 2, WeightG: 995, HookSpawnMatched: true}
+	on.applyHookBiteQuality(g, spec)
+	if g.HookHoldP >= .9 {
+		t.Fatalf("软匹配开启后应按超载程度降低保持率，HookHoldP=%.3f", g.HookHoldP)
+	}
+}
+
+// 嘬饵开关打开时，未经过发鱼筛选的鱼不得再走 solid 抽样被判 nibble —— 这正是
+// 评审指出的 P1：solidP 与 hold 同出几何，只放开 hold 仍有约 83% 抬竿被否决。
+func TestHookNibbleGatedBySpawnMatch(t *testing.T) {
+	spec := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
+	s := &Server{tunCache: map[string]float64{
+		tunableHookNibbleEnabled: 1,
+		"grade_ratio_enabled":    1,
+	}, tunAt: time.Now()}
+	for i := 0; i < 200; i++ {
+		f := &RolledFish{Grade: 2, WeightG: 995}
+		s.applyHookBiteQuality(f, spec)
+		if f.BiteQuality != "solid" {
+			t.Fatalf("钩型未参与发鱼时 995g 鱼配 3.3mm 钩不得判嘬饵，第 %d 次得 %q", i, f.BiteQuality)
+		}
+	}
+	// 筛选真正生效时仍要保留原来的嘬饵惩罚。
+	on := &Server{tunCache: map[string]float64{
+		tunableHookNibbleEnabled:      1,
+		"grade_ratio_enabled":         0,
+		tunableHookSpawnMatchStrength: 2,
+	}, tunAt: time.Now()}
+	nibble := 0
+	for i := 0; i < 200; i++ {
+		f := &RolledFish{Grade: 2, WeightG: 995, HookSpawnMatched: true}
+		on.applyHookBiteQuality(f, spec)
+		if f.BiteQuality == "nibble" {
+			nibble++
+		}
+	}
+	if nibble < 100 {
+		t.Fatalf("筛选生效时超容量鱼应有明显嘬饵概率，200 次只有 %d 次", nibble)
 	}
 }
 
