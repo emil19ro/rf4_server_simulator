@@ -141,7 +141,7 @@ function Ensure-LANFirewallRules([int]$loginPort, [int]$realtimePort) {
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $principal = [Security.Principal.WindowsPrincipal]$identity
     if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        Write-Warn "当前非管理员权限，无法自动配置防火墙；若同局域网好友连不上，请以管理员身份运行一次：一键启动服务端.cmd -LAN"
+        Write-Warn "当前非管理员权限，无法自动配置防火墙；若同局域网好友连不上，请以管理员身份运行一次：start-server.cmd -LAN"
         return
     }
     $rules = @(

@@ -126,10 +126,10 @@ if (Test-Path -LiteralPath $starter) {
     Copy-Item -LiteralPath $starter -Destination (Join-Path $OutDir 'start-server.ps1') -Force
     Write-OK 'start-server.ps1'
 }
-$starterCmd = Join-Path $root '一键启动服务端.cmd'
+$starterCmd = Join-Path $root 'start-server.cmd'
 if (Test-Path -LiteralPath $starterCmd) {
-    Copy-Item -LiteralPath $starterCmd -Destination (Join-Path $OutDir '一键启动服务端.cmd') -Force
-    Write-OK '一键启动服务端.cmd'
+    Copy-Item -LiteralPath $starterCmd -Destination (Join-Path $OutDir 'start-server.cmd') -Force
+    Write-OK 'start-server.cmd'
 }
 
 # ---- 构建清单 ----
@@ -171,4 +171,4 @@ Write-Host ''
 Write-Host '  部署到目标机器后：' -ForegroundColor Gray
 Write-Host '    1) 复制 config.example.yaml 为 config.yaml，替换 psk / jwt_secret / password 等占位值' -ForegroundColor Gray
 Write-Host '    2) 运行 seed.exe -config config.yaml 初始化数据库' -ForegroundColor Gray
-Write-Host '    3) 运行 一键启动服务端.cmd（或 tools/start-server.ps1）' -ForegroundColor Gray
+Write-Host '    3) 运行 start-server.cmd（或 tools/start-server.ps1）' -ForegroundColor Gray
