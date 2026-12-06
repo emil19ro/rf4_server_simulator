@@ -38,6 +38,8 @@ func TestStrikeHookGateEndToEnd(t *testing.T) {
 			spec := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
 			fish := &RolledFish{FishGUID: newFishGUID(), Species: "c.carp", Grade: 2, WeightG: 995,
 				HookSpawnMatched: tc.spawnMatched}
+			// 固定随机源，确保筛选生效分支稳定命中 solidP/nibble 几何采样。
+			srv.randFloat = fixedRolls(0.99)
 			srv.applyHookBiteQuality(fish, spec)
 
 			sess := newProbeSess(srv)

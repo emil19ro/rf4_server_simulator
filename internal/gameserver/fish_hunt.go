@@ -581,14 +581,22 @@ func (s *Server) applyHookBiteQuality(f *RolledFish, spec gearPhysicsSpec) {
 		solid, hold = applyHookBiteProfile(f.WeightG, spec, p, solid, hold)
 	}
 	f.HookHoldP = hold
-	if s.hookNibbleEnabled() && rand.Float64() > solid {
+	if s.hookNibbleEnabled() && s.rollHookFloat() > solid {
 		f.BiteQuality = "nibble"
 	}
 }
 
-func hookRetentionFails(f *RolledFish) bool {
+// rollHookFloat 返回 [0,1) 随机数；测试可替换 Server.randFloat。
+func (s *Server) rollHookFloat() float64 {
+	if s != nil && s.randFloat != nil {
+		return s.randFloat()
+	}
+	return rand.Float64()
+}
+
+func (s *Server) hookRetentionFails(f *RolledFish) bool {
 	return f != nil && !f.LuckProtected && f.BiteQuality == "solid" &&
-		f.HookHoldP > 0 && rand.Float64() > f.HookHoldP
+		f.HookHoldP > 0 && s.rollHookFloat() > f.HookHoldP
 }
 
 func (s *Server) fishFreshwaterHuntReadiness(ctx context.Context, key string, c fishRollContext, h *fishHuntState) fishHuntReadiness {
