@@ -320,11 +320,27 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 	// 已购玩家先读标记跳过构造：配置漂移不应把幂等返回变成业务错误。
 	var bundle *premiumBundleDef
 	var planned []*store.Item
+	var purchasedPrice int64
+	var already bool
+	sameListUpgrade := false
 	if bundle = srv.premiumBundleFor(cctx, place, tier); bundle != nil {
-		already, perr := srv.bundlePurchased(cctx, uid, place)
+		var perr error
+		purchasedPrice, already, perr = srv.bundlePurchasedPrice(cctx, uid, place)
 		if perr != nil {
 			ctx.Log.Warn("3/37 预读捆绑包购买记录失败", "place", place, "err", perr)
 			return fail("购买失败，请重试")
+		}
+		// 已购档与本次档清单不同（铜湖 69.90 vs 89.90）时明确拒绝：
+		// 返回成功却不扣款、不发缺的道具，会让玩家以为升级成功。
+		// 北海三档共用同一份清单，跨档重试仍保持幂等成功。
+		if already && purchasedPrice != 0 && purchasedPrice != tier {
+			purchased := srv.premiumBundleFor(cctx, place, purchasedPrice)
+			if purchased == nil || !samePremiumBundleItems(purchased.Items, bundle.Items) {
+				ctx.Log.Info("3/37 已购其它档且清单不同，拒绝跨档补买", "place", place,
+					"purchased_price", purchasedPrice, "price", tier)
+				return fail("该地图已购买其它档礼包，无法重复购买")
+			}
+			sameListUpgrade = true
 		}
 		if !already {
 			planned, perr = srv.preparePremiumBundleItems(cctx, uid, bundle)
@@ -355,11 +371,26 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 		return fail("购买失败，请重试")
 	}
 	bought := false
+	boughtPrice := int64(0)
 	if bundle != nil {
-		bought, err = bundlePurchasedTx(cctx, tx, uid, place)
+		boughtPrice, bought, err = bundlePurchasedPriceTx(cctx, tx, uid, place)
 		if err != nil {
 			ctx.Log.Warn("3/37 读取捆绑包购买记录失败", "place", place, "err", err)
 			return fail("购买失败，请重试")
+		}
+	}
+	if bought {
+		switch {
+		case boughtPrice == 0:
+			// 旧标记没有档价，保持升级前的幂等成功语义。
+		case boughtPrice == tier:
+			// 同档重试：不扣款、不发放。
+		case sameListUpgrade && boughtPrice == purchasedPrice:
+			// 同清单跨档（北海三档）：保持幂等成功。
+		default:
+			ctx.Log.Info("3/37 复核发现已购其它档且清单不同，拒绝跨档补买", "place", place,
+				"purchased_price", boughtPrice, "price", tier)
+			return fail("该地图已购买其它档礼包，无法重复购买")
 		}
 	}
 	// 预读与事务内复核不一致（标记被并发删除）时 planned 可能为空：
@@ -405,7 +436,7 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 				ctx.Log.Warn("3/37 捆绑包附赠物品发放失败，整单回滚", "place", place, "price", tier, "err", gerr)
 				return fail("购买失败，请重试")
 			}
-			if merr := markBundlePurchasedTx(cctx, tx, uid, place); merr != nil {
+			if merr := markBundlePurchasedTx(cctx, tx, uid, place, tier); merr != nil {
 				ctx.Log.Warn("3/37 捆绑包购买记录写入失败，整单回滚", "place", place, "price", tier, "err", merr)
 				return fail("购买失败，请重试")
 			}

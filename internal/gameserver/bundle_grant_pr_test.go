@@ -34,15 +34,30 @@ func callNorthSeaBuyout(srv *Server, uid, packet, price int64) ([]byte, bool) {
 	return hPlaceBuyoutTx(economyTestCtx(srv, uid, tree))
 }
 
-// executeNorthSeaBuyout 走真实 dispatch（ExpectResponse=true + 回包拦截），
+const copperLakeTestPlace = "level_018_moskitnoe"
+
+func callCopperLakeBuyout(srv *Server, uid, packet, price int64) ([]byte, bool) {
+	tree := proto.Args524(proto.StrVal(copperLakeTestPlace), proto.U32(uint32(packet)), proto.U64(uint64(price)))
+	return hPlaceBuyoutTx(economyTestCtx(srv, uid, tree))
+}
+
+// executePlaceBuyout 走真实 dispatch（ExpectResponse=true + 回包拦截），
 // 用来断言客户端实际收到的成功/失败形状，而不是只查数据库状态。
-func executeNorthSeaBuyout(srv *Server, uid, packet, price int64) requestExecutionResult {
+func executePlaceBuyout(srv *Server, uid int64, place string, packet, price int64) requestExecutionResult {
 	sess := &Session{ID: 1, Userid: uid, Srv: srv, log: logging.Discard()}
 	sess.closed.Store(true)
-	tree := proto.Args524(proto.StrVal(bundleTestPlace), proto.U32(uint32(packet)), proto.U64(uint64(price)))
+	tree := proto.Args524(proto.StrVal(place), proto.U32(uint32(packet)), proto.U64(uint64(price)))
 	ctx := &Ctx{Sess: sess, Main: 3, Sub: 37, CallID: 1, Tree: tree, DecodeOK: true,
 		Log: logging.Discard(), ExpectResponse: true}
 	return srv.dispatch.executeRequest(ctx, true)
+}
+
+func executeNorthSeaBuyout(srv *Server, uid, packet, price int64) requestExecutionResult {
+	return executePlaceBuyout(srv, uid, bundleTestPlace, packet, price)
+}
+
+func executeCopperLakeBuyout(srv *Server, uid, packet, price int64) requestExecutionResult {
+	return executePlaceBuyout(srv, uid, copperLakeTestPlace, packet, price)
 }
 
 func bundleTestGold(t *testing.T, db *store.DB, uid int64) int64 {
@@ -93,14 +108,19 @@ func bundleTestTierRows(t *testing.T, db *store.DB, uid int64, itemID string) in
 	return n
 }
 
-func bundleTestMarked(t *testing.T, db *store.DB, uid int64) bool {
+func bundleTestMarkedAt(t *testing.T, db *store.DB, uid int64, place string) bool {
 	t.Helper()
 	var n int
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM kv WHERE k=?`,
-		bundlePurchaseKey(uid, bundleTestPlace)).Scan(&n); err != nil {
+		bundlePurchaseKey(uid, place)).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n == 1
+}
+
+func bundleTestMarked(t *testing.T, db *store.DB, uid int64) bool {
+	t.Helper()
+	return bundleTestMarkedAt(t, db, uid, bundleTestPlace)
 }
 
 // 首次买断北海 179.90：扣款、授权、附赠物品与购买标记在同一事务里落库。
@@ -310,7 +330,7 @@ func TestPlaceBuyoutAlreadyPurchasedSurvivesBundleDrift(t *testing.T) {
 	}
 }
 
-// 没有捆绑包配置的地图（铜湖）仍只买权限、不发道具。
+// 没有捆绑包配置的地图（通古斯卡）仍只买权限、不发道具。
 func TestPlaceBuyoutWithoutBundleDefOnlyGrantsAccess(t *testing.T) {
 	db := openStaticTestDB(t)
 	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "bundle"}}, logging.Discard(), nil)
@@ -322,14 +342,228 @@ func TestPlaceBuyoutWithoutBundleDefOnlyGrantsAccess(t *testing.T) {
 	if _, err := db.SQL.Exec(`UPDATE profile SET gold=? WHERE uid=?`, 20000, uid); err != nil {
 		t.Fatal(err)
 	}
-	tree := proto.Args524(proto.StrVal("level_018_moskitnoe"), proto.U32(3), proto.U64(8990))
+	tree := proto.Args524(proto.StrVal("level_015_tunguska"), proto.U32(1), proto.U64(2490))
 	if _, ok := hPlaceBuyoutTx(economyTestCtx(srv, uid, tree)); !ok {
-		t.Fatal("铜湖买断应回 307")
+		t.Fatal("通古斯卡买断应回 307")
 	}
 	if got := bundleTestItemCount(t, db, uid); got != 0 {
 		t.Fatalf("未配置捆绑包的地图不应发道具: %d", got)
 	}
-	if got := bundleTestAccess(t, db, uid, "level_018_moskitnoe"); got != 1 {
-		t.Fatalf("铜湖买断未授权: %d", got)
+	if got := bundleTestAccess(t, db, uid, "level_015_tunguska"); got != 1 {
+		t.Fatalf("通古斯卡买断未授权: %d", got)
+	}
+}
+
+// 铜湖扩展档 69.90：只发竿与轮，不发技能书/鱼饵/雕像；同一地图重试不再发。
+func TestPlaceBuyoutGrantsCopperLakeExtendedBundle(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if body, ok := callCopperLakeBuyout(srv, uid, 2, 6990); !ok || len(body) == 0 {
+		t.Fatal("铜湖扩展档购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("金币扣款不符: got=%d want=33010", got)
+	}
+	if got := bundleTestAccess(t, db, uid, copperLakeTestPlace); got != 1 {
+		t.Fatalf("铜湖未买断: %d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("扩展档应只发竿与轮: got=%d want=2", got)
+	}
+	for _, item := range []string{"picker_10250_cm98ml", "spin_6018"} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 1 {
+			t.Fatalf("%s 应发 1 件: got=%d", item, got)
+		}
+	}
+	for _, item := range []string{"feeder_book", "box_baits_01", "statuette_mednoe"} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 0 {
+			t.Fatalf("扩展档不应发 %s: got=%d", item, got)
+		}
+	}
+	if !bundleTestMarkedAt(t, db, uid, copperLakeTestPlace) {
+		t.Fatal("铜湖购买标记未写入")
+	}
+	if body, ok := callCopperLakeBuyout(srv, uid, 2, 6990); !ok || len(body) == 0 {
+		t.Fatal("重复购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("重复购买不得二次扣款: got=%d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("重复购买不得二次发放: got=%d", got)
+	}
+}
+
+// 铜湖全捆绑包 89.90：竿、轮、水底技能书、鱼饵套装与铜湖雕像都要到账。
+func TestPlaceBuyoutGrantsCopperLakeFullBundle(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("铜湖全捆绑包购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 31010 {
+		t.Fatalf("金币扣款不符: got=%d want=31010", got)
+	}
+	if got := bundleTestAccess(t, db, uid, copperLakeTestPlace); got != 1 {
+		t.Fatalf("铜湖未买断: %d", got)
+	}
+	// 竿 + 轮 + 技能书 + 鱼饵套装 + 雕像 = 5 行。
+	if got := bundleTestItemCount(t, db, uid); got != 5 {
+		t.Fatalf("全捆绑包附赠物品件数不符: got=%d want=5", got)
+	}
+	for _, item := range []string{
+		"picker_10250_cm98ml", "spin_6018", "feeder_book", "box_baits_01", "statuette_mednoe",
+	} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 1 {
+			t.Fatalf("%s 应发 1 件: got=%d", item, got)
+		}
+	}
+	var total, distinct int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*), COUNT(DISTINCT slot) FROM item WHERE uid=? AND container='backpack'`,
+		uid).Scan(&total, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if total != distinct {
+		t.Fatalf("槽位有重复：物品 %d 件，不同槽位只有 %d 个", total, distinct)
+	}
+	if !bundleTestMarkedAt(t, db, uid, copperLakeTestPlace) {
+		t.Fatal("铜湖购买标记未写入")
+	}
+	// 同档重试保持幂等成功；改买清单不同的 69.90 档必须回业务错误，
+	// 不能返回成功却什么都不发。
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("同档重复购买应回档案")
+	}
+	if result := executeCopperLakeBuyout(srv, uid, 2, 6990); !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("已购 89.90 改买 69.90 应回业务错误: %+v", result)
+	}
+	if got := bundleTestGold(t, db, uid); got != 31010 {
+		t.Fatalf("同一地图重复/跨档购买不得二次扣款: got=%d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 5 {
+		t.Fatalf("同一地图重复/跨档购买不得二次发放: got=%d", got)
+	}
+}
+
+// 已购 69.90 再请求 89.90：清单不同，必须回业务错误，不能静默成功。
+func TestPlaceBuyoutCopperLakeTierUpgradeRejected(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if body, ok := callCopperLakeBuyout(srv, uid, 2, 6990); !ok || len(body) == 0 {
+		t.Fatal("铜湖扩展档购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("扩展档扣款不符: got=%d want=33010", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("扩展档应发 2 件: got=%d", got)
+	}
+	result := executeCopperLakeBuyout(srv, uid, 3, 8990)
+	if !result.nativeFailure || len(result.body) == 0 {
+		t.Fatalf("已购 69.90 再买 89.90 应回业务错误: %+v", result)
+	}
+	if got := bundleTestGold(t, db, uid); got != 33010 {
+		t.Fatalf("跨档拒绝不得扣款: got=%d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 2 {
+		t.Fatalf("跨档拒绝不得补发道具: got=%d", got)
+	}
+	for _, item := range []string{"feeder_book", "box_baits_01", "statuette_mednoe"} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 0 {
+			t.Fatalf("跨档拒绝不得发 %s: got=%d", item, got)
+		}
+	}
+}
+
+// 只买 22.90 纯授权档后仍可补买 89.90：首档不写购买标记，不挡含道具档。
+// 补买按 89.90 全价收款，已付的 2290 不抵扣（见 spec Out of Scope）。
+func TestPlaceBuyoutCopperLakeAccessTierThenFullBundle(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	if body, ok := callCopperLakeBuyout(srv, uid, 1, 2290); !ok || len(body) == 0 {
+		t.Fatal("铜湖访问档购买应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 37710 {
+		t.Fatalf("访问档扣款不符: got=%d want=37710", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 0 {
+		t.Fatalf("访问档不应发道具: %d", got)
+	}
+	if bundleTestMarkedAt(t, db, uid, copperLakeTestPlace) {
+		t.Fatal("访问档不应写捆绑包购买标记")
+	}
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("补买全捆绑包应回档案")
+	}
+	if got := bundleTestGold(t, db, uid); got != 28720 {
+		t.Fatalf("补买全捆绑包扣款不符: got=%d want=28720", got)
+	}
+	if got := bundleTestAccess(t, db, uid, copperLakeTestPlace); got != 1 {
+		t.Fatalf("铜湖授权记录应仍为 1 条: %d", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 5 {
+		t.Fatalf("补买全捆绑包应发 5 件: got=%d", got)
+	}
+	if !bundleTestMarkedAt(t, db, uid, copperLakeTestPlace) {
+		t.Fatal("补买全捆绑包后购买标记未写入")
+	}
+}
+
+// 铜湖全捆绑包走真实 dispatch：成功路径必须回可解码的 307，而不是只有库变化。
+func TestPlaceBuyoutCopperLakeFullBundleDispatch(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	result := executeCopperLakeBuyout(srv, uid, 3, 8990)
+	if result.failed || result.nativeFailure || !result.hasResponse || len(result.body) == 0 {
+		t.Fatalf("铜湖全捆绑包应回成功 307: %+v", result)
+	}
+	if got := bundleTestGold(t, db, uid); got != 31010 {
+		t.Fatalf("金币扣款不符: got=%d want=31010", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 5 {
+		t.Fatalf("全捆绑包附赠物品件数不符: got=%d want=5", got)
+	}
+}
+
+// 存量部署的 kv.bundle_defs 只配过北海时，铜湖内置档不能被整表替换掉。
+func TestPlaceBuyoutCopperLakeDefaultsMergeWithOtherKV(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	raw := `[{"place":"level_012_north_sea","price":17990,"name":"北海配置",` +
+		`"items":[{"item_id":"fb_shrimp","qty":1}]}]`
+	if _, err := db.SQL.Exec(`INSERT INTO kv(k,v) VALUES('bundle_defs',?)`, raw); err != nil {
+		t.Fatal(err)
+	}
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("有其它地图 kv 配置时铜湖全捆绑包仍应可购买")
+	}
+	if got := bundleTestGold(t, db, uid); got != 31010 {
+		t.Fatalf("金币扣款不符: got=%d want=31010", got)
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 5 {
+		t.Fatalf("北海 kv 不应遮蔽铜湖内置清单: got=%d want=5", got)
+	}
+	for _, item := range []string{
+		"picker_10250_cm98ml", "spin_6018", "feeder_book", "box_baits_01", "statuette_mednoe",
+	} {
+		if got := bundleTestTierRows(t, db, uid, item); got != 1 {
+			t.Fatalf("%s 应发 1 件: got=%d", item, got)
+		}
+	}
+}
+
+// kv 同（地点+价位）配置优先于内置清单：覆盖项生效，其它内置档保留。
+func TestPlaceBuyoutCopperLakeKVOverridesSameTier(t *testing.T) {
+	srv, db, uid := bundleTestEnv(t, 40000)
+	raw := `[{"place":"level_018_moskitnoe","price":8990,"name":"覆盖铜湖",` +
+		`"items":[{"item_id":"fb_shrimp","qty":1}]}]`
+	if _, err := db.SQL.Exec(`INSERT INTO kv(k,v) VALUES('bundle_defs',?)`, raw); err != nil {
+		t.Fatal(err)
+	}
+	if body, ok := callCopperLakeBuyout(srv, uid, 3, 8990); !ok || len(body) == 0 {
+		t.Fatal("覆盖档购买应回档案")
+	}
+	if got := bundleTestItemCount(t, db, uid); got != 1 {
+		t.Fatalf("同键 kv 应覆盖内置清单: got=%d want=1", got)
+	}
+	if got := bundleTestItemQty(t, db, uid, "fb_shrimp"); got != 30 {
+		t.Fatalf("覆盖条目应按定义单位量发放: got=%d want=30", got)
+	}
+	if got := bundleTestTierRows(t, db, uid, "picker_10250_cm98ml"); got != 0 {
+		t.Fatalf("覆盖后不应再发内置竿: %d", got)
 	}
 }
