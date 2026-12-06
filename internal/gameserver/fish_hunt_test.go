@@ -289,10 +289,10 @@ func TestHookNibbleSwitchKeepsProfileHoldMultiplier(t *testing.T) {
 	}
 }
 
-// 钩型几何的抬竿惩罚必须与发鱼端的钩型筛选同源开关：档位比例独占发鱼权重
+// 钩型保持率惩罚必须与发鱼端的钩型筛选同源开关：档位比例独占发鱼权重
 // （默认配置）时钩型从未参与筛选，抬竿端不得再按同一几何单边惩罚，否则小钩
-// 遇超容量鱼会被静默判嘬饵，黑漂永远上不来鱼。solid（入口）与 hold（保持）
-// 同出 hookSolidHold，必须一起放开，只放一半仍会走 nibble 静默离场。
+// 遇超容量鱼会被静默脱钩，黑漂永远上不来鱼。嘬饵率已与几何解耦，本用例只
+// 覆盖保持率这一侧。
 func TestHookRetentionGatedBySpawnMatch(t *testing.T) {
 	spec := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
 	off := &Server{tunCache: map[string]float64{"grade_ratio_enabled": 1}, tunAt: time.Now()}
@@ -307,42 +307,68 @@ func TestHookRetentionGatedBySpawnMatch(t *testing.T) {
 	}
 	g := &RolledFish{Grade: 2, WeightG: 995, HookSpawnMatched: true}
 	on.applyHookBiteQuality(g, spec)
-	if g.HookHoldP >= .9 {
-		t.Fatalf("软匹配开启后应按超载程度降低保持率，HookHoldP=%.3f", g.HookHoldP)
+	// r=995/388≈2.56 → .98-.30×1.56≈0.511，被新下限抬到 0.75。
+	if math.Abs(g.HookHoldP-.75) > 1e-9 {
+		t.Fatalf("软匹配开启后保持率应被下限夹到 0.75，HookHoldP=%.4f", g.HookHoldP)
 	}
 }
 
-// 嘬饵开关打开时，未经过发鱼筛选的鱼不得再走 solid 抽样被判 nibble —— 这正是
-// 评审指出的 P1：solidP 与 hold 同出几何，只放开 hold 仍有约 83% 抬竿被否决。
-func TestHookNibbleGatedBySpawnMatch(t *testing.T) {
+// 嘬饵率是独立于钩型几何的固定基线：钩号大小不改变鱼想不想嘬一口。这条断言
+// 守住"小钩不再被判 85% 嘬饵"这个玩家可见的结论，与发鱼端是否经过筛选无关。
+func TestHookNibbleRateIndependentOfHookGeometry(t *testing.T) {
+	tiny := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
+	huge := gearPhysicsSpec{HookPresent: true, HookSize: 28, HookLengthMM: 24}
+	// 995g 鱼配 3.3mm 钩时 r=2.56（旧实现 solid 被压到 0.166），配 24mm 钩时 r≈0.05。
+	for _, spec := range []gearPhysicsSpec{tiny, huge} {
+		for _, matched := range []bool{false, true} {
+			s := &Server{tunCache: map[string]float64{
+				tunableHookNibbleEnabled: 1,
+				"grade_ratio_enabled":    1,
+			}, tunAt: time.Now()}
+			nibble := 0
+			const runs = 4000
+			for i := 0; i < runs; i++ {
+				f := &RolledFish{Grade: 2, WeightG: 995, HookSpawnMatched: matched}
+				s.applyHookBiteQuality(f, spec)
+				if f.BiteQuality == "nibble" {
+					nibble++
+				}
+			}
+			rate := float64(nibble) / runs
+			// 默认基线 4%，容忍 ±1.5% 抽样噪声；关键是两种钩型都必须落在这个区间，
+			// 而不是小钩 83%、大钩 4% 那种随几何剧烈摆动。
+			if math.Abs(rate-hookVacuousNibbleRate) > .015 {
+				t.Fatalf("嘬饵率必须与钩型无关且贴近基线 %.2f：钩长 %.1fmm matched=%v 实测 %.3f",
+					hookVacuousNibbleRate, spec.HookLengthMM, matched, rate)
+			}
+		}
+	}
+}
+
+// 后台可调的嘬饵率必须真的改变嘬饵概率，且 0 表示完全关闭嘬饵判定。
+func TestHookNibbleRateTunable(t *testing.T) {
 	spec := gearPhysicsSpec{HookPresent: true, HookSize: 6, HookLengthMM: 3.3}
-	s := &Server{tunCache: map[string]float64{
-		tunableHookNibbleEnabled: 1,
-		"grade_ratio_enabled":    1,
-	}, tunAt: time.Now()}
-	for i := 0; i < 200; i++ {
-		f := &RolledFish{Grade: 2, WeightG: 995}
-		s.applyHookBiteQuality(f, spec)
-		if f.BiteQuality != "solid" {
-			t.Fatalf("钩型未参与发鱼时 995g 鱼配 3.3mm 钩不得判嘬饵，第 %d 次得 %q", i, f.BiteQuality)
+	count := func(rate float64) float64 {
+		s := &Server{tunCache: map[string]float64{
+			tunableHookNibbleEnabled: 1,
+			tunableHookNibbleRate:    rate,
+		}, tunAt: time.Now()}
+		nibble := 0
+		const runs = 4000
+		for i := 0; i < runs; i++ {
+			f := &RolledFish{Grade: 2, WeightG: 995}
+			s.applyHookBiteQuality(f, spec)
+			if f.BiteQuality == "nibble" {
+				nibble++
+			}
 		}
+		return float64(nibble) / runs
 	}
-	// 筛选真正生效时仍要保留原来的嘬饵惩罚。
-	on := &Server{tunCache: map[string]float64{
-		tunableHookNibbleEnabled:      1,
-		"grade_ratio_enabled":         0,
-		tunableHookSpawnMatchStrength: 2,
-	}, tunAt: time.Now()}
-	nibble := 0
-	for i := 0; i < 200; i++ {
-		f := &RolledFish{Grade: 2, WeightG: 995, HookSpawnMatched: true}
-		on.applyHookBiteQuality(f, spec)
-		if f.BiteQuality == "nibble" {
-			nibble++
-		}
+	if got := count(0); got != 0 {
+		t.Fatalf("嘬饵率配 0 时不得产生任何嘬饵，实测 %.3f", got)
 	}
-	if nibble < 100 {
-		t.Fatalf("筛选生效时超容量鱼应有明显嘬饵概率，200 次只有 %d 次", nibble)
+	if got := count(.30); math.Abs(got-.30) > .03 {
+		t.Fatalf("嘬饵率配 0.30 时实测应贴近 0.30，实得 %.3f", got)
 	}
 }
 
@@ -684,11 +710,24 @@ func TestHookQualityPrefersDifferentFishSizes(t *testing.T) {
 	if hookScore(tiny) >= hookScore(large) {
 		t.Fatalf("大钩评分应高于小钩: tiny=%.2f large=%.2f", hookScore(tiny), hookScore(large))
 	}
-	if solid, _ := hookSolidHold(100, large); solid >= .9 {
-		t.Fatalf("大钩遇 100g 小鱼不应有稳定入口，solid=%.2f", solid)
+	// 嘬饵率与钩型无关：无论鱼大鱼小、钩大钩小，稳定入口概率都停在基线。
+	if solid, _ := hookSolidHold(100, large); math.Abs(solid-hookVacuousSolid) > 1e-9 {
+		t.Fatalf("大钩遇小鱼时嘬饵率不得随几何摆动，solid=%.2f 期望 %.2f", solid, hookVacuousSolid)
 	}
-	if solid, _ := hookSolidHold(20_000, tiny); solid >= .9 {
-		t.Fatalf("小钩遇 20kg 大鱼不应有稳定入口，solid=%.2f", solid)
+	if solid, _ := hookSolidHold(20_000, tiny); math.Abs(solid-hookVacuousSolid) > 1e-9 {
+		t.Fatalf("小钩遇大鱼时嘬饵率不得随几何摆动，solid=%.2f 期望 %.2f", solid, hookVacuousSolid)
+	}
+	// 但钩门容量仍必须影响保持率：小钩挂 20kg 大鱼要按超载程度掉保持率，
+	// 且下限不低于 0.75，避免静默脱钩替代"钩条被拉断"。
+	if _, hold := hookSolidHold(20_000, tiny); hold >= 1 || hold < .75 {
+		t.Fatalf("小钩遇超容量大鱼时保持率应在 [0.75,1) 区间，实得 %.3f", hold)
+	}
+	// 发鱼端的软匹配仍然区分大小钩，这是"大钩不上小鱼"的正确落点。
+	if compat := hookSpawnCompatibility(100, large); compat >= .9 {
+		t.Fatalf("大钩遇 100g 小鱼的发鱼兼容度应显著降低，实得 %.3f", compat)
+	}
+	if compat := hookSpawnCompatibility(3000, tiny); compat >= .9 {
+		t.Fatalf("小钩遇 3000g 大鱼的发鱼兼容度应显著降低，实得 %.3f", compat)
 	}
 }
 

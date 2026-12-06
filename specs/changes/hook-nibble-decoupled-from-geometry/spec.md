@@ -1,0 +1,66 @@
+# 嘬饵率与钩型几何解耦
+
+Status: in-progress
+
+## Problem Statement
+
+嘬饵判定（首次抬竿被判成"鱼只嘬了饵、没吞钩"）的概率此前由钩型几何算出：`solid = .96 - .45*max(0, r-.8)` 再按 `r<.25` 乘 `0.55+1.8r` 并夹到 `[0.15, 0.96]`，其中 `r = 鱼重 / hookGapeG`、`hookGapeG = 8.0 × 钩体长度mm³ × 1.35`。这套公式把"钩太小"直接翻译成"高概率空竿"：
+
+- 新手初始钩（号数 6、钩体长度 3.3mm，`8.0×3.3³≈287g`，乘过载系数后 `hookGapeG≈388g`）遇上 995g 鱼时 `r≈2.56`、`solid=0.166`，抬竿有 83.4% 被判嘬饵静默离场；遇上 1737g 时 85.0%。
+- 同时 `hold` 又按同一几何扣一次脱钩率，3.3mm 钩 + 995g 鱼的综合失败率 91.5%（先 `1-solid` 判嘬饵，没判中再抽 `1-hold`）。
+- 反过来 24mm 大钩遇 100g 小鱼 `r≈0.0007`，`solid` 被压到 0.529（嘬饵 47.1%），同样大批空竿。
+- 站内鱼重分布里 500g~1kg 占 47.5%，手竿中位鱼重 860g，恰好整段落在新手钩的失败区。
+
+本体规则里钩号只决定钩条强度与外观，没有"鱼嘴太大咬不住小钩"的判定（`internal/gameserver/gear_physics.go:472-478` 注释已自认该几何是假想模型）。嘬饵是鱼对饵料的试探行为，取决于饵型、水温、鱼种习性与摄食欲望，与钩号大小无关。
+
+## Solution
+
+1. **嘬饵率与钩型几何彻底解耦**：`solidP = 1 - hook_nibble_rate`，默认嘬饵率 4%，与鱼重、钩号、钩门容量都无关。型号级差异只走后台钩型档案的 `solid_scale`。
+2. **保持率下限从 0.50 提到 0.75**：钩门塞不下更大的鱼嘴是几何事实，超载仍按 `hold = clamp(.98-.30*(r-1), .75, .98)` 下降，但主要后果交给钩条强度（`HookStrengthKg` 断件路径）表现成拉断/拉直，而不是静默脱钩。
+3. **大小钩与大小鱼的匹配只留在发鱼端**：`hookSpawnCompatibility` 的 `r<0.25` 与 `r>1` 分支继续按钩型软匹配偏置档位权重——这是"这条鱼基本不来"，发生在鱼被推到玩家面前之前，不是空竿惩罚。
+4. **`hold` 的同源闸门保留，`solidP` 退出该闸门**：`hold` 仍只在 `RolledFish.HookSpawnMatched` 为真时按几何下降，未筛选时固定 1；`solidP` 不再受此约束，否则默认配置（档位比例开启）下嘬饵开关会完全空转。
+5. **嘬饵率可调**：新增 tunable `hook_nibble_rate`，范围 `0..1`，默认 `0.04`；后台"鱼口与规则 → 其它"页新增浮点输入框。置 0 即完全关闭嘬饵判定（与 `hook_nibble_enabled=0` 的区别是后者连开关都不算打开）。
+
+## User Stories
+
+1. 作为新手玩家，我用初始 3.3mm 钩钓到 500g~1kg 的主流鱼时，抬竿应当大概率中鱼，而不是八成空竿。
+2. 作为管理员，我希望嘬饵率是一个独立可调的数值，能按服务器手感在 0%~100% 之间调，而不是被钩号几何锁死。
+3. 作为玩家，我换大钩时应当更容易遇到大鱼、换小钩更容易遇到小鱼，但两种钩都不会因为"钩不对"而在抬竿瞬间被静默否决。
+4. 边界：超容量鱼被拉直/拉断钩是可见的物理反馈；蓝冠天命鱼继续绕过全部钩型判定。
+
+## Implementation Decisions
+
+- `internal/gameserver/fish_hunt.go`：新增 `hookVacuousNibbleRate = .04` 与 `hookVacuousSolid`；`hookSolidHold` 拆成 `hookSolidHoldAt(solid, weightG, spec)`，只负责保持率；`solid` 参数由调用方给定。
+- `internal/gameserver/fish_hunt.go`：新增 `(s *Server) hookSolidP() float64`，读 `hook_nibble_rate`（默认 4%），NaN/Inf 回退默认值，结果夹到 `[0,1]`。
+- `internal/gameserver/fish_hunt.go`：`applyHookBiteQuality` 改为 `solid, hold := hookSolidHoldAt(s.hookSolidP(), f.WeightG, spec)`；`if !f.HookSpawnMatched { hold = 1 }`（不再清 solid）。
+- `internal/gameserver/fish_hunt.go`：`hookSolidHold` 的保持率下限 `.50` → `.75`。
+- `internal/admin/api.go`：`hook_nibble_rate` 走浮点校验 `[0,1]`，越界返回 `admin.api.hook_nibble_rate_range`。
+- `internal/admin/web/app/pages/rules.js`：在"钩型与咬口"分组内、`hook_spawn_match_strength` 之后新增 `hook_nibble_rate` 浮点行（min 0、max 1、默认 0.04）。
+- 文案：`internal/admin/web/app/locales/{zh,en,ru,ja,fr}.json` 改写 `admin.rules.close_4`、`admin.m3.t001`、`admin.hooks.hook_2`，新增 `admin.rules.hook_nibble_rate`、`admin.rules.hook_nibble_rate_help`、`admin.api.hook_nibble_rate_range`；`locales.data.js` 由 `tools/gen_admin_i18n.py` 重新生成，不手改。
+- 数据与迁移：只写现有 `tunables` 键值表，无表结构变更。已有服务器未配置该键时按 4% 生效。
+- 兼容：无客户端协议变化；`hookSolidHold` 对外签名不变（内部转调 `hookSolidHoldAt`），钩型档案的 `solid_scale`/`hold_scale`/两个 floor 字段语义不变。
+
+## Testing Decisions
+
+- `TestHookNibbleRateIndependentOfHookGeometry`：3.3mm 与 24mm 两种钩、`HookSpawnMatched` 真/假四种组合各抽 4000 次，嘬饵率必须都落在 4%±1.5%。
+- `TestHookNibbleRateTunable`：`hook_nibble_rate=0` 必须零嘬饵；`=0.30` 实测落在 0.30±0.03。
+- `TestHookQualityPrefersDifferentFishSizes`：保留大小钩 `hookScore` 排序；新增断言 `hookSolidHold` 的 solid 恒为基线、`hold` 落在 `[0.75,1)`、发鱼端 `hookSpawnCompatibility` 仍显著区分大小钩。
+- `TestStrikeHookGateEndToEnd`：四个子用例走完整 14/11——档位比例开启未筛选、保底奖杯跳过筛选、软匹配生效（三者都必须挂上鱼且 `BiteQuality=solid`），以及嘬饵率置 1 时必须判 `nibble` 且不挂鱼。
+- `TestHookRetentionGatedBySpawnMatch`：未筛选时 `HookHoldP=1`；软匹配生效后 995g+3.3mm 的保持率必须掉到 0.75（新下限）而不是 0.511。
+- 回滚后变红：删掉 `hookSolidP()` 改用固定 `hookVacuousSolid` 后 `TestHookNibbleRateTunable` 红；把 `solid` 重新按 `r` 压回 `hookSolidHoldAt` 后 `TestHookNibbleRateIndependentOfHookGeometry` 与 `TestStrikeHookGateEndToEnd` 红。
+
+## Out of Scope
+
+- 不改客户端协议、14/15 推送语义与 14/9/14/11 判定流程。
+- 不改发鱼端 `hookSpawnCompatibility` 的公式与 `hook_spawn_match_strength` 的档位权重逻辑。
+- 不改钩条强度断件路径（`gear_damage.go` 的 `part:"hook"` 候选）。
+- 不重新标定钩型档案 `hook_bite_profile` 的现有倍率字段与默认值（线上 1141 行全部为 1.0）。
+
+## Further Notes
+
+- `[事实]` `hookGapeG = clamp(8.0 × 钩体长度mm³, 50, 2_000_000) × 1.35`；3.3mm → 容量 287g / 钩门 388g，5.5mm → 1331g / 1797g，10mm → 8000g / 10800g。
+- `[事实]` 旧公式在 3.3mm 钩上的嘬饵率：100g→4%、300g→4%、500g→26%、995g→83%、1737g→85%；同一尾 995g 鱼另抽保持率后综合失败 91.5%。
+- `[事实]` 站内 7315 条发鱼记录中 500g~1kg 占 47.5%，手竿 n=193 的 P50 为 860g。
+- `[事实]` 本体规则里钩号只决定强度与外观，`gear_physics.go` 注释自认"鱼嘴太大咬不住小钩"是假想模型、默认关闭。
+- `[假设]` 4% 的默认嘬饵率与玩家"偶尔空一竿"的手感一致；若服务器想更严厉，可由管理员上调 `hook_nibble_rate`，不需要改代码。
+- `[假设]` 保持率下限取 0.75：超容量鱼仍有可见的跑鱼率，但不会把"钩太小"变成主要失败原因。该值没有官方对照样本，是按"超载后果应由断钩/拉直承担"定的手感下限。
