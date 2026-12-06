@@ -50,7 +50,7 @@ mkdir -p "${STAGE}/bin" "${STAGE}/certs"
 
 echo "Building ${VERSION} from ${COMMIT_SHA}"
 LDFLAGS="-s -w -X 'rf4server/internal/buildinfo.Version=${VERSION}' -X 'rf4server/internal/buildinfo.BuildTs=${BUILD_NUM_TS}' -X 'rf4server/internal/buildinfo.GitCommit=${SHORT_SHA}' -X 'rf4server/internal/buildinfo.SourceDir=${ROOT}'"
-for command in gateway gameserver seed; do
+for command in gateway gameserver admin seed; do
   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" \
     -o "${STAGE}/bin/${command}.exe" "./cmd/${command}"
 done
@@ -170,11 +170,6 @@ cat > "${RELEASE_NOTES}" <<EOF
 $(git log --invert-grep --grep='^chore(release):' -20 --format='- @%h %s')
 EOF
 cp "${RELEASE_NOTES}" "${STAGE}/Release-Notes.md"
-
-if [[ -e "${STAGE}/bin/admin.exe" ]]; then
-  echo "refusing to package standalone admin.exe; admin is embedded in launcher" >&2
-  exit 1
-fi
 
 if find "${STAGE}" -type f \( -name 'rf4server.db' -o -name '*.db-wal' -o -name '*.db-shm' \) | grep -q .; then
   echo "refusing to package runtime save files" >&2

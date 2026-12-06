@@ -11,7 +11,7 @@ SOURCEDIR ?= $(subst \,/,$(CURDIR))
 GITCOMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
 LDFLAGS := -s -w -X 'rf4server/internal/buildinfo.Version=$(VERSION)' -X 'rf4server/internal/buildinfo.BuildTs=$(BUILDTS)' -X 'rf4server/internal/buildinfo.GitCommit=$(GITCOMMIT)' -X 'rf4server/internal/buildinfo.SourceDir=$(SOURCEDIR)'
 
-CMDS := gateway gameserver seed
+CMDS := gateway gameserver admin seed
 ifeq ($(OFFLINE_TOOLS),1)
 CMDS += import-character local-membership
 endif
@@ -27,7 +27,6 @@ build:
 ifeq ($(OFFLINE_TOOLS),1)
 	$(GO) build -trimpath -ldflags "$(LDFLAGS) -H=windowsgui" -o "启动游戏.exe" ./cmd/local-launcher
 endif
-	@rm -f $(BIN)/admin.exe
 	@echo "build -> $(BIN)/"
 
 test: vet doccheck
