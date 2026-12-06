@@ -87,6 +87,28 @@ func TestEnsureStaticIsAtomicAndContentVersioned(t *testing.T) {
 	}
 }
 
+// 系统临时目录不可用时 seed 仍须成功：主库连接 temp_store=MEMORY，
+// INSERT ... SELECT 的语句日志/排序不落 %TEMP%。回滚该 pragma 后 Windows 上
+// 报 "复制 item_catalog: unable to open database file (14)"。
+func TestEnsureDoesNotDependOnSystemTempDir(t *testing.T) {
+	source := repoStaticPath(t)
+	missing := filepath.Join(t.TempDir(), "no-such-temp-dir")
+	for _, k := range []string{"TEMP", "TMP", "TMPDIR", "SQLITE_TMPDIR"} {
+		t.Setenv(k, missing)
+	}
+	cfg := &config.Config{
+		SQLite: config.SQLite{Path: filepath.Join(t.TempDir(), "target.db")},
+		Game:   config.Game{DefaultUserid: 1000001},
+	}
+	res, err := Ensure(context.Background(), cfg, source, "", "", testLogger{})
+	if err != nil {
+		t.Fatalf("临时目录不可用时 seed 失败: %v", err)
+	}
+	if !res.Seeded {
+		t.Fatalf("首次 seed 应执行静态导入: %+v", res)
+	}
+}
+
 func TestAttachStaticSourceIsReadOnly(t *testing.T) {
 	source := repoStaticPath(t)
 	db, err := store.Open(filepath.Join(t.TempDir(), "target.db"))

@@ -1,7 +1,7 @@
 // RF4 管理后台入口：登录、框架、导航。各页面按需加载。
 // 视觉与结构以演示页 RF4-管理工作台.html v177 为准：
 // body 直接是两列网格（aside.rail + main），页面顶部是照片横幅 hero，下面是 .work 双栏。
-import { h, $, api, post, icon, getToken, setToken, onAuth, route, render, navigate, toast, errText, parseHash, setHeroStats, loginDialog, reloadPage } from './core.js';
+import { h, $, api, post, icon, getToken, setToken, onAuth, route, render, navigate, replaceHash, toast, errText, parseHash, setHeroStats, loginDialog, reloadPage } from './core.js';
 import { t, tr } from './i18n.js';
 
 // 保留各页说明作为链接提示；常驻导航只展示图标与页名。
@@ -22,6 +22,13 @@ const NAV = [
 const PAGES = {
   dashboard: () => import('./pages/dashboard.js'),
   players: () => import('./pages/players.js'),
+  accounts: async () => ({
+    default: () => {
+      replaceHash('#players/accounts');
+      render();
+      return [];
+    },
+  }),
   mail: () => import('./pages/mail.js'),
   rules: () => import('./pages/rules.js'),
   waters: () => import('./pages/waters.js'),

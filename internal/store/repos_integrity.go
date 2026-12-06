@@ -46,6 +46,9 @@ var RuntimeTables = []string{
 	// rf4records 官方周纪录捕获表：tools/fetch_rf4records.py（外部证据管道）写入，
 	// 运营数据，非静态资料也非玩家存档。
 	"rf4records_catch",
+	// 玩家登录账号与管理员建号审计：属于运营配置与登录身份，不进玩家存档，
+	// 也不许 seed 覆盖（重跑 seed 清掉账号等于把玩家挡在门外）。
+	"gw_account", "gw_account_log",
 }
 
 // TableOwnership 返回每张用户表的唯一归属。静态、玩家、运行时三组必须互不相交。

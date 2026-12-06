@@ -7,8 +7,19 @@ import {
   getToken, loginDialog,
 } from '../core.js';
 import { itemIcon } from '../widgets.js';
+import {
+  accountsTab, openCreateAccountDialog, openResetPasswordDialog, toggleAccountStatus, deleteAccountWithConfirm,
+} from './accounts.js';
 
-const TABS = [['profile', t('admin.players.t605')], ['items', t('admin.players.t606')], ['keepnet', t('admin.players.keepnet')], ['records', t('admin.players.fish')], ['skills', t('admin.players.skill')], ['mail', t('admin.players.t610')]];
+const TABS = [
+  ['profile', t('admin.players.t605')],
+  ['items', t('admin.players.t606')],
+  ['keepnet', t('admin.players.keepnet')],
+  ['records', t('admin.players.fish')],
+  ['skills', t('admin.players.skill')],
+  ['mail', t('admin.players.t610')],
+  ['accounts', t('admin.accounts.title')],
+];
 const GRADE = [t('admin.players.t611'), t('admin.players.t612'), t('admin.players.t613'), t('admin.players.t614'), t('admin.players.t615')];
 const cents = (v) => (Number(v || 0) / 100).toFixed(2).replace(/\.00$/, '');
 let QUERY = '';
@@ -29,7 +40,8 @@ export default async function players(params, scope) {
       ], ib(t('admin.players.t622'), null, hint(t('admin.players.player_3')))),
     ];
   }
-  const tab = TABS.some(([k]) => k === tabParam) ? tabParam : 'profile';
+  const isAccountsAlias = uidParam === 'accounts';
+  const tab = isAccountsAlias ? 'accounts' : (TABS.some(([k]) => k === tabParam) ? tabParam : 'profile');
   const tabLabel = (TABS.find(([k]) => k === tab) || [])[1];
 
   let list = [], listError = '', request = 0;
@@ -43,8 +55,8 @@ export default async function players(params, scope) {
   };
   await loadList();
   if (!isCurrent()) return [];
-  const uid = uidParam || (list[0] ? String(list[0].uid) : '');
-  if (!uidParam && uid) { navigate('players', uid, tab); return []; }
+  const uid = isAccountsAlias ? (list[0] ? String(list[0].uid) : '') : (uidParam || (list[0] ? String(list[0].uid) : ''));
+  if (!uidParam && !isAccountsAlias && uid) { navigate('players', uid, tab); return []; }
 
   const whoRow = h('div', { class: 'whorow', role: 'group', 'aria-label': t('admin.players.player_4') });
   const presence = row => {
@@ -59,7 +71,7 @@ export default async function players(params, scope) {
         type: 'button', dataset: {uid: p2.uid}, 'aria-pressed': String(String(p2.uid) === String(uid)),
         class: String(p2.uid) === String(uid) ? 'roster-option on' : 'roster-option',
         onclick: () => { if (String(p2.uid) !== String(uid)) navigate('players', p2.uid, tab); },
-      }, h('span', { class:'player-identity' }, h('strong', {text:p2.name, title:p2.name}), h('small', { text:'UID ' + p2.uid })),
+      }, h('span', { class:'player-identity' }, h('strong', {text:p2.name, title:p2.name}), h('small', { text:'UID ' + p2.uid + (p2.account_username ? ' · @' + p2.account_username : '') })),
       h('span', {class:'roster-level', text:`Lv.${p2.level}`}), h('span', {class:'roster-state'}, presence(p2), p2.banned ? h('small',{text:t('admin.players.t628')}) : null),
       h('span', {class:'roster-mark', 'aria-hidden':'true'}, String(p2.uid) === String(uid) ? icon('check',16) : null))))
         : h('span', { class: 'hint', text: listError ? t('admin.players.roster_error', { error: listError }) : QUERY ? t('admin.players.none') : t('admin.players.none_2') }),
@@ -72,10 +84,33 @@ export default async function players(params, scope) {
   let refreshPresence = () => {};
   const search = searchBox(t('admin.players.search_2'), debounce((v) => { QUERY = v; loadList().then(() => { drawWho(); refreshPresence(); }); }, 260), QUERY);
   search.querySelector('input').setAttribute('aria-label',t('admin.players.search_2'));
-  const searchRow = h('div', { class: 'roster-toolbar' }, h('h3', {text:t('admin.players.switch')}), search);
+  const createAccountBtn = btn(t('admin.accounts.create'), () => openCreateAccountDialog({
+    onCreated: () => { QUERY = ''; if (isCurrent()) render(); },
+    onManageProfile: (created) => navigate('players', created.userid, 'profile'),
+  }), 'primary sm', { icon: 'plus' });
+  const searchRow = h('div', { class: 'roster-toolbar' },
+    h('h3', { text: t('admin.players.switch') }),
+    h('div', { class: 'roster-actions' }, search, createAccountBtn));
 
-  const tabsEl = pageTabs(TABS, tab, (k) => navigate('players', uid, k));
+  const tabsEl = pageTabs(TABS, tab, (k) => {
+    if (k === 'accounts') { if (uid) navigate('players', uid, 'accounts'); else navigate('players', 'accounts'); return; }
+    if (uid) navigate('players', uid, k);
+    else navigate('players');
+  });
   setCrumbTail(tabLabel);
+
+  if (tab === 'accounts') {
+    const accountsWork = await accountsTab({
+      onOpenPlayer: (targetUid) => navigate('players', targetUid, 'profile'),
+      onChanged: () => { if (isCurrent()) loadList(); },
+    });
+    if (!isCurrent()) return [];
+    return [
+      pageHead(t('admin.players.player'), t('admin.players.view')),
+      tabsEl,
+      accountsWork,
+    ];
+  }
 
   let p = null;
   if (uid) { try { p = await api('/api/players/detail?uid=' + encodeURIComponent(uid)); } catch (e) { p = null; } }
@@ -168,6 +203,24 @@ export default async function players(params, scope) {
   const pane = builders[tab](p, reload, scope.setLeaveGuard);
 
   const hh = p.happy_hour || {};
+  const acct = p.account || null;
+  const accountAside = acct
+    ? ib(t('admin.accounts.account_section'), null,
+      kv([
+        [t('admin.accounts.username'), acct.username],
+        [t('admin.accounts.status'), badge(acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active'), acct.status === 'disabled' ? 'bad' : 'ok')],
+        acct.note ? [t('admin.accounts.note'), acct.note] : null,
+      ]),
+      h('div', { class: 'row', style: { gap: '6px', marginTop: '10px', flexWrap: 'wrap', borderBottom: '0', padding: '0', justifyContent: 'flex-start' } },
+        btn(t('admin.accounts.reset_password'), () => openResetPasswordDialog(acct, { onUpdated: reload }), 'ghost sm'),
+        btn(acct.status === 'active' ? t('admin.accounts.disable') : t('admin.accounts.enable'),
+          () => toggleAccountStatus(acct, { onUpdated: reload }), 'ghost sm'),
+        btn(t('admin.accounts.delete_with_profile'), () => deleteAccountWithConfirm(acct, {
+          onDeleted: () => { replaceHash('#players'); render(); },
+        }), 'danger sm')),
+      hint(t('admin.accounts.profile_reset_hint')))
+    : ib(t('admin.accounts.account_section'), null, hint(t('admin.accounts.no_account_hint')));
+
   const aside = [
     ib(t('admin.players.t664'), null, status, kv([
       ['UID', String(p.uid)],
@@ -178,6 +231,7 @@ export default async function players(params, scope) {
       [t('admin.players.t671'), p.membership === 1 ? (p.membership_active === false ? t('admin.players.t672') : t('admin.players.t673')) : p.membership === 2 ? t('admin.players.t674') : t('admin.players.t675')],
       [t('admin.players.login_5'), p.last_login ? relTime(p.last_login) : '—'],
     ])),
+    accountAside,
     ib(t('admin.players.keepnet_2'), null, kv([
       [t('admin.players.t678'), t('admin.players.item_count', { count: p.item_count || 0 })],
       [t('admin.players.keepnet'), t('admin.players.fish_count', { count: p.keepnet_count || 0 })],

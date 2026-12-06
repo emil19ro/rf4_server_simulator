@@ -114,7 +114,7 @@ func (s *RealtimeServer) Listen() error {
 	if err != nil {
 		return fmt.Errorf("realtime 监听 %s: %w", s.cfg.RealtimeAddr, err)
 	}
-	s.ln = ln
+	s.ln = config.WrapLocalOnlyListener(ln, s.log, "gateway.realtime")
 	s.log.Info("realtime TCP 监听", "addr", s.cfg.RealtimeAddr)
 	return nil
 }
@@ -133,6 +133,15 @@ func (s *RealtimeServer) Serve() error {
 		nc, err := s.ln.Accept()
 		if err != nil {
 			return err
+		}
+		if !config.IsLocalOrLANAddr(nc.RemoteAddr()) {
+			remote := ""
+			if nc.RemoteAddr() != nil {
+				remote = nc.RemoteAddr().String()
+			}
+			s.log.Warn("拒绝公网 realtime 连接（本项目仅限本地或局域网游玩）", "remote", remote)
+			_ = nc.Close()
+			continue
 		}
 		s.sem <- struct{}{}
 		go func() {

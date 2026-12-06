@@ -177,6 +177,15 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("GET /api/about", s.handleAbout)                // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/release-notes", s.handleReleaseNotes) // 匿名只读：不登录也能看
 
+	// 玩家账号管理：管理员在这里创建普通玩家账号（玩家不能自助注册）。
+	// 注意：这些路由走后台 JWT 鉴权，与玩家账号（gw_account）完全无关——
+	// 玩家用户名/密码在 /api/login 上必然校验失败，因此无法登录后台。
+	mux.HandleFunc("GET /api/accounts", auth(s.handleAccountList))
+	mux.HandleFunc("POST /api/accounts", auth(s.handleAccountCreate))
+	mux.HandleFunc("POST /api/accounts/update", auth(s.handleAccountUpdate))
+	mux.HandleFunc("POST /api/accounts/delete", auth(s.handleAccountDelete))
+	mux.HandleFunc("GET /api/accounts/logs", auth(s.handleAccountLogs))
+
 	// 生态编辑器前端资源独立 embed 在 internal/ecology/paint/web，始终不缓存。
 	paintAssets := http.StripPrefix("/paint-assets/", http.FileServer(http.FS(paint.WebFS())))
 	mux.Handle("GET /paint-assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -235,6 +244,11 @@ func (s *Server) Start() (<-chan error, error) {
 	if err != nil {
 		return nil, err
 	}
+	var warnLog logger
+	if s.log != nil {
+		warnLog = s.log.l
+	}
+	ln = config.WrapLocalOnlyListener(ln, warnLog, "admin_http")
 	s.ln = ln
 	errCh := make(chan error, 1)
 	go func() {
@@ -823,17 +837,20 @@ func (s *Server) handleSkillGainModeSet(w http.ResponseWriter, r *http.Request) 
 // ---- 玩家管理 ----
 
 type playerRow struct {
-	UID         int64   `json:"uid"`
-	Name        string  `json:"name"`
-	Level       int64   `json:"level"`
-	XP          int64   `json:"xp"`
-	Silver      int64   `json:"silver"`
-	Gold        int64   `json:"gold"`
-	Bank        int64   `json:"bank"`
-	Banned      bool    `json:"banned"`
-	Online      bool    `json:"online"`
-	OnlineKnown bool    `json:"online_known"`
-	Updated     float64 `json:"updated_ts"`
+	UID             int64   `json:"uid"`
+	Name            string  `json:"name"`
+	Level           int64   `json:"level"`
+	XP              int64   `json:"xp"`
+	Silver          int64   `json:"silver"`
+	Gold            int64   `json:"gold"`
+	Bank            int64   `json:"bank"`
+	Banned          bool    `json:"banned"`
+	Online          bool    `json:"online"`
+	OnlineKnown     bool    `json:"online_known"`
+	Updated         float64 `json:"updated_ts"`
+	AccountUsername string  `json:"account_username,omitempty"`
+	AccountStatus   string  `json:"account_status,omitempty"`
+	AccountNote     string  `json:"account_note,omitempty"`
 }
 
 func (s *Server) handlePlayers(w http.ResponseWriter, r *http.Request) {
@@ -842,12 +859,12 @@ func (s *Server) handlePlayers(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	rows := make([]playerRow, 0)
 	var err error
+	const selectCols = `SELECT p.uid, p.name, p.level, p.xp, p.silver, p.gold, p.bank, COALESCE(p.banned,0), COALESCE(p.updated_ts,0), COALESCE(a.username,''), COALESCE(a.status,''), COALESCE(a.note,'') FROM profile p LEFT JOIN gw_account a ON a.userid = p.uid`
 	if q == "" {
-		err = queryPlayers(ctx, s.db, &rows,
-			`SELECT uid, name, level, xp, silver, gold, bank, COALESCE(banned,0), COALESCE(updated_ts,0) FROM profile ORDER BY uid LIMIT 100`)
+		err = queryPlayers(ctx, s.db, &rows, selectCols+` ORDER BY p.uid LIMIT 100`)
 	} else {
 		err = queryPlayers(ctx, s.db, &rows,
-			`SELECT uid, name, level, xp, silver, gold, bank, COALESCE(banned,0), COALESCE(updated_ts,0) FROM profile WHERE CAST(uid AS TEXT)=? OR name LIKE '%'||?||'%' ORDER BY uid LIMIT 100`, q, q)
+			selectCols+` WHERE CAST(p.uid AS TEXT)=? OR p.name LIKE '%'||?||'%' OR COALESCE(a.username,'') LIKE '%'||?||'%' OR COALESCE(a.note,'') LIKE '%'||?||'%' ORDER BY p.uid LIMIT 100`, q, q, q, q)
 	}
 	if err != nil {
 		httpError(w, 500, err)
@@ -901,7 +918,7 @@ func queryPlayers(ctx context.Context, db *store.DB, out *[]playerRow, q string,
 	for rows.Next() {
 		var p playerRow
 		var banned int64
-		if err := rows.Scan(&p.UID, &p.Name, &p.Level, &p.XP, &p.Silver, &p.Gold, &p.Bank, &banned, &p.Updated); err != nil {
+		if err := rows.Scan(&p.UID, &p.Name, &p.Level, &p.XP, &p.Silver, &p.Gold, &p.Bank, &banned, &p.Updated, &p.AccountUsername, &p.AccountStatus, &p.AccountNote); err != nil {
 			return err
 		}
 		p.Banned = banned != 0
@@ -941,6 +958,11 @@ func (s *Server) handlePlayerDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	skillTotal, skillSpent, skillBonus, skillAvail := s.db.SkillPointsAvailable(ctx, uid)
 	happy, _ := s.db.GetHappyHourStatus(ctx, uid, time.Now())
+	var linkedAccount any
+	if acc, found, aerr := s.db.LookupAccountByUserid(ctx, uid); aerr == nil && found && acc != nil {
+		v := newAccountView(*acc, true, p.Name, p.Level)
+		linkedAccount = v
+	}
 	writeJSON(w, map[string]any{
 		"uid": p.UID, "name": p.Name, "level": p.Level, "xp": p.XP,
 		"silver": p.Silver, "gold": p.Gold, "bank": p.Bank,
@@ -953,6 +975,7 @@ func (s *Server) handlePlayerDetail(w http.ResponseWriter, r *http.Request) {
 		"skill_total": skillTotal, "skill_spent": skillSpent,
 		"skill_bonus": skillBonus, "available_points": skillAvail,
 		"happy_hour": happy,
+		"account":    linkedAccount,
 	})
 }
 

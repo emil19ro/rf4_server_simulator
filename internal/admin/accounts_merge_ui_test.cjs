@@ -1,0 +1,241 @@
+// 玩家管理与玩家账号融合 + 创建账号交互 UI 美化回归测试：
+//   1) 左栏已合并为 12 项导航，#accounts 自动跳转到 #players/accounts；
+//   2) 创建玩家账号弹窗在深色/浅色下具备全宽输入框、主按钮暖金高亮、随机密码生成、
+//      Enter 提交、表单校验、创建成功凭证回执以及「管理玩家档案」跳转；
+//   3) 账号列表展示关联档案并支持删除账号（提示连带清空档案）；
+//   4) 玩家详情右栏展示关联登录账号卡片及快捷操作，零页面错误。
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const webRoot = path.join(__dirname, 'web');
+
+async function openMockAdmin(browser, { theme = 'dark', hash = '#players/accounts' } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  const writes = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+
+  let accounts = [
+    {
+      userid: 1001001,
+      username: 'existing_user',
+      status: 'active',
+      note: '老玩家',
+      created_by: 'admin',
+      created_ts: 1700000000,
+      has_profile: true,
+      profile_name: '老渔夫',
+      profile_level: 12,
+    },
+  ];
+  let players = [
+    {
+      uid: 1001001,
+      name: '老渔夫',
+      level: 12,
+      xp: 4200,
+      silver: 15000,
+      gold: 200,
+      bank: 0,
+      banned: false,
+      online: false,
+      online_known: true,
+      account_username: 'existing_user',
+      account_status: 'active',
+    },
+  ];
+
+  await page.addInitScript(({ theme }) => {
+    localStorage.setItem('rf4_admin_token', 'fixture-token');
+    localStorage.setItem('rf4.theme', theme);
+  }, { theme });
+
+  await page.route('**/*', async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const p = url.pathname;
+    if (p === '/' || p.startsWith('/app/')) {
+      const file = path.join(webRoot, p === '/' ? 'index.html' : p.slice(1));
+      return fs.existsSync(file) ? route.fulfill({ path: file }) : route.fulfill({ status: 404, body: '' });
+    }
+    if (p === '/api/me') return route.fulfill({ json: { username: 'admin' } });
+    if (p === '/api/dashboard') return route.fulfill({ json: { sessions: 0, players: players.length, tunables: 12 } });
+    if (p === '/api/accounts' && req.method() === 'GET') {
+      return route.fulfill({ json: accounts });
+    }
+    if (p === '/api/accounts' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      writes.push([p, body]);
+      const created = {
+        userid: 1001002,
+        username: body.username,
+        status: 'active',
+        note: body.note || '',
+        created_by: 'admin',
+        created_ts: Math.floor(Date.now() / 1000),
+        has_profile: true,
+        profile_name: body.nickname || body.username,
+        profile_level: 1,
+      };
+      accounts = [...accounts, created];
+      players = [...players, {
+        uid: created.userid,
+        name: created.profile_name,
+        level: 1,
+        xp: 0,
+        silver: 5000,
+        gold: 0,
+        bank: 0,
+        banned: false,
+        online: false,
+        online_known: true,
+        account_username: created.username,
+        account_status: 'active',
+      }];
+      return route.fulfill({ json: created });
+    }
+    if (p === '/api/accounts/delete') {
+      const body = req.postDataJSON();
+      writes.push([p, body]);
+      accounts = accounts.filter((a) => a.userid !== body.userid);
+      players = players.filter((pl) => pl.uid !== body.userid);
+      return route.fulfill({ json: { deleted: true, userid: body.userid, profile_deleted: true } });
+    }
+    if (p === '/api/players') {
+      return route.fulfill({ json: players });
+    }
+    if (p === '/api/players/detail') {
+      const uid = Number(url.searchParams.get('uid'));
+      const pl = players.find((item) => item.uid === uid) || players[0];
+      const acc = accounts.find((item) => item.userid === pl?.uid) || null;
+      return route.fulfill({
+        json: {
+          ...pl,
+          membership: 0,
+          membership_exp: 0,
+          membership_active: false,
+          stars: 0,
+          email: '',
+          role: 0,
+          item_count: 0,
+          keepnet_count: 0,
+          mail_count: 0,
+          items: [],
+          keepnet: [],
+          mails: [],
+          skills: [],
+          skill_total: 0,
+          skill_spent: 0,
+          skill_bonus: 0,
+          available_points: 0,
+          happy_hour: {},
+          account: acc,
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  await page.goto(`http://accounts-merge.test/${hash}`);
+  return { page, errors, writes };
+}
+
+test('#accounts 重定向到 #players/accounts，且左侧导航只保留 12 项合并入口', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors } = await openMockAdmin(browser, { hash: '#accounts' });
+
+  await page.waitForFunction(() => location.hash === '#players/accounts');
+  await page.getByRole('heading', { name: '账号列表', exact: true }).waitFor();
+  const navLinks = page.locator('#rail a');
+  assert.equal(await navLinks.count(), 12);
+  assert.equal(await page.locator('#rail a[href="#accounts"]').count(), 0);
+  assert.equal(await page.locator('#rail a[href="#players"]').getAttribute('aria-current'), 'page');
+  assert.deepEqual(errors, []);
+});
+
+test('创建玩家账号弹窗美观布局、全宽输入、暖金主按钮与凭证回执联动档案', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors, writes } = await openMockAdmin(browser, { theme: 'dark', hash: '#players/accounts' });
+
+  await page.getByRole('button', { name: '创建账号' }).click();
+  const dlg = page.getByRole('dialog', { name: '创建玩家账号' });
+  await dlg.waitFor();
+
+  // 检查弹窗类与输入框宽度、主按钮配色（不能在暗色下变成刺眼纯白或窄输入框）。
+  const metrics = await dlg.evaluate((el) => {
+    const bodyRect = el.querySelector('.dialog-body').getBoundingClientRect();
+    const userInput = el.querySelector('input[maxlength="20"]');
+    const userRect = userInput.getBoundingClientRect();
+    const primaryBtn = el.querySelector('.dialog-foot .btn.primary');
+    const primaryBg = getComputedStyle(primaryBtn).backgroundColor;
+    const swatch = document.createElement('span');
+    el.append(swatch);
+    swatch.style.backgroundColor = 'var(--accent)';
+    const accentBg = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return {
+      hasAccountClass: el.classList.contains('account-dialog'),
+      bodyW: bodyRect.width,
+      inputW: userRect.width,
+      ratio: userRect.width / bodyRect.width,
+      primaryBg,
+      accentBg,
+    };
+  });
+  assert.equal(metrics.hasAccountClass, true);
+  assert.ok(metrics.ratio > 0.85, `输入框应占满内容宽度: ${JSON.stringify(metrics)}`);
+  assert.equal(metrics.primaryBg, metrics.accentBg, `主按钮应使用主题强调色: ${JSON.stringify(metrics)}`);
+
+  // 校验拦截：短密码不能提交。
+  await dlg.locator('input[maxlength="20"]').fill('new_angler');
+  await dlg.locator('input[maxlength="64"]').fill('123');
+  await dlg.getByRole('button', { name: '创建账号', exact: true }).click();
+  await dlg.getByRole('alert').getByText('至少需要 6 位字符').waitFor();
+  assert.deepEqual(writes, []);
+
+  // 随机生成密码并填入初始昵称与备注。
+  await dlg.getByRole('button', { name: '随机生成' }).click();
+  const generatedPw = await dlg.locator('input[maxlength="64"]').inputValue();
+  assert.ok(generatedPw.length >= 12, '随机密码长度应 >= 12');
+  await dlg.locator('input[maxlength="24"]').fill('新锐钓手');
+  await dlg.locator('input[maxlength="80"]').fill('测试建号');
+
+  await dlg.getByRole('button', { name: '创建账号', exact: true }).click();
+  await dlg.getByRole('heading', { name: '玩家账号已创建' }).waitFor();
+  assert.equal(writes.length, 1);
+  assert.deepEqual(writes[0], ['/api/accounts', {
+    username: 'new_angler',
+    password: generatedPw,
+    nickname: '新锐钓手',
+    note: '测试建号',
+  }]);
+
+  // 点击「管理玩家档案」应跳到新玩家的档案详情页，并展示关联账号卡片。
+  await dlg.getByRole('button', { name: '管理玩家档案' }).click();
+  await page.waitForFunction(() => location.hash === '#players/1001002/profile');
+  await page.getByRole('heading', { name: '新锐钓手（UID 1001002）', exact: true }).waitFor();
+  await page.getByRole('heading', { name: '登录账号', exact: true }).waitFor();
+  assert.ok(await page.locator('aside').getByText('new_angler', { exact: true }).isVisible());
+  assert.deepEqual(errors, []);
+});
+
+test('删除账号提示连带清空档案并提交删除请求', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors, writes } = await openMockAdmin(browser, { theme: 'light', hash: '#players/accounts' });
+
+  await page.getByRole('button', { name: '删除', exact: true }).click();
+  const dlg = page.getByRole('dialog', { name: '删除玩家账号' });
+  await dlg.waitFor();
+  assert.ok((await dlg.innerText()).includes('永久清空对应的玩家档案与全部存档数据'));
+  await dlg.getByRole('button', { name: '删除', exact: true }).click();
+  await page.getByText('已删除账号 existing_user', { exact: true }).waitFor();
+  assert.deepEqual(writes, [['/api/accounts/delete', { userid: 1001001 }]]);
+  assert.deepEqual(errors, []);
+});

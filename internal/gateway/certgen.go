@@ -12,12 +12,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+
+	"rf4server/internal/config"
 )
 
-// EnsureCert 确保存在 TLS 证书；缺失时自动生成自签名证书（SAN 覆盖登录域名/本机）。
-// 客户端需要信任该证书（由用户安装到受信任的根证书颁发机构）。
+// EnsureCert 确保存在 TLS 证书；缺失时自动生成自签名证书（SAN 覆盖登录域名/本机及检测到的局域网内网 IP）。
 func EnsureCert(certFile, keyFile, loginDomain string) error {
+	return EnsureCertForHost(certFile, keyFile, loginDomain, "")
+}
+
+// EnsureCertForHost 在 EnsureCert 基础上额外把 advertiseHost（若为内网 IP）纳入证书 IP SAN。
+func EnsureCertForHost(certFile, keyFile, loginDomain, advertiseHost string) error {
 	if certFile != "" && keyFile != "" {
 		if _, err := os.Stat(certFile); err == nil {
 			if _, err := os.Stat(keyFile); err == nil {
@@ -40,6 +47,46 @@ func EnsureCert(certFile, keyFile, loginDomain string) error {
 	if err != nil {
 		return err
 	}
+
+	dnsSeen := make(map[string]struct{})
+	var dnsNames []string
+	for _, d := range []string{loginDomain, "api.rf4game.ru", "api.rf4game.com", "localhost"} {
+		d = strings.TrimSpace(d)
+		if d == "" {
+			continue
+		}
+		key := strings.ToLower(d)
+		if _, ok := dnsSeen[key]; ok {
+			continue
+		}
+		dnsSeen[key] = struct{}{}
+		dnsNames = append(dnsNames, d)
+	}
+
+	ipSeen := make(map[string]struct{})
+	var ipAddrs []net.IP
+	addIP := func(ip net.IP) {
+		if ip == nil {
+			return
+		}
+		key := ip.String()
+		if _, ok := ipSeen[key]; ok {
+			return
+		}
+		ipSeen[key] = struct{}{}
+		ipAddrs = append(ipAddrs, ip)
+	}
+	addIP(net.ParseIP("127.0.0.1"))
+	addIP(net.ParseIP("::1"))
+	for _, lanIP := range config.LocalLANIPs() {
+		addIP(lanIP)
+	}
+	if adv := strings.Trim(strings.TrimSpace(advertiseHost), "[]"); adv != "" {
+		if ip := net.ParseIP(adv); ip != nil && config.IsLocalOrLANIP(ip) {
+			addIP(ip)
+		}
+	}
+
 	tmpl := x509.Certificate{
 		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: loginDomain},
@@ -48,8 +95,8 @@ func EnsureCert(certFile, keyFile, loginDomain string) error {
 		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
 		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 		BasicConstraintsValid: true,
-		DNSNames:              []string{loginDomain, "localhost"},
-		IPAddresses:           []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")},
+		DNSNames:              dnsNames,
+		IPAddresses:           ipAddrs,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, &tmpl, &tmpl, &priv.PublicKey, priv)
 	if err != nil {

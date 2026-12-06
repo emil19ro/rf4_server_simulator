@@ -2,13 +2,18 @@ package gateway
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha1"
+	"crypto/subtle"
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -24,9 +29,11 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"rf4server/internal/config"
+	"rf4server/internal/joinconfig"
 	"rf4server/internal/metrics"
 	"rf4server/internal/portal"
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 // 指标（NewLoginServer 里注册；nil 时为 no-op 计数器）。
@@ -51,6 +58,13 @@ const legacyLoginXMLTpl = `<?xml version="1.0" encoding="UTF-8"?>
 	`<region>%s</region><userid>%d</userid><logintoken>%s</logintoken>` +
 	`<logintokenexpires>%d</logintokenexpires></response>`
 
+// loginFailedXML 是凭据错时给 HTTPS 客户端的最小失败响应（客户端按 success 判断）。
+const loginFailedXML = `<logon success="false"></logon>`
+
+// legacyLoginFailedXML 是明文兼容口上的失败响应，根节点必须是 <response>。
+const legacyLoginFailedXML = `<?xml version="1.0" encoding="UTF-8"?>
+<response success="false"></response>`
+
 // LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
 type LoginServer struct {
 	cfg       config.Gateway
@@ -63,30 +77,103 @@ type LoginServer struct {
 	compatLn  net.Listener
 	userid    int64 // 本进程内递增序号，共享序号不可用时使用
 	ipUID     *ipUIDTable
+
+	// 一键加入 / 注册相关状态
+	joinLoginLimiter *joinLoginRateLimiter
+	joinConfigKey    ed25519.PrivateKey // 配置签名私钥
+	joinConfigCert   []byte             // 当前 TLS 叶证书 PEM（下发给启动器）
+	portalHandler    http.Handler       // 个人中心（含注册），仅账号库可用时非 nil
+	portalSrv        *http.Server
+	portalLn         net.Listener
+}
+
+const (
+	// joinLoginEndpoint 启动器专用登录接口。
+	joinLoginEndpoint = "/api/join-login"
+	// joinSessionEndpoint 启动器校验缓存会话是否仍有效的接口。
+	joinSessionEndpoint = "/api/join-session"
+	// maxJoinLoginBody 登录表单体积上限。
+	maxJoinLoginBody = 8 << 10
+)
+
+// joinLoginResponse 是 /api/join-login 的成功响应：账号信息 + 拍平后的配置字段。
+type joinLoginResponse struct {
+	joinconfig.Config
+	Userid     int64  `json:"userid"`
+	Token      string `json:"token"`
+	Logintoken string `json:"logintoken"`
+	ExpiresAt  int64  `json:"expires_at"`
+}
+
+// joinLoginRateLimiter 按真实来源 IP 限流：5 次/分钟滑动固定窗口。
+// X-Forwarded-For 不参与，防止伪造来源绕过限流。
+type joinLoginRateLimiter struct {
+	mu     sync.Mutex
+	window map[string]*joinLoginWindow
+}
+
+type joinLoginWindow struct {
+	start time.Time
+	count int
+}
+
+const (
+	joinLoginLimit      = 5
+	joinLoginWindowSpan = time.Minute
+)
+
+func newJoinLoginRateLimiter() *joinLoginRateLimiter {
+	return &joinLoginRateLimiter{window: map[string]*joinLoginWindow{}}
+}
+
+// allow 返回是否放行；不放行时 second 是建议的 Retry-After 秒数。
+func (l *joinLoginRateLimiter) allow(remote string, now time.Time) (bool, int) {
+	host, _, err := net.SplitHostPort(remote)
+	if err != nil {
+		host = remote
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	w, ok := l.window[host]
+	if !ok || now.Sub(w.start) >= joinLoginWindowSpan {
+		l.window[host] = &joinLoginWindow{start: now, count: 1}
+		return true, 0
+	}
+	if w.count >= joinLoginLimit {
+		retry := int(joinLoginWindowSpan.Seconds() - now.Sub(w.start).Seconds())
+		if retry < 1 {
+			retry = 1
+		}
+		return false, retry
+	}
+	w.count++
+	return true, 0
 }
 
 // NewLoginServer 构建登录服务（含观测指标注册）。
 func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metrics.Server) (*LoginServer, error) {
-	s := &LoginServer{cfg: cfg, store: store, log: log, ipUID: newIPUIDTable(cfg)}
+	s := &LoginServer{
+		cfg:              cfg,
+		store:            store,
+		log:              log,
+		ipUID:            newIPUIDTable(cfg),
+		joinLoginLimiter: newJoinLoginRateLimiter(),
+	}
 	cert, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 	if err != nil {
 		return nil, fmt.Errorf("加载 TLS 证书: %w", err)
 	}
-	// RF4 CN 客户端会把上游 URL 原样编码进路径，例如：
-	// /lv54/https://api.rf4game.ru/login.php。http.ServeMux 会把其中的
-	// 双斜杠清理为单斜杠并返回 307，客户端随后会因 URI 被破坏而登录失败。
-	// 登录服务本来就接受任意路径，因此直接使用 HandlerFunc，保留 RequestURI。
-	s.handler = http.HandlerFunc(s.handleLogin)
-	if storage, ok := store.(*SQLiteStore); ok {
-		accountPortal := portal.New(storage.DB, s.useridForRemote)
-		s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/portal/") {
-				accountPortal.ServeHTTP(w, r)
-				return
-			}
-			s.handleLogin(w, r)
-		})
+	if len(cert.Certificate) > 0 {
+		s.joinConfigCert = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Certificate[0]})
 	}
+	// 配置签名私钥独立于 HTTPS 证书；轮换证书不需要重发客户端。
+	if cfg.JoinConfigKeyFile != "" {
+		s.joinConfigKey, err = joinconfig.EnsurePrivateKey(cfg.JoinConfigKeyFile)
+		if err != nil {
+			return nil, fmt.Errorf("加载一键加入配置签名密钥: %w", err)
+		}
+	}
+	s.buildHandler()
 	s.srv = &http.Server{
 		Addr:              cfg.LoginAddr,
 		Handler:           s.handler,
@@ -100,6 +187,13 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 		s.compatSrv = &http.Server{
 			Addr:              cfg.LoginCompatAddr,
 			Handler:           s.handler,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+	}
+	if cfg.PortalAddr != "" && s.portalHandler != nil {
+		s.portalSrv = &http.Server{
+			Addr:              cfg.PortalAddr,
+			Handler:           s.portalHTTPHandler(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 	}
@@ -118,14 +212,413 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	return s, nil
 }
 
+// buildHandler 组装登录/注册路由。
+// RF4 CN 客户端会把上游 URL 原样编码进路径，例如
+// /lv54/https://api.rf4game.ru/login.php。http.ServeMux 会把其中的
+// 双斜杠清理为单斜杠并返回 307，客户端随后会因 URI 被破坏而登录失败。
+// 登录服务本来就接受任意路径，因此直接使用 HandlerFunc，保留 RequestURI。
+func (s *LoginServer) buildHandler() {
+	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.serveSpecial(w, r) {
+			return
+		}
+		s.handleLogin(w, r)
+	})
+	storage, ok := s.store.(*SQLiteStore)
+	if !ok {
+		return
+	}
+	accountPortal := portal.NewWithOptions(storage.DB, s.useridForRemote, portal.Options{
+		AllowPublicRegister: s.cfg.PlayerRegisterEnabled,
+		UIDStart:            s.cfg.UseridStart,
+		ReservedAccount:     s.cfg.LoginAccount,
+		ReservedPassword:    s.cfg.LoginPassword,
+	})
+	s.portalHandler = accountPortal
+	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/portal/") {
+			accountPortal.ServeHTTP(w, r)
+			return
+		}
+		if isRegisterPath(r.URL.Path) {
+			accountPortal.HandleRegister(w, r)
+			return
+		}
+		if s.serveSpecial(w, r) {
+			return
+		}
+		s.handleLogin(w, r)
+	})
+}
+
+// portalHTTPHandler 只暴露个人中心与注册页，避免独立 HTTP 口误开登录/管理路由。
+func (s *LoginServer) portalHTTPHandler() http.Handler {
+	ph := s.portalHandler
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.Redirect(w, r, "/portal/", http.StatusFound)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, "/portal/") && !isRegisterPath(r.URL.Path) {
+			http.NotFound(w, r)
+			return
+		}
+		ph.ServeHTTP(w, r)
+	})
+}
+
+// isRegisterPath 对外开放的注册入口。客户端/第三方直接 POST JSON 到
+// https://<登录域名>/api/register（兼容口同样可用）。
+//
+// 本次产品要求玩家不能自助注册：账号由管理员在后台创建。
+// 因此该路径默认明确拒绝（403），而不是落进登录流程。
+func isRegisterPath(path string) bool {
+	return path == "/api/register" || path == "/register"
+}
+
+// clientPlainHTTP 判断请求是否来自旧版 CN 客户端的明文登录通道。
+//
+// 大陆云服务器上客户端无法直连 443，本机 TLS 代理会终止 TLS 后再用 HTTPS
+// 打到网关，此时 r.TLS 恒非 nil。代理用 X-RF4-Client-Scheme 带上客户端的
+// 原始协议；旧版 CN 客户端还会把上游 URL 原样编进 /lv54/... 路径。
+// 不还原这一层，客户端会收到 <logon> 而不是它要求的 <response>，
+// 表现为「发生内部服务器错误」并反复重试登录。
+func clientPlainHTTP(r *http.Request) bool {
+	if v := r.Header.Get("X-RF4-Client-Scheme"); v != "" {
+		return strings.EqualFold(v, "http")
+	}
+	if strings.HasPrefix(r.URL.Path, "/lv54/") {
+		return true
+	}
+	return r.TLS == nil
+}
+
+var presenceHTTPClient = &http.Client{Timeout: 3 * time.Second}
+
+// serveSpecial 处理不属于登录流程的公共路径；命中并处理完返回 true。
+//
+//	POST /api/join-login：一键加入启动器专用登录。
+//	GET  /.well-known/rf4-join.json：启动器运行时配置（签名信封）。
+//	GET  /presence：代理到 gameserver 观测端口的在线玩家快照。
+func (s *LoginServer) serveSpecial(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path == joinLoginEndpoint {
+		s.handleJoinLogin(w, r)
+		return true
+	}
+	if r.URL.Path == joinSessionEndpoint {
+		s.handleJoinSession(w, r)
+		return true
+	}
+	if r.URL.Path == joinconfig.EndpointPath {
+		s.handleJoinConfig(w, r)
+		return true
+	}
+	if r.URL.Path != "/presence" || r.Method != http.MethodGet {
+		return false
+	}
+	upstream := strings.TrimSuffix(s.cfg.PresenceUpstream, "/")
+	if upstream == "" {
+		upstream = "http://127.0.0.1:9502"
+	}
+	target := upstream + "/presence"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, target, nil)
+	if err != nil {
+		http.Error(w, "bad request", http.StatusBadRequest)
+		return true
+	}
+	resp, err := presenceHTTPClient.Do(req)
+	if err != nil {
+		http.Error(w, "presence upstream unavailable", http.StatusBadGateway)
+		return true
+	}
+	defer resp.Body.Close()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(resp.StatusCode)
+	_, _ = io.Copy(w, io.LimitReader(resp.Body, 1<<20))
+	return true
+}
+
+// handleJoinConfig 下发签名后的运行时配置信封。
+func (s *LoginServer) handleJoinConfig(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if len(s.joinConfigKey) == 0 || len(s.joinConfigCert) == 0 {
+		http.Error(w, "join config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	cfg, err := s.currentJoinConfigForRequest(r, time.Now())
+	if err != nil {
+		http.Error(w, "join config unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	data, err := joinconfig.Seal(cfg, s.joinConfigKey)
+	if err != nil {
+		http.Error(w, "join config signing failed", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(data)
+}
+
+func isLoopbackHostString(host string) bool {
+	h := strings.Trim(strings.TrimSpace(host), "[]")
+	if strings.EqualFold(h, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && ip.IsLoopback()
+}
+
+func remotePeerIP(remoteAddr string) net.IP {
+	host, _, err := net.SplitHostPort(strings.TrimSpace(remoteAddr))
+	if err != nil {
+		host = strings.TrimSpace(remoteAddr)
+	}
+	return net.ParseIP(strings.Trim(host, "[]"))
+}
+
+// advertiseHostForRequest 根据来源请求自动适配返回给客户端的 realtime 地址：
+// 若配置里写了明确的非回环内网 IP 则直接使用；否则当请求来自局域网其他机器时，
+// 优先返回本次连接实际命中的本机内网网卡 IP，再退回自动检测到的首选 LAN IP，
+// 本机回环请求仍返回 127.0.0.1（或配置的回环地址）。
+func (s *LoginServer) advertiseHostForRequest(r *http.Request) string {
+	configured := strings.Trim(strings.TrimSpace(s.cfg.AdvertiseHost), "[]")
+	if configured != "" && !strings.EqualFold(configured, "auto") && !isLoopbackHostString(configured) {
+		return configured
+	}
+	if r != nil {
+		peerIP := remotePeerIP(r.RemoteAddr)
+		if peerIP != nil && config.IsLocalOrLANIP(peerIP) && !peerIP.IsLoopback() {
+			if localAddr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && localAddr != nil {
+				if localIP := remotePeerIP(localAddr.String()); localIP != nil && config.IsLocalOrLANIP(localIP) && !localIP.IsLoopback() {
+					return localIP.String()
+				}
+			}
+			if reqHost := strings.TrimSpace(r.Host); reqHost != "" {
+				hostOnly, _, err := net.SplitHostPort(reqHost)
+				if err != nil {
+					hostOnly = reqHost
+				}
+				if hostIP := net.ParseIP(strings.Trim(hostOnly, "[]")); hostIP != nil && config.IsLocalOrLANIP(hostIP) && !hostIP.IsLoopback() {
+					return hostIP.String()
+				}
+			}
+			if lanIP := config.PrimaryLANIP(); lanIP != "" {
+				return lanIP
+			}
+		}
+	}
+	if configured == "" || strings.EqualFold(configured, "auto") {
+		return "127.0.0.1"
+	}
+	return configured
+}
+
+func (s *LoginServer) currentJoinConfig(now time.Time) (joinconfig.Config, error) {
+	return s.currentJoinConfigForRequest(nil, now)
+}
+
+func (s *LoginServer) currentJoinConfigForRequest(r *http.Request, now time.Time) (joinconfig.Config, error) {
+	if len(s.joinConfigCert) == 0 {
+		return joinconfig.Config{}, fmt.Errorf("当前 TLS 证书不可用")
+	}
+	listenAddr := s.cfg.LoginAddr
+	if s.ln != nil {
+		_, port, err := net.SplitHostPort(s.cfg.LoginAddr)
+		if err == nil && port == "0" {
+			listenAddr = s.ln.Addr().String()
+		}
+	}
+	advHost := s.advertiseHostForRequest(r)
+	host, port, err := joinconfig.LoginHostPort(listenAddr, advHost)
+	if err != nil {
+		return joinconfig.Config{}, err
+	}
+	return joinconfig.NewConfig(host, port, s.cfg.Region, s.cfg.ServerName, s.joinConfigCert, now)
+}
+
+func writeJoinLoginError(w http.ResponseWriter, status int, message string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+}
+
+// handleJoinSession 校验启动器本地缓存的双令牌是否仍在网关有效且对应账号未停用。
+func (s *LoginServer) handleJoinSession(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJoinLoginError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if r.TLS == nil {
+		writeJoinLoginError(w, http.StatusBadRequest, "TLS required")
+		return
+	}
+	if s.store == nil {
+		writeJoinLoginError(w, http.StatusServiceUnavailable, "token store unavailable")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJoinLoginBody)
+	if err := r.ParseForm(); err != nil {
+		writeJoinLoginError(w, http.StatusBadRequest, "invalid session form")
+		return
+	}
+	login := strings.TrimSpace(r.PostFormValue("login"))
+	token := strings.TrimSpace(r.PostFormValue("token"))
+	logintoken := strings.TrimSpace(r.PostFormValue("logintoken"))
+	if login == "" || token == "" || logintoken == "" {
+		writeJoinLoginError(w, http.StatusBadRequest, "missing session fields")
+		return
+	}
+	tokInfo, ok, err := s.store.LookupToken(r.Context(), token)
+	if err != nil {
+		writeJoinLoginError(w, http.StatusInternalServerError, "token lookup failed")
+		return
+	}
+	if !ok {
+		writeJoinLoginError(w, http.StatusUnauthorized, "session revoked")
+		return
+	}
+	loginTokInfo, loginOK, err := s.store.LookupToken(r.Context(), logintoken)
+	if err != nil {
+		writeJoinLoginError(w, http.StatusInternalServerError, "token lookup failed")
+		return
+	}
+	if !loginOK || loginTokInfo.Userid != tokInfo.Userid {
+		writeJoinLoginError(w, http.StatusUnauthorized, "session revoked")
+		return
+	}
+	if acc, found := s.lookupAccount(r.Context(), login); found {
+		if acc.Status == store.AccountStatusDisabled || acc.Userid != tokInfo.Userid {
+			writeJoinLoginError(w, http.StatusUnauthorized, "session revoked")
+			return
+		}
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+}
+
+// handleJoinLogin 是启动器专用入口：认证成功后同时返回会话令牌和当前证书。
+// 它不参与旧客户端的 login.php XML 协议，也不接受明文兼容口请求。
+func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		writeJoinLoginError(w, http.StatusMethodNotAllowed, "method not allowed")
+		return
+	}
+	if r.TLS == nil {
+		writeJoinLoginError(w, http.StatusBadRequest, "TLS required")
+		return
+	}
+	if allowed, retry := s.joinLoginLimiter.allow(r.RemoteAddr, time.Now()); !allowed {
+		w.Header().Set("Retry-After", strconv.Itoa(retry))
+		writeJoinLoginError(w, http.StatusTooManyRequests, "too many login attempts")
+		return
+	}
+	if s.store == nil {
+		writeJoinLoginError(w, http.StatusServiceUnavailable, "token store unavailable")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJoinLoginBody)
+	if err := r.ParseForm(); err != nil {
+		writeJoinLoginError(w, http.StatusBadRequest, "invalid form data")
+		return
+	}
+	login := strings.TrimSpace(r.PostForm.Get("login"))
+	password := strings.TrimSpace(r.PostForm.Get("password"))
+	if login == "" || password == "" {
+		writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	userid, ok := s.authenticateCredentials(r.Context(), r.RemoteAddr, login, password)
+	if !ok || userid <= 0 {
+		loginErrors.Inc()
+		s.log.Warn("启动器登录被拒绝", "remote", r.RemoteAddr, "login", login)
+		writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
+		return
+	}
+	cfg, err := s.currentJoinConfigForRequest(r, time.Now())
+	if err != nil {
+		writeJoinLoginError(w, http.StatusServiceUnavailable, "server certificate unavailable")
+		return
+	}
+	token, logintoken, expires, err := s.issueJoinLoginTokens(r.Context(), userid)
+	if err != nil {
+		loginErrors.Inc()
+		s.log.Error("启动器令牌签发失败", "err", err, "userid", userid)
+		writeJoinLoginError(w, http.StatusInternalServerError, "token issue failed")
+		return
+	}
+	loginRequests.Inc()
+	loginIssued.Inc()
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_ = json.NewEncoder(w).Encode(joinLoginResponse{
+		Config:     cfg,
+		Userid:     userid,
+		Token:      token,
+		Logintoken: logintoken,
+		ExpiresAt:  expires,
+	})
+	s.log.Info("启动器登录成功", "remote", r.RemoteAddr, "userid", userid, "region", s.cfg.Region)
+}
+
+// issueJoinLoginTokens 同时签发 token 与 logintoken；第二枚写失败会回滚删除第一枚。
+func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64) (string, string, int64, error) {
+	now := time.Now()
+	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
+	if ttl <= 0 {
+		ttl = 24 * time.Hour
+	}
+	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: s.cfg.Region}
+	token := NewToken(userid)
+	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
+		return "", "", 0, err
+	}
+	logintoken := NewLogintoken(userid)
+	if err := s.store.SaveToken(ctx, logintoken, info, ttl); err != nil {
+		if rollbackErr := s.store.DeleteToken(context.WithoutCancel(ctx), token); rollbackErr != nil {
+			if s.log != nil {
+				s.log.Error("回滚启动器登录令牌失败", "err", rollbackErr, "userid", userid)
+			}
+			return "", "", 0, fmt.Errorf("%w（回滚会话令牌失败: %v）", err, rollbackErr)
+		}
+		return "", "", 0, err
+	}
+	return token, logintoken, now.Add(ttl).Unix(), nil
+}
+
+// JoinConfigKeyID 返回运行时配置签名公钥指纹，供启动日志核对。
+func (s *LoginServer) JoinConfigKeyID() string {
+	if len(s.joinConfigKey) == 0 {
+		return ""
+	}
+	return joinconfig.KeyID(s.joinConfigKey.Public().(ed25519.PublicKey))
+}
+
 // Start 创建 TLS listener 并开始服务；返回错误 channel 与绑定错误。
 func (s *LoginServer) Start() (<-chan error, error) {
 	ln, err := net.Listen("tcp", s.cfg.LoginAddr)
 	if err != nil {
 		return nil, fmt.Errorf("登录服务监听 %s: %w", s.cfg.LoginAddr, err)
 	}
+	ln = config.WrapLocalOnlyListener(ln, s.log, "gateway.login")
 	s.ln = tls.NewListener(ln, s.srv.TLSConfig)
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 3)
 	go func() {
 		if err := s.srv.Serve(s.ln); err != nil && err != http.ErrServerClosed {
 			errCh <- fmt.Errorf("登录服务 %s: %w", s.cfg.LoginAddr, err)
@@ -137,10 +630,23 @@ func (s *LoginServer) Start() (<-chan error, error) {
 			_ = s.ln.Close()
 			return nil, fmt.Errorf("登录兼容口监听 %s: %w", s.cfg.LoginCompatAddr, err)
 		}
-		s.compatLn = compatLn
+		s.compatLn = config.WrapLocalOnlyListener(compatLn, s.log, "gateway.login_compat")
 		go func() {
 			if err := s.compatSrv.Serve(s.compatLn); err != nil && err != http.ErrServerClosed {
 				errCh <- fmt.Errorf("登录兼容口 %s: %w", s.cfg.LoginCompatAddr, err)
+			}
+		}()
+	}
+	if s.portalSrv != nil {
+		portalLn, err := net.Listen("tcp", s.cfg.PortalAddr)
+		if err != nil {
+			_ = s.ln.Close()
+			return nil, fmt.Errorf("个人中心监听 %s: %w", s.cfg.PortalAddr, err)
+		}
+		s.portalLn = config.WrapLocalOnlyListener(portalLn, s.log, "gateway.portal")
+		go func() {
+			if err := s.portalSrv.Serve(s.portalLn); err != nil && err != http.ErrServerClosed {
+				errCh <- fmt.Errorf("个人中心 %s: %w", s.cfg.PortalAddr, err)
 			}
 		}()
 	}
@@ -169,26 +675,67 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
 	if s.compatSrv != nil {
 		first = s.compatSrv.Shutdown(ctx)
 	}
+	if s.portalSrv != nil {
+		if err := s.portalSrv.Shutdown(ctx); first == nil {
+			first = err
+		}
+	}
 	if err := s.srv.Shutdown(ctx); first == nil {
 		first = err
 	}
 	return first
 }
 
+// PortalAddr 个人中心 HTTP 口的实际监听地址；未启用时为空。
+func (s *LoginServer) PortalAddr() string {
+	if s.portalLn == nil {
+		return ""
+	}
+	return s.portalLn.Addr().String()
+}
+
 func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	loginRequests.Inc()
 	_ = r.Body.Close()
-	// 客户端登录不发送账号凭据；本机固定 userid，其他来源 IP 分配独立 userid，
-	// 这样同一台机器重登档案连续，Radmin/局域网多客户端也能各自有账号。
-	userid := s.useridForRemote(r.RemoteAddr)
+
+	var userid int64
+	switch {
+	case strings.Contains(r.URL.Path, "login_token.php"):
+		// 免密续登：只接受本网关签发过的 token。
+		info, ok := s.tokenLoginInfo(r)
+		if !ok {
+			s.rejectLogin(w, r, "invalid token")
+			return
+		}
+		userid = info.Userid
+	case s.hasCredentials(r):
+		// 账号密码登录：客户端送 login=<name>&password=<SHA1>。
+		// 命中 gw_account 时绑定该账号的固定 UID（多账号各自独立存档）；
+		// 未命中则回退配置单账号，再回退按来源 IP 分配 UID。
+		uid, ok := s.authenticate(r)
+		if !ok {
+			s.rejectLogin(w, r, "invalid credentials")
+			return
+		}
+		userid = uid
+	default:
+		// 兼容旧部署：客户端不带凭据时沿用「按来源 IP 分配固定 UID」的
+		// 设备身份模式，保证局域网/Radmin 多客户端与既有存档继续可用。
+		userid = s.useridForRemote(r.RemoteAddr)
+		if userid <= 0 {
+			userid, _ = s.nextUserid(r.Context())
+		}
+	}
 	if userid <= 0 {
-		userid, _ = s.nextUserid(r.Context())
+		s.rejectLogin(w, r, "missing userid")
+		return
 	}
 	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
 	expires := time.Now().Add(ttl).Unix()
+	advHost := s.advertiseHostForRequest(r)
 	var token, logintoken, xml string
-	if r.TLS == nil {
+	if clientPlainHTTP(r) {
 		// 旧版 CN 客户端会把 token 当 URI 片段使用，不能包含 '|' 或 '/'。
 		// 这里沿用旧后端的 32hex token / 48hex logintoken，并登记到同一 SQLite。
 		token = NewLegacyToken()
@@ -206,7 +753,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		xml = fmt.Sprintf(legacyLoginXMLTpl,
-			token, s.cfg.AdvertiseHost, s.cfg.AdvertisePort,
+			token, advHost, s.cfg.AdvertisePort,
 			s.cfg.Region, userid, logintoken, expires)
 	} else {
 		token = NewToken(userid)
@@ -226,7 +773,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		xml = fmt.Sprintf(loginXMLTpl,
-			s.cfg.AdvertiseHost, s.cfg.AdvertisePort,
+			advHost, s.cfg.AdvertisePort,
 			s.cfg.Region, s.cfg.ServerName, userid,
 			token, logintoken, expires)
 	}
@@ -245,7 +792,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("登录",
 		"method", r.Method, "request_uri", r.RequestURI, "path", r.URL.Path,
 		"raw_path", r.URL.RawPath, "remote", r.RemoteAddr,
-		"userid", userid, "region", s.cfg.Region, "realtime", s.cfg.AdvertiseHost)
+		"userid", userid, "region", s.cfg.Region, "realtime", advHost)
 }
 
 func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {
@@ -256,6 +803,144 @@ func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {
 		s.log.Warn("共享 userid 序号不可用，退化进程内序号", "err", err)
 	}
 	return atomic.AddInt64(&s.userid, 1), nil
+}
+
+// hasCredentials 报告这次请求是否携带了账号密码。
+//
+// 4.0.25034 客户端带凭据；旧部署/测试客户端可能不带（纯设备身份）。
+// 只有真的带了凭据才走账号校验，避免把「没填账号」误判成「密码错」。
+func (s *LoginServer) hasCredentials(r *http.Request) bool {
+	query := r.URL.Query()
+	login := strings.TrimSpace(query.Get("login"))
+	return login != "" && login != "return2" && strings.TrimSpace(query.Get("password")) != ""
+}
+
+// credentialsValid 校验客户端登录的 login/password 查询参数。
+//
+// 4.0.25034 客户端送 password 为 40 字符 SHA1 十六进制。
+// login=return2 是旧版明文 HTTP 引导探测，不带密码，只在兼容口接受。
+func (s *LoginServer) credentialsValid(r *http.Request) bool {
+	query := r.URL.Query()
+	login := strings.TrimSpace(query.Get("login"))
+	password := strings.TrimSpace(query.Get("password"))
+
+	if login == "return2" {
+		return clientPlainHTTP(r)
+	}
+	return s.passwordCredentialsValid(r.Context(), login, password)
+}
+
+// passwordCredentialsValid 按「账号表优先、配置账号兜底」校验密码。
+//
+// 账号表命中时只认该账号保存的 SHA1，配置账号密码不能顶替账号登录
+// （否则服主知道配置密码就能登进任何玩家账号）。
+func (s *LoginServer) passwordCredentialsValid(ctx context.Context, login, password string) bool {
+	if login == "" || login == "return2" || password == "" {
+		return false
+	}
+	if account, found := s.lookupAccount(ctx, login); found {
+		// 被停用的账号一律拒绝，即使密码正确。
+		if account.Status == store.AccountStatusDisabled {
+			return false
+		}
+		return subtle.ConstantTimeCompare(
+			[]byte(strings.ToLower(password)), []byte(account.PasswordSHA1)) == 1
+	}
+	if s.cfg.LoginAccount == "" || s.cfg.LoginPassword == "" {
+		return false
+	}
+	if !strings.EqualFold(login, s.cfg.LoginAccount) {
+		return false
+	}
+	want := fmt.Sprintf("%x", sha1.Sum([]byte(s.cfg.LoginPassword)))
+	got := strings.ToLower(password)
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
+}
+
+// authenticate 校验凭据并解析本次登录绑定的 userid：
+// 账号库命中时用账号的固定 UID（多账号各自独立存档）；
+// 配置账号（兼容旧部署）仍按来源 IP 解析。
+func (s *LoginServer) authenticate(r *http.Request) (int64, bool) {
+	login := strings.TrimSpace(r.URL.Query().Get("login"))
+	password := strings.TrimSpace(r.URL.Query().Get("password"))
+	if login == "return2" {
+		// 旧版明文 HTTP 引导探测：不带密码，只在兼容口接受。
+		if !clientPlainHTTP(r) {
+			return 0, false
+		}
+		uid := s.useridForRemote(r.RemoteAddr)
+		if uid <= 0 {
+			uid, _ = s.nextUserid(r.Context())
+		}
+		return uid, uid > 0
+	}
+	if !s.passwordCredentialsValid(r.Context(), login, password) {
+		return 0, false
+	}
+	return s.authenticateCredentials(r.Context(), r.RemoteAddr, login, password)
+}
+
+func (s *LoginServer) authenticateCredentials(ctx context.Context, remote, login, password string) (int64, bool) {
+	if !s.passwordCredentialsValid(ctx, login, password) {
+		return 0, false
+	}
+	if account, found := s.lookupAccount(ctx, login); found {
+		return account.Userid, true
+	}
+	uid := s.useridForRemote(remote)
+	if uid <= 0 {
+		uid, _ = s.nextUserid(ctx)
+	}
+	return uid, uid > 0
+}
+
+// lookupAccount 查玩家账号；存储不可用或查询失败按「未注册」处理，
+// 以便配置单账号模式继续可用（查询失败会记错误日志）。
+func (s *LoginServer) lookupAccount(ctx context.Context, username string) (store.Account, bool) {
+	if s.store == nil || username == "" {
+		return store.Account{}, false
+	}
+	account, found, err := s.store.LookupAccount(ctx, username)
+	if err != nil {
+		if s.log != nil {
+			s.log.Error("账号查询失败", "err", err)
+		}
+		return store.Account{}, false
+	}
+	return account, found
+}
+
+// tokenLoginInfo 用网关 token 存储校验免密续登 token。
+func (s *LoginServer) tokenLoginInfo(r *http.Request) (TokenInfo, bool) {
+	token := strings.TrimSpace(r.URL.Query().Get("token"))
+	if token == "" {
+		return TokenInfo{}, false
+	}
+	info, found, err := s.store.LookupToken(r.Context(), token)
+	if err != nil || !found {
+		return TokenInfo{}, false
+	}
+	return info, true
+}
+
+func (s *LoginServer) rejectLogin(w http.ResponseWriter, r *http.Request, reason string) {
+	loginErrors.Inc()
+	s.log.Warn("登录被拒绝",
+		"reason", reason, "remote", r.RemoteAddr, "path", r.URL.Path,
+		"login", r.URL.Query().Get("login"))
+	xml := loginFailedXML
+	if clientPlainHTTP(r) {
+		xml = legacyLoginFailedXML
+		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Pragma", "no-cache")
+	} else {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(xml)))
+	w.Header().Set("Connection", "close")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(xml))
 }
 
 // NewToken 生成 4 段 token：hex(32B)|unix|userid|base64(168B)。

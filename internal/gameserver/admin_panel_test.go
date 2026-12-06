@@ -311,3 +311,70 @@ func TestAdminFishConfigChangesRollAndBite(t *testing.T) {
 		t.Fatalf("水域固定发鱼延迟=%v，期望 1.25", got)
 	}
 }
+
+// TestAccountProfileDeletedReloginCreatesFreshSave 覆盖「在玩家管理中仅删除 123 的档案后，
+// 123 账号保留且下次登录游戏自动生成全新 123 存档重新开始」。
+func TestAccountProfileDeletedReloginCreatesFreshSave(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	ctx := context.Background()
+	acc, err := db.CreateAccount(ctx, store.AccountInput{
+		Username:     "123",
+		PasswordSHA1: "abc",
+	}, 1000001)
+	if err != nil {
+		t.Fatalf("创建账号失败: %v", err)
+	}
+	uid := acc.Userid
+	initial, err := db.GetProfile(ctx, uid)
+	if err != nil || initial.Name != "123" {
+		t.Fatalf("建号后应自动创建名为 123 的初始档案: p=%+v err=%v", initial, err)
+	}
+	if err := srv.EnsurePlayer(ctx, uid); err != nil {
+		t.Fatalf("首次进服初始化失败: %v", err)
+	}
+	if _, err := db.SQL.Exec(`UPDATE profile SET level=18, silver=99999 WHERE uid=?`, uid); err != nil {
+		t.Fatal(err)
+	}
+	extra, err := srv.CreateItem(ctx, uid, "worm_01", "backpack", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 仅删除玩家档案（模拟玩家管理中的删档）。
+	srv.execAdminCmd(&AdminCommand{Op: "delete_profile", UID: uid, Admin: "admin"})
+
+	if _, found, err := db.LookupAccountByUserid(ctx, uid); err != nil || !found {
+		t.Fatalf("仅删除档案应保留登录账号: found=%v err=%v", found, err)
+	}
+	if _, err := db.GetProfile(ctx, uid); err == nil {
+		t.Fatal("删档后旧档案应不存在")
+	}
+	if row, _ := db.GetItemByGUID(ctx, extra.GUID); row != nil {
+		t.Fatalf("删档后旧物品应已清空: %+v", row)
+	}
+
+	// 玩家拿原账号再次进入游戏：检测到无存档时自动创建新档案 + 初始物品。
+	payload, err := json.Marshal(tunnel.OpenPayload{Token: "relogin-fresh-save", Userid: uid})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.openSession(nil, 906, payload)
+	if sess := srv.byID(906); sess != nil {
+		sess.Close("test")
+	}
+
+	fresh, err := db.GetProfile(ctx, uid)
+	if err != nil {
+		t.Fatalf("重登后应自动生成新存档: %v", err)
+	}
+	if fresh.Name != "123" || fresh.Level != 1 {
+		t.Fatalf("重登生成的新存档应回到初始状态且名为 123，实际 %+v", fresh)
+	}
+	items, err := db.ListPlayerItemsAdmin(ctx, uid)
+	if err != nil || len(items) == 0 {
+		t.Fatalf("重登后应重新发放初始背包物品: n=%d err=%v", len(items), err)
+	}
+	if row, _ := db.GetItemByGUID(ctx, extra.GUID); row != nil {
+		t.Fatalf("旧物品不应残留在新存档中: %+v", row)
+	}
+}

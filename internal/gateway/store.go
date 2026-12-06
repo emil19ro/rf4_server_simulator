@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 // TokenInfo 登录签发的会话凭据信息。
@@ -44,6 +45,11 @@ type Store interface {
 	DeleteHandoff(ctx context.Context, token string) error
 	// NextUserid 全局自增玩家 id（登录签发用）。
 	NextUserid(ctx context.Context) (int64, error)
+	// DeleteToken 撤销单个 token（双令牌签发失败时回滚第一枚）。
+	DeleteToken(ctx context.Context, token string) error
+	// LookupAccount 按用户名查玩家账号（大小写不敏感）。
+	// 未启用账号库的存储返回 found=false，让配置单账号模式继续可用。
+	LookupAccount(ctx context.Context, username string) (store.Account, bool, error)
 }
 
 // ---- MemStore（测试和内存模式）----
@@ -124,6 +130,19 @@ func (m *MemStore) DeleteHandoff(_ context.Context, token string) error {
 
 func (m *MemStore) NextUserid(_ context.Context) (int64, error) {
 	return atomic.AddInt64(&m.userid, 1), nil
+}
+
+// DeleteToken 撤销单个 token；不存在也视为成功（幂等）。
+func (m *MemStore) DeleteToken(_ context.Context, token string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.tokens, token)
+	return nil
+}
+
+// LookupAccount 内存存储没有账号库，恒返回未命中，让配置单账号模式继续可用。
+func (m *MemStore) LookupAccount(_ context.Context, _ string) (store.Account, bool, error) {
+	return store.Account{}, false, nil
 }
 
 // ErrNoToken token 不存在/已过期。

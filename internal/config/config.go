@@ -70,6 +70,22 @@ type Gateway struct {
 	BiteDelayScale    float64 `yaml:"bite_delay_scale"`       // 咬钩延迟倍率
 	BiteDelayFixed    float64 `yaml:"bite_delay_fixed"`       // 固定咬钩延迟秒（>0 时忽略分布）
 	KeepaliveInterval float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
+
+	// ---- 一键加入 EXE ----
+	// JoinConfigKeyFile 是一键加入运行时配置的 Ed25519 签名私钥（PKCS#8 PEM）。
+	// 它与 HTTPS 证书彼此独立：轮换证书不需要重发客户端，私钥泄露等于攻击者能改玩家连哪台服务器。
+	JoinConfigKeyFile string `yaml:"join_config_key_file"`
+	// LoginAccount / LoginPassword 是配置单账号模式下允许登录的账号（兼容旧部署）。
+	// 注册账号（gw_account）命中时优先按账号表校验，不会回落到这一组配置值。
+	LoginAccount  string `yaml:"login_account"`
+	LoginPassword string `yaml:"login_password"`
+	// PortalAddr 是可选的个人中心独立 HTTP 监听（如 :8080）；留空则只走 HTTPS。
+	PortalAddr string `yaml:"portal_addr"`
+	// PresenceUpstream 是 /presence 反代的上游观测地址；空则用 127.0.0.1:9502。
+	PresenceUpstream string `yaml:"presence_upstream"`
+	// PlayerRegisterEnabled 允许玩家通过 /api/register 自助注册。
+	// 默认关闭：账号由管理员在后台创建，玩家不可自助注册（本次产品要求）。
+	PlayerRegisterEnabled bool `yaml:"player_register_enabled"`
 }
 
 type Game struct {
@@ -231,6 +247,9 @@ func defaults() *Config {
 			ObsAddr:               ":9501",
 			TokenTTL:              365,
 			UseridStart:           1000001,
+			JoinConfigKeyFile:     "certs/join-config.key",
+			LoginAccount:          "player",
+			LoginPassword:         "player123",
 			BiteProbability:       1.0,
 			BiteDelayScale:        1.0,
 			BiteDelayFixed:        0,
@@ -294,6 +313,12 @@ func (c *Config) applyEnvOverrides() {
 	envStr("RF4_GATEWAY_CERT", &c.Gateway.CertFile)
 	envStr("RF4_GATEWAY_KEY", &c.Gateway.KeyFile)
 	envStr("RF4_GATEWAY_USERID_MAP_FILE", &c.Gateway.UseridMapFile)
+	envStr("RF4_GATEWAY_JOIN_CONFIG_KEY", &c.Gateway.JoinConfigKeyFile)
+	envStr("RF4_GATEWAY_LOGIN_ACCOUNT", &c.Gateway.LoginAccount)
+	envStr("RF4_GATEWAY_LOGIN_PASSWORD", &c.Gateway.LoginPassword)
+	envStr("RF4_GATEWAY_PORTAL_ADDR", &c.Gateway.PortalAddr)
+	envStr("RF4_GATEWAY_PRESENCE_UPSTREAM", &c.Gateway.PresenceUpstream)
+	envBool("RF4_GATEWAY_PLAYER_REGISTER", &c.Gateway.PlayerRegisterEnabled)
 	envStr("RF4_TUNNEL_ADDR", &c.Gateway.Tunnel.Addr)
 	envStr("RF4_TUNNEL_PSK", &c.Gateway.Tunnel.PSK)
 	envStr("RF4_GAME_TUNNEL_PSK", &c.Game.Tunnel.PSK)
@@ -345,6 +370,30 @@ func (c *Config) validate() error {
 	// 空值只出现在未经 Load 直接构造的 Config（Load 已按区域推断），按中文处理。
 	if c.Game.Language != "" && c.Game.Language != LanguageZH && c.Game.Language != LanguageEN {
 		return fmt.Errorf("game.language 只能是 zh 或 en，当前为 %q", c.Game.Language)
+	}
+	if err := CheckLocalOrLANHost("gateway.advertise_host", c.Gateway.AdvertiseHost); err != nil {
+		return err
+	}
+	if err := CheckListenBindHost("gateway.login_addr", c.Gateway.LoginAddr); err != nil {
+		return err
+	}
+	if err := CheckListenBindHost("gateway.realtime_addr", c.Gateway.RealtimeAddr); err != nil {
+		return err
+	}
+	if strings.TrimSpace(c.Gateway.LoginCompatAddr) != "" {
+		if err := CheckListenBindHost("gateway.login_compat_addr", c.Gateway.LoginCompatAddr); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.Gateway.PortalAddr) != "" {
+		if err := CheckListenBindHost("gateway.portal_addr", c.Gateway.PortalAddr); err != nil {
+			return err
+		}
+	}
+	if strings.TrimSpace(c.Admin.HTTPAddr) != "" {
+		if err := CheckListenBindHost("admin.http_addr", c.Admin.HTTPAddr); err != nil {
+			return err
+		}
 	}
 	if c.Gateway.AdvertisePort == 0 {
 		return fmt.Errorf("gateway.advertise_port 未配置")

@@ -60,7 +60,7 @@ func main() {
 	log.Info("SQLite 已连接", "path", cfg.SQLite.Path, "static", cfg.SQLite.StaticPath)
 
 	// ---- TLS 证书 ----
-	if err := gateway.EnsureCert(cfg.Gateway.CertFile, cfg.Gateway.KeyFile, cfg.Gateway.LoginDomain); err != nil {
+	if err := gateway.EnsureCertForHost(cfg.Gateway.CertFile, cfg.Gateway.KeyFile, cfg.Gateway.LoginDomain, cfg.Gateway.AdvertiseHost); err != nil {
 		log.Error("TLS 证书不可用", "err", err)
 		os.Exit(1)
 	}
@@ -88,9 +88,14 @@ func main() {
 		os.Exit(1)
 	}
 
+	var lanStrs []string
+	for _, ip := range config.LocalLANIPs() {
+		lanStrs = append(lanStrs, ip.String())
+	}
 	log.Info("gateway 就绪", "login", cfg.Gateway.LoginAddr,
 		"login_compat", cfg.Gateway.LoginCompatAddr,
-		"advertise", fmt.Sprintf("%s:%d", cfg.Gateway.AdvertiseHost, cfg.Gateway.AdvertisePort))
+		"advertise", fmt.Sprintf("%s:%d", cfg.Gateway.AdvertiseHost, cfg.Gateway.AdvertisePort),
+		"lan_ips", lanStrs)
 	obs.SetReady(true)
 
 	select {

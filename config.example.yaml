@@ -42,6 +42,18 @@ gateway:
   bite_probability: 1.0               # 每次抛竿出鱼的概率；1.0 表示每次都有鱼。
   bite_delay_scale: 1.0               # 标准咬钩延迟分布的倍率。
   bite_delay_fixed: 0                 # 固定咬钩延迟（秒）；大于 0 时不再使用分布。
+
+  # ---- 一键加入 EXE ----
+  join_config_key_file: "certs/join-config.key" # 运行时配置的 Ed25519 签名私钥（PKCS#8 PEM）；缺失时自动生成。
+  login_account: "player"                       # 配置单账号模式下的登录名（兼容旧部署），也是玩家建号的保留名。
+  login_password: "player123"                   # 配置单账号密码（明文）；请在生产环境替换。
+  portal_addr: ""                               # 个人中心独立 HTTP 监听（可选），例如 ":8080"；留空则只走 HTTPS。
+  presence_upstream: ""                         # /presence 反代的上游地址；留空用 127.0.0.1:9502。
+
+  # ---- 玩家账号 ----
+  # 默认 false：玩家不能自助注册，账号只能由管理员在后台「玩家账号」页创建。
+  # 玩家账号只能登录游戏与个人中心，不能登录管理后台（后台走独立的 admin_user 表）。
+  player_register_enabled: false
   keepalive_interval_sec: 5.0         # 世界时钟推送间隔（秒）；应小于 10 秒。
 
 game:

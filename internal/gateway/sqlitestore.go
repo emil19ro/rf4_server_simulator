@@ -142,6 +142,25 @@ func (s *SQLiteStore) DeleteHandoff(ctx context.Context, token string) error {
 	return err
 }
 
+// DeleteToken 撤销单个 token；不存在也视为成功（幂等）。
+func (s *SQLiteStore) DeleteToken(ctx context.Context, token string) error {
+	_, err := s.DB.SQL.ExecContext(ctx, `DELETE FROM gw_token WHERE token=?`, token)
+	return err
+}
+
+// LookupAccount 按用户名查玩家账号（gw_account，COLLATE NOCASE）。
+// 查库真出错必须报出去，由调用方决定是否回落配置账号。
+func (s *SQLiteStore) LookupAccount(ctx context.Context, username string) (store.Account, bool, error) {
+	account, found, err := s.DB.LookupAccountByUsername(ctx, username)
+	if err != nil || !found || account == nil {
+		if err != nil {
+			return store.Account{}, false, err
+		}
+		return store.Account{}, false, nil
+	}
+	return *account, true, nil
+}
+
 // useridSeqKey 共享 userid 计数器在 kv 表中的键。
 const useridSeqKey = "userid_seq"
 
