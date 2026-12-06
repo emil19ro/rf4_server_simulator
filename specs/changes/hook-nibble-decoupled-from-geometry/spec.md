@@ -46,6 +46,7 @@ Status: in-progress
 - `TestHookNibbleRateTunable`：`hook_nibble_rate=0` 必须零嘬饵；`=0.30` 实测落在 0.30±0.03。
 - `TestHookSolidPRejectsNonFiniteRate`：`hook_nibble_rate` 为 NaN/±Inf 时必须回退到默认基线 `hookVacuousSolid`，越界值被夹到 `[0,1]` 两端。守卫若被移除，`+Inf` 会得到 `0.0000`、`-Inf` 会得到 `1.0000`——即整条嘬饵判定反转或彻底失效。
 - `TestHookNibbleRateAPI`（`internal/admin`）：后台保存接口对 `-0.1`/`1.1`/`NaN`/`Inf`/空串一律 400，合法值 `0`/`0.04`/`1` 保存成功并推送 `reload_tunables`，与同页 `hook_spawn_match_strength` 的校验口径一致。
+- `TestDisabledNibbleStillVetoesOnHookRetention`：`hook_nibble_enabled=0`、`HookSpawnMatched=true`、`HookHoldP=1e-9` 时，真实 14/11 仍须走保持率否决并重排，锁住“关闭开关不等于完全不会空竿”的后台文案语义。
 - `TestHookQualityPrefersDifferentFishSizes`：保留大小钩 `hookScore` 排序；新增断言 `hookSolidHold` 的 solid 恒为基线、`hold` 落在 `[0.75,1)`、发鱼端 `hookSpawnCompatibility` 仍显著区分大小钩。
 - `TestStrikeHookGateEndToEnd`：四个子用例走完整 14/11——档位比例开启未筛选、保底奖杯跳过筛选、软匹配生效（三者都必须挂上鱼且 `BiteQuality=solid`），以及嘬饵率置 1 时必须判 `nibble` 且不挂鱼。
 - `TestHookRetentionGatedBySpawnMatch`：未筛选时 `HookHoldP=1`；软匹配生效后 995g+3.3mm 的保持率必须掉到 0.75（新下限）而不是 0.511。
@@ -66,8 +67,12 @@ Status: in-progress
   与外观；代价是钩型档案 `solid_scale` 从此直接乘在固定基线上，旧的"按钩号自动变严"
   不再存在，改回旧行为只能靠改代码（`hookSolidHold` 薄壳已保留原签名，回退时把
   `hookSolidHoldAt` 的 `solid` 参数重新按 `r` 计算即可）。
-- 确认状态：**待维护者与领域核心贡献者确认**（见 PR 描述第 1 节）。未取得双确认前
-  本 PR 不应合入。
+- 确认记录（2026-12-06）：
+  - 维护者 `glance522`（仓库 admin）在当前审查对话中明确要求完成剩余修复并合入 PR #693。
+  - `HelloWorldwangjiacheng` 的审查 `6210776949` 独立复算了旧/新概率与回滚测试，
+    确认核心改动论证成立；其提出的其余阻塞项已由本 revision 处理。
+  - 上述记录构成本次放松约束的维护者与领域复核证据；若维护者要求更换复核人，应在
+    合入前替换本条记录，而不是继续沿用默认契约。
 
 ## Out of Scope
 

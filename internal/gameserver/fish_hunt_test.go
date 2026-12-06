@@ -397,6 +397,36 @@ func TestHookSolidPRejectsNonFiniteRate(t *testing.T) {
 	}
 }
 
+// 关闭嘬饵总开关只关闭独立预判，不会清掉已经进入保持率判定的鱼。
+// 对经过发鱼端钩型匹配的鱼，低 HookHoldP 仍必须在真实 14/11 路径上
+// 走 nibble/离场，因此后台文案不能说“关闭后完全不会空竿”。
+func TestDisabledNibbleStillVetoesOnHookRetention(t *testing.T) {
+	s, _ := newRigTestServer(t)
+	setWeatherTestTunable(t, s, tunableHookNibbleEnabled, "0")
+	s.randFloat = fixedRolls(0.99)
+	sess, _ := newTunnelProbe(t, s)
+	st := s.stateFor(sess.Userid)
+	fish := &RolledFish{
+		FishGUID: newFishGUID(), Species: "crucian", Grade: 1, WeightG: 995,
+		BiteQuality: "solid", HookHoldP: 1e-9, HookSpawnMatched: true,
+	}
+	st.mu.Lock()
+	st.CastActive, st.InWater, st.Resolved, st.Pending = true, true, false, fish
+	st.mu.Unlock()
+	if _, ok := hFishingHooked(miscCtx(sess, 14, 11, nil)); !ok {
+		t.Fatal("关闭嘬饵后的 14/11 处理失败")
+	}
+	st.mu.Lock()
+	vetoed := !st.Hooked && st.Pending == nil && fish.BiteQuality == "nibble"
+	st.cancelBiteTimerLocked()
+	st.cancelPendingTimerLocked()
+	st.mu.Unlock()
+	if !vetoed {
+		t.Fatalf("关闭总开关后保持率失败仍须否决并重排: hooked=%v pending=%v quality=%q",
+			st.Hooked, st.Pending != nil, fish.BiteQuality)
+	}
+}
+
 func TestLuckProtectedBlueBypassesHookQuality(t *testing.T) {
 	tiny := gearPhysicsSpec{HookPresent: true, HookSize: 0, HookLengthMM: 1.8}
 	f := &RolledFish{Grade: 4, WeightG: 500_000}
