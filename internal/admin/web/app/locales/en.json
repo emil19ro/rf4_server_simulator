@@ -733,6 +733,8 @@
  "admin.rules.t863": "Hunger and cold drain health",
  "admin.rules.t865": "No stamina recovery while fishing",
  "admin.rules.t867": "Fish nibble first",
+ "admin.rules.t866": "Float auto-hook shortcut",
+ "admin.rules.t868": "When off, float rigs use the calibrated official low value; auto-hooking becomes a fallback and you must watch the float. Bottom, sea and lure rigs are unaffected.",
  "admin.rules.t869": "Bait-driven pacing",
  "admin.rules.bite_watchdog": "Bite-chain watchdog",
  "admin.rules.bite_watchdog_desc": "Off disables automatic bite-timer rescue (rollback switch)",

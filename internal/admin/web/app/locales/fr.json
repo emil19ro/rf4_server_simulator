@@ -733,6 +733,8 @@
  "admin.rules.t863": "La faim et le froid font perdre des points de vie",
  "admin.rules.t865": "Pas de récupération d'énergie pendant la pêche",
  "admin.rules.t867": "Les poissons tâtent d'abord l'appât",
+ "admin.rules.t866": "Crochet auto en flotte",
+ "admin.rules.t868": "Desactive, les montages flottants reprennent la valeur basse officielle calibree ; le ferrage automatique devient un secours et il faut surveiller le flotteur. Les montages fond, mer et leurre ne sont pas concernes.",
  "admin.rules.t869": "L'appât régule la vitesse",
  "admin.rules.bite_watchdog": "Surveillance de la chaîne de touche",
  "admin.rules.bite_watchdog_desc": "0 désactive la remise à zéro automatique du minuteur (pour rollback)",

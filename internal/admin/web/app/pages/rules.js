@@ -40,6 +40,7 @@ const OTHER = [
   ['condition_health_enabled', t('admin.rules.t863'), t('admin.rules.close_2'), '1'],
   ['condition_fishing_pause_enabled', t('admin.rules.t865'), t('admin.rules.close_3'), '1'],
   ['hook_nibble_enabled', t('admin.rules.t867'), t('admin.rules.close_4'), '0'],
+  ['float_f19_force_one', t('admin.rules.t866'), t('admin.rules.t868'), '1'],
   ['bite_pace_enabled', t('admin.rules.t869'), t('admin.m3.t027'), '0'],
   ['bite_watchdog_enabled', t('admin.rules.bite_watchdog'), t('admin.rules.bite_watchdog_desc'), '1'],
 ];

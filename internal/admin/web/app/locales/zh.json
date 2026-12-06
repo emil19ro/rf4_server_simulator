@@ -733,6 +733,8 @@
  "admin.rules.t863": "饥饿和寒冷会掉血",
  "admin.rules.t865": "钓鱼时精力不恢复",
  "admin.rules.t867": "鱼会先嘬饵",
+ "admin.rules.t866": "浮钓自动上钩按捷径",
+ "admin.rules.t868": "关闭后浮钓族改回按鱼种/重量校准的官方低值，自动上钩退化成兜底、要盯漂刺鱼；沉底/海钓/路亚不受影响。",
  "admin.rules.t869": "饵效控速",
  "admin.rules.bite_watchdog": "咬钩链巡检兜底",
  "admin.rules.bite_watchdog_desc": "关掉后不再自动补咬钩 timer（回滚用）",

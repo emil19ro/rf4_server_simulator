@@ -545,6 +545,7 @@ var boolTunableKeys = map[string]bool{
 	"fish_hunt_enabled":               true,
 	"two_stage_hunt_enabled":          true,
 	"hook_nibble_enabled":             true,
+	"float_f19_force_one":             true,
 	"event_anniversary_enabled":       true,
 	"event_newyear_enabled":           true,
 	"condition_health_enabled":        true,
