@@ -2297,5 +2297,6 @@
  "admin.cafe.reset_confirm": "この水域の管理画面設定と更新記録を削除し、内蔵価格に戻します。プレイヤーが入り直した時から適用されます。",
  "admin.cafe.no_builtin": "内蔵価格なし",
  "admin.cafe.no_builtin_hint": "この水域には内蔵価格テンプレートがありません。10 枠すべてを入力して保存してください。",
- "admin.cafe.unchanged": "変更はありません。"
+ "admin.cafe.unchanged": "変更はありません。",
+ "admin.api.cafe_refresh_no_orders": "水域 {v0} に注文テンプレートがありません。先に設定を保存してください。"
 }

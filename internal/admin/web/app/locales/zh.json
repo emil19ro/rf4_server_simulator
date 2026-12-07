@@ -2297,5 +2297,6 @@
  "admin.cafe.reset_confirm": "将删除该水域的后台配置与刷单记录，恢复内置报价；玩家重新进入该水域后生效。",
  "admin.cafe.no_builtin": "无内置报价",
  "admin.cafe.no_builtin_hint": "该水域没有内置报价模板，请自行填写 10 个槽位后保存。",
- "admin.cafe.unchanged": "配置没有变化，无需保存"
+ "admin.cafe.unchanged": "配置没有变化，无需保存",
+ "admin.api.cafe_refresh_no_orders": "水域 {v0} 没有可下单的模板，请先保存配置"
 }

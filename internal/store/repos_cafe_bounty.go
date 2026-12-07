@@ -249,7 +249,8 @@ func (d *DB) RefreshCafeBountyWater(ctx context.Context, level, by string) (int6
 }
 
 // ResetCafeBountyWater 停用水域的覆盖并清除刷单锚点，使其回到内置报价。
-// 版本行只置 active=0 保留计数，不删除，保证下次保存的版本号继续单调递增。
+// 版本行只置 active=0 保留计数；刷单行只把 refreshed_at 清零、保留 refresh_seq，
+// 保证「刷单 → 恢复内置 → 再刷单」的版本号继续单调，不会命中旧订单行。
 func (d *DB) ResetCafeBountyWater(ctx context.Context, level string) (bool, error) {
 	level = strings.TrimSpace(level)
 	if level == "" {
@@ -260,29 +261,33 @@ func (d *DB) ResetCafeBountyWater(ctx context.Context, level string) (bool, erro
 		return false, err
 	}
 	defer tx.Rollback()
+	var wasActive bool
+	var wasRefreshed int64
+	if err := tx.QueryRowContext(ctx, `
+		SELECT COALESCE((SELECT active FROM cafe_bounty_water WHERE level_key=?), 0),
+		       COALESCE((SELECT refreshed_at FROM cafe_bounty_refresh WHERE level_key=?), 0)`,
+		level, level).Scan(&wasActive, &wasRefreshed); err != nil {
+		return false, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_slot WHERE level_key=?`, level); err != nil {
 		return false, err
 	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_refresh WHERE level_key=?`, level)
-	if err != nil {
-		return false, err
+	if wasRefreshed > 0 {
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE cafe_bounty_refresh SET refreshed_at=0, refreshed_by='', refreshed_ts=?
+			WHERE level_key=?`, float64(time.Now().Unix()), level); err != nil {
+			return false, err
+		}
 	}
-	refreshed, err := res.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-	res, err = tx.ExecContext(ctx, `UPDATE cafe_bounty_water SET active=0 WHERE level_key=? AND active=1`, level)
-	if err != nil {
-		return false, err
-	}
-	deactivated, err := res.RowsAffected()
-	if err != nil {
-		return false, err
+	if wasActive {
+		if _, err := tx.ExecContext(ctx, `UPDATE cafe_bounty_water SET active=0 WHERE level_key=? AND active=1`, level); err != nil {
+			return false, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return deactivated > 0 || refreshed > 0, nil
+	return wasActive || wasRefreshed > 0, nil
 }
 
 // GetCafeBountyAnchor 只读立即刷单锚点与序号；没有记录时返回 0。

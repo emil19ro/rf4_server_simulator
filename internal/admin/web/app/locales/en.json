@@ -2297,5 +2297,6 @@
  "admin.cafe.reset_confirm": "Deletes this water’s admin config and refresh record, restoring built-in prices. Applies when players re-enter the water.",
  "admin.cafe.no_builtin": "No built-in prices",
  "admin.cafe.no_builtin_hint": "This water has no built-in price template. Fill in all 10 slots and save.",
- "admin.cafe.unchanged": "No changes to save."
+ "admin.cafe.unchanged": "No changes to save.",
+ "admin.api.cafe_refresh_no_orders": "Water {v0} has no order template; save a config first."
 }

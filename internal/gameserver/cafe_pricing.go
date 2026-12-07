@@ -74,6 +74,16 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now,
 	return CafeDefaultTemplates(ctx, s.DB, level, now, s.tunableF("cafe_order_time_scale", 1), anchor, refreshSeq)
 }
 
+// CafeHasBuiltin 报告编译期内置报价资产是否覆盖该水域（只看资产，不查库）。
+// 与是否保存过后台覆盖无关，管理端用它区分「内置报价」与「无内置报价」。
+func CafeHasBuiltin(level string) bool {
+	cafeRewards.Do(loadCafeRewards)
+	if cafeRewards.Err != nil {
+		return false
+	}
+	return len(cafeRewards.Waters[level]) > 0
+}
+
 // CafeDefaultTemplates 按内置报价资产生成某水域当前时刻的默认订单板。
 // 管理端也用它给未覆盖的水域提供编辑起点；timeScale 只缩放刷新周期。
 // anchor/refreshSeq 是「立即刷单」的锚点与序号：锚点大于 0 时把相位钉到锚点，
@@ -177,14 +187,15 @@ func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now i
 		seed := fmt.Sprintf("cafe-demand/v%d/%s/%d", cafeRewards.Version, level, slot)
 		if anchor > 0 {
 			// 相位钉到锚点，当前这一轮从点击时刻重新计时；版本走独立区间，
-			// 序号混进随机种子，保证每次刷单都换一批新行、也换一批新题目。
+			// 锚点与序号一起混进随机种子：同秒连点（锚点相同）也换题，
+			// 不同轮次（序号不同）更不会复用上一轮的题目。
 			phase = anchor % period
 			seq := refreshSeq
 			if seq < 1 {
 				seq = 1
 			}
 			version = cafeBountyBuiltinRefreshBase + seq
-			seed = fmt.Sprintf("%s/%d", seed, anchor)
+			seed = fmt.Sprintf("%s/%d/%d", seed, anchor, seq)
 		}
 		cycle := int64(0)
 		if now >= phase {

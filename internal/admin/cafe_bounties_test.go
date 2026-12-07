@@ -37,8 +37,8 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO loc_alias(alias,loc) VALUES('level_900_test','测试湖')`,
-		`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES('测试湖','bream','欧鳊'),('测试湖','roach','拟鲤')`,
+		`INSERT INTO loc_alias(alias,loc) VALUES('level_900_test','测试湖'),('level_001_lake','克马羚诺也湖')`,
+		`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES('测试湖','bream','欧鳊'),('测试湖','roach','拟鲤'),('克马羚诺也湖','bream','欧鳊'),('克马羚诺也湖','roach','拟鲤')`,
 		`INSERT INTO loc_fish(loc,fish_key,name_zh,catches) VALUES('测试湖','bream','欧鳊',20),('测试湖','roach','拟鲤',10)`,
 		`INSERT INTO species_weight(fish_key,min_g,max_g) VALUES('bream',200,5000),('roach',30,1500)`,
 	} {
@@ -71,7 +71,7 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 		return resp.StatusCode, buf.Bytes()
 	}
 
-	code, body := call("GET", "/api/cafe/bounties", "", "")
+	code, body := call("GET", "/api/cafe/bounties?water=level_900_test", "", "")
 	if code != 200 {
 		t.Fatalf("匿名读取失败: %d %s", code, body)
 	}
@@ -87,8 +87,19 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if err := json.Unmarshal(body, &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Water != "level_900_test" || view.Overridden || view.HasBuiltin || len(view.Slots) != 0 || len(view.Species) != 2 || len(view.Waters) != 1 {
+	if view.Water != "level_900_test" || view.Overridden || view.HasBuiltin || len(view.Slots) != 0 || len(view.Species) != 2 || len(view.Waters) != 2 {
 		t.Fatalf("初始读取异常: %+v", view)
+	}
+	// level_001_lake 在编译期资产里有内置报价：has_builtin 必须与覆盖状态无关地返回 true。
+	code, body = call("GET", "/api/cafe/bounties?water=level_001_lake", "", "")
+	if code != 200 {
+		t.Fatalf("内置水域读取失败: %d %s", code, body)
+	}
+	if err := json.Unmarshal(body, &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.Water != "level_001_lake" || !view.HasBuiltin || view.Overridden {
+		t.Fatalf("内置水域 has_builtin 错误: %+v", view)
 	}
 
 	code, body = call("POST", "/api/login", "", `{"username":"admin","password":"admin123"}`)
@@ -121,6 +132,22 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	}
 	if view.Slots[0].Species != "bream" || view.Slots[0].RewardCents != 1000 || view.Slots[1].Species != "roach" {
 		t.Fatalf("槽位内容异常: %+v", view.Slots[:2])
+	}
+
+	// 有内置报价的水域保存覆盖后，has_builtin 仍应为 true（与覆盖状态无关）。
+	payload, _ = json.Marshal(map[string]any{"water": "level_001_lake", "slots": cafeBountyTestSlots()})
+	if code, body = call("POST", "/api/cafe/bounties", token, string(payload)); code != 200 {
+		t.Fatalf("内置水域保存覆盖失败: %d %s", code, body)
+	}
+	code, body = call("GET", "/api/cafe/bounties?water=level_001_lake", "", "")
+	if code != 200 {
+		t.Fatalf("内置水域覆盖后读取失败: %d %s", code, body)
+	}
+	if err := json.Unmarshal(body, &view); err != nil {
+		t.Fatal(err)
+	}
+	if !view.Overridden || !view.HasBuiltin {
+		t.Fatalf("覆盖后 has_builtin 被误报为 false: %+v", view)
 	}
 
 	invalid := []struct {
@@ -213,8 +240,25 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if view.Overridden || view.Version != 0 || len(view.Slots) != 0 {
 		t.Fatalf("重置后仍有覆盖: %+v", view)
 	}
-	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_900_test"}`); code != 200 {
-		t.Fatalf("内置水域也应能立即刷单: %d %s", code, body)
+	// 恢复内置后，无内置报价的水域刷单必须拒绝：否则会写一个空锚点、
+	// 返回 200，游戏服却下发空订单列表。
+	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_900_test"}`); code != 400 {
+		t.Fatalf("无内置报价水域刷单应 400: %d %s", code, body)
+	}
+	var anchored int
+	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM cafe_bounty_refresh WHERE level_key='level_900_test' AND refreshed_at > 0`).Scan(&anchored); err != nil {
+		t.Fatal(err)
+	}
+	if anchored != 0 {
+		t.Fatalf("拒绝刷单仍写了锚点: %d", anchored)
+	}
+
+	// 有内置报价的水域恢复内置后仍可刷单。
+	if code, body = call("POST", "/api/cafe/bounties/reset", token, `{"water":"level_001_lake"}`); code != 200 {
+		t.Fatalf("重置内置水域失败: %d %s", code, body)
+	}
+	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_001_lake"}`); code != 200 {
+		t.Fatalf("内置报价水域刷单失败: %d %s", code, body)
 	}
 	var builtinRefresh struct {
 		Version     int64 `json:"version"`
@@ -224,18 +268,6 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if err := json.Unmarshal(body, &builtinRefresh); err != nil || builtinRefresh.Version != 0 || builtinRefresh.Seq != 1 || builtinRefresh.RefreshedAt <= 0 {
 		t.Fatalf("内置水域刷单响应异常: %+v %v", builtinRefresh, err)
 	}
-	code, body = call("GET", "/api/cafe/bounties?water=level_900_test", "", "")
-	if code != 200 {
-		t.Fatalf("内置刷单后读取失败: %d %s", code, body)
-	}
-	var builtinView struct {
-		Overridden  bool  `json:"overridden"`
-		HasBuiltin  bool  `json:"has_builtin"`
-		RefreshedAt int64 `json:"refreshed_at"`
-	}
-	if err := json.Unmarshal(body, &builtinView); err != nil || builtinView.Overridden || builtinView.HasBuiltin || builtinView.RefreshedAt != builtinRefresh.RefreshedAt {
-		t.Fatalf("内置刷单后 GET 未反映锚点: %+v %v", builtinView, err)
-	}
 	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_999_missing"}`); code != 400 {
 		t.Fatalf("未知水域刷单应 400: %d %s", code, body)
 	}
@@ -244,7 +276,7 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action IN ('cafe_bounty_save','cafe_bounty_refresh','cafe_bounty_reset')`).Scan(&audits); err != nil {
 		t.Fatal(err)
 	}
-	if audits != 5 {
+	if audits != 7 {
 		t.Fatalf("审计行数错误: %d", audits)
 	}
 }

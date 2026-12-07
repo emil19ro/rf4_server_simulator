@@ -47,6 +47,8 @@ export default async function cafe(params = [], scope) {
   // has_builtin=false 表示该水域没有内置报价模板，草稿必须由服主自己填满才能保存。
   const hasBuiltin = data.has_builtin === true;
   const canReset = data.overridden || data.refreshed_at > 0;
+  // 没有启用覆盖、也没有内置报价时刷单只会写一个空锚点，按钮直接禁用。
+  const canRefresh = data.overridden || hasBuiltin;
   const original = snapshot(rows);
   const isDirty = () => snapshot(rows) !== original;
   if (typeof scope?.setLeaveGuard === 'function') scope.setLeaveGuard(isDirty);
@@ -165,6 +167,7 @@ export default async function cafe(params = [], scope) {
     } catch (e) { toast(errText(e), 'bad'); }
   });
   const refresh = () => run(async () => {
+    if (!canRefresh) { toast(t('admin.cafe.no_builtin_hint'), 'bad'); return; }
     if (isDirty()) { toast(t('admin.cafe.refresh_dirty'), 'bad'); return; }
     try {
       await post('/api/cafe/bounties/refresh', { water: data.water });
@@ -194,9 +197,11 @@ export default async function cafe(params = [], scope) {
 
   const resetBtn = btn(t('admin.cafe.reset'), reset, 'ghost');
   if (!canReset) { resetBtn.disabled = true; resetBtn.dataset.alwaysDisabled = '1'; }
+  const refreshBtn = btn(t('admin.cafe.refresh'), refresh, 'ghost');
+  if (!canRefresh) { refreshBtn.disabled = true; refreshBtn.dataset.alwaysDisabled = '1'; }
   actions.append(
     btn(t('admin.cafe.save'), save, 'primary'),
-    btn(t('admin.cafe.refresh'), refresh, 'ghost'),
+    refreshBtn,
     resetBtn,
     h('span', { style: { flex: '1 1 auto' } }), status);
 

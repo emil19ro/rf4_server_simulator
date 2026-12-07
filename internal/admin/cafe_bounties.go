@@ -89,7 +89,8 @@ func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
 	if overridden {
 		version = st.Version
 	}
-	hasBuiltin := false
+	// has_builtin 只看编译期资产，与是否已保存覆盖无关；否则覆盖水域会被误报为无内置报价。
+	hasBuiltin := gameserver.CafeHasBuiltin(level)
 	if !overridden {
 		// 编辑起点与玩家实际看到的订单板一致：沿用同一个 tunable 缩放和刷单锚点。
 		defaults, err := gameserver.CafeDefaultTemplates(ctx, s.db, level, time.Now().Unix(), s.cafeTimeScale(ctx), st.RefreshedAt, st.RefreshSeq)
@@ -98,7 +99,6 @@ func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
 			s.log.l.Warn("咖啡厅内置报价读取失败", "water", level, "err", err)
 		}
 		defaults = clampCafePeriods(defaults)
-		hasBuiltin = len(defaults) == store.CafeBountySlotCount
 		slots = make([]store.CafeBountySlot, 0, len(defaults))
 		for i, d := range defaults {
 			slots = append(slots, store.CafeBountySlot{
@@ -328,6 +328,17 @@ func (s *Server) handleCafeBountyRefresh(w http.ResponseWriter, r *http.Request)
 	if !known {
 		// 刷单只对当前仍在静态库里的水域有意义；已移除的水域只允许 reset 清理。
 		httpError(w, 400, apiMessage("admin.api.cafe_water_unknown", map[string]any{"v0": water}))
+		return
+	}
+	st, err := s.db.GetCafeBountyState(ctx, water)
+	if err != nil {
+		httpError(w, 500, err)
+		return
+	}
+	hasOverride := st.Active && len(st.Slots) == store.CafeBountySlotCount
+	if !hasOverride && !gameserver.CafeHasBuiltin(water) {
+		// 没有启用覆盖、也没有内置报价时，写锚点只会让游戏服下发空订单列表。
+		httpError(w, 400, apiMessage("admin.api.cafe_refresh_no_orders", map[string]any{"v0": water}))
 		return
 	}
 	version, seq, refreshedAt, err := s.db.RefreshCafeBountyWater(ctx, water, adminOf(r))

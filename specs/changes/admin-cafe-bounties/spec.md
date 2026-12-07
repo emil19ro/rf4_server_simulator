@@ -14,17 +14,17 @@ Status: done
 
 1. 作为服主，我希望在后台按水域改悬赏的鱼种、条数、最低重量、银币和周期，以便临时做活动或修正不合理的订单，而不用重新编译服务端。
 2. 作为服主，我希望恢复内置报价时只影响选中的水域，其他水域与玩家已接的订单保持不变。
-3. 边界：保存后已经刷新出来的旧订单不改变，到期后按新配置轮换；同一水域所有玩家仍看到同一套订单，完成状态仍按玩家记录。
+3. 边界：保存后玩家下一次进入该水域就会生成新配置的订单行，已发出的旧订单只是保留到过期；同一水域所有玩家仍看到同一套订单，完成状态仍按玩家记录。
 4. 边界：后台把槽位配成该水域名册里没有的鱼或非法数值时，保存被拒绝并指出具体槽位，不写入半套配置。
 5. 边界：没有内置报价的水域（如梅德韦杰湖）也能在后台从空白填满 10 槽后保存；页面需明确提示「无内置报价」。
 
 ## Implementation Decisions
 
-- 存储：新增迁移 `internal/store/migrations/00103_cafe_bounty.sql`，建 `cafe_bounty_water(level_key, version, active, updated_by, updated_ts)`、`cafe_bounty_slot(level_key, slot, species, min_weight_g, quantity, reward_cents, period_seconds)` 与 `cafe_bounty_refresh(level_key, refresh_seq, refreshed_at, refreshed_by, refreshed_ts)`。保存整水域 10 槽在单事务内替换并递增 `version`；重置只清空槽位与刷单记录、把 `active` 置 0，保留版本行。`version` 跨重置单调递增，避免「恢复内置 → 再保存」从 1 重来、按同一订单键命中上一轮旧行。只写玩家库，不碰静态库。
-- 立即刷单：`RefreshCafeBountyWater` 写入 `refreshed_at` 锚点并让 `refresh_seq` 单调递增（已有覆盖时同时递增版本），锚点始终取当前时间、不向未来取整；生成侧把相位钉到锚点（`phase = refreshed_at % period`），使当前这一轮从点击时刻重新计时。内置报价没有覆盖版本可换，用 `500_000 + refresh_seq` 作为独立版本区间，并把序号混入随机种子，保证每次刷单既换订单行也换题目、同秒连点或相位回退都不会命中上一轮。内置报价水域同样可刷单，不需要先保存覆盖——否则「恢复内置」后页面会陷入「先保存才能刷单 / 内置无需保存」的死循环。
-- 生成：`internal/gameserver/cafe_pricing.go` 优先读 `cafe_bounty_slot`，按槽位生成订单；周期取槽位的 `period_seconds`，无锚点时相位由 `(level, slot)` 确定性推导，有锚点时用刷单时刻。奖励取槽位的固定分值。`PricingVersion` 用 `1_000_000 + version`，避免与内置版本（当前 2）在 `cafe_order` 的唯一键上撞车。覆盖行必须 10 槽齐全，缺槽直接报错而不是静默下发半套订单。版本递增后玩家下次进入该水域就会生成新订单行。
+- 存储：新增迁移 `internal/store/migrations/00103_cafe_bounty.sql`，建 `cafe_bounty_water(level_key, version, active, updated_by, updated_ts)`、`cafe_bounty_slot(level_key, slot, species, min_weight_g, quantity, reward_cents, period_seconds)` 与 `cafe_bounty_refresh(level_key, refresh_seq, refreshed_at, refreshed_by, refreshed_ts)`。保存整水域 10 槽在单事务内替换并递增 `version`；重置清空槽位、把 `active` 置 0，并把刷单行的 `refreshed_at` 清零但保留 `refresh_seq`。`version` 与 `refresh_seq` 都跨重置单调递增，避免「恢复内置 → 再保存/再刷单」按同一订单键命中上一轮旧行。只写玩家库，不碰静态库。
+- 立即刷单：`RefreshCafeBountyWater` 写入 `refreshed_at` 锚点并让 `refresh_seq` 单调递增（已有覆盖时同时递增版本），锚点始终取当前时间、不向未来取整；生成侧把相位钉到锚点（`phase = refreshed_at % period`），使当前这一轮从点击时刻重新计时。内置报价没有覆盖版本可换，用 `500_000 + refresh_seq` 作为独立版本区间，并把锚点与序号一起混入随机种子：同秒连点（锚点相同、序号不同）也会换题，不同轮次更不会复用上一轮。内置报价水域同样可刷单，不需要先保存覆盖——否则「恢复内置」后页面会陷入「先保存才能刷单 / 内置无需保存」的死循环。既没有启用覆盖、也没有内置报价的水域，刷单直接返回 400，不写锚点与审计。
+- 生成：`internal/gameserver/cafe_pricing.go` 优先读 `cafe_bounty_slot`，按槽位生成订单；周期取槽位的 `period_seconds`，无锚点时相位由 `(level, slot)` 确定性推导，有锚点时用刷单时刻。奖励取槽位的固定分值。`PricingVersion` 用 `1_000_000 + version`，避免与内置版本（当前 2）在 `cafe_order` 的唯一键上撞车。覆盖行必须 10 槽齐全，缺槽直接报错而不是静默下发半套订单。版本递增后玩家下次进入该水域就会生成新订单行。`CafeHasBuiltin` 只检查编译期资产是否存在，管理端用它区分「内置报价」与「无内置报价」，与是否已保存覆盖无关。
 - 回退：该水域没有槽位行时走原 `calibratedCafeTemplates`（内置 JSON + 名册），无锚点时行为与改动前完全一致；全局 `cafe_order_time_scale` 只作用于内置路径，不缩放后台配置的周期。
-- 管理端：`internal/admin/cafe_bounties.go` 提供 `GET /api/cafe/bounties`（匿名只读：水域列表、该水域名册、当前槽位、覆盖状态、刷单锚点与 `has_builtin`）、`POST /api/cafe/bounties`（登录，保存 10 槽；内容无变化时返回 `changed=false` 且不写审计）、`POST /api/cafe/bounties/refresh`（登录，立即刷单并审计 `cafe_bounty_refresh`，已从静态库移除的水域直接拒绝）、`POST /api/cafe/bounties/reset`（登录，停用覆盖并审计 `cafe_bounty_reset`）。未覆盖水域返回内置报价的当前一轮作为编辑起点。
+- 管理端：`internal/admin/cafe_bounties.go` 提供 `GET /api/cafe/bounties`（匿名只读：水域列表、该水域名册、当前槽位、覆盖状态、刷单锚点与 `has_builtin`）、`POST /api/cafe/bounties`（登录，保存 10 槽；内容无变化时返回 `changed=false` 且不写审计）、`POST /api/cafe/bounties/refresh`（登录，立即刷单并审计 `cafe_bounty_refresh`；已从静态库移除、或既无覆盖又无内置报价的水域直接返回 400）、`POST /api/cafe/bounties/reset`（登录，停用覆盖并审计 `cafe_bounty_reset`）。未覆盖水域返回内置报价的当前一轮作为编辑起点；无内置报价时返回空槽位并提示手动填写。
 - 校验：必须 10 个槽位且序号 0–9 不重复；鱼种必须在该水域名册内；最低重量 1–2000000 克；条数 1–1000；悬赏 1–1000000000 分；周期 60–604800 秒（1 分钟–7 天）。不按 `species_weight.max_g` 卡重量：内置 1716 条报价里有 354 条最低重量超过该值，且 `max_g` 只是参考重量（约战/长度换算用），不是发鱼硬上限；按它卡会让后台无法复现内置同规格订单。
 - 数据一致性：`GetCafeBountyState` 以派生表为左表、一条 `LEFT JOIN` 同时读版本、启用状态、槽位与刷单锚点/序号；内置水域没有覆盖行也能读到刷单记录，避免跨进程保存夹在两次查询之间时拿到「旧版本 + 新槽位」。
 - 管理端展示：未覆盖水域的编辑起点按 `cafe_order_time_scale` 生成（与游戏服一致），并把周期钳到后台允许的下限 60 秒。名册中文名优先 `loc_fish.name_zh`，缺失时回退 `loc_wiki_fish.fish_zh`（静态库约 178 个鱼种只有后者）。

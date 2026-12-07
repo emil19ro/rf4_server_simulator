@@ -114,17 +114,28 @@ func TestCafeBountyRefreshBumpsVersionAndSeq(t *testing.T) {
 		t.Fatalf("锚点读取不一致: at=%d seq=%d err=%v", at, gotSeq, err)
 	}
 
-	// 重置清掉锚点与序号，回到确定性相位；版本行保留但停用。
+	// 重置只清锚点与槽位，保留刷单序号；否则「刷单 → 恢复内置 → 再刷单」
+	// 会让 refresh_seq 回到 1，重新生成同版本、同 batch 的订单键。
 	if _, err := db.ResetCafeBountyWater(ctx, "level_999_missing"); err != nil {
 		t.Fatal(err)
 	}
-	if at, _, err := db.GetCafeBountyAnchor(ctx, "level_999_missing"); err != nil || at != 0 {
-		t.Fatalf("重置后锚点未清除: at=%d err=%v", at, err)
+	if at, keptSeq, err := db.GetCafeBountyAnchor(ctx, "level_999_missing"); err != nil || at != 0 || keptSeq != seq {
+		t.Fatalf("重置后锚点应清零但序号保留: at=%d seq=%d want=%d err=%v", at, keptSeq, seq, err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM cafe_bounty_refresh`, 2)
+	// 重置后再刷单：序号继续递增，版本仍为 0（无覆盖）。
+	version, seq, anchor, err = db.RefreshCafeBountyWater(ctx, "level_999_missing", "admin")
+	if err != nil || version != 0 || seq != 2 || anchor <= 0 {
+		t.Fatalf("重置后再刷单序号回退: version=%d seq=%d anchor=%d err=%v", version, seq, anchor, err)
 	}
 	if _, err := db.ResetCafeBountyWater(ctx, "level_001_lake"); err != nil {
 		t.Fatal(err)
 	}
-	assertCount(t, db, `SELECT COUNT(*) FROM cafe_bounty_refresh`, 0)
+	assertCount(t, db, `SELECT COUNT(*) FROM cafe_bounty_refresh`, 2)
+	// 覆盖水域同样保留序号：再刷一次从 3 继续。
+	if version, seq, _, err := db.RefreshCafeBountyWater(ctx, "level_001_lake", "admin"); err != nil || version != 0 || seq != 3 {
+		t.Fatalf("覆盖水域重置后序号回退: version=%d seq=%d err=%v", version, seq, err)
+	}
 }
 
 func TestCafeBountySaveRejectsInvalidSlots(t *testing.T) {

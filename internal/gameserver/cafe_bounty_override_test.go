@@ -133,7 +133,8 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 		t.Fatal(err)
 	}
 	builtinVersion, builtinSeq, anchor, err := db.RefreshCafeBountyWater(ctx, level, "tester")
-	if err != nil || builtinVersion != 0 || builtinSeq != 1 || anchor <= 0 {
+	// 前面覆盖路径刷过 1 次，重置后序号保留，所以内置刷单从 2 继续。
+	if err != nil || builtinVersion != 0 || builtinSeq != 2 || anchor <= 0 {
 		t.Fatalf("内置水域刷单失败: version=%d seq=%d anchor=%d err=%v", builtinVersion, builtinSeq, anchor, err)
 	}
 	anchored, err := srv.cafeTemplates(ctx, level, anchor+1)
@@ -178,6 +179,47 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 	}
 	if again[0].PricingVersion == anchored[0].PricingVersion {
 		t.Fatalf("同秒再刷版本未递增: %d", again[0].PricingVersion)
+	}
+	// 固定同一个锚点、只改序号：题目也必须不同。同秒连点（锚点相同）时
+	// 只靠 anchor 做种子会让鱼种/重量/奖励完全一样，序号必须真正参与种子。
+	fixedA, err := CafeDefaultTemplates(ctx, db, level, anchor+1, 1, anchor, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixedB, err := CafeDefaultTemplates(ctx, db, level, anchor+1, 1, anchor, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	topicDiff := 0
+	for i := range fixedA {
+		if fixedA[i].Species != fixedB[i].Species || fixedA[i].MinWeightG != fixedB[i].MinWeightG ||
+			fixedA[i].RewardCents != fixedB[i].RewardCents || fixedA[i].Quantity != fixedB[i].Quantity {
+			topicDiff++
+		}
+	}
+	if topicDiff == 0 {
+		t.Fatal("同一锚点不同序号题目完全相同：随机种子必须混入 refresh_seq")
+	}
+	// 刷单 → 恢复内置 → 再刷单：序号不回退，不能复用上一轮的订单行。
+	if _, err := db.ResetCafeBountyWater(ctx, level); err != nil {
+		t.Fatal(err)
+	}
+	_, seqAfterReset, anchorAfterReset, err := db.RefreshCafeBountyWater(ctx, level, "tester")
+	if err != nil || seqAfterReset != seq2+1 || anchorAfterReset > time.Now().Unix() {
+		t.Fatalf("重置后再刷单序号回退: seq=%d anchor=%d err=%v", seqAfterReset, anchorAfterReset, err)
+	}
+	reopened, err := srv.cafeTemplates(ctx, level, anchorAfterReset+1)
+	if err != nil || len(reopened) != 10 {
+		t.Fatalf("重置后再刷生成失败: %d %v", len(reopened), err)
+	}
+	reopenedOrders, err := db.GetCafeOrders(ctx, 3, "cafe1", level, anchorAfterReset+1, 3600, reopened)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, order := range reopenedOrders {
+		if order.ID == after[i].ID {
+			t.Fatalf("槽位 %d 重置后再刷单复用了旧订单行: %s", i, order.ID)
+		}
 	}
 	if _, err := db.ResetCafeBountyWater(ctx, level); err != nil {
 		t.Fatal(err)
