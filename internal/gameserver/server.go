@@ -49,9 +49,10 @@ type Server struct {
 	dispatch *Dispatch
 	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
 
-	mu       sync.Mutex
-	sessions map[uint64]*Session // 网关 sid -> 会话
-	byToken  map[string]*Session // 活跃会话（重连接管）
+	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
+	mu         sync.Mutex
+	sessions   map[uint64]*Session // 网关 sid -> 会话
+	byToken    map[string]*Session // 活跃会话（重连接管）
 
 	callMu  sync.Mutex
 	callSeq map[string]uint64 // token -> 已分配的最大推送 call_id
@@ -301,18 +302,11 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 
 	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
 	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
+	s.locationMu.Lock()
 	s.mu.Lock()
-	if old := s.byToken[op.Token]; old != nil {
-		if channel, ok := old.GetState("channel"); ok {
-			sess.SetState("channel", channel)
-		}
-	}
-	wasOnline := false
-	for _, peer := range s.sessions {
-		if peer != nil && !peer.Closed() && peer.Userid == userid && sessChannel(peer).Name == sessChannel(sess).Name {
-			wasOnline = true
-			break
-		}
+	if old := s.byToken[op.Token]; old != nil && locationKnown(old) {
+		ch := sessChannel(old)
+		sess.SetState("channel", map[string]any{"name": ch.Name, "region": ch.Region, "users": ch.Users, "private": ch.Private})
 	}
 	var superseded *Session
 	if old, ok := s.byToken[op.Token]; ok && old != nil {
@@ -323,6 +317,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	s.sessions[sid] = sess
 	s.byToken[op.Token] = sess
 	s.mu.Unlock()
+	s.locationMu.Unlock()
 	gsSessionsActive.Add(1)
 	if superseded != nil {
 		superseded.Close("superseded")
@@ -364,10 +359,6 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 		}
 		s.recoverCompletedCatchOnLogin(sess)
 	}
-	level := s.currentLevel(userid)
-	if !wasOnline {
-		s.notifyLocationMember(userid, level, sessChannel(sess).Name, true)
-	}
 	sess.startKeepalive()
 }
 
@@ -380,8 +371,10 @@ func (s *Server) byID(sid uint64) *Session {
 
 // removeSession 移除会话注册。
 func (s *Server) removeSession(sess *Session) {
-	level := s.currentLevel(sess.Userid)
 	s.gearMenuClear(sess.Userid) // 二级菜单状态只在会话内有效，断线即回一级
+	s.locationMu.Lock()
+	defer s.locationMu.Unlock()
+	level := s.currentLevel(sess.Userid)
 	s.mu.Lock()
 	if s.sessions[sess.ID] == sess {
 		delete(s.sessions, sess.ID)
@@ -390,7 +383,9 @@ func (s *Server) removeSession(sess *Session) {
 		delete(s.byToken, sess.Token)
 	}
 	s.mu.Unlock()
-	s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
+	if locationKnown(sess) {
+		s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
+	}
 	gsSessionsActive.Add(-1)
 }
 

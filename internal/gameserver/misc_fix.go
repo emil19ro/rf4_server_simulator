@@ -601,21 +601,19 @@ func (s *Session) pushChatProbe(channel, kind int, text string, kv *proto.Value)
 }
 
 // pushLevelUpChat announces the final attained level to the player's current zone.
-// A normal chat message preserves both the actor UID and an explicit name.
+// A normal chat message uses the actor UID for the client's author prefix.
 func (s *Session) pushLevelUpChat(level int64) {
-	if s == nil || s.closed.Load() || level < 2 {
+	if s == nil || s.Srv == nil || s.closed.Load() || level < 2 {
 		return
 	}
-	name := strconv.FormatInt(s.Userid, 10)
-	if s.Srv.DB != nil {
-		if profile, err := s.Srv.DB.GetProfile(s.pushCtx(), s.Userid); err == nil && strings.TrimSpace(profile.Name) != "" {
-			name = profile.Name
-		}
-	}
-	text := fmt.Sprintf(s.Srv.chatText(msgPlayerLevelUp), name, level)
+	// The native SAY renderer adds the author's name from f2.
+	text := fmt.Sprintf(s.Srv.chatText(msgPlayerLevelUp), level)
 	levelKey := s.Srv.currentLevel(s.Userid)
 	channel := sessChannel(s).Name
 	peers := s.Srv.locationPeers(levelKey, channel)
+	if len(peers) == 0 && !s.Closed() {
+		peers = append(peers, s)
+	}
 	body := buildChatEchoPush(channel, text, uint64(s.Userid), locationPlayerCount(peers))
 	for _, peer := range peers {
 		peer.queueLocationPush(levelKey, channel, 27, body)
@@ -885,12 +883,19 @@ func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
 // callback compares that field before installing the new channel. A generic
 // display name causes retries; null leaves the old channel ID installed.
 func hSocialMove(ctx *Ctx) ([]byte, bool) {
-	name := argFirstStr(ctx.Tree)
+	name := strings.TrimSpace(argFirstStr(ctx.Tree))
+	if name == "" || len(name) > 128 {
+		return hSocialCurrent(ctx)
+	}
+	srv := ctx.Sess.Srv
+	srv.locationMu.Lock()
+	defer srv.locationMu.Unlock()
+	if ctx.Sess.Closed() {
+		return nil, true
+	}
+	known := locationKnown(ctx.Sess)
 	ch := sessChannel(ctx.Sess)
 	level := ctx.Sess.Srv.currentLevel(ctx.Sess.Userid)
-	if name == "" {
-		name = ch.Name
-	}
 
 	ctx.Sess.SetState("channel", map[string]any{
 		"name":    name,
@@ -898,9 +903,11 @@ func hSocialMove(ctx *Ctx) ([]byte, bool) {
 		"users":   ch.Users,
 		"private": false,
 	})
-	if ch.Name != name {
+	if !known || ch.Name != name {
 		ctx.Log.Debug("location_chat_move", "level", level, "old_channel", ch.Name, "channel", name)
-		ctx.Sess.Srv.notifyLocationMember(ctx.Sess.Userid, level, ch.Name, false)
+		if known {
+			ctx.Sess.Srv.notifyLocationMember(ctx.Sess.Userid, level, ch.Name, false)
+		}
 		ctx.Sess.Srv.joinLocationChannel(ctx.Sess, level, name)
 	}
 	return hSocialCurrent(ctx)
@@ -912,6 +919,9 @@ func hSocialMove(ctx *Ctx) ([]byte, bool) {
 // 推送由 buildChatEpochPush 构造并经过形状合同校验。空消息不广播；
 // GM 指令不回显原文也不广播。
 func hSocialPublic(ctx *Ctx) ([]byte, bool) {
+	if !ctx.Sess.allowPublicChat(time.Now()) {
+		return nil, true
+	}
 	msg := argFirstStr(ctx.Tree)
 	if msg == "" {
 		return nil, true // 空消息不返回响应也不广播
@@ -923,9 +933,15 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 	// An explicit channel ID also lets the client reject an in-flight message
 	// after switching zones, even if its server-side send already started.
 	srv := ctx.Sess.Srv
+	srv.locationMu.Lock()
+	if !locationKnown(ctx.Sess) || ctx.Sess.Closed() {
+		srv.locationMu.Unlock()
+		return nil, true
+	}
 	level := srv.currentLevel(ctx.Sess.Userid)
 	channel := sessChannel(ctx.Sess).Name
 	peers := srv.locationPeers(level, channel)
+	srv.locationMu.Unlock()
 	users := locationPlayerCount(peers)
 	for _, sess := range peers {
 		sess.queueLocationPush(level, channel, 27, buildChatEchoPush(channel, msg, uint64(ctx.Sess.Userid), uint32(users)))

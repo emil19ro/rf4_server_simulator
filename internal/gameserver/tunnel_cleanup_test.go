@@ -46,6 +46,8 @@ func TestTunnelDisconnectClosesOnlyOwnedSessions(t *testing.T) {
 	second, secondPeer := cleanupTestTunnel(t, "isolated-test-tunnel")
 	owned := newSession(srv, 101, "local|one|7357|test", 7357, first)
 	unrelated := newSession(srv, 102, "local|two|7358|test", 7358, second)
+	owned.SetState("channel", map[string]any{"name": "nav1_03"})
+	unrelated.SetState("channel", map[string]any{"name": "nav1_03"})
 	srv.sessions[owned.ID], srv.sessions[unrelated.ID] = owned, unrelated
 	srv.byToken[owned.Token], srv.byToken[unrelated.Token] = owned, unrelated
 	gsSessionsActive.Add(2)

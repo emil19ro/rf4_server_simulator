@@ -2,6 +2,8 @@ package gameserver
 
 import (
 	"fmt"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +20,7 @@ func newLocationTestPeer(t *testing.T, s *Server, sid uint64, uid int64, level s
 	t.Helper()
 	sess, conn := newTunnelProbe(t, s)
 	sess.ID, sess.Userid = sid, uid
+	sess.SetState("channel", map[string]any{"name": "nav1_03"})
 	sess.Token = fmt.Sprintf("local|location|%d|%d", uid, sid)
 	s.setLevel(uid, level)
 	received := make(chan *proto.Envelope, 64)
@@ -177,7 +180,7 @@ func TestLocationChatDelivery(t *testing.T) {
 	c := newLocationTestPeer(t, s, 3, 103, "level_002_kirzah_river")
 	duplicate := newLocationTestPeer(t, s, 4, 102, "level_001_lake")
 	registerLocationTestPeers(s, a, b, c, duplicate)
-	a.session.SetState("channel", map[string]any{"users": int64(99)})
+	a.session.SetState("channel", map[string]any{"name": "nav1_03", "users": int64(99)})
 	raw, ok := hSocialMembers(miscCtx(a.session, 24, 4, proto.Args524()))
 	if !ok {
 		t.Fatal("members handler did not reply")
@@ -498,7 +501,7 @@ func TestLocationZonesWithinMap(t *testing.T) {
 		if len(batch) != 1 {
 			t.Fatalf("level count=%d", len(batch))
 		}
-		assertLocationChat(t, s, batch[0], 102, 0, "102 достиг уровня 7.", 2, "nav1_02")
+		assertLocationChat(t, s, batch[0], 102, 0, "достиг уровня 7.", 2, "nav1_02")
 	}
 	assertNoLocationPushes(t, a)
 	assertNoLocationPushes(t, d)
@@ -523,7 +526,7 @@ func TestLocationLevelUpAnnouncement(t *testing.T) {
 		if len(batch) != 1 {
 			t.Fatalf("level messages=%d", len(batch))
 		}
-		assertLocationChat(t, s, batch[0], 101, 0, "Андрей достиг уровня 7.", 2)
+		assertLocationChat(t, s, batch[0], 101, 0, "достиг уровня 7.", 2)
 	}
 	assertNoLocationPushes(t, c)
 }
@@ -533,7 +536,9 @@ func TestLocationTravelHandlersPreserveEconomy(t *testing.T) {
 	a := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
 	oldMap := newLocationTestPeer(t, s, 2, 102, "level_001_lake")
 	newMap := newLocationTestPeer(t, s, 3, 103, "level_004_torfyanoe_ozero")
-	registerLocationTestPeers(s, a, oldMap, newMap)
+	newMap.session.SetState("channel", map[string]any{"name": "nav4_01"})
+	staleZone := newLocationTestPeer(t, s, 4, 104, "level_004_torfyanoe_ozero")
+	registerLocationTestPeers(s, a, oldMap, newMap, staleZone)
 	if _, err := db.EnsureProfile(t.Context(), 101); err != nil {
 		t.Fatal(err)
 	}
@@ -550,7 +555,13 @@ func TestLocationTravelHandlersPreserveEconomy(t *testing.T) {
 		t.Fatal("travel failed")
 	}
 	assertLocationMemberBatch(t, s, oldMap, 29, 101, sessChannel(oldMap.session).Name)
-	assertLocationMemberBatch(t, s, newMap, 28, 101, sessChannel(newMap.session).Name)
+	assertNoLocationPushes(t, newMap)
+	assertNoLocationPushes(t, staleZone)
+	if locationKnown(a.session) {
+		t.Fatal("travel retained source zone")
+	}
+	hSocialMove(miscCtx(a.session, 24, 1, proto.Args524(proto.StrVal("nav4_01"))))
+	assertLocationMemberBatch(t, s, newMap, 28, 101, "nav4_01")
 	if got := travelTestSilver(t, db, 101); got != 10000-placeTravelCost(target) {
 		t.Fatalf("travel balance=%d", got)
 	}
@@ -583,7 +594,9 @@ func TestLocationTravelHandlersPreserveEconomy(t *testing.T) {
 		t.Fatalf("entered map=%s", level)
 	}
 	assertLocationMemberBatch(t, s, newMap, 29, 101, sessChannel(newMap.session).Name)
-	assertLocationMemberBatch(t, s, oldMap, 28, 101, sessChannel(oldMap.session).Name)
+	assertNoLocationPushes(t, oldMap)
+	hSocialMove(miscCtx(a.session, 24, 1, proto.Args524(proto.StrVal("nav1_03"))))
+	assertLocationMemberBatch(t, s, oldMap, 28, 101, "nav1_03")
 }
 
 func TestLocationSlowGatewayDoesNotBlockCatch(t *testing.T) {
@@ -592,6 +605,7 @@ func TestLocationSlowGatewayDoesNotBlockCatch(t *testing.T) {
 	registerLocationTestPeers(s, actor)
 	connection, peer := cleanupTestTunnel(t, "slow-location")
 	slow := newSession(s, 2, "local|slow|102|test", 102, connection)
+	slow.SetState("channel", map[string]any{"name": "nav1_03"})
 	s.sessions[2] = slow
 	s.setLevel(102, "level_001_lake")
 	t.Cleanup(func() { slow.Close("test_finished") })
@@ -622,18 +636,24 @@ func TestLocationQueueOrderAndScopeChange(t *testing.T) {
 		peer.session.queueLocationPush("level_001_lake", sessChannel(peer.session).Name, sub, proto.Args524(proto.U32(uint32(200+i)), proto.StrVal("channel")))
 	}
 	batch := locationPushBatch(t, peer.session, peer.received)
-	if len(batch) != 6 {
-		t.Fatalf("ordered updates=%d", len(batch))
-	}
-	for i, sub := range []uint8{28, 28, 29} {
-		body, _, err := proto.DecodeValue(batch[i*2].Body, 0, s.Table())
+	i, refreshes := 0, 0
+	for _, env := range batch {
+		if env.Sub == 31 {
+			assertLocationRefresh(t, s, env, sessChannel(peer.session).Name)
+			refreshes++
+			continue
+		}
+		body, _, err := proto.DecodeValue(env.Body, 0, s.Table())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if batch[i*2].Sub != sub || body.ArgItem(0).Num != uint64(200+i) {
+		if i >= 3 || env.Sub != []uint8{28, 28, 29}[i] || body.ArgItem(0).Num != uint64(200+i) {
 			t.Fatalf("reordered update %d: %+v", i, body)
 		}
-		assertLocationRefresh(t, s, batch[i*2+1], sessChannel(peer.session).Name)
+		i++
+	}
+	if i != 3 || refreshes < 1 || refreshes > 3 {
+		t.Fatalf("deltas=%d refreshes=%d", i, refreshes)
 	}
 	s.setLevel(101, "level_002_kirzah_river")
 	peer.session.queueLocationPush("level_001_lake", sessChannel(peer.session).Name, 27, buildChatEchoPush("", "old-map text", 200, 1))
@@ -672,22 +692,157 @@ func TestLocationDuplicateUIDAcrossZones(t *testing.T) {
 	assertLocationMemberBatch(t, s, c, 29, 102, "nav1_02")
 }
 
-func TestLocationQueueOverflowClosesSession(t *testing.T) {
+func TestLocationQueueOverflowKeepsSessionAndRepairsMembership(t *testing.T) {
 	s, _, _ := newEscapeProbeServer(t)
 	peer := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
 	registerLocationTestPeers(s, peer)
 	// Prevent delivery while filling the bounded queue. No network timing is involved.
 	peer.session.sendMu.Lock()
-	for i := 0; i < 1024 && !peer.session.Closed(); i++ {
-		peer.session.queueLocationPush("level_001_lake", sessChannel(peer.session).Name, 28, proto.Args524(proto.U32(200), proto.StrVal("channel")))
+	for i := 0; i < 1024; i++ {
+		peer.session.queueLocationPush("level_001_lake", "nav1_03", 27, buildChatEchoPush("nav1_03", "busy", 200, 1))
 	}
+	peer.session.queueLocationPush("level_001_lake", "nav1_03", 28, proto.Args524(proto.U32(200), proto.StrVal("nav1_03")))
 	peer.session.sendMu.Unlock()
-	if !peer.session.Closed() || s.byID(1) != nil {
-		t.Fatal("overflow left a session with an incomplete member list online")
+	if peer.session.Closed() || s.byID(1) == nil {
+		t.Fatal("chat overflow disconnected recipient")
 	}
-	select {
-	case <-peer.session.Done():
-	default:
-		t.Fatal("overflow did not stop session workers")
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case env := <-peer.received:
+			if env != nil && env.Sub == 31 {
+				assertLocationRefresh(t, s, env, "nav1_03")
+				return
+			}
+		case <-timer.C:
+			t.Fatal("membership repair was starved by chat overflow")
+		}
+	}
+}
+
+func TestLocationLoginWaitsForReportedZone(t *testing.T) {
+	for _, level := range []string{"level_001_lake", "level_012_north_sea"} {
+		t.Run(level, func(t *testing.T) {
+			s, _, _ := newEscapeProbeServer(t)
+			observer := newLocationTestPeer(t, s, 1, 101, level)
+			arrival := newLocationTestPeer(t, s, 2, 102, level)
+			registerLocationTestPeers(s, observer)
+			s.openSession(arrival.session.tunnel, 2, []byte(`{"userid":102,"token":"local|known-zone|102|test","reconnect":false}`))
+			arrival.session = s.byID(2)
+			if locationKnown(arrival.session) {
+				t.Fatal("login invented a known zone")
+			}
+			assertNoLocationPushes(t, observer)
+			hSocialMove(miscCtx(arrival.session, 24, 1, proto.Args524(proto.StrVal("nav1_03"))))
+			assertLocationMemberBatch(t, s, observer, 28, 102, "nav1_03")
+			// Simultaneous duplicate reports must publish only one transition.
+			var wg sync.WaitGroup
+			for i := 0; i < 10; i++ {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					hSocialMove(miscCtx(arrival.session, 24, 1, proto.Args524(proto.StrVal("nav1_03"))))
+				}()
+			}
+			wg.Wait()
+			assertNoLocationPushes(t, observer)
+		})
+	}
+}
+
+func TestLocationUnknownDisconnectDoesNotPublishLeave(t *testing.T) {
+	s, _, _ := newEscapeProbeServer(t)
+	a := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
+	b := newLocationTestPeer(t, s, 2, 102, "level_001_lake")
+	b.session.SetState("channel", nil)
+	registerLocationTestPeers(s, a, b)
+	b.session.Close("loading_disconnect")
+	assertNoLocationPushes(t, a)
+}
+
+func TestLocationRejectsInvalidChannelReports(t *testing.T) {
+	s, _, _ := newEscapeProbeServer(t)
+	peer := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
+	peer.session.SetState("channel", nil)
+	registerLocationTestPeers(s, peer)
+	for _, channel := range []string{" ", strings.Repeat("x", 129)} {
+		hSocialMove(miscCtx(peer.session, 24, 1, proto.Args524(proto.StrVal(channel))))
+		if locationKnown(peer.session) {
+			t.Fatal("invalid report installed a zone")
+		}
+	}
+	hSocialMove(miscCtx(peer.session, 24, 1, proto.Args524(proto.StrVal(" nav1_02 "))))
+	if sessChannel(peer.session).Name != "nav1_02" {
+		t.Fatal("zone whitespace retained")
+	}
+}
+
+func TestLocationMembershipBurstCoalescesRefreshes(t *testing.T) {
+	s, _, _ := newEscapeProbeServer(t)
+	peer := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
+	registerLocationTestPeers(s, peer)
+	// Start the FIFO manually with a complete burst to make batching deterministic.
+	peer.session.locationPushOnce.Do(func() {
+		peer.session.locationPushes = make(chan locationPush, 64)
+		peer.session.locationRefreshes = make(chan locationPush, 1)
+	})
+	for i := 0; i < 32; i++ {
+		peer.session.queueLocationPush("level_001_lake", "nav1_03", 28, proto.Args524(proto.U32(uint32(200+i)), proto.StrVal("nav1_03")))
+	}
+	go peer.session.runLocationPushes()
+	batch := locationPushBatch(t, peer.session, peer.received)
+	if len(batch) != 33 {
+		t.Fatalf("burst generated %d pushes, want 32 deltas and one refresh", len(batch))
+	}
+	for i := 0; i < 32; i++ {
+		body, _, err := proto.DecodeValue(batch[i].Body, 0, s.Table())
+		if err != nil || batch[i].Sub != 28 || body.ArgItem(0).Num != uint64(200+i) {
+			t.Fatalf("delta %d out of order", i)
+		}
+	}
+	assertLocationRefresh(t, s, batch[32], "nav1_03")
+}
+
+func TestLocationGuardRejectionKeepsRecipient(t *testing.T) {
+	s, _, _ := newEscapeProbeServer(t)
+	peer := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
+	peer.session.log = nil
+	if peer.session.deliverLocationPush(locationPush{level: "level_001_lake", channel: "nav1_03", sub: 27, body: proto.Args524()}) {
+		t.Fatal("accepted invalid chat")
+	}
+	if peer.session.Closed() {
+		t.Fatal("guard rejection disconnected recipient")
+	}
+}
+
+func TestLocationLevelUpUnattachedAndSelfFallback(t *testing.T) {
+	var absent *Session
+	absent.pushLevelUpChat(7)
+	(&Session{}).pushLevelUpChat(7)
+	s, _, _ := newEscapeProbeServer(t)
+	setChatTestLanguage(t, s, "en")
+	peer := newLocationTestPeer(t, s, 1, 101, "level_001_lake")
+	peer.session.pushLevelUpChat(7)
+	batch := locationPushBatch(t, peer.session, peer.received)
+	if len(batch) != 1 {
+		t.Fatalf("self notifications=%d", len(batch))
+	}
+	assertLocationChat(t, s, batch[0], 101, 0, "reached level 7.", 1)
+}
+
+func TestLocationPublicChatRateLimit(t *testing.T) {
+	sess := &Session{}
+	now := time.Now()
+	for i := 0; i < 8; i++ {
+		if !sess.allowPublicChat(now) {
+			t.Fatal("initial burst rejected")
+		}
+	}
+	if sess.allowPublicChat(now) {
+		t.Fatal("unbounded chat burst")
+	}
+	if !sess.allowPublicChat(now.Add(time.Second)) {
+		t.Fatal("rate limit did not recover")
 	}
 }

@@ -178,11 +178,7 @@ func progressCatchSkillGain(t *testing.T, result *proto.Value) float64 {
 
 func progressLevelChatCount(t *testing.T, sess *Session, batch []*proto.Envelope, level int64) int {
 	t.Helper()
-	profile, err := sess.Srv.DB.GetProfile(t.Context(), sess.Userid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := fmt.Sprintf(sess.Srv.chatText(msgPlayerLevelUp), profile.Name, level)
+	want := fmt.Sprintf(sess.Srv.chatText(msgPlayerLevelUp), level)
 	count := 0
 	for _, envelope := range batch {
 		if envelope.Main != 24 || envelope.Sub != 27 {

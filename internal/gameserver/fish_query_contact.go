@@ -18,17 +18,18 @@ const fishQueryContactName = "查鱼助手"
 
 func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
+	level, channel := s.currentLevel(ctx.Sess.Userid), sessChannel(ctx.Sess).Name
 	ids := []uint32{uint32(fishQueryContactUID), uint32(gearAssistantUID)}
 	seen := map[int64]bool{fishQueryContactUID: true, gearAssistantUID: true}
-	for _, peer := range s.locationPeers(s.currentLevel(ctx.Sess.Userid), sessChannel(ctx.Sess).Name) {
+	for _, peer := range s.locationPeers(level, channel) {
 		if peer != nil && !peer.Closed() && peer.Userid > 0 && !seen[peer.Userid] {
 			ids = append(ids, uint32(peer.Userid))
 			seen[peer.Userid] = true
 		}
 	}
 	sort.Slice(ids[2:], func(i, j int) bool { return ids[i+2] < ids[j+2] })
-	ctx.Log.Debug("location_chat_members", "level", s.currentLevel(ctx.Sess.Userid),
-		"channel", sessChannel(ctx.Sess).Name, "player_count", len(ids)-2)
+	ctx.Log.Debug("location_chat_members", "level", level,
+		"channel", channel, "player_count", len(ids)-2)
 	return encodeSocialTree(ctx, proto.U32Arr(ids))
 }
 

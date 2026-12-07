@@ -4036,12 +4036,17 @@ func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) 
 	if len(peers) == 0 && !sess.Closed() && s.currentLevel(sess.Userid) == level && sessChannel(sess).Name == channel {
 		peers = append(peers, sess)
 	}
-	text := s.fishLandedText(f, newRecord)
+	if len(peers) == 0 {
+		return
+	}
+	text := ""
 	kv := s.tunableF("fish_tv_kv", 1) != 0
 	messageKind := 0
 	params := proto.Null()
 	if kv {
 		messageKind, text, params = kind, "", s.fishLandedKV(f)
+	} else {
+		text = s.fishLandedText(f, newRecord)
 	}
 	message := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
 		0: proto.U32(uint32(messageKind)),
@@ -4226,9 +4231,7 @@ func (s *Server) liveSessionByUID(uid int64) *Session {
 // 进程重启后也不会默认回到 1 图。无效地图统一回退出生图。
 func (s *Server) currentLevel(uid int64) string {
 	if v, ok := s.levelByUID(uid); ok {
-		v = travelLevelKey(v)
-		s.setLevel(uid, v)
-		return v
+		return travelLevelKey(v)
 	}
 	if s.DB != nil {
 		if loc, err := s.DB.GetPlayerLocation(s.dbCtx(), uid); err == nil && loc != nil {
