@@ -70,14 +70,16 @@ func cafeScaledReward(baseCents, baseGrams, grams int64) (int64, error) {
 	return q, nil
 }
 
-func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now, anchor int64) ([]store.CafeOrderTemplate, error) {
-	return CafeDefaultTemplates(ctx, s.DB, level, now, s.tunableF("cafe_order_time_scale", 1), anchor)
+func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now, anchor, refreshSeq int64) ([]store.CafeOrderTemplate, error) {
+	return CafeDefaultTemplates(ctx, s.DB, level, now, s.tunableF("cafe_order_time_scale", 1), anchor, refreshSeq)
 }
 
 // CafeDefaultTemplates 按内置报价资产生成某水域当前时刻的默认订单板。
 // 管理端也用它给未覆盖的水域提供编辑起点；timeScale 只缩放刷新周期。
-// anchor 是「立即刷单」锚点：大于 0 时把相位钉到锚点，使当前这一轮从锚点重新计时。
-func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now int64, timeScale float64, anchor int64) ([]store.CafeOrderTemplate, error) {
+// anchor/refreshSeq 是「立即刷单」的锚点与序号：锚点大于 0 时把相位钉到锚点，
+// 让当前这一轮从点击时刻重新计时，并把序号编进版本号与随机种子，
+// 保证每次刷单都换一批新订单行、也换一批新题目。
+func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now int64, timeScale float64, anchor, refreshSeq int64) ([]store.CafeOrderTemplate, error) {
 	cafeRewards.Do(loadCafeRewards)
 	if cafeRewards.Err != nil {
 		return nil, cafeRewards.Err
@@ -171,21 +173,24 @@ func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now i
 		}
 		period := int64(math.Round(float64(minutes*60) * timeScale))
 		phase := clock.Int63n(period)
-		if anchor > 0 && anchor <= now {
-			// 内置路径的 pricing_version 不变，只能靠 batch_start 换一批新订单行；
-			// 锚点取模后若恰好等于确定性相位，会命中已有行导致刷单看不出变化，
-			// 因此撞车时把锚点回退 1 秒（到期时间只差 1 秒）。
-			pinned := anchor % period
-			if pinned == phase {
-				pinned = (anchor - 1) % period
+		version := cafeRewards.Version
+		seed := fmt.Sprintf("cafe-demand/v%d/%s/%d", cafeRewards.Version, level, slot)
+		if anchor > 0 {
+			// 相位钉到锚点，当前这一轮从点击时刻重新计时；版本走独立区间，
+			// 序号混进随机种子，保证每次刷单都换一批新行、也换一批新题目。
+			phase = anchor % period
+			seq := refreshSeq
+			if seq < 1 {
+				seq = 1
 			}
-			phase = pinned
+			version = cafeBountyBuiltinRefreshBase + seq
+			seed = fmt.Sprintf("%s/%d", seed, anchor)
 		}
 		cycle := int64(0)
 		if now >= phase {
 			cycle = (now - phase) / period
 		}
-		r := cafeRandom(fmt.Sprintf("cafe-demand/v%d/%s/%d/%d", cafeRewards.Version, level, slot, cycle))
+		r := cafeRandom(fmt.Sprintf("%s/%d", seed, cycle))
 		pool := large
 		if slot < 8 {
 			pool = buckets[slot]
@@ -212,7 +217,7 @@ func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now i
 			}
 		}
 		v, t, b := db.GradeLines(ctx, row.Species)
-		out = append(out, store.CafeOrderTemplate{Species: row.Species, MinWeightG: weight, Quantity: qty, RewardCents: reward, OfferSize: gradeFromLines(v, t, b, weight), PeriodSeconds: period, PhaseSeconds: phase, PricingVersion: cafeRewards.Version})
+		out = append(out, store.CafeOrderTemplate{Species: row.Species, MinWeightG: weight, Quantity: qty, RewardCents: reward, OfferSize: gradeFromLines(v, t, b, weight), PeriodSeconds: period, PhaseSeconds: phase, PricingVersion: version})
 	}
 	return out, nil
 }

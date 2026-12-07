@@ -43,6 +43,16 @@ type CafeBountyWater struct {
 	UpdatedTs float64 `json:"updated_ts"`
 }
 
+// CafeBountyState 是生成与后台共用的一次快照：覆盖槽位、版本、是否启用，
+// 以及「立即刷单」的锚点与序号。内置水域没有覆盖行，但可能有刷单记录。
+type CafeBountyState struct {
+	Slots       []CafeBountySlot
+	Version     int64
+	Active      bool
+	RefreshedAt int64
+	RefreshSeq  int64
+}
+
 // CafeWaterOption 是后台水域下拉的一项：alias 是咖啡厅订单使用的 level key，
 // name 是静态库里的中文水域名（前端再按界面语言翻译）。
 type CafeWaterOption struct {
@@ -58,11 +68,11 @@ type CafeRosterFish struct {
 	MaxG    int64  `json:"max_g"`
 }
 
-// ListCafeBountyWaters 返回所有已覆盖水域的版本信息。
+// ListCafeBountyWaters 返回所有已启用覆盖水域的版本信息。
 func (d *DB) ListCafeBountyWaters(ctx context.Context) ([]CafeBountyWater, error) {
 	rows, err := d.SQL.QueryContext(ctx, `
 		SELECT level_key, version, updated_by, updated_ts
-		FROM cafe_bounty_water ORDER BY level_key`)
+		FROM cafe_bounty_water WHERE active=1 ORDER BY level_key`)
 	if err != nil {
 		return nil, err
 	}
@@ -78,177 +88,168 @@ func (d *DB) ListCafeBountyWaters(ctx context.Context) ([]CafeBountyWater, error
 	return out, rows.Err()
 }
 
-// GetCafeBountyWater 读取水域的 10 个槽位、版本号与立即刷单锚点。
-// 没有覆盖时返回空槽位、版本 0、锚点 0。版本号、锚点与槽位用同一条 SELECT
-// 读出，避免跨进程保存夹在两次查询之间时拿到不一致的组合。
-func (d *DB) GetCafeBountyWater(ctx context.Context, level string) ([]CafeBountySlot, int64, int64, error) {
+// GetCafeBountyState 用一条 SELECT 读出覆盖槽位、版本、启用状态与刷单锚点。
+// 内置水域没有 cafe_bounty_water 行，但刷单后会有 cafe_bounty_refresh 行，
+// 所以以派生表为左表，左右都允许缺失。单语句保证读到的是同一次快照。
+func (d *DB) GetCafeBountyState(ctx context.Context, level string) (CafeBountyState, error) {
 	level = strings.TrimSpace(level)
 	if level == "" {
-		return nil, 0, 0, ErrCafeBountyInvalid
+		return CafeBountyState{}, ErrCafeBountyInvalid
 	}
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT w.version, COALESCE(r.refreshed_at, 0),
+		SELECT COALESCE(w.version, 0), COALESCE(w.active, 0),
+		       COALESCE(r.refreshed_at, 0), COALESCE(r.refresh_seq, 0),
 		       COALESCE(s.slot, -1), COALESCE(s.species, ''),
 		       COALESCE(s.min_weight_g, 0), COALESCE(s.quantity, 0),
 		       COALESCE(s.reward_cents, 0), COALESCE(s.period_seconds, 0)
-		FROM cafe_bounty_water w
-		LEFT JOIN cafe_bounty_slot s ON s.level_key = w.level_key
-		LEFT JOIN cafe_bounty_refresh r ON r.level_key = w.level_key
-		WHERE w.level_key = ?
+		FROM (SELECT ? AS level_key) k
+		LEFT JOIN cafe_bounty_water w ON w.level_key = k.level_key
+		LEFT JOIN cafe_bounty_refresh r ON r.level_key = k.level_key
+		LEFT JOIN cafe_bounty_slot s ON s.level_key = k.level_key
 		ORDER BY s.slot`, level)
 	if err != nil {
-		return nil, 0, 0, err
+		return CafeBountyState{}, err
 	}
 	defer rows.Close()
-	out := make([]CafeBountySlot, 0, CafeBountySlotCount)
-	var version, refreshedAt int64
-	found := false
+	st := CafeBountyState{Slots: make([]CafeBountySlot, 0, CafeBountySlotCount)}
 	for rows.Next() {
 		var slot int
 		var s CafeBountySlot
-		if err := rows.Scan(&version, &refreshedAt, &slot, &s.Species, &s.MinWeightG, &s.Quantity, &s.RewardCents, &s.PeriodSeconds); err != nil {
-			return nil, 0, 0, err
+		if err := rows.Scan(&st.Version, &st.Active, &st.RefreshedAt, &st.RefreshSeq,
+			&slot, &s.Species, &s.MinWeightG, &s.Quantity, &s.RewardCents, &s.PeriodSeconds); err != nil {
+			return CafeBountyState{}, err
 		}
-		found = true
 		if slot < 0 {
 			continue
 		}
 		s.Slot = slot
-		out = append(out, s)
+		st.Slots = append(st.Slots, s)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, 0, err
+		return CafeBountyState{}, err
 	}
-	if !found {
-		return nil, 0, 0, nil
+	return st, nil
+}
+
+// GetCafeBountyWater 只读覆盖槽位与版本；未启用时返回空槽位与 0。
+func (d *DB) GetCafeBountyWater(ctx context.Context, level string) ([]CafeBountySlot, int64, error) {
+	st, err := d.GetCafeBountyState(ctx, level)
+	if err != nil {
+		return nil, 0, err
 	}
-	return out, version, refreshedAt, nil
+	if !st.Active {
+		return nil, 0, nil
+	}
+	return st.Slots, st.Version, nil
 }
 
 // SaveCafeBountyWater 在一个事务里替换整水域的槽位并递增版本号。
-// 版本号参与订单键，递增后下一次刷单会生成新的订单行；内容完全相同时不递增，
+// 版本号参与订单键，递增后下一次进图就会生成新的订单行；内容完全相同时不递增，
 // 避免管理员重复点保存把当前一轮已完成的订单重置成未完成。
-func (d *DB) SaveCafeBountyWater(ctx context.Context, level string, slots []CafeBountySlot, by string) (int64, error) {
+// 版本跨重置单调递增（重置只停用、不删行），避免「恢复内置 → 再保存」从 1 重来。
+func (d *DB) SaveCafeBountyWater(ctx context.Context, level string, slots []CafeBountySlot, by string) (int64, bool, error) {
 	level = strings.TrimSpace(level)
 	if err := validateCafeBountySlots(level, slots); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	by = strings.TrimSpace(by)
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	defer tx.Rollback()
-	existing, current, err := loadCafeBountyTx(ctx, tx, level)
+	existing, current, active, err := loadCafeBountyTx(ctx, tx, level)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	if current > 0 && cafeBountySlotsEqual(existing, slots) {
+	if active && cafeBountySlotsEqual(existing, slots) {
 		if err := tx.Commit(); err != nil {
-			return 0, err
+			return 0, false, err
 		}
-		return current, nil
+		return current, false, nil
 	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO cafe_bounty_water(level_key, version, updated_by, updated_ts)
-		VALUES(?, 1, ?, ?)
+		INSERT INTO cafe_bounty_water(level_key, version, active, updated_by, updated_ts)
+		VALUES(?, 1, 1, ?, ?)
 		ON CONFLICT(level_key) DO UPDATE SET
 			version=cafe_bounty_water.version+1,
+			active=1,
 			updated_by=excluded.updated_by,
 			updated_ts=excluded.updated_ts`, level, by, float64(time.Now().Unix())); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_slot WHERE level_key=?`, level); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	for _, s := range slots {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO cafe_bounty_slot(level_key, slot, species, min_weight_g, quantity, reward_cents, period_seconds)
 			VALUES(?,?,?,?,?,?,?)`,
 			level, s.Slot, strings.TrimSpace(s.Species), s.MinWeightG, s.Quantity, s.RewardCents, s.PeriodSeconds); err != nil {
-			return 0, err
+			return 0, false, err
 		}
 	}
 	var version int64
 	if err := tx.QueryRowContext(ctx, `SELECT version FROM cafe_bounty_water WHERE level_key=?`, level).Scan(&version); err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	if err := tx.Commit(); err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return version, nil
+	return version, true, nil
 }
 
-// RefreshCafeBountyWater 记录「从现在重新计时」的锚点：已有后台覆盖时同时强制递增
-// 版本；没有覆盖（内置报价）时只写锚点，让内置订单板也能立即重开一轮，不必先保存覆盖。
-func (d *DB) RefreshCafeBountyWater(ctx context.Context, level, by string) (int64, int64, error) {
+// RefreshCafeBountyWater 记录「从现在重新计时」的锚点，并让刷单序号单调递增。
+// 已有启用覆盖时同时递增版本；没有覆盖（内置报价）时只递增序号与锚点，
+// 由生成侧用序号区分每一轮，不需要先保存覆盖。
+// 锚点始终取当前时间，不向未来取整：生成侧只接受不晚于当前时刻的锚点。
+func (d *DB) RefreshCafeBountyWater(ctx context.Context, level, by string) (int64, int64, int64, error) {
 	level = strings.TrimSpace(level)
 	if level == "" {
-		return 0, 0, ErrCafeBountyInvalid
+		return 0, 0, 0, ErrCafeBountyInvalid
 	}
 	by = strings.TrimSpace(by)
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	defer tx.Rollback()
 	now := time.Now().Unix()
-	// 锚点必须严格递增：同一秒内连点两次刷单时，内置路径的 pricing_version 不变，
-	// 锚点相同会命中同一批订单行，看起来像没生效。
-	var prev int64
-	if err := tx.QueryRowContext(ctx, `SELECT refreshed_at FROM cafe_bounty_refresh WHERE level_key=?`, level).Scan(&prev); err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, err
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO cafe_bounty_refresh(level_key, refresh_seq, refreshed_at, refreshed_by, refreshed_ts)
+		VALUES(?, 1, ?, ?, ?)
+		ON CONFLICT(level_key) DO UPDATE SET
+			refresh_seq=cafe_bounty_refresh.refresh_seq+1,
+			refreshed_at=excluded.refreshed_at,
+			refreshed_by=excluded.refreshed_by,
+			refreshed_ts=excluded.refreshed_ts`, level, now, by, float64(now)); err != nil {
+		return 0, 0, 0, err
 	}
-	if prev >= now {
-		now = prev + 1
+	var seq int64
+	if err := tx.QueryRowContext(ctx, `SELECT refresh_seq FROM cafe_bounty_refresh WHERE level_key=?`, level).Scan(&seq); err != nil {
+		return 0, 0, 0, err
 	}
 	var version int64
-	err = tx.QueryRowContext(ctx, `SELECT version FROM cafe_bounty_water WHERE level_key=?`, level).Scan(&version)
+	err = tx.QueryRowContext(ctx, `SELECT version FROM cafe_bounty_water WHERE level_key=? AND active=1`, level).Scan(&version)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	if err == nil {
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE cafe_bounty_water SET version=version+1, updated_by=?, updated_ts=?
 			WHERE level_key=?`, by, float64(now), level); err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 		version++
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO cafe_bounty_refresh(level_key, refreshed_at, refreshed_by, refreshed_ts)
-		VALUES(?,?,?,?)
-		ON CONFLICT(level_key) DO UPDATE SET
-			refreshed_at=excluded.refreshed_at,
-			refreshed_by=excluded.refreshed_by,
-			refreshed_ts=excluded.refreshed_ts`, level, now, by, float64(now)); err != nil {
-		return 0, 0, err
-	}
 	if err := tx.Commit(); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
-	return version, now, nil
+	return version, seq, now, nil
 }
 
-// GetCafeBountyAnchor 只读立即刷单锚点；没有记录时返回 0。
-// 内置报价水域没有 cafe_bounty_water 行，锚点要单独查。
-func (d *DB) GetCafeBountyAnchor(ctx context.Context, level string) (int64, error) {
-	level = strings.TrimSpace(level)
-	if level == "" {
-		return 0, ErrCafeBountyInvalid
-	}
-	var at int64
-	err := d.SQL.QueryRowContext(ctx, `SELECT refreshed_at FROM cafe_bounty_refresh WHERE level_key=?`, level).Scan(&at)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return at, nil
-}
-
-// ResetCafeBountyWater 删除水域的覆盖，使其回到内置报价。
+// ResetCafeBountyWater 停用水域的覆盖并清除刷单锚点，使其回到内置报价。
+// 版本行只置 active=0 保留计数，不删除，保证下次保存的版本号继续单调递增。
 func (d *DB) ResetCafeBountyWater(ctx context.Context, level string) (bool, error) {
 	level = strings.TrimSpace(level)
 	if level == "" {
@@ -262,21 +263,43 @@ func (d *DB) ResetCafeBountyWater(ctx context.Context, level string) (bool, erro
 	if _, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_slot WHERE level_key=?`, level); err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_refresh WHERE level_key=?`, level); err != nil {
-		return false, err
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_water WHERE level_key=?`, level)
+	res, err := tx.ExecContext(ctx, `DELETE FROM cafe_bounty_refresh WHERE level_key=?`, level)
 	if err != nil {
 		return false, err
 	}
-	n, err := res.RowsAffected()
+	refreshed, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	res, err = tx.ExecContext(ctx, `UPDATE cafe_bounty_water SET active=0 WHERE level_key=? AND active=1`, level)
+	if err != nil {
+		return false, err
+	}
+	deactivated, err := res.RowsAffected()
 	if err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	return n > 0, nil
+	return deactivated > 0 || refreshed > 0, nil
+}
+
+// GetCafeBountyAnchor 只读立即刷单锚点与序号；没有记录时返回 0。
+func (d *DB) GetCafeBountyAnchor(ctx context.Context, level string) (int64, int64, error) {
+	level = strings.TrimSpace(level)
+	if level == "" {
+		return 0, 0, ErrCafeBountyInvalid
+	}
+	var at, seq int64
+	err := d.SQL.QueryRowContext(ctx, `SELECT refreshed_at, refresh_seq FROM cafe_bounty_refresh WHERE level_key=?`, level).Scan(&at, &seq)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, 0, nil
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	return at, seq, nil
 }
 
 // CafeWaters 返回有鱼种名册的水域，供后台选择。
@@ -285,6 +308,7 @@ func (d *DB) CafeWaters(ctx context.Context) ([]CafeWaterOption, error) {
 		SELECT a.alias, a.loc
 		FROM loc_alias a
 		JOIN loc_wiki_fish w ON w.loc = a.loc
+		WHERE a.alias LIKE 'level_%'
 		GROUP BY a.alias, a.loc
 		ORDER BY a.alias`)
 	if err != nil {
@@ -303,6 +327,8 @@ func (d *DB) CafeWaters(ctx context.Context) ([]CafeWaterOption, error) {
 }
 
 // CafeRoster 返回该水域可下单的鱼种（含中文名与静态重量区间）。
+// 中文名先取 loc_fish.name_zh，缺失时回退 loc_wiki_fish.fish_zh：
+// 静态库里约 178 个鱼种只有后者，只查前者会让前端显示成原始 key。
 func (d *DB) CafeRoster(ctx context.Context, level string) ([]CafeRosterFish, error) {
 	loc := d.ResolveStatLoc(ctx, level)
 	if loc == "" {
@@ -310,7 +336,7 @@ func (d *DB) CafeRoster(ctx context.Context, level string) ([]CafeRosterFish, er
 	}
 	rows, err := d.SQL.QueryContext(ctx, `
 		SELECT w.fish_key,
-		       COALESCE(MAX(NULLIF(l.name_zh,'')), w.fish_key),
+		       COALESCE(MAX(NULLIF(l.name_zh,'')), MAX(NULLIF(w.fish_zh,'')), w.fish_key),
 		       COALESCE(MAX(sw.min_g), 0),
 		       COALESCE(MAX(sw.max_g), 0)
 		FROM loc_wiki_fish w
@@ -334,31 +360,32 @@ func (d *DB) CafeRoster(ctx context.Context, level string) ([]CafeRosterFish, er
 	return out, rows.Err()
 }
 
-func loadCafeBountyTx(ctx context.Context, tx *sql.Tx, level string) ([]CafeBountySlot, int64, error) {
+func loadCafeBountyTx(ctx context.Context, tx *sql.Tx, level string) ([]CafeBountySlot, int64, bool, error) {
 	var version int64
-	err := tx.QueryRowContext(ctx, `SELECT version FROM cafe_bounty_water WHERE level_key=?`, level).Scan(&version)
+	var active bool
+	err := tx.QueryRowContext(ctx, `SELECT version, active FROM cafe_bounty_water WHERE level_key=?`, level).Scan(&version, &active)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, 0, nil
+		return nil, 0, false, nil
 	}
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT slot, species, min_weight_g, quantity, reward_cents, period_seconds
 		FROM cafe_bounty_slot WHERE level_key=? ORDER BY slot`, level)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, false, err
 	}
 	defer rows.Close()
 	out := make([]CafeBountySlot, 0, CafeBountySlotCount)
 	for rows.Next() {
 		var s CafeBountySlot
 		if err := rows.Scan(&s.Slot, &s.Species, &s.MinWeightG, &s.Quantity, &s.RewardCents, &s.PeriodSeconds); err != nil {
-			return nil, 0, err
+			return nil, 0, false, err
 		}
 		out = append(out, s)
 	}
-	return out, version, rows.Err()
+	return out, version, active, rows.Err()
 }
 
 // cafeBountySlotsEqual 判断两份配置是否完全一致（按槽位排序、鱼种去空白后比较）。

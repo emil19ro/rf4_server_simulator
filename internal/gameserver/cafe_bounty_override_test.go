@@ -4,6 +4,7 @@ import (
 	"context"
 	"reflect"
 	"testing"
+	"time"
 
 	"rf4server/internal/store"
 )
@@ -30,9 +31,9 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 			PeriodSeconds: int64(3600 + 60*i),
 		})
 	}
-	version, err := db.SaveCafeBountyWater(ctx, level, slots, "tester")
-	if err != nil || version != 1 {
-		t.Fatalf("保存覆盖失败: version=%d err=%v", version, err)
+	version, changed, err := db.SaveCafeBountyWater(ctx, level, slots, "tester")
+	if err != nil || version != 1 || !changed {
+		t.Fatalf("保存覆盖失败: version=%d changed=%t err=%v", version, changed, err)
 	}
 
 	now := int64(1700000000)
@@ -74,9 +75,9 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 	}
 
 	// 立即刷单：版本递增，相位钉到锚点，当前一轮从锚点重新计时。
-	version2, refreshedAt, err := db.RefreshCafeBountyWater(ctx, level, "tester")
-	if err != nil || version2 != version+1 {
-		t.Fatalf("立即刷单失败: version=%d err=%v", version2, err)
+	version2, seq, refreshedAt, err := db.RefreshCafeBountyWater(ctx, level, "tester")
+	if err != nil || version2 != version+1 || seq != 1 {
+		t.Fatalf("立即刷单失败: version=%d seq=%d err=%v", version2, seq, err)
 	}
 	refreshed, err := srv.cafeTemplates(ctx, level, refreshedAt+1)
 	if err != nil || len(refreshed) != store.CafeBountySlotCount {
@@ -126,30 +127,33 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 		}
 	}
 
-	// 内置水域也要能立即刷单：锚点把相位钉住，订单从锚点重新计时并换一批新行。
+	// 内置水域也要能立即刷单：序号换版本、相位钉到锚点，订单行与题目一起换新。
 	before, err := db.GetCafeOrders(ctx, 3, "cafe1", level, now, 3600, fallback)
 	if err != nil {
 		t.Fatal(err)
 	}
-	builtinVersion, anchor, err := db.RefreshCafeBountyWater(ctx, level, "tester")
-	if err != nil || builtinVersion != 0 || anchor <= 0 {
-		t.Fatalf("内置水域刷单失败: version=%d anchor=%d err=%v", builtinVersion, anchor, err)
+	builtinVersion, builtinSeq, anchor, err := db.RefreshCafeBountyWater(ctx, level, "tester")
+	if err != nil || builtinVersion != 0 || builtinSeq != 1 || anchor <= 0 {
+		t.Fatalf("内置水域刷单失败: version=%d seq=%d anchor=%d err=%v", builtinVersion, builtinSeq, anchor, err)
 	}
 	anchored, err := srv.cafeTemplates(ctx, level, anchor+1)
 	if err != nil || len(anchored) != 10 {
 		t.Fatalf("内置刷单后生成失败: %d %v", len(anchored), err)
 	}
+	differed := 0
 	for i, o := range anchored {
-		if o.PricingVersion != cafeRewards.Version {
-			t.Fatalf("内置刷单不应改版本号: %+v", o)
+		if o.PricingVersion != cafeBountyBuiltinRefreshBase+builtinSeq {
+			t.Fatalf("槽位 %d 内置刷单版本未换到独立区间: %d", i, o.PricingVersion)
 		}
-		want := anchor % o.PeriodSeconds
-		if want == fallback[i].PhaseSeconds {
-			want = (anchor - 1) % o.PeriodSeconds
-		}
-		if o.PhaseSeconds != want {
+		if want := anchor % o.PeriodSeconds; o.PhaseSeconds != want {
 			t.Fatalf("槽位 %d 内置相位未锚定: got=%d want=%d", i, o.PhaseSeconds, want)
 		}
+		if o.Species != fallback[i].Species || o.RewardCents != fallback[i].RewardCents {
+			differed++
+		}
+	}
+	if differed == 0 {
+		t.Fatal("内置刷单只换订单行、没有换题目：随机种子必须混入刷新序号")
 	}
 	after, err := db.GetCafeOrders(ctx, 3, "cafe1", level, anchor+1, 3600, anchored)
 	if err != nil {
@@ -162,6 +166,18 @@ func TestCafeBountyOverrideDrivesTemplates(t *testing.T) {
 		if order.ExpiresAt != anchored[i].PhaseSeconds+((anchor+1)-anchored[i].PhaseSeconds)/anchored[i].PeriodSeconds*anchored[i].PeriodSeconds+anchored[i].PeriodSeconds {
 			t.Fatalf("槽位 %d 未从锚点重新计时: expires=%d", i, order.ExpiresAt)
 		}
+	}
+	// 同一秒再刷一次：序号递增，即使锚点与相位相同也必须换一批订单行。
+	_, seq2, anchor2, err := db.RefreshCafeBountyWater(ctx, level, "tester")
+	if err != nil || seq2 != builtinSeq+1 || anchor2 > time.Now().Unix() {
+		t.Fatalf("同秒刷单失败: seq=%d anchor=%d err=%v", seq2, anchor2, err)
+	}
+	again, err = srv.cafeTemplates(ctx, level, anchor2+1)
+	if err != nil || len(again) != 10 {
+		t.Fatalf("同秒再刷生成失败: %d %v", len(again), err)
+	}
+	if again[0].PricingVersion == anchored[0].PricingVersion {
+		t.Fatalf("同秒再刷版本未递增: %d", again[0].PricingVersion)
 	}
 	if _, err := db.ResetCafeBountyWater(ctx, level); err != nil {
 		t.Fatal(err)

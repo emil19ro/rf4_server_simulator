@@ -79,6 +79,7 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 		Water      string                 `json:"water"`
 		Overridden bool                   `json:"overridden"`
 		Version    int64                  `json:"version"`
+		HasBuiltin bool                   `json:"has_builtin"`
 		Slots      []cafeBountySlotView   `json:"slots"`
 		Species    []store.CafeRosterFish `json:"species"`
 		Waters     []cafeBountyWaterView  `json:"waters"`
@@ -86,7 +87,7 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if err := json.Unmarshal(body, &view); err != nil {
 		t.Fatal(err)
 	}
-	if view.Water != "level_900_test" || view.Overridden || len(view.Slots) != 0 || len(view.Species) != 2 || len(view.Waters) != 1 {
+	if view.Water != "level_900_test" || view.Overridden || view.HasBuiltin || len(view.Slots) != 0 || len(view.Species) != 2 || len(view.Waters) != 1 {
 		t.Fatalf("初始读取异常: %+v", view)
 	}
 
@@ -155,16 +156,31 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	if code, body = call("POST", "/api/cafe/bounties", token, string(payload)); code != 200 {
 		t.Fatalf("超过静态 max_g 的合法重量应保存成功: %d %s", code, body)
 	}
+	var saved struct {
+		Version int64 `json:"version"`
+		Changed bool  `json:"changed"`
+	}
+	if err := json.Unmarshal(body, &saved); err != nil || saved.Version != 2 || !saved.Changed {
+		t.Fatalf("保存响应异常: %+v %v", saved, err)
+	}
+	// 完全相同的内容再保存一次：不递增版本、不写审计。
+	if code, body = call("POST", "/api/cafe/bounties", token, string(payload)); code != 200 {
+		t.Fatalf("重复保存应成功: %d %s", code, body)
+	}
+	if err := json.Unmarshal(body, &saved); err != nil || saved.Version != 2 || saved.Changed {
+		t.Fatalf("重复保存应返回未变更: %+v %v", saved, err)
+	}
 
-	// 立即刷单：版本递增并记录锚点，GET 能读到同一个锚点。
+	// 立即刷单：版本递增并记录锚点与序号，GET 能读到同一个锚点。
 	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_900_test"}`); code != 200 {
 		t.Fatalf("立即刷单失败: %d %s", code, body)
 	}
 	var refreshed struct {
 		Version     int64 `json:"version"`
+		Seq         int64 `json:"seq"`
 		RefreshedAt int64 `json:"refreshed_at"`
 	}
-	if err := json.Unmarshal(body, &refreshed); err != nil || refreshed.Version != 3 || refreshed.RefreshedAt <= 0 {
+	if err := json.Unmarshal(body, &refreshed); err != nil || refreshed.Version != 3 || refreshed.Seq != 1 || refreshed.RefreshedAt <= 0 {
 		t.Fatalf("立即刷单响应异常: %+v %v", refreshed, err)
 	}
 	code, body = call("GET", "/api/cafe/bounties?water=level_900_test", "", "")
@@ -202,9 +218,10 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	}
 	var builtinRefresh struct {
 		Version     int64 `json:"version"`
+		Seq         int64 `json:"seq"`
 		RefreshedAt int64 `json:"refreshed_at"`
 	}
-	if err := json.Unmarshal(body, &builtinRefresh); err != nil || builtinRefresh.Version != 0 || builtinRefresh.RefreshedAt <= 0 {
+	if err := json.Unmarshal(body, &builtinRefresh); err != nil || builtinRefresh.Version != 0 || builtinRefresh.Seq != 1 || builtinRefresh.RefreshedAt <= 0 {
 		t.Fatalf("内置水域刷单响应异常: %+v %v", builtinRefresh, err)
 	}
 	code, body = call("GET", "/api/cafe/bounties?water=level_900_test", "", "")
@@ -213,9 +230,10 @@ func TestCafeBountyAdminSaveAndReset(t *testing.T) {
 	}
 	var builtinView struct {
 		Overridden  bool  `json:"overridden"`
+		HasBuiltin  bool  `json:"has_builtin"`
 		RefreshedAt int64 `json:"refreshed_at"`
 	}
-	if err := json.Unmarshal(body, &builtinView); err != nil || builtinView.Overridden || builtinView.RefreshedAt != builtinRefresh.RefreshedAt {
+	if err := json.Unmarshal(body, &builtinView); err != nil || builtinView.Overridden || builtinView.HasBuiltin || builtinView.RefreshedAt != builtinRefresh.RefreshedAt {
 		t.Fatalf("内置刷单后 GET 未反映锚点: %+v %v", builtinView, err)
 	}
 	if code, body = call("POST", "/api/cafe/bounties/refresh", token, `{"water":"level_999_missing"}`); code != 400 {

@@ -3,7 +3,9 @@ package admin
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,9 +31,11 @@ type cafeBountyWaterView struct {
 }
 
 // handleCafeBounties 返回水域列表、该水域名册和当前槽位。
-// 未覆盖的水域用内置报价的当前一轮作为编辑起点。
+// 未覆盖的水域用内置报价的当前一轮作为编辑起点；没有内置报价的水域
+// has_builtin=false，页面据此提示需要手动配置。
 func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
 	waters, err := s.db.CafeWaters(ctx)
 	if err != nil {
 		httpError(w, 500, err)
@@ -62,7 +66,7 @@ func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if level == "" {
-		writeJSON(w, map[string]any{"waters": views, "water": "", "name": "", "overridden": false, "version": 0, "refreshed_at": 0, "slots": []cafeBountySlotView{}, "species": []store.CafeRosterFish{}})
+		writeJSON(w, map[string]any{"waters": views, "water": "", "name": "", "overridden": false, "version": 0, "refreshed_at": 0, "has_builtin": false, "slots": []cafeBountySlotView{}, "species": []store.CafeRosterFish{}})
 		return
 	}
 	if name == "" {
@@ -74,25 +78,28 @@ func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 500, err)
 		return
 	}
-	slots, version, refreshedAt, err := s.db.GetCafeBountyWater(ctx, level)
+	st, err := s.db.GetCafeBountyState(ctx, level)
 	if err != nil {
 		httpError(w, 500, err)
 		return
 	}
-	overridden := len(slots) > 0
+	overridden := st.Active && len(st.Slots) > 0
+	slots := st.Slots
+	version := int64(0)
+	if overridden {
+		version = st.Version
+	}
+	hasBuiltin := false
 	if !overridden {
-		// 内置水域没有 cafe_bounty_water 行，锚点要单独查；页面据此显示上次刷单时间。
-		refreshedAt, err = s.db.GetCafeBountyAnchor(ctx, level)
-		if err != nil {
-			httpError(w, 500, err)
-			return
-		}
-		// 编辑起点与玩家实际看到的订单板保持一致：有锚点时按锚点生成。
-		defaults, err := gameserver.CafeDefaultTemplates(ctx, s.db, level, time.Now().Unix(), 1, refreshedAt)
+		// 编辑起点与玩家实际看到的订单板一致：沿用同一个 tunable 缩放和刷单锚点。
+		defaults, err := gameserver.CafeDefaultTemplates(ctx, s.db, level, time.Now().Unix(), s.cafeTimeScale(ctx), st.RefreshedAt, st.RefreshSeq)
 		if err != nil {
 			// 内置资产缺该水域时编辑起点为空；不能让整页读失败。
 			s.log.l.Warn("咖啡厅内置报价读取失败", "water", level, "err", err)
 		}
+		defaults = clampCafePeriods(defaults)
+		hasBuiltin = len(defaults) == store.CafeBountySlotCount
+		slots = make([]store.CafeBountySlot, 0, len(defaults))
 		for i, d := range defaults {
 			slots = append(slots, store.CafeBountySlot{
 				Slot: i, Species: d.Species, MinWeightG: d.MinWeightG,
@@ -109,9 +116,32 @@ func (s *Server) handleCafeBounties(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, map[string]any{
 		"waters": views, "water": level, "name": name,
-		"overridden": overridden, "version": version, "refreshed_at": refreshedAt,
-		"slots": rows, "species": roster,
+		"overridden": overridden, "version": version, "refreshed_at": st.RefreshedAt,
+		"has_builtin": hasBuiltin, "slots": rows, "species": roster,
 	})
+}
+
+// cafeTimeScale 读取全局周期缩放，管理端展示与游戏服下发保持一致。
+func (s *Server) cafeTimeScale(ctx context.Context) float64 {
+	raw, ok, err := s.db.TunableGet(ctx, "cafe_order_time_scale")
+	if err != nil || !ok {
+		return 1
+	}
+	scale, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(scale) || math.IsInf(scale, 0) || scale < 0.01 || scale > 100 {
+		return 1
+	}
+	return scale
+}
+
+// clampCafePeriods 把内置周期钳到后台允许的最小值，避免缩放后出现无法保存的草稿。
+func clampCafePeriods(templates []store.CafeOrderTemplate) []store.CafeOrderTemplate {
+	for i := range templates {
+		if templates[i].PeriodSeconds < store.CafeBountyMinPeriodSeconds {
+			templates[i].PeriodSeconds = store.CafeBountyMinPeriodSeconds
+		}
+	}
+	return templates
 }
 
 // handleCafeBountySave 保存一个水域的 10 个悬赏槽位。
@@ -203,18 +233,20 @@ func (s *Server) handleCafeBountySave(w http.ResponseWriter, r *http.Request) {
 			Quantity: raw.Quantity, RewardCents: raw.RewardCents, PeriodSeconds: raw.PeriodSeconds,
 		})
 	}
-	version, err := s.db.SaveCafeBountyWater(ctx, water, slots, adminOf(r))
+	version, changed, err := s.db.SaveCafeBountyWater(ctx, water, slots, adminOf(r))
 	if err != nil {
 		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
 	aw.markBusinessApplied()
-	aw.audit("cafe_bounty_save", water, fmt.Sprintf("slots=%d version=%d", len(slots), version))
+	if changed {
+		aw.audit("cafe_bounty_save", water, fmt.Sprintf("slots=%d version=%d", len(slots), version))
+	}
 	if !s.commitAdmin(ctx, w, aw) {
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "version": version})
+	writeJSON(w, map[string]any{"ok": true, "version": version, "changed": changed})
 }
 
 // handleCafeBountyReset 删除一个水域的后台配置，回到内置报价。
@@ -243,17 +275,12 @@ func (s *Server) handleCafeBountyReset(w http.ResponseWriter, r *http.Request) {
 	}
 	if !known {
 		// 水域已被静态库移除时仍允许清理遗留覆盖与锚点；从未存在过的水域直接拒绝。
-		_, version, _, err := s.db.GetCafeBountyWater(ctx, water)
+		st, err := s.db.GetCafeBountyState(ctx, water)
 		if err != nil {
 			httpError(w, 500, err)
 			return
 		}
-		anchor, err := s.db.GetCafeBountyAnchor(ctx, water)
-		if err != nil {
-			httpError(w, 500, err)
-			return
-		}
-		if version == 0 && anchor == 0 {
+		if !st.Active && st.RefreshedAt == 0 {
 			httpError(w, 400, apiMessage("admin.api.cafe_water_unknown", map[string]any{"v0": water}))
 			return
 		}
@@ -299,32 +326,20 @@ func (s *Server) handleCafeBountyRefresh(w http.ResponseWriter, r *http.Request)
 		}
 	}
 	if !known {
-		// 水域已从静态库移除时仍允许清理遗留锚点；从未存在过的水域直接拒绝。
-		_, version, _, err := s.db.GetCafeBountyWater(ctx, water)
-		if err != nil {
-			httpError(w, 500, err)
-			return
-		}
-		anchor, err := s.db.GetCafeBountyAnchor(ctx, water)
-		if err != nil {
-			httpError(w, 500, err)
-			return
-		}
-		if version == 0 && anchor == 0 {
-			httpError(w, 400, apiMessage("admin.api.cafe_water_unknown", map[string]any{"v0": water}))
-			return
-		}
+		// 刷单只对当前仍在静态库里的水域有意义；已移除的水域只允许 reset 清理。
+		httpError(w, 400, apiMessage("admin.api.cafe_water_unknown", map[string]any{"v0": water}))
+		return
 	}
-	version, refreshedAt, err := s.db.RefreshCafeBountyWater(ctx, water, adminOf(r))
+	version, seq, refreshedAt, err := s.db.RefreshCafeBountyWater(ctx, water, adminOf(r))
 	if err != nil {
 		httpError(w, 500, err)
 		return
 	}
 	aw := adminWrite{admin: adminOf(r)}
 	aw.markBusinessApplied()
-	aw.audit("cafe_bounty_refresh", water, fmt.Sprintf("version=%d refreshed_at=%d", version, refreshedAt))
+	aw.audit("cafe_bounty_refresh", water, fmt.Sprintf("version=%d seq=%d refreshed_at=%d", version, seq, refreshedAt))
 	if !s.commitAdmin(ctx, w, aw) {
 		return
 	}
-	writeJSON(w, map[string]any{"ok": true, "version": version, "refreshed_at": refreshedAt})
+	writeJSON(w, map[string]any{"ok": true, "version": version, "seq": seq, "refreshed_at": refreshedAt})
 }
