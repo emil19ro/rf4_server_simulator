@@ -5,8 +5,8 @@
 //	/metrics         Prometheus 指标
 //	/debug/pprof     Go 性能剖析
 //
-// gateway / gameserver / admin 各自可起一个（默认用独立端口）。标准 launcher
-// 只启动 gateway、gameserver；admin handler 内嵌在 launcher 中。
+// gateway / gameserver / admin 各自可起一个（默认用独立端口）。OFCL launcher
+// 负责启动这些进程，并通过本机代理聚合它们的控制入口。
 package metrics
 
 import (

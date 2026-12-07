@@ -13,6 +13,11 @@ if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "usage: $0 <vX.Y.Z tag> <40-character-commit-sha>" >&2
   exit 2
 fi
+OFCL_PACKAGE="${OFCL_PACKAGE:-${3:-}}"
+if [[ -z "${OFCL_PACKAGE}" || ! -f "${OFCL_PACKAGE}" ]]; then
+  echo "OFCL_PACKAGE is required (argument 3 or environment)" >&2
+  exit 2
+fi
 
 SHORT_SHA="${COMMIT_SHA:0:7}"
 BUILD_NUM_TS="$(date -u +%Y%m%d%H%M%S)"
@@ -61,8 +66,6 @@ for command in gateway gameserver admin seed; do
   GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS}" \
     -o "${STAGE}/bin/${command}.exe" "./cmd/${command}"
 done
-GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "${LDFLAGS} -H=windowsgui" \
-  -o "${STAGE}/bin/launcher.exe" ./cmd/launcher
 
 if [[ "${WITH_OFFLINE_TOOLS:-0}" == "1" ]]; then
   for command in import-character local-membership; do
@@ -86,6 +89,7 @@ sed \
   config.example.yaml > "${STAGE}/config.yaml"
 
 python3 tools/stage_preview.py "${STAGE}"
+bash .github/scripts/stage-ofcl-package.sh "${OFCL_PACKAGE}" "${STAGE}"
 
 # 制品内自带的 version.json：结构与仓库根完全一致（schema/stable/preview），
 # 只把本次构建写进 stable 通道，根文件里另一个通道原样带过去。

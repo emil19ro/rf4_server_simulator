@@ -3,7 +3,7 @@ name: CI
 # 说明：
 # 1. 本 workflow 计划设为 required status check，因此 pull_request 触发**不加 paths 过滤**：
 #    带 paths 的 workflow 在未命中的 PR 上不报告状态，required 会永远卡在 Expected。
-# 2. 交叉编译到 windows/amd64 与发布产物一致，同时避免 Linux 下 launcher 的托盘依赖（cgo/gtk）。
+# 2. 交叉编译到 windows/amd64 与发布产物一致；客户端工具由 OFCL 仓库负责构建和测试。
 # 3. test 不跳过任何用例：仓库若有既有失败，应通过修复测试的独立 PR 恢复绿色，
 #    不允许用 -skip 或延长超时制造假绿。
 
@@ -53,6 +53,13 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: packaging contract
+        run: |
+          for script in .github/scripts/*.sh; do
+            bash -n "$script"
+          done
+          (cd tools && python3 -m unittest test_select_ofcl_release.py test_stage_ofcl_package.py)
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -67,7 +74,7 @@ jobs:
           cache: true
 
       # 原生 linux 跑测试；串行执行包，避免 SQLite/网络集成测试在共享 runner 上互相争抢导致超时。
-      # 不测 ./cmd/launcher（托盘依赖 cgo/gtk，与发布平台无关）。
+      # OFCL launcher/join 由客户端仓库测试，本仓库只验证服务端命令。
       - name: go test
         env:
           CGO_ENABLED: "0"

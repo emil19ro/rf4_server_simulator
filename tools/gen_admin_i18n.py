@@ -15,7 +15,7 @@ r"""生成 internal/admin/web/app/locales.data.js（管理后台 i18n 字典，�
   - 字典按 key 排序输出；所有语言的键集必须完全相同（脚本会校验，不等就退出码 1）。
   - 新增语言 = 加一份 locales/<code>.json + 在 LANGS / TEMPLATE 里加一列，
     生成物、前端 i18n.js、Go 侧 langSpecs 三处靠同一条「键集相等」校验兜住。
-  - 回退链写在 i18n.js 的 FALLBACK 与 tools/gen_panel_i18n.py 的 LANG_CHAIN，
+  - 回退链写在 i18n.js 的 FALLBACK 和本生成器的语言表里，
     两处都不是按 LANGS 反推（那样 ja/fr 会借到 ru）。
   - 正则里的非 ASCII 字符输出成 \uXXXX，源码保持纯 ASCII，避免编辑器/换行差异。
   - 模板按「整句匹配」用：正则必须以 $ 结尾，杜绝把「后面还有内容」的服务器原文截断替换。

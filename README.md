@@ -35,6 +35,8 @@
 
 **不需要安装 Go，也不需要自行编译。**
 
+完整 zip 已自动嵌入对应通道的最新 OFCL 客户端工具，包括 `bin\launcher.exe`、`bin\join.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`，不需要再单独下载或手工拼包。
+
 1. 前往 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，下载名称以 `windows-amd64.zip` 结尾的发布包，完整解压；不要选择 `Source code`。
 2. 准备 **4.0.25034** 客户端，按照包内的 `QuickStart.txt` 完成本机证书信任与 hosts 设置。详细步骤见[发布包与客户端接入指南](docs/deploy.md#使用-windows-发布包)。
 3. 双击 `Start-Server.cmd`，或运行 `bin\launcher.exe`。打开[本地控制中心](http://127.0.0.1:9500/)，等待游戏服务就绪；首次运行会自动初始化本地数据。

@@ -1,4 +1,4 @@
-// L1: published assets, isolated API fixtures, real launcher iframe. No game writes.
+// L1: published standalone admin assets with isolated API fixtures. No game writes.
 const {test, before, after} = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
@@ -18,7 +18,6 @@ async function fixture(t, width) {
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
-    if (url.pathname === '/') return route.fulfill({path: path.join(__dirname, '../../cmd/launcher/panel.html')});
     if (url.pathname === '/admin/') return route.fulfill({path: path.join(root, 'index.html')});
     if (url.pathname.startsWith('/admin/app/')) return route.fulfill({path: path.join(root, url.pathname.slice(7))});
     const api = url.pathname.replace(/^\/admin\//, '/');
@@ -53,51 +52,43 @@ async function geometry(frame) {
   });
 }
 
-for (const embedded of [false, true]) {
-  test(`L1 ${embedded ? 'launcher iframe' : 'standalone'}: task width and navigation`, async t => {
-    const {page, writes} = await fixture(t, 1280);
-    let frame = page;
-    if (embedded) {
-      await page.goto(origin);
-      await page.getByRole('tab', {name: '管理后台'}).click();
-      frame = page.frameLocator('#adminFrame');
-    } else await page.goto(origin + '/admin/');
-    await frame.getByRole('heading', {name: '总览', exact: true}).waitFor();
-    for (const route of ['dashboard', 'event']) {
-      if (route === 'event') {
-        await frame.getByRole('navigation', {name:'总类导航'}).getByRole('link', {name:'游戏参数'}).click();
-        await frame.getByRole('link', {name:'限时活动', exact:true}).click();
-        await frame.locator('#pg-gifts').waitFor();
-      }
-      let previous;
-      for (const width of widths) {
-        await page.setViewportSize({width, height:800});
-        const g = await geometry(frame), label = `${route} ${width}: ${JSON.stringify(g)}`;
-        assert.ok(g.pageWidth <= g.width + 1, label);
-        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label);
-        if (width <= 390) {
-          assert.equal(g.navWidth, 0, label);
-          assert.ok(g.titleBottom > 0 && g.titleBottom < 800 && g.firstControl, label);
-        } else {
-          assert.ok(g.rail >= 216 && g.rail <= 224, label);
-          assert.equal(g.count, 12, label);
-          assert.ok(g.linksInView && g.rowHeights.every(h => h >= 38 && h <= 44), label);
-        }
-        if (route === 'event') {
-          if (width === 1260) assert.ok(g.edit >= previous.edit * .95, label);
-          if (width === 1280) assert.ok(g.edit >= 640 && g.edit > g.help, label);
-          if (width === 1920) assert.ok(g.sideBySide && g.edit > g.help, label);
-        }
-        previous = g;
-      }
+test('L1 standalone: task width and navigation', async t => {
+  const {page, writes} = await fixture(t, 1280);
+  await page.goto(origin + '/admin/');
+  await page.getByRole('heading', {name: '总览', exact: true}).waitFor();
+  for (const route of ['dashboard', 'event']) {
+    if (route === 'event') {
+      await page.getByRole('navigation', {name:'总类导航'}).getByRole('link', {name:'游戏参数'}).click();
+      await page.getByRole('link', {name:'限时活动', exact:true}).click();
+      await page.locator('#pg-gifts').waitFor();
     }
-    // Keep the viewport wide but constrain only the host's content area. A viewport breakpoint fails here.
-    await frame.locator('main').evaluate(el => el.style.maxWidth = '1000px');
-    const narrow = await geometry(frame);
-    assert.ok(!narrow.sideBySide && narrow.edit >= 850, JSON.stringify(narrow));
-    assert.deepEqual(writes, []);
-  });
-}
+    let previous;
+    for (const width of widths) {
+      await page.setViewportSize({width, height:800});
+      const g = await geometry(page), label = `${route} ${width}: ${JSON.stringify(g)}`;
+      assert.ok(g.pageWidth <= g.width + 1, label);
+      if (width <= 390) {
+        assert.equal(g.navWidth, 0, label);
+        assert.ok(g.titleBottom > 0 && g.titleBottom < 800 && g.firstControl, label);
+      } else {
+        assert.ok(g.rail >= 216 && g.rail <= 224, label);
+        assert.equal(g.count, 12, label);
+        assert.ok(g.linksInView && g.rowHeights.every(h => h >= 38 && h <= 44), label);
+      }
+      if (route === 'event') {
+        if (width === 1260) assert.ok(g.edit >= previous.edit * .95, label);
+        if (width === 1280) assert.ok(g.edit >= 640 && g.edit > g.help, label);
+        if (width === 1920) assert.ok(g.sideBySide && g.edit > g.help, label);
+      }
+      previous = g;
+    }
+  }
+  // Keep the viewport wide but constrain only the host's content area. A viewport breakpoint fails here.
+  await page.locator('main').evaluate(el => el.style.maxWidth = '1000px');
+  const narrow = await geometry(page);
+  assert.ok(!narrow.sideBySide && narrow.edit >= 850, JSON.stringify(narrow));
+  assert.deepEqual(writes, []);
+});
 
 test('desktop rail collapses without navigating, persists and leaves the mobile menu independent', async t => {
   const {page} = await fixture(t, 1280);

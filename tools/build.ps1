@@ -38,10 +38,6 @@ try {
 $ld = "-s -w -X 'rf4server/internal/buildinfo.Version=$version' -X 'rf4server/internal/buildinfo.BuildTs=$buildTs' -X 'rf4server/internal/buildinfo.GitCommit=$commit' -X 'rf4server/internal/buildinfo.SourceDir=$sourceDir'"
 $targets = if ($Target -eq 'all') { @('gateway', 'gameserver', 'seed', 'launcher') } else { @($Target) }
 
-if ($Target -eq 'all' -and (Test-Path 'bin/admin.exe')) {
-    Remove-Item -LiteralPath 'bin/admin.exe' -Force
-}
-
 if ($OfflineTools -and $Target -eq 'all') { $targets += @('import-character', 'local-membership', 'local-launcher') }
 foreach ($t in $targets) {
     $out = "bin/$t.exe"

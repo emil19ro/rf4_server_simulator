@@ -1,9 +1,7 @@
 ﻿# 一键启动服务端：按依赖顺序直跑 seed → gameserver → gateway → admin。
 #
-# 与 launcher.exe 的区别（这是刻意的）：
-#   launcher 是托盘程序，把 gameserver/gateway 作为子进程托管、管理后台内嵌在自己进程里；
-#   本脚本不依赖 launcher，默认在当前控制台窗口内启动并守护各进程（日志仍写入 logs/），
-#   全部就绪后自动打开默认浏览器访问管理后台。
+# 本脚本不依赖 OFCL launcher，默认在当前控制台窗口内启动并守护各进程
+# （日志仍写入 logs/），全部就绪后自动打开默认浏览器访问管理后台。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/start-server.ps1
@@ -184,15 +182,8 @@ foreach ($name in @('gateway', 'gameserver', 'admin', 'seed')) {
 }
 if ($needBuild) {
     Write-Step '构建（bin/）'
-    # build.ps1 会删掉 bin/admin.exe（新架构里后台内嵌在 launcher 中）。
-    # 本脚本要独立跑 admin，所以在这里单独补编一个。
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build.ps1')
     if ($LASTEXITCODE -ne 0) { Fail "build.ps1 失败（exit $LASTEXITCODE）" }
-    if (-not (Test-Path -LiteralPath (Join-Path $binFull 'admin.exe'))) {
-        Write-Warn 'build.ps1 未产出 admin.exe（新架构默认如此），单独编译一份供命令行启动用'
-        & go build -trimpath -o (Join-Path $binFull 'admin.exe') ./cmd/admin
-        if ($LASTEXITCODE -ne 0) { Fail "编译 admin.exe 失败（exit $LASTEXITCODE）" }
-    }
     Write-OK '构建完成'
 } else {
     Write-OK '复用已有 bin/（加 -Build 可强制重建）'

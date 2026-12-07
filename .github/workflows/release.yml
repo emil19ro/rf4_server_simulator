@@ -54,8 +54,19 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Resolve latest OFCL stable package
+        id: ofcl
+        env:
+          OFCL_RELEASE_TOKEN: ${{ secrets.OFCL_RELEASE_TOKEN }}
+        run: bash .github/scripts/fetch-ofcl-release.sh stable "$RUNNER_TEMP/ofcl-stable.zip"
+
       - name: Build release package
         id: package
+        env:
+          OFCL_PACKAGE: ${{ steps.ofcl.outputs.package_path }}
+          OFCL_RELEASE_TAG: ${{ steps.ofcl.outputs.release_tag }}
+          OFCL_ASSET_NAME: ${{ steps.ofcl.outputs.asset_name }}
+          OFCL_SHA256: ${{ steps.ofcl.outputs.sha256 }}
         run: bash .github/scripts/build-release.sh "${{ github.event.release.tag_name || github.ref_name }}" "$GITHUB_SHA"
 
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。

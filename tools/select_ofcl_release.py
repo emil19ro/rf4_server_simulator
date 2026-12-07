@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Select the newest OFCL release and Windows asset for one packaging channel."""
+
+import json
+import re
+import sys
+
+ASSET_RE = re.compile(r"^OFCL-.*-windows-amd64\.zip$")
+
+
+def select(releases, channel):
+    if isinstance(releases, dict):
+        releases = [releases]
+    eligible = []
+    for release in releases:
+        if release.get("draft"):
+            continue
+        tag = str(release.get("tag_name") or "")
+        prerelease = bool(release.get("prerelease"))
+        if channel == "stable":
+            if prerelease or not tag.startswith("v"):
+                continue
+        elif channel == "preview":
+            if not prerelease or not tag.startswith("preview-"):
+                continue
+        else:
+            raise ValueError("channel must be stable or preview")
+        assets = [a for a in release.get("assets", []) if ASSET_RE.match(str(a.get("name") or ""))]
+        if len(assets) != 1:
+            continue
+        item = dict(release)
+        item["asset"] = assets[0]
+        eligible.append(item)
+    eligible.sort(
+        key=lambda r: (
+            str(r.get("published_at") or r.get("created_at") or ""),
+            int(r.get("id") or 0),
+        ),
+        reverse=True,
+    )
+    if not eligible:
+        raise ValueError(f"no OFCL {channel} release with a Windows package")
+    release = eligible[0]
+    asset = release["asset"]
+    return {
+        "channel": channel,
+        "release_tag": release.get("tag_name"),
+        "published_at": release.get("published_at"),
+        "asset_name": asset.get("name"),
+        "asset_api_url": asset.get("url"),
+        "browser_download_url": asset.get("browser_download_url"),
+    }
+
+
+def main(argv):
+    if len(argv) != 3:
+        print("usage: select_ofcl_release.py <stable|preview> <releases.json>", file=sys.stderr)
+        return 2
+    channel, path = argv[1:3]
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    try:
+        selected = select(data, channel)
+    except ValueError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    json.dump(selected, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))

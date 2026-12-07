@@ -27,7 +27,7 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 | `gateway` | 443/TCP | HTTPS 登录端点。 |
 | `gateway` | 9341/TCP | 游戏客户端实时连接。 |
 | `gameserver` | 9401/TCP | 网关到游戏服务器的内部隧道。仅绑定到可信网络接口。 |
-| `launcher` | 9500/TCP | 本地控制中心，同时提供内嵌管理后台 `/admin/`。 |
+| `launcher`（OFCL） | 9500/TCP | 随 rf4ss 发布包嵌入的本地控制中心，同时代理管理后台 `/admin/`。 |
 | `gateway` | 9501/TCP | 健康检查、就绪检查、指标和性能分析。 |
 | `gameserver` | 9502/TCP | 健康检查、就绪检查、指标和性能分析。 |
 
@@ -36,7 +36,7 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 ## 前置条件
 
 - 从源码构建时，需要 Go 1.27.3 或更高版本。
-- `launcher` 需要 Windows；其他服务器命令可在 Go 支持的其他平台上构建。
+- 完整 Windows 发布包会自动嵌入 OFCL 的 `launcher.exe`、`join.exe` 和 `join-config-key.exe`；服务端命令可在 Go 支持的其他平台上构建。
 - 具备绑定 443 端口的权限。
 - 配置的端口没有被其他进程占用。
 
@@ -47,7 +47,7 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 Copy-Item config.example.yaml config.yaml
 ```
 
-也可使用 `make build`，构建产物默认位于 `bin/`。依赖为纯 Go 实现，SQLite 驱动使用 `modernc.org/sqlite`，无需 CGO。开发验证命令见[贡献指南](../CONTRIBUTING.md)；协议语料回环可运行 `make corpus`，本地没有语料文件时会自动跳过。
+也可使用 `make build`。源码构建只生成 rf4ss 服务端二进制，产物默认位于 `bin/`。正式版/预览版工作流会额外下载最新 OFCL 包并嵌入客户端程序；本地如果要从源码组装完整包，请使用 GitHub Actions 产物或自行取得 [OFCL](https://github.com/OpenFisherCommunity/OFCL) 的最新标准包。依赖为纯 Go 实现，SQLite 驱动使用 `modernc.org/sqlite`，无需 CGO。开发验证命令见[贡献指南](../CONTRIBUTING.md)；协议语料回环可运行 `make corpus`，本地没有语料文件时会自动跳过。
 
 启动前编辑 `config.yaml`：
 
@@ -81,13 +81,13 @@ bin\seed.exe -config config.yaml
 
 ## 启动
 
-### 启动器
+### 启动器（由 OFCL 提供）
 
 ```text
 bin\launcher.exe
 ```
 
-首次使用时，launcher 会初始化数据库，启动 `gameserver` 和 `gateway`，执行健康检查，并重启已退出的进程。管理后台 handler 直接内嵌在 launcher 中，统一入口为 `http://127.0.0.1:9500`，不再监听独立的 8080 管理端口。
+`launcher.exe` 由 OFCL 构建并随 rf4ss 发布包嵌入。首次使用时，launcher 会运行 `seed.exe` 初始化数据库，启动 `gameserver`、`gateway` 和 `admin.exe`，执行健康检查，并重启已退出的进程。统一入口为 `http://127.0.0.1:9500`，管理后台通过 `/admin/` 代理。
 
 ### 从控制中心启动游戏
 
@@ -171,7 +171,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 数据
 
-主数据库是一个 SQLite 文件，通常为 `data/rf4server.db`，由 gameserver、gateway 和内嵌管理后台共享使用，并启用 WAL 模式。
+主数据库是一个 SQLite 文件，通常为 `data/rf4server.db`，由 gameserver、gateway 和管理后台进程共享使用，并启用 WAL 模式。
 
 静态目录存储在 `server_data/static.sqlite3` 中，运行时以只读方式挂载。隔离模型详见 [static_runtime_isolation.md](static_runtime_isolation.md)。
 
@@ -202,7 +202,7 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 然后完成以下工作：
 1. 阅读 README.md、config.yaml 和 docs/deploy.md，说明你将执行的操作。
-2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、seed.exe 和 launcher.exe。
+2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、admin.exe 和 seed.exe；完整发布包还应包含 OFCL 的 launcher.exe、join.exe、join-config-key.exe 与 join.json。
 3. 检查 config.yaml 中 gateway.tunnel.psk 与 game.tunnel.psk 一致，sqlite.static_path 指向 server_data/static.sqlite3。
 4. 备份 C:\Windows\System32\drivers\etc\hosts，然后把 api.rf4game.ru 和 api.rf4game.com 指向 127.0.0.1。
 5. 启动一次 gateway 生成 certs/server.crt 和 certs/server.key，并指导我把 server.crt 安装到“受信任的根证书颁发机构”。不要上传或分享私钥。

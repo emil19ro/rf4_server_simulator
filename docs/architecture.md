@@ -2,7 +2,7 @@
 
 ## 组件关系
 
-标准 Windows 发布包由 launcher 统一管理 gateway 和 gameserver 两个服务进程，管理后台内嵌在 launcher 的 Web 入口中。玩家数据使用本地 SQLite，无需另外安装数据库或消息中间件。
+标准 Windows 发布包由 OFCL 的 launcher 统一监督 seed、gameserver、gateway 和 admin，launcher 通过 `/admin/` 代理管理后台。打包工作流自动把对应通道的最新 OFCL 客户端工具嵌入服务端 zip。玩家数据使用本地 SQLite，无需另外安装数据库或消息中间件。
 
 ```text
 游戏客户端
@@ -23,14 +23,14 @@
           + server_data/static.sqlite3
                  （运行期只读）
                     ▲
-┌────────────── launcher :9500 ────────────┐
-│ 进程监管 / 运行控制 / 日志 / 内嵌管理后台 │
+┌──────────── OFCL launcher :9500 ─────────┐
+│ 进程监管 / 运行控制 / 日志 / 后台反向代理 │
 └─────────────────────────────────────────┘
 ```
 
 - **gateway** 是客户端入口，维护会话加密与传输顺序，在 ACK 后向 gameserver 转发请求，并处理连接保活和重连接管。
 - **gameserver** 执行玩法逻辑、经济事务、状态持久化和响应契约校验。管理指令通过共享 SQLite 中的指令队列消费。
-- **launcher / admin** 提供本机控制中心和 Control Deck 管理后台。后台使用 JWT 与内嵌 SPA，标准启动方式不单独占用 8080 端口。容器部署使用独立管理进程，其入口见 [Docker Compose 指南](../docker/README.md)和 [Docker 单容器指南](../DOCKER.md)。
+- **OFCL launcher / admin** 提供本机控制中心和 Control Deck 管理后台。launcher 由 OFCL 构建并嵌入发布包；admin 使用 JWT 与内嵌 SPA。标准启动方式不单独占用 8080 端口。容器部署使用独立管理进程，其入口见 [Docker Compose 指南](../docker/README.md)和 [Docker 单容器指南](../DOCKER.md)。
 
 配置、默认端口与手动启动命令统一见[部署指南](deploy.md)，静态目录与玩家数据的隔离见[静态数据隔离](static_runtime_isolation.md)。
 
@@ -65,9 +65,8 @@
 ## 目录速览
 
 ```text
-cmd/launcher                        图形化常驻监督器（托盘+面板）
 cmd/gateway|gameserver|seed        官方构建的进程与初始化工具
-cmd/admin                           独立调试入口（标准 launcher 不启动）
+cmd/admin                           独立管理进程
 internal/proto                      协议字节层（帧/RC4/值标记/信封）
 internal/wiregen                    生成的类型表（364 类）+ 语料回环门
 internal/tunnel                     网关↔主服内部隧道
@@ -77,3 +76,5 @@ internal/store                      SQLite 存储层 + 迁移
 internal/admin                      管理 API + 内嵌 SPA
 docs/                               部署、实现、玩法与开发资料
 ```
+
+完整发布包中的 `bin/launcher.exe`、`bin/join.exe` 和 `bin/join-config-key.exe` 来自 OFCL Release/Preview，不在本仓库维护第二份源码。

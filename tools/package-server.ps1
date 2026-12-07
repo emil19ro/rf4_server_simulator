@@ -1,9 +1,9 @@
 ﻿# 一键打包服务端：编译 gateway.exe / gameserver.exe / admin.exe 三个服务端程序。
 #
 # 与 build.ps1 的区别：
-#   build.ps1 面向 launcher 架构（含 launcher.exe，并主动删除 admin.exe）；
-#   本脚本面向「命令行直跑三个进程」的部署方式，产出 gateway + gameserver + admin，
-#   并把版本号/构建时间/提交号编进二进制（沿用 build.ps1 的 ldflags 约定）。
+#   build.ps1 构建仓库内的服务端命令；
+#   本脚本还附带部署所需的配置、静态库、启动脚本和构建清单。
+#   两者都产出 gateway + gameserver + admin + seed，并把版本号/构建时间/提交号编进二进制。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/package-server.ps1
