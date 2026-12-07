@@ -302,6 +302,21 @@ func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
 			"hex", traceHexHead(result.body, 160))
 	}
 	s.sendRequestResult(ctx, result)
+	if !result.nativeFailure {
+		replayRequestSideEffects(ctx)
+	}
+}
+
+// replayRequestSideEffects 补执行“响应可缓存、但客户端状态还需要刷新”的只读通知。
+// 统一回执层不会再次执行 handler，因此不能依赖 handler 内的推送覆盖 replay。
+func replayRequestSideEffects(ctx *Ctx) {
+	if ctx == nil {
+		return
+	}
+	switch ctx.Key() {
+	case "20/4":
+		pushCafeLots(ctx)
+	}
 }
 
 func (s *Server) sendRequestResult(ctx *Ctx, result requestExecutionResult) {

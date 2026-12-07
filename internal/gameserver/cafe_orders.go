@@ -135,6 +135,12 @@ func hCafeLots(ctx *Ctx) ([]byte, bool) {
 	return body, err == nil
 }
 
+func pushCafeLots(ctx *Ctx) {
+	if body, ok := hCafeLots(ctx); ok {
+		ctx.Sess.PushRaw(20, 3, body)
+	}
+}
+
 func hCafeSubmit(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
@@ -170,8 +176,6 @@ func hCafeSubmit(ctx *Ctx) ([]byte, bool) {
 	// jbfajcjlfek.f3，只推 2/1（银币）和 4/21（移除鱼）时客户端仍持交单前
 	// 的旧快照，玩家看到的已完成数量不变化。重推放在 Replayed 分支外，
 	// 回执重放时同样让客户端刷新到最新状态。
-	if body, ok := hCafeLots(ctx); ok {
-		ctx.Sess.PushRaw(20, 3, body)
-	}
+	pushCafeLots(ctx)
 	return encodeMarketSellOfferResult(ctx, res.RewardCents, 0)
 }

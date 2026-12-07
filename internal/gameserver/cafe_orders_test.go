@@ -204,6 +204,34 @@ func TestCafeNativeFlowPaysAndPushesRemoval(t *testing.T) {
 	if !hit {
 		t.Fatal("20/3 重推列表里找不到刚交付的订单")
 	}
+	// 同一 call_id 命中的是统一请求回执，不会再次执行 hCafeSubmit。回执重放
+	// 也必须补发当前订单快照，否则重连/重试后客户端仍可能保留交单前列表。
+	fc.SendRequest(801, 20, 4, body...)
+	replayedResp := fc.WaitResponse(3 * time.Second)
+	if replayedResp == nil || replayedResp.CallID != 801 {
+		t.Fatalf("同一 call_id 回执响应错误: %+v", replayedResp)
+	}
+	replayedLots := waitPushCmd(t, fc, 20, 3, 3*time.Second)
+	if replayedLots == nil {
+		t.Fatal("同一 call_id 回执重放后缺少 20/3 订单列表重推")
+	}
+	replayedList, _, err := proto.DecodeValue(replayedLots.Body, 0, table)
+	if err != nil || replayedList.ArgCodeStr() != "110" || replayedList.ArgCount() != 10 {
+		t.Fatalf("回执重放 20/3 内容错误: %+v %v", replayedList, err)
+	}
+	hit = false
+	for i := 0; i < replayedList.ArgCount(); i++ {
+		it := replayedList.ArgItem(i)
+		if it.Field(0).Hex == o.Field(0).Hex {
+			hit = true
+			if f3 := it.Field(3); f3.Num == nil || *f3.Num != 1 {
+				t.Fatalf("回执重放后该单已完成标记=%v，期望 1", f3.Num)
+			}
+		}
+	}
+	if !hit {
+		t.Fatal("回执重放 20/3 列表里找不到刚交付的订单")
+	}
 	p1, _ := db.GetProfile(ctx, uid)
 	if p1.Silver != p0.Silver+reward {
 		t.Fatal("钱包未同步")
