@@ -166,5 +166,12 @@ func hCafeSubmit(ctx *Ctx) ([]byte, bool) {
 		ctx.Sess.Push2_1()
 		ctx.Sess.Push4_21(res.RemovedGUIDs)
 	}
+	// 交单成功后重推 20/3：面板上「已完成 / 数量」读的是这份列表里的
+	// jbfajcjlfek.f3，只推 2/1（银币）和 4/21（移除鱼）时客户端仍持交单前
+	// 的旧快照，玩家看到的已完成数量不变化。重推放在 Replayed 分支外，
+	// 回执重放时同样让客户端刷新到最新状态。
+	if body, ok := hCafeLots(ctx); ok {
+		ctx.Sess.PushRaw(20, 3, body)
+	}
 	return encodeMarketSellOfferResult(ctx, res.RewardCents, 0)
 }
