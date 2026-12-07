@@ -603,6 +603,13 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if req.Key == "lure_cast_hit_percent" {
+		v, err := strconv.ParseFloat(strings.TrimSpace(req.Value), 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 100 {
+			httpError(w, 400, apiMessage("admin.api.lure_cast_hit_percent_range"))
+			return
+		}
+	}
 	if strings.HasPrefix(req.Key, "grade_pct_") {
 		v, err := strconv.ParseFloat(req.Value, 64)
 		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {

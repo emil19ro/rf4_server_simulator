@@ -12,6 +12,7 @@ const G = {
       ['bite_delay_scale', t('admin.tuning.t1062'), t('admin.tuning.t1063'), 1, 'float', t('admin.tuning.t1064')],
       ['bite_delay_max', t('admin.tuning.t1065'), t('admin.m3.t048'), 20, 'float', t('admin.tuning.sec')],
       ['bite_delay_lure_max', t('admin.tuning.t1068'), t('admin.m3.t053'), 6, 'float', t('admin.tuning.sec')],
+      ['lure_cast_hit_percent', t('admin.tuning.lure_cast_hit_percent'), t('admin.tuning.lure_cast_hit_percent_desc'), 0, 'float', '％', 0, 100],
       ['pace_good_min', t('admin.tuning.min'), t('admin.tuning.min_2'), 6, 'float', t('admin.tuning.sec'), 0, 600],
       ['pace_good_max', t('admin.tuning.max'), t('admin.tuning.max_2'), 60, 'float', t('admin.tuning.sec'), 0, 600],
       ['pace_bad_min', t('admin.tuning.min_3'), t('admin.tuning.min_4'), 20, 'float', t('admin.tuning.sec'), 0, 600],

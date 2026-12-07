@@ -125,6 +125,20 @@ type FishState struct {
 	Bonus          fishingSkillBonus
 	persist        fishPersistMeta
 
+	// LureVoid 表示本杆的路亚已经没有下一口了：抛投时掷空了，或者这一杆
+	// 已经出过一条鱼。此后不再排咬钩，必须收线重抛（lure_cast_hit_percent
+	// 的"一杆一口"）。只对淡水索饵族生效，仅进程内，不进持久化快照。
+	LureVoid bool
+	// LureWorkAt 是本杆路亚"开始操竿"的时刻（第一次出现 0x400 收线位）。
+	// 官方是收线后才给口、静置不派鱼，等待时间因此从收线那一刻算起，
+	// 而不是从抛投算起。零值表示还没开始收线。仅进程内，不进持久化快照。
+	LureWorkAt time.Time
+	// LureTickAt 是最近一帧 14/7 钓组动画上报的到达时刻。玩家松手后客户端会
+	// 停发 14/7，LureMotionMask 就冻结在最后一帧（可能是 0x400），单看掩码
+	// 会把"已经收手"误判成"仍在操竿"，故操竿判定还要看这一帧够不够新。
+	// 只对淡水索饵族生效，仅进程内，不进持久化快照。
+	LureTickAt time.Time
+
 	// pace 是饵效控速（bite_pace_enabled，默认关）的一杆因子：对口分、延迟
 	// 乘数、底层杆/路亚轮判定概率、打窝压缩。仅进程内：重启后 PaceKnown=false，
 	// timer 触发前由 ensurePaceState 惰性重算。语义见 specs/changes/bite-pace/spec.md。
@@ -664,6 +678,92 @@ func (s *Server) biteProbabilityForLoc(loc string) float64 {
 		return 1
 	}
 	return p
+}
+
+// ---- 路亚"一杆一口"（lure_cast_hit_percent）----
+//
+// 路亚是抛一杆等一口：同一次抛投只给一个机会，没口就收线重抛。
+// 默认口径下钓组留在水里会无限重排咬钩（见 emptyWeatherBiteLocked 的
+// "An empty roll consumes a bite opportunity, not the cast"），一杆于是
+// 退化成抛下去就一直在中鱼。
+//
+// 这里只用一个数表达节奏：抛投时先掷一次"这一杆有没有鱼"，掷中才排咬钩，
+// 掷空整杆作废。上鱼率直接写在这个数里，不需要几个系数相乘去猜。
+// 默认 0 表示关闭、保持原行为；手竿/浮钓/底钓/海钓不受影响。
+
+// tunableLureCastHitPercent 路亚每杆出鱼率（百分比，0=关闭）。
+const tunableLureCastHitPercent = "lure_cast_hit_percent"
+
+// lureCastRate 返回路亚族每杆出鱼率；关闭或非法值返回 0，调用方据此跳过。
+// rigTypeLureFamily 含海钓铁板 50~54，那几支有自己的水层开口率模型，
+// 套"一杆一口"会改海钓手感，这里一并排除。
+func (s *Server) lureCastRate(rigType int64) float64 {
+	if !rigTypeLureFamily[rigType] || marineRigType(rigType) {
+		return 0
+	}
+	v := s.tunableF(tunableLureCastHitPercent, 0)
+	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	if v > 100 {
+		v = 100
+	}
+	return v / 100
+}
+
+// rollLureCastLocked 在新抛投时掷一次"这一杆有没有鱼"。
+// 返回 false 表示这一杆掷空了：调用方置 LureVoid 并直接结束本杆。
+// 未启用（rate<=0）时恒返回 true，保持旧口径。调用方需持有 st.mu。
+func (s *Server) rollLureCastLocked(st *FishState) bool {
+	rate := s.lureCastRate(st.RigType)
+	if rate <= 0 {
+		return true
+	}
+	return rand.Float64() < rate
+}
+
+// lureWorking 判断路亚此刻是否真的在"做动作"（收线/抽动/游动）。
+// 官方是静置下沉期不派鱼，等 0x400（UniformMotion，客户端"钓组正在移动"位，
+// 收线/抽动/拖钓都带上它）出现后 14/14 才到；也就是说要玩家真的在操竿才给口。
+// 判定依据的报文见 docs/analysis-inwater-evidence-packet-verification-2026-11-13.md。
+func lureWorking(st *FishState) bool {
+	if !lureWorkingMask(st.LureMotionMask) {
+		return false
+	}
+	// 掩码是最后一帧 14/7 的值，玩家松手后客户端停发，这一帧会一直留着。
+	// 超过 lureTickStale 没收到新帧就认为人已经收手，不再给口。
+	return !st.LureTickAt.IsZero() && time.Since(st.LureTickAt) <= lureTickStale
+}
+
+// lureTickStale 是 14/7 动画帧的保鲜期。14/7 是每帧上报的钓组动画位，
+// 玩家真在收线时帧间隔是亚秒级；一旦收手客户端就停发，掩码冻结在最后一帧，
+// 只按掩码判断会一直认为"仍在操竿"。取 3 秒留足偶发丢帧/后台节流的余量，
+// 又不至于让冻结的 0x400 长期生效。
+const lureTickStale = 3 * time.Second
+
+// lureWorkingMask 是 lureWorking 的动画位版本，供 14/7 处理里直接按本帧位判断。
+//
+// 抛投入水那一刻客户端会先报 splash(0x20)，下一帧把它并进收线位变成
+// 0x420 —— 这一帧带 0x400 但玩家没碰摇杆，只是饵落水后的回摆。入水位
+// 一律不算操竿：真操竿的 0x400 不带 splash，且饵的水层已经拉出去。
+func lureWorkingMask(mask uint32) bool {
+	if mask&0x400 == 0 {
+		return false
+	}
+	return mask&lureMotionEntryBits == 0
+}
+
+// lureMotionEntryBits 是抛投入水瞬间客户端附带的姿态位，不代表玩家操竿。
+// 0x20=splash：饵落水溅起的回摆，水层停在入水深度。
+// 0x8=bottom_contact 不能并入：那是贴底跳底的真实动作。
+const lureMotionEntryBits = uint32(0x20)
+
+// lureOneCastMode 返回是否启用了路亚"一杆一口"。
+// 只要后台把 lure_cast_hit_percent 设成大于 0（默认 0=关闭），这套规则就打开：
+// 抛投时按该百分比掷一次"这杆有没有鱼"，有鱼才排咬钩；没鱼整杆作废必须
+// 收线重抛；且一杆最多一条。手竿/浮钓/底钓/海钓（50~60）不受影响。
+func (s *Server) lureOneCastMode(rigType int64) bool {
+	return s.lureCastRate(rigType) > 0
 }
 
 // ensureTunablesLocked 刷新运行参数缓存，同时保留原始字符串与非数值参数。
@@ -1625,6 +1725,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	// 关掉 groundbait_enabled 时这里一行都不执行。
 	s.applyGroundbaitWeight(cctx, &c, keys, wts)
 	if !slices.ContainsFunc(wts, func(w float64) bool { return w > 0 }) {
+		markEmpty("生态/窝料权重归零")
 		return nil
 	}
 	// companion 周纪录饵效（config bait_pref_scale / bait_pref_weight_shift；
@@ -1728,7 +1829,10 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		if strict && c.forcedSpecies == "" {
 			interest = interests[key]
 		}
-		if c.forRig && c.forcedSpecies == "" && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
+		// lurePromised 时这一杆的出鱼率骰已经命中（见 lure_cast_hit_percent）：
+		// 接受骰只负责"鱼愿不愿意开口"的相对差异，不能再否决已经承诺的杆。
+		if c.forRig && c.forcedSpecies == "" && !c.lurePromised && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(key, c)) {
+			markEmpty("逐鱼吃口骰未过")
 			return nil
 		}
 		if grade <= 0 {
@@ -2240,7 +2344,7 @@ func (s *Server) rollFishPoolsWithRules(loc string, gearCapKg float64, bonus fis
 			break
 		}
 	}
-	if c.forRig && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(e.species, c)) {
+	if c.forRig && !c.lurePromised && !c.acceptHappyHourBite(fishingBaitInterest(interest, bonus), s.weatherFishActivity(e.species, c)) {
 		return nil
 	}
 	// 饵效移动自然峰值，装备只限制可采样的重量范围。
@@ -3247,6 +3351,13 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		st.mu.Unlock()
 		return false
 	}
+	// 路亚"一杆一口"：本杆已经掷空或已经出过鱼，补排与脱钩重排都不能再
+	// 给第二口，否则 14/7 每帧入水位都会重新排一次，一杆变回连续抽奖。
+	// 只有真实重抛（resetCast）会清掉 LureVoid。
+	if !resetCast && st.LureVoid {
+		st.mu.Unlock()
+		return false
+	}
 	st.cancelBiteTimerLocked()
 	st.cancelPendingTimerLocked()
 	st.castGeneration++
@@ -3283,6 +3394,10 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		st.InWater = false
 		st.NeedBite = false
 		st.PVAReady = false
+		// 新的一杆重新掷"这一杆有没有鱼"；补排/脱钩重排沿用本杆结论。
+		st.LureVoid = false
+		st.LureWorkAt = time.Time{}
+		st.LureTickAt = time.Time{}
 		resetMarineLayerLocked(st)
 	}
 	st.Bonus = bonus
@@ -3291,6 +3406,18 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	// currentHappyHour().BiteBonus，晚于这里激活会让首杆拿不到鱼口加成。
 	if beforeRoll != nil {
 		beforeRoll()
+	}
+	// 路亚"一杆一口"：这一杆掷空就直接结束，不排咬钩 timer，
+	// 玩家必须收线重抛（官方"抛一杆等一口"的节奏）。只在真正的新抛投
+	// （resetCast）掷骰，补排/脱钩重排沿用本杆已经定下来的结论。
+	if resetCast && !s.rollLureCastLocked(st) {
+		st.LureVoid = true
+		st.Resolved = true
+		gear, rigType := st.GearGuid, st.RigType
+		st.mu.Unlock()
+		s.log.Info("路亚本杆掷空，等玩家收线重抛", "rod", shortGUID(gear), "rig_type", rigType)
+		s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
+		return false
 	}
 	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种（好→中→差）；抽空后
 	// 好/中/差三档各自按自身上限独立周期重抽，互不干涉，路亚走独立重排间隔。
@@ -3328,6 +3455,19 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	} else {
 		delay := s.biteDelayInWeather(st, sess.weatherAt(st.Loc, now), now, bonus)
 		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+		// 路亚"操竿才给口"：玩家还没开始收线时不排 timer，等 14/7 里第一次出现
+		// 0x400 收线位，由 hFishingStep 调回来再排（见 lureWorking）。
+		if s.lureOneCastMode(st.RigType) && !lureWorking(st) {
+			gear, rigType := st.GearGuid, st.RigType
+			st.mu.Unlock()
+			if s.log != nil {
+				s.log.Info("路亚等待玩家收线，暂不排咬钩", "rod", shortGUID(gear), "rig_type", rigType)
+			}
+			if hasPendingWear {
+				s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
+			}
+			return true
+		}
 		s.armBiteTimerLocked(sess.Userid, st, now.Add(time.Duration(delay*float64(time.Second))))
 	}
 	st.mu.Unlock()
@@ -3393,6 +3533,11 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		base = st.FallTs
 	}
 	lure := rigTypeLureFamily[st.RigType]
+	// 路亚"一杆一口"口径按官方节奏从收线那一刻起算（见 LureWorkAt），
+	// 静置下沉期不计入等待，玩家一开始收线就该进最短窗。
+	if lure && s.lureOneCastMode(st.RigType) && !st.LureWorkAt.IsZero() {
+		base = st.LureWorkAt
+	}
 	floorCfg := s.effectiveBiteDelaySettings(st)
 	floor := s.paceFloorShrink(floorCfg, st, lure, biteFloorDelay(floorCfg, lure))
 	minWait := time.Second
@@ -3419,6 +3564,14 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	if !lure && !onTheDrop && now.Sub(st.CastTs) < 12*time.Second && st.TickSeen && !st.RigSettled {
 		// 顺延 1s 轮询（12s 兜底）
 		s.armBiteTimerLocked(uid, st, now.Add(time.Second))
+		st.mu.Unlock()
+		return
+	}
+	// 路亚"操竿才给口"：官方是静置下沉期不派鱼，等 0x400（UniformMotion）
+	// 收线位出现后 14/14 才到（报文依据见 docs/analysis-inwater-evidence-packet-
+	// verification-2026-11-13.md）。0x400 不在场时每 500ms 轮询等玩家操竿。
+	if lure && s.lureOneCastMode(st.RigType) && !lureWorking(st) {
+		s.armBiteTimerLocked(uid, st, now.Add(500*time.Millisecond))
 		st.mu.Unlock()
 		return
 	}
@@ -3503,6 +3656,10 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	}
 	// 检查点抽中的鱼不再掷第二次开口骰子，否则抽中也会被否掉。
 	paceByHook := false
+	// 路亚一杆一口：抛投那一刻掷中的杆已经承诺"这杆有鱼"，整杆开口率不再
+	// 否决它，否则旋钮写的是整杆出鱼率、实际还要再乘这一层，玩家看到的是
+	// 两个概率的乘积。掷空的杆在 scheduleBiteState 就已作废，走不到这里。
+	lurePromised := lure && s.lureOneCastMode(st.RigType)
 	if !checkpointHit {
 		probability := s.biteProbabilityGate(st)
 		// 海钓水层影响开启时，海钓模式整杆开口率取实时海钓水层，并按钩位/饵数
@@ -3518,14 +3675,18 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		// 窝料死窝闸门：同一格子堆超过 15 份开始压开口率，22 份以上不排咬钩。
 		probability *= s.groundbaitBiteGate(s.dbCtx(), uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, st.RigType)
 		// 饵效控速：非路亚族按对口分三档乘整杆概率（受当前开关门控，热关闭
-		// 立即回 1，审查 P2-1）。路亚族多钩位各自算是否上鱼。
+		// 立即回 1，审查 P2-1）。路亚族多钩位各自算是否上鱼：整杆概率不乘，
+		// 由 rollFishForRig 在逐钩循环里直接用该钩位的饵实时算开口率，第一口
+		// 命中即停、其它饵跳过（与关闭 pace 时逐钩判鱼同一条循环）。
 		paceByHook = rigTypeLureFamily[st.RigType] && s.paceEnabled() && st.PaceKnown
 		if paceByHook {
+			// fire 时按当前动作刷新最好一组的档位：动作降档后空轮重排，再恢复
+			// 好动作时 paceLureActionRearm 才能按「只升不降」重新进短窗。
 			s.refreshLurePaceTierLocked(st)
 		} else {
 			probability *= s.rodPaceProb(st)
 		}
-		if rand.Float64() >= probability {
+		if !lurePromised && rand.Float64() >= probability {
 			s.log.Info("鱼口未命中，继续等待", "rod", shortGUID(st.GearGuid), "rig_type", st.RigType)
 			s.emptyWeatherBiteLocked(sess, st, now)
 			st.mu.Unlock()
@@ -3544,7 +3705,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 			lureLayer: lureLayer, lureAction: lureAction, lureMask: lureMask, lureSpeed: lureSpeed, rigType: rigType,
 			marineLayer: marineLayer, marineLayerKnown: marineLayerKnown,
 			onBoat: boatOn, boatKnown: boatKnown, pityEnv: pity,
-			paceOn: paceByHook, cache: newFishingRollCache(),
+			paceOn: paceByHook, cache: newFishingRollCache(), lurePromised: lurePromised,
 			audit: &fishRollAudit{},
 			now:   now, weather: sess.weatherAt(st.Loc, now), happyBite: sess.currentHappyHour().BiteBonus,
 		}
@@ -3554,6 +3715,15 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		rollCtx.forcedSpecies = st.BaitFirstSpecies
 	}
 	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+	// 路亚一杆一口掷中的杆必须给口：上面任何一层把候选剔空都只是一时的环境
+	// 因素（散布归零、窝料压制、名册区域），用保底口径重判一次，保证旋钮
+	// 承诺的整杆出鱼率不被下游筛子偷偷打折。
+	if f == nil && lurePromised {
+		rollCtx = buildRollCtx(true)
+		if f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx); f != nil {
+			s.log.Info("路亚一杆一口保底出鱼", "rod", shortGUID(st.GearGuid), "鱼种", f.Species)
+		}
+	}
 	if f == nil {
 		st.EmptyStreak++
 		if rollCtx.forcedSpecies != "" {
@@ -3625,6 +3795,11 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	st.HoldMulti = false
 	st.Pending = f
 	st.PendingRepush = 0
+	// 路亚"一杆一口"：这条鱼是本杆唯一一条，记下后整杆作废，
+	// 玩家必须收线重抛才会有下一口（见 lureOneCastMode）。
+	if s.lureOneCastMode(st.RigType) {
+		st.LureVoid = true
+	}
 	gear, generation := st.GearGuid, st.castGeneration
 	st.mu.Unlock()
 

@@ -64,6 +64,10 @@ type fishRollContext struct {
 	// baitFirst 标记当前链路正在构造饵优先候选表。窝料/分布里的昼夜档在此跳过，
 	// 昼夜统一由候选表的单一 diel 乘子处理。
 	baitFirst bool
+	// lurePromised 表示这一杆的路亚出鱼率骰已经命中（见 lure_cast_hit_percent），
+	// 本杆必须给口：逐鱼接受骰不能再否决已经选中的鱼，池子被环境因素剔空时
+	// 也要放宽一次重判。否则旋钮承诺的是整杆出鱼率，实际还要再乘一遍接受率。
+	lurePromised bool
 }
 
 type fishRollAudit struct {
