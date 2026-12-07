@@ -2294,7 +2294,7 @@
  "admin.cafe.refreshed_at": "上次刷单：{v0}",
  "admin.cafe.refresh_help": "立即刷单会重建该水域的 10 个订单，并从当前时刻重新计时；客户端没有推送、只在进入水域时拉取，请离开并重新进入该水域（或重新登录）。",
  "admin.cafe.save_builtin": "当前就是内置报价，没有修改需要保存",
- "admin.cafe.reset_confirm": "将删除该水域的后台配置与刷单记录，恢复内置报价；玩家重新进入该水域后生效。",
+ "admin.cafe.reset_confirm": "将删除该水域的后台配置并清除刷单锚点，恢复内置报价；玩家重新进入该水域后生效。",
  "admin.cafe.no_builtin": "无内置报价",
  "admin.cafe.no_builtin_hint": "该水域没有内置报价模板，请自行填写 10 个槽位后保存。",
  "admin.cafe.unchanged": "配置没有变化，无需保存",

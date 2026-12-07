@@ -2294,7 +2294,7 @@
  "admin.cafe.refreshed_at": "Last refreshed: {v0}",
  "admin.cafe.refresh_help": "Refreshing rebuilds all 10 orders and restarts their countdown from now. The client has no push and only fetches when entering the water, so leave and re-enter it (or relog in) to see them.",
  "admin.cafe.save_builtin": "This is already the built-in prices; nothing to save.",
- "admin.cafe.reset_confirm": "Deletes this water’s admin config and refresh record, restoring built-in prices. Applies when players re-enter the water.",
+ "admin.cafe.reset_confirm": "Deletes this water’s admin config and clears its refresh anchor, restoring built-in prices. Applies when players re-enter the water.",
  "admin.cafe.no_builtin": "No built-in prices",
  "admin.cafe.no_builtin_hint": "This water has no built-in price template. Fill in all 10 slots and save.",
  "admin.cafe.unchanged": "No changes to save.",

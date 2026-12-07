@@ -2294,7 +2294,7 @@
  "admin.cafe.refreshed_at": "Dernier rafraîchissement : {v0}",
  "admin.cafe.refresh_help": "Le rafraîchissement recrée les 10 commandes et relance leur compte à rebours. Le client n'a pas de push et ne les récupère qu'en entrant dans le plan d'eau : quittez-le puis revenez (ou reconnectez-vous).",
  "admin.cafe.save_builtin": "Ce sont déjà les prix intégrés ; rien à enregistrer.",
- "admin.cafe.reset_confirm": "Supprime la configuration admin et l'historique de rafraîchissement de ce plan d'eau, en restaurant les prix intégrés. Appliqué à la prochaine entrée des joueurs.",
+ "admin.cafe.reset_confirm": "Supprime la configuration admin et efface l'ancre de rafraîchissement de ce plan d'eau, en restaurant les prix intégrés. Appliqué à la prochaine entrée des joueurs.",
  "admin.cafe.no_builtin": "Aucun prix intégré",
  "admin.cafe.no_builtin_hint": "Ce plan d'eau n'a pas de modèle de prix intégré. Remplissez les 10 emplacements puis enregistrez.",
  "admin.cafe.unchanged": "Aucune modification à enregistrer.",
