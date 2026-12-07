@@ -94,7 +94,7 @@ func locationPushBatch(t *testing.T, sess *Session, received <-chan *proto.Envel
 	}
 }
 
-func assertLocationChat(t *testing.T, s *Server, env *proto.Envelope, uid uint64, kind uint64, text string, users uint64, channels ...string) *proto.Value {
+func assertLocationChat(t *testing.T, s *Server, env *proto.Envelope, uid uint64, kind uint64, text string, users uint64) *proto.Value {
 	t.Helper()
 	if env.Main != 24 || env.Sub != 27 {
 		t.Fatalf("chat command=%d/%d", env.Main, env.Sub)
@@ -111,11 +111,7 @@ func assertLocationChat(t *testing.T, s *Server, env *proto.Envelope, uid uint64
 		t.Fatalf("chat type=%d", msg.TypeID)
 	}
 	author, messageKind, messageText := msg.Field(2), msg.Field(0), msg.Field(1)
-	channel := "nav1_03"
-	if len(channels) > 0 {
-		channel = channels[0]
-	}
-	if author.Num == nil || *author.Num != uid || messageKind.Num == nil || *messageKind.Num != kind || messageText.StrOr() != text || body.ArgItem(1).StrOr() != channel || body.ArgItem(2).Num != users {
+	if author.Num == nil || *author.Num != uid || messageKind.Num == nil || *messageKind.Num != kind || messageText.StrOr() != text || body.ArgItem(1).Kind != proto.KindStr || body.ArgItem(1).StrOr() != "" || body.ArgItem(2).Num != users {
 		t.Fatalf("unexpected chat: %+v", body)
 	}
 	return msg
@@ -470,7 +466,7 @@ func TestLocationZonesWithinMap(t *testing.T) {
 		if len(batch) != 1 {
 			t.Fatalf("zone text count=%d", len(batch))
 		}
-		assertLocationChat(t, s, batch[0], 101, 0, "zone one", 2, "nav1_01")
+		assertLocationChat(t, s, batch[0], 101, 0, "zone one", 2)
 	}
 	assertNoLocationPushes(t, c)
 	assertNoLocationPushes(t, d)
@@ -491,7 +487,7 @@ func TestLocationZonesWithinMap(t *testing.T) {
 	if len(batch) != 1 {
 		t.Fatalf("catch count=%d", len(batch))
 	}
-	assertLocationChat(t, s, batch[0], 102, 26, "", 1, "nav1_01")
+	assertLocationChat(t, s, batch[0], 102, 26, "", 1)
 	assertNoLocationPushes(t, b)
 	assertNoLocationPushes(t, c)
 	assertNoLocationPushes(t, d)
@@ -501,7 +497,7 @@ func TestLocationZonesWithinMap(t *testing.T) {
 		if len(batch) != 1 {
 			t.Fatalf("level count=%d", len(batch))
 		}
-		assertLocationChat(t, s, batch[0], 102, 0, "достиг уровня 7.", 2, "nav1_02")
+		assertLocationChat(t, s, batch[0], 102, 0, "достиг уровня 7.", 2)
 	}
 	assertNoLocationPushes(t, a)
 	assertNoLocationPushes(t, d)

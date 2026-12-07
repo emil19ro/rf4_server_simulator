@@ -4055,7 +4055,7 @@ func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) 
 		3: proto.U64(uint64(proto.WindowsFiletimeNow())),
 		4: params,
 	})
-	body := proto.Args524(message, proto.StrVal(channel), proto.U32(locationPlayerCount(peers)))
+	body := proto.Args524(message, proto.StrVal(""), proto.U32(locationPlayerCount(peers)))
 	for _, peer := range peers {
 		peer.queueLocationPush(level, channel, 27, body)
 	}

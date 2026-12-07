@@ -486,7 +486,7 @@ func sessChannel(sess *Session) chatChannel {
 //
 //	args[0] = 401 lfbdbaffeai{f0 消息类型(0=玩家发言 CHAT_KIND_SAY), f1 文本,
 //	          f2 发送者 uid, f3 FILETIME, f4 KV 参数(null)}
-//	args[1] = locationId（频道显示名形态 name[region]，与 402 f0 同源）
+//	args[1] = locationId (empty for compatibility; recipients are scoped server-side)
 //	args[2] = 频道在线人数
 func buildChatEchoPush(loc, msg string, uid uint64, users uint32) *proto.Value {
 	msgObj := wiregen.MustMakeObj("lfbdbaffeai", map[int]*proto.Value{
@@ -614,7 +614,7 @@ func (s *Session) pushLevelUpChat(level int64) {
 	if len(peers) == 0 && !s.Closed() {
 		peers = append(peers, s)
 	}
-	body := buildChatEchoPush(channel, text, uint64(s.Userid), locationPlayerCount(peers))
+	body := buildChatEchoPush("", text, uint64(s.Userid), locationPlayerCount(peers))
 	for _, peer := range peers {
 		peer.queueLocationPush(levelKey, channel, 27, body)
 	}
@@ -930,8 +930,8 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("24/10 GM 指令（Go 未实现，不回显）", "text", msg)
 		return nil, true
 	}
-	// An explicit channel ID also lets the client reject an in-flight message
-	// after switching zones, even if its server-side send already started.
+	// Keep the wire location empty for client compatibility. Queue metadata
+	// still scopes recipients and rejects stale events before delivery.
 	srv := ctx.Sess.Srv
 	srv.locationMu.Lock()
 	if !locationKnown(ctx.Sess) || ctx.Sess.Closed() {
@@ -944,7 +944,7 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 	srv.locationMu.Unlock()
 	users := locationPlayerCount(peers)
 	for _, sess := range peers {
-		sess.queueLocationPush(level, channel, 27, buildChatEchoPush(channel, msg, uint64(ctx.Sess.Userid), uint32(users)))
+		sess.queueLocationPush(level, channel, 27, buildChatEchoPush("", msg, uint64(ctx.Sess.Userid), uint32(users)))
 	}
 	return nil, true // fire-and-forget，不返回响应
 }
