@@ -134,6 +134,12 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	mux.HandleFunc("POST /api/fish/bite_mode", auth(s.handleBiteModeSet))
 	mux.HandleFunc("GET /api/hooks/profiles", s.handleHookProfiles) // 匿名只读：不登录也能看
 	mux.HandleFunc("POST /api/hooks/profiles", auth(s.handleHookProfileSave))
+
+	mux.HandleFunc("GET /api/cafe/bounties", s.handleCafeBounties)                     // 匿名只读：不登录也能看
+	mux.HandleFunc("POST /api/cafe/bounties", auth(s.handleCafeBountySave))            // 保存某水域 10 个悬赏槽位
+	mux.HandleFunc("POST /api/cafe/bounties/refresh", auth(s.handleCafeBountyRefresh)) // 立即刷单，从现在重新计时
+	mux.HandleFunc("POST /api/cafe/bounties/reset", auth(s.handleCafeBountyReset))     // 恢复内置报价
+
 	mux.HandleFunc("GET /api/bait/prefs", s.handleBaitPrefs)           // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/bait/items", s.handleBaitItems)           // 匿名只读：不登录也能看
 	mux.HandleFunc("GET /api/bait/categories", s.handleBaitCategories) // 匿名只读：不登录也能看

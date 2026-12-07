@@ -90,9 +90,72 @@ func cafeLevelByNameFragment(frag string) string {
 	return keys[0]
 }
 
-// cafeTemplates 使用已核对的订单组合和奖励。
+// cafeBountyPricingBase 把后台配置版本号抬离内置报价的 pricingVersion，
+// 避免两种来源在 cafe_order 的 (batch,period,ordinal,pricing_version) 键上撞车。
+const cafeBountyPricingBase int64 = 1_000_000
+
+// cafeTemplates 优先使用管理后台按水域保存的槽位；没有覆盖时回退内置报价。
+// 两条路径都认「立即刷单」锚点：覆盖路径用同一条 SELECT 读到的锚点，内置路径单独查。
 func (s *Server) cafeTemplates(ctx context.Context, level string, now int64) ([]store.CafeOrderTemplate, error) {
-	return s.calibratedCafeTemplates(ctx, level, now)
+	slots, version, refreshedAt, err := s.DB.GetCafeBountyWater(ctx, level)
+	if err != nil {
+		return nil, err
+	}
+	if len(slots) > 0 {
+		return s.cafeBountyTemplates(ctx, level, slots, version, refreshedAt, now)
+	}
+	anchor, err := s.DB.GetCafeBountyAnchor(ctx, level)
+	if err != nil {
+		return nil, err
+	}
+	return s.calibratedCafeTemplates(ctx, level, now, anchor)
+}
+
+// cafeBountyTemplates 把后台槽位转成订单模板：数量、重量、银币直接取配置，
+// 刷新周期取槽位自己的 period_seconds。没有「立即刷单」锚点时相位按
+// (water, slot) 确定性推导；有锚点时把相位钉到锚点，使当前这一轮从锚点重新计时。
+func (s *Server) cafeBountyTemplates(ctx context.Context, level string, slots []store.CafeBountySlot, version, refreshedAt, now int64) ([]store.CafeOrderTemplate, error) {
+	present := make(map[int]store.CafeBountySlot, len(slots))
+	for _, row := range slots {
+		if row.Slot < 0 || row.Slot >= store.CafeBountySlotCount {
+			return nil, fmt.Errorf("咖啡厅后台配置的水域%s槽位非法", level)
+		}
+		if _, dup := present[row.Slot]; dup {
+			return nil, fmt.Errorf("咖啡厅后台配置的水域%s槽位重复", level)
+		}
+		present[row.Slot] = row
+	}
+	out := make([]store.CafeOrderTemplate, 0, len(slots))
+	for slot := 0; slot < store.CafeBountySlotCount; slot++ {
+		row, ok := present[slot]
+		if !ok {
+			continue
+		}
+		species := strings.TrimSpace(row.Species)
+		if species == "" || row.MinWeightG < store.CafeBountyMinWeightG || row.MinWeightG > store.CafeBountyMaxWeightG ||
+			row.Quantity < 1 || row.Quantity > store.CafeBountyMaxQuantity ||
+			row.RewardCents < store.CafeBountyMinRewardCents || row.RewardCents > store.CafeBountyMaxRewardCents ||
+			row.PeriodSeconds < store.CafeBountyMinPeriodSeconds || row.PeriodSeconds > store.CafeBountyMaxPeriodSeconds {
+			return nil, fmt.Errorf("咖啡厅后台配置的水域%s槽位%d取值非法", level, slot)
+		}
+		clock := cafeRandom(fmt.Sprintf("cafe-bounty/%s/%d", level, slot))
+		phase := clock.Int63n(row.PeriodSeconds)
+		if refreshedAt > 0 && refreshedAt <= now {
+			phase = refreshedAt % row.PeriodSeconds
+		}
+		v, t, b := s.DB.GradeLines(ctx, species)
+		out = append(out, store.CafeOrderTemplate{
+			Species:        species,
+			MinWeightG:     row.MinWeightG,
+			Quantity:       row.Quantity,
+			RewardCents:    row.RewardCents,
+			OfferSize:      gradeFromLines(v, t, b, row.MinWeightG),
+			PeriodSeconds:  row.PeriodSeconds,
+			PhaseSeconds:   phase,
+			PricingVersion: cafeBountyPricingBase + version,
+		})
+	}
+	return out, nil
 }
 
 func hCafeLots(ctx *Ctx) ([]byte, bool) {

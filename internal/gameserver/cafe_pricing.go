@@ -70,7 +70,14 @@ func cafeScaledReward(baseCents, baseGrams, grams int64) (int64, error) {
 	return q, nil
 }
 
-func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now int64) ([]store.CafeOrderTemplate, error) {
+func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now, anchor int64) ([]store.CafeOrderTemplate, error) {
+	return CafeDefaultTemplates(ctx, s.DB, level, now, s.tunableF("cafe_order_time_scale", 1), anchor)
+}
+
+// CafeDefaultTemplates 按内置报价资产生成某水域当前时刻的默认订单板。
+// 管理端也用它给未覆盖的水域提供编辑起点；timeScale 只缩放刷新周期。
+// anchor 是「立即刷单」锚点：大于 0 时把相位钉到锚点，使当前这一轮从锚点重新计时。
+func CafeDefaultTemplates(ctx context.Context, db *store.DB, level string, now int64, timeScale float64, anchor int64) ([]store.CafeOrderTemplate, error) {
 	cafeRewards.Do(loadCafeRewards)
 	if cafeRewards.Err != nil {
 		return nil, cafeRewards.Err
@@ -82,7 +89,7 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 	ordinary, large := []cafeRewardTemplate{}, []cafeRewardTemplate{}
 	highest := map[string]cafeRewardTemplate{}
 	for _, row := range catalog {
-		v, t, b := s.DB.GradeLines(ctx, row.Species)
+		v, t, b := db.GradeLines(ctx, row.Species)
 		if gradeFromLines(v, t, b, row.MinWeightG) >= 3 {
 			large = append(large, row)
 		} else {
@@ -108,7 +115,7 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 		lo, hi  int64
 	}
 	var variants, extremes []rareDemand
-	roster, err := s.DB.LocRoster(ctx, s.DB.ResolveStatLoc(ctx, level))
+	roster, err := db.LocRoster(ctx, db.ResolveStatLoc(ctx, level))
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +128,7 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 		if !ok {
 			continue
 		}
-		_, t, b := s.DB.GradeLines(ctx, fish.FishKey)
+		_, t, b := db.GradeLines(ctx, fish.FishKey)
 		if t == nil || b == nil || *t <= 0 || *b <= *t {
 			continue
 		}
@@ -131,7 +138,7 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 		}
 		hi := *b + *b/50
 		var naturalMax int64
-		if err := s.DB.SQL.QueryRowContext(ctx, `SELECT COALESCE(max_g,0) FROM species_weight WHERE fish_key=?`, fish.FishKey).Scan(&naturalMax); err != nil {
+		if err := db.SQL.QueryRowContext(ctx, `SELECT COALESCE(max_g,0) FROM species_weight WHERE fish_key=?`, fish.FishKey).Scan(&naturalMax); err != nil {
 			return nil, err
 		}
 		if naturalMax > 0 {
@@ -149,7 +156,6 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 	}
 	sort.Slice(variants, func(i, j int) bool { return variants[i].species < variants[j].species })
 	sort.Slice(extremes, func(i, j int) bool { return extremes[i].species < extremes[j].species })
-	timeScale := s.tunableF("cafe_order_time_scale", 1)
 	if math.IsNaN(timeScale) || math.IsInf(timeScale, 0) || timeScale < 0.01 || timeScale > 100 {
 		timeScale = 1
 	}
@@ -165,6 +171,16 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 		}
 		period := int64(math.Round(float64(minutes*60) * timeScale))
 		phase := clock.Int63n(period)
+		if anchor > 0 && anchor <= now {
+			// 内置路径的 pricing_version 不变，只能靠 batch_start 换一批新订单行；
+			// 锚点取模后若恰好等于确定性相位，会命中已有行导致刷单看不出变化，
+			// 因此撞车时把锚点回退 1 秒（到期时间只差 1 秒）。
+			pinned := anchor % period
+			if pinned == phase {
+				pinned = (anchor - 1) % period
+			}
+			phase = pinned
+		}
 		cycle := int64(0)
 		if now >= phase {
 			cycle = (now - phase) / period
@@ -195,7 +211,7 @@ func (s *Server) calibratedCafeTemplates(ctx context.Context, level string, now 
 				}
 			}
 		}
-		v, t, b := s.DB.GradeLines(ctx, row.Species)
+		v, t, b := db.GradeLines(ctx, row.Species)
 		out = append(out, store.CafeOrderTemplate{Species: row.Species, MinWeightG: weight, Quantity: qty, RewardCents: reward, OfferSize: gradeFromLines(v, t, b, weight), PeriodSeconds: period, PhaseSeconds: phase, PricingVersion: cafeRewards.Version})
 	}
 	return out, nil

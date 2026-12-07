@@ -113,6 +113,10 @@ python tools/pack_item_icons.py
 
 增量最终会被四舍五入到 0.1 显示格（见 `QuantizeSkillPoints`），所以倍数建议取让 0.1×倍数 落在 0.1 整数倍上的值——1/2/4/8 这类整数倍不会出现 0.15 被进位成 0.2 的偏差。
 
+## 咖啡厅悬赏
+
+「咖啡厅悬赏」页按水域编辑 10 个订单槽位：鱼种、条数、最低重量、悬赏银币和刷新周期。保存写入本服数据库，游戏服下一次 20/3 刷单直接读取；没有覆盖的水域沿用内置报价，「恢复内置」删除该水域的覆盖。保存内容有变化时版本号递增，已刷出的订单保留到过期。「立即刷单」重建该水域 10 个订单并从点击时刻重新计时，对内置报价水域同样可用（不需要先保存覆盖）；客户端没有推送、只在进入水域时拉取，刷单后需离开并重新进入该水域（或重新登录）。服务端会校验槽位数量、鱼种名册、重量上限与周期范围；交单结算、扣鱼、发银币和回执幂等仍走原有事务。详见 [cafe_orders.md](cafe_orders.md)。
+
 ## 邮件
 
 向玩家发送一条文本邮件，并可附带零个或多个目录物品。每项附件单独设置数量。邮件投递由 gameserver 执行。
@@ -162,6 +166,10 @@ POST /api/fish/zones
 POST /api/fish/zones/delete
 GET  /api/fish/bite_mode
 POST /api/fish/bite_mode
+GET  /api/cafe/bounties?water=<level>   （水域列表、名册、当前槽位与覆盖状态）
+POST /api/cafe/bounties                （保存该水域 10 个悬赏槽位）
+POST /api/cafe/bounties/refresh        （立即刷单，从现在重新计时）
+POST /api/cafe/bounties/reset          （删除该水域覆盖，恢复内置报价）
 POST /api/mail/send
 GET  /api/audit
 ```

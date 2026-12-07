@@ -72,7 +72,7 @@ test('L1 standalone: task width and navigation', async t => {
         assert.ok(g.titleBottom > 0 && g.titleBottom < 800 && g.firstControl, label);
       } else {
         assert.ok(g.rail >= 216 && g.rail <= 224, label);
-        assert.equal(g.count, 12, label);
+        assert.equal(g.count, 13, label);
         assert.ok(g.linksInView && g.rowHeights.every(h => h >= 38 && h <= 44), label);
       }
       if (route === 'event') {
@@ -121,7 +121,7 @@ test('mobile: all links by Tab; theme arrows, cancel, commit and persist; accoun
   assert.equal(await toggle.evaluate(el => el === document.activeElement), true);
   await page.keyboard.press('Enter');
   const nav = page.getByRole('navigation', {name:'总类导航'});
-  const names = ['总览','玩家管理','商店与库存','钓场与鱼口','水域与鱼种','钩子手感','鱼饵偏好','邮件','游戏参数','发布说明','关于','审计日志'];
+  const names = ['总览','玩家管理','商店与库存','钓场与鱼口','水域与鱼种','钩子手感','鱼饵偏好','咖啡厅悬赏','邮件','游戏参数','发布说明','关于','审计日志'];
   for (const name of names) {
     await page.keyboard.press('Tab');
     assert.ok(await nav.getByRole('link', {name, exact:true}).evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'), name);

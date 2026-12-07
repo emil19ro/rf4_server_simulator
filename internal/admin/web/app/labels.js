@@ -9,5 +9,6 @@ export const AUDIT_LABELS = {
   shop_override: t('admin.labels.update_5'), shop_override_reset: t('admin.labels.t64'), fish_config: t('admin.labels.update_6'), fish_config_reset: t('admin.labels.waters'),
   fish_zone_save: t('admin.labels.save'), fish_zone_delete: t('admin.labels.delete_3'), bite_mode: t('admin.labels.switch'), spawn_mode: t('admin.labels.switch_2'),
   hook_profile: t('admin.labels.t71'), bait_rule_save: t('admin.labels.update_7'), bait_rule_reset: t('admin.labels.bait'), skill_gain_mode: t('admin.labels.switch_3'),
+  cafe_bounty_save: t('admin.cafe.title'), cafe_bounty_reset: t('admin.cafe.reset'), cafe_bounty_refresh: t('admin.cafe.refresh'),
 };
 export const auditLabel = (a) => AUDIT_LABELS[a] || a || '—';

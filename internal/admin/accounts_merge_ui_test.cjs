@@ -144,7 +144,7 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
   return { page, errors, writes };
 }
 
-test('#accounts 重定向到 #players/accounts，且左侧导航只保留 12 项合并入口', async (t) => {
+test('#accounts 重定向到 #players/accounts，且左侧导航只保留 13 项合并入口', async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());
   const { page, errors } = await openMockAdmin(browser, { hash: '#accounts' });
@@ -152,7 +152,7 @@ test('#accounts 重定向到 #players/accounts，且左侧导航只保留 12 项
   await page.waitForFunction(() => location.hash === '#players/accounts');
   await page.getByRole('heading', { name: '账号列表', exact: true }).waitFor();
   const navLinks = page.locator('#rail a');
-  assert.equal(await navLinks.count(), 12);
+  assert.equal(await navLinks.count(), 13);
   assert.equal(await page.locator('#rail a[href="#accounts"]').count(), 0);
   assert.equal(await page.locator('#rail a[href="#players"]').getAttribute('aria-current'), 'page');
   assert.deepEqual(errors, []);

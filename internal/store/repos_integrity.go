@@ -49,6 +49,8 @@ var RuntimeTables = []string{
 	// 玩家登录账号与管理员建号审计：属于运营配置与登录身份，不进玩家存档，
 	// 也不许 seed 覆盖（重跑 seed 清掉账号等于把玩家挡在门外）。
 	"gw_account", "gw_account_log",
+	// 后台咖啡厅悬赏覆盖：按水域的运营配置，不随玩家存档迁移。
+	"cafe_bounty_water", "cafe_bounty_slot", "cafe_bounty_refresh",
 }
 
 // TableOwnership 返回每张用户表的唯一归属。静态、玩家、运行时三组必须互不相交。
