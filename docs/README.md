@@ -97,6 +97,9 @@
 - [路亚脱钩率归因收敛：咬饵≠咬钩（2026-11-16）](lure-unhook-rate-analysis-2026-11-16.md)：
   客户端两阶段模型（f0=1 叼住吐出 / f0=2 真脱钩）；结论已正式化为
   specs/changes/lure-f0-1-silent-spit-out/spec.md。
+- [14/7 路亚深度字段实证分析与口径修正（2026-12-07）](analysis-lure-depth-from-14-7-2026-12-07.md)：
+  三份回环抓包确认 f1/f10 语义，区分相对水层与绝对饵深；结论落到
+  specs/changes/lure-depth-from-14-7/spec.md。
 
 ## 数据与字段
 

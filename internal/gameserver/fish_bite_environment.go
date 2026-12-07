@@ -42,7 +42,6 @@ type lureAttributes struct {
 	SizeClass    int64
 	WeightG      float64
 	DiveDepth    float64
-	DiveDepthM   float64
 	SinkRate     float64
 	Attraction   int64
 }
@@ -240,27 +239,16 @@ func (s *Server) loadLureAttributes(ctx context.Context, id string) (lureAttribu
 	if weight := lureFloatAttr(attrs, "dhlkahnodoo"); weight > 0 {
 		lure.WeightG = clampFloat(weight, .5, 1200)
 	}
-	switch lure.TypeID {
-	case 1:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .34, .92, .72
-	case 2:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .48, .88, .58
-	case 3, 8, 9, 13, 14, 15, 16:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .56, .38, .42
-	case 4:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .62, .68, .66
-	case 5, 10:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .10, .55, .72
-	case 6:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .76, .86, .54
-	case 7:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .44, .62, .58
-	case 11:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .18, .25, .18
-	case 12, 18, 19, 20:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .72, .72, .76
-	case 17:
-		lure.DiveDepth, lure.Reflectivity, lure.Vibration = .78, .35, .20
+	// 每型号设计潜深优先于类型表，见 lureDesignDiveLayer。
+	if layer, known := lureDesignDiveLayer(attrs); known {
+		lure.DiveDepth = layer
+	}
+	// 类型表只提供族均值（DiveDepth）与反射/振动基线。DiveDepth 仅在
+	// 没有每型号证据时才写入，避免族均值盖掉上一步的精确值。
+	typeDive, typeReflect, typeVibration := lureTypeBaseline(lure.TypeID)
+	lure.Reflectivity, lure.Vibration = typeReflect, typeVibration
+	if lure.DiveDepth <= 0 && typeDive > 0 {
+		lure.DiveDepth = typeDive
 	}
 	switch lure.Color {
 	case "silver":
@@ -293,6 +281,58 @@ func (s *Server) loadLureAttributes(ctx context.Context, id string) (lureAttribu
 // lureTypeAttraction 彩珠/发光管等吸引成分的拟饵类型（item_def.mbemakijdeh=17）。
 // 它们只作装饰，不参与判鱼，也不得参与 pace 复合分的动作权重。
 const lureTypeAttraction int64 = 17
+
+// lureDesignDiveAttr 是拟饵定义里的额定下潜深度（米，float32 位型）。
+// 静态库只对鱼形硬饵（mbemakijdeh=4）填该字段：853 条定义中 799 条为正数、
+// 54 条空壳为 0；同型号全色一致，且与型号名里的 "-<米数>"（Raptor 60-8=8、
+// Invader 35-1=1）一致。其它拟饵类型的该字段恒为 0。
+const lureDesignDiveAttr = "iheafmcepej"
+
+// lureLayerFullScaleM 是路亚水层的名义满刻度：DiveDepth 0..1 对应 0..5m。
+// 它与区域记录/逐点生产权重共用同一刻度（见 specs/changes/fish-water-layer-v4
+// 的 PR-3 第 4 条），因此不能按落点实测水深归一——那会让同一枚饵在不同图上
+// 换算出不同水层，区域估算与逐点判鱼对不上。
+const lureLayerFullScaleM = 5.0
+
+// lureDesignDiveLayer 把拟饵定义里的额定下潜米数换算成 0..1 名义水层。
+// 只有能确认为正数米制值时返回 known=true；0/缺失返回 false 由调用方回退
+// 类型族均值——静态库里 54 条空壳定义（hm_shad_*）的该字段是 0，那是
+// "没有数据"而不是"设计在水面"。
+func lureDesignDiveLayer(attrs map[string]any) (float64, bool) {
+	designM := lureFloatAttr(attrs, lureDesignDiveAttr)
+	if !(designM > 0) || math.IsNaN(designM) || math.IsInf(designM, 0) {
+		return 0, false
+	}
+	return normalizeWaterLayer(designM / lureLayerFullScaleM), true
+}
+
+// lureTypeBaseline 返回拟饵类型族的代表泳层（已归一到 0..1 名义刻度）、
+// 反射率与振动基线。族均值只作无型号证据时的兜底。
+func lureTypeBaseline(typeID int64) (dive, reflectivity, vibration float64) {
+	switch typeID {
+	case 1:
+		return .34, .92, .72
+	case 2:
+		return .48, .88, .58
+	case 3, 8, 9, 13, 14, 15, 16:
+		return .56, .38, .42
+	case 4:
+		return .62, .68, .66
+	case 5, 10:
+		return .10, .55, .72
+	case 6:
+		return .76, .86, .54
+	case 7:
+		return .44, .62, .58
+	case 11:
+		return .18, .25, .18
+	case 12, 18, 19, 20:
+		return .72, .72, .76
+	case 17:
+		return .78, .35, .20
+	}
+	return 0, 0, 0
+}
 
 // lureCoreForGear 取竿上当前装配拟饵的名义泳层（DiveDepth）与类型名。
 // 多拟饵/多钩钓组取最深：钓组运行水层由最深拟饵决定（评审 P2-3），类型名取
@@ -735,14 +775,27 @@ func (s *Server) fishLureWeight(profile fishEcologyProfile, c fishRollContext, w
 	}
 	lure := c.runtime.lure
 	actionBonus := lureActionTypeWeight(lure.Type, c.lureAction)
-	diveDepth := lure.DiveDepth
-	if lure.DiveDepthM > 0 && c.spotEnv.DepthM > 0 {
-		diveDepth = clampFloat(lure.DiveDepthM/c.spotEnv.DepthM, 0, 1)
-	}
+	// 两侧必须同坐标系：targetLayer 是 0..1 名义刻度（5m 满刻度），
+	// DiveDepth 已由 loadLureAttributes 归一化到同一刻度。曾经按落点
+	// spotEnv.DepthM 再归一一次，但路亚族的 spotEnv.DepthM 是
+	// fishSpotEnvironmentFor 的哈希模拟值（1.5~19.5m），拿它当除数等于
+	// 用随机水深换算同一枚饵的泳层——基准错位（评审 P2-1）。
+	diveDepth := normalizeWaterLayer(lure.DiveDepth)
 	targetLayer := effectiveLureLayer(c)
 	if c.marineLayerKnown {
+		// 海钓有自己的水层状态机，DiveDepth 不再作海钓起点。
 		targetLayer = normalizeWaterLayer(c.marineLayer)
 	}
+	// 淡水路亚直接用 effectiveLureLayer：14/7 的 f1/f10 实测相对水层
+	// （0=水面、1=贴底）优先，无证据时退运动位/名义泳层，再退中层 .5。
+	// LureLayer 与 DiveDepth 同为 0~1 相对水层比例——"5m 满刻度"只是这个
+	// 比例的刻度约定（比例 1.0 对应 5m），不是可跨水域直接比较的米数。
+	// 因此两者同量纲，可直接比。
+	//
+	// 不用 c.depthCM/500 覆盖：路亚路径 c.depthCM 恒 >0（最小 250cm），
+	// 无条件覆盖会让 effectiveLureLayer 在判鱼权重里形同虚设，本 PR 的
+	// 14/7 实测证据被作废；且真实绝对深度/500 在深水（如 215m）恒钳到
+	// 1.0，失去水层分辨力。绝对饵深只用于资格判定/鱼获尺寸，不参与水层比。
 	depthDistance := math.Abs(targetLayer - diveDepth)
 	depthMatch := .72 + .28*math.Exp(-depthDistance*depthDistance*6)
 	colorWeight := 1.0
