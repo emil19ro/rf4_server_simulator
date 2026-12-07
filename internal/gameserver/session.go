@@ -33,8 +33,10 @@ type Session struct {
 	Userid        int64
 	Srv           *Server
 
-	tunnel *tunnel.Conn
-	sendMu sync.Mutex
+	tunnel           *tunnel.Conn
+	sendMu           sync.Mutex
+	locationPushOnce sync.Once
+	locationPushes   chan locationPush
 	// call_id 由 Server 按 token 共享分配，见 nextCallID；Session 不单独计数。
 
 	closed       atomic.Bool

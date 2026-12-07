@@ -302,6 +302,18 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
 	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
 	s.mu.Lock()
+	if old := s.byToken[op.Token]; old != nil {
+		if channel, ok := old.GetState("channel"); ok {
+			sess.SetState("channel", channel)
+		}
+	}
+	wasOnline := false
+	for _, peer := range s.sessions {
+		if peer != nil && !peer.Closed() && peer.Userid == userid && sessChannel(peer).Name == sessChannel(sess).Name {
+			wasOnline = true
+			break
+		}
+	}
 	var superseded *Session
 	if old, ok := s.byToken[op.Token]; ok && old != nil {
 		s.log.Info("同 token 旧会话被接管", "old_sid", old.ID, "new_sid", sid)
@@ -352,6 +364,10 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 		}
 		s.recoverCompletedCatchOnLogin(sess)
 	}
+	level := s.currentLevel(userid)
+	if !wasOnline {
+		s.notifyLocationMember(userid, level, sessChannel(sess).Name, true)
+	}
 	sess.startKeepalive()
 }
 
@@ -364,15 +380,17 @@ func (s *Server) byID(sid uint64) *Session {
 
 // removeSession 移除会话注册。
 func (s *Server) removeSession(sess *Session) {
+	level := s.currentLevel(sess.Userid)
 	s.gearMenuClear(sess.Userid) // 二级菜单状态只在会话内有效，断线即回一级
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.sessions[sess.ID] == sess {
 		delete(s.sessions, sess.ID)
 	}
 	if s.byToken[sess.Token] == sess {
 		delete(s.byToken, sess.Token)
 	}
+	s.mu.Unlock()
+	s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
 	gsSessionsActive.Add(-1)
 }
 

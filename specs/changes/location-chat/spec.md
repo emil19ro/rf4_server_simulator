@@ -1,0 +1,54 @@
+# Location-scoped chat and player notifications
+
+Status: done
+
+## Problem Statement
+
+Players in different zones of the same map shared public messages and the Players list. Connected clients did not immediately see players arrive or depart. Qualified catches and attained levels were missing from location chat. An incorrect social/move response also prevented the client from installing its current channel.
+
+## Solution
+
+Separate chat and real players by zone within each map, retaining both virtual assistants. Update the Players tab on arrival and departure without requiring chat activity. Announce qualified catches in their bite-time zone and attained levels in the player's current zone, using the existing client protocol without changing the client.
+
+## User Stories
+
+1. Players see only players in their zone, plus both assistants; another zone on the same map has a separate chat.
+2. An open Players list updates when another player enters, leaves, travels or disconnects.
+3. Repeated reports of the same zone and replacement connections do not cause duplicate membership changes. A UID remains present while another connection occupies that zone.
+4. Qualified catches retain their bite-time zone across movement, additional hooks and pending-fish restoration.
+5. A catch batch announces its final attained level once. Replaying settled fish repeats neither rewards nor announcements, while a newly settled additional fish still refreshes progress.
+
+## Implementation Decisions
+
+- Route by authoritative map plus the session channel reported through 24/1. Snapshot the session registry under its mutex, then resolve locations and enqueue outside that mutex. Counts use unique real-player UIDs.
+- Keep 24/4 implemented as the existing u32 member array, with both assistants. Share the existing 402 channel builder between 24/1, 24/2 and 24/3. As confirmed by tools/proto.ps1 and native code, social/move must return a non-null 402 with f0 matching the channel ID and f1 matching the requested location.
+- Send 24/28 on entry and 24/29 on departure: args(524)[u32 UID, string channel ID]. Publish transitions from session lifecycle, social/move and successful map travel. Preserve channel state on same-token replacement and suppress departure while another connection remains in that zone.
+- Follow each delivered membership delta with 24/31 args(524)[string same channel ID]. This supported notification reselects the public channel through 24/2 and replaces the separate cached 24/4 model. Membership deltas alone do not refresh that cache.
+- Use one bounded FIFO per recipient, with 64 pending items. Deliver the delta and refresh from one item, in that order. Reject queued events for a different current map or zone. Close on overflow or send failure. Keep the existing protocol guards. Extract delivery from queue management for a clear, single implementation of the pair.
+- Use 24/27 args(524)[401 message, string channel ID, u32 zone-player count] for public messages, catches and level announcements. Preserve author UID and catch kinds 3/26/25 for Grade 2/3/4+, including the plain-text fallback.
+- Snapshot LocChannel with LocLevel at bite time, copy it to additional fish, and persist it in pending-fish JSON. No schema migration is required. Old JSON remains readable and falls back to the current zone, without broadcasting across the map.
+- Announce only newly settled catches. Aggregate progress notifications across primary and additional fish, ignoring replayed receipts independently. Emit one final-level chat message and level push if any fresh result raises the level; refresh the profile when any result is fresh. Preserve reward calculations and transaction/receipt protection. Remove the superseded extra-fish maximum-level helper.
+- Keep focused location diagnostics at Debug level, without tokens or message contents. Remove the temporary per-session diagnostic flag. Add no runtime dependencies.
+
+## Testing Decisions
+
+- Protocol tests decode real tunnel envelopes and exercise social handlers. Expectations use literal command IDs, argument types and channel IDs established by protocol metadata and native investigation.
+- TestLocationMemberNotificationsAfterChannelMove exercises the handshake, second-player arrival and departure. Its simulated public-list cache changes only through the literal 24/31 -> 24/2 -> 24/4 path. Assert both assistants remain, the entering UID appears and the departing UID disappears. Validate delta-before-refresh ordering and both wire shapes.
+- Cover separate zones on one map, another map, unique counts, multiple connections per UID, same-token replacement, travel, public messages, named level announcements and bite-time catch routing.
+- Exercise actual Session.Close, slow gateways, failed-tunnel cleanup, FIFO ordering, old-zone rejection and queue overflow. Use one reader per fixture and FIFO markers rather than sleeps to assert absence.
+- The real SQLite restart test verifies pending LocChannel and fish identity survive restoration. Progress tests cover level boundaries, multi-level advancement, normal catches, additional hooks and receipt replay. TestProgressNotificationsReplayPrimaryWithFreshExtra reproduced a missing announcement before the review fix and passes afterwards, also checking that a subsequent replay emits no progress notifications or extra XP.
+- Previously executed Go-overlay mutations for zone filtering, channel acknowledgement and catch snapshots failed their designated assertions. Four refresh mutations (join-only, absent refresh, wrong channel, wrong argument type) each failed the membership regression.
+- Final review validation: ten shuffled repetitions of location/social-move/tunnel-disconnect/progress-notification tests passed; go vet ./... and go build ./... passed. The full go test ./... -count=1 -parallel=2 -timeout 10m passed (gameserver: 160.525s). go run ./tools/doccheck reported 0 issues; git diff --check passed. Rebuilt bin/gameserver.exe and the former bin/gameserver-cache-probe.exe path from the same corrected source; their SHA256 hashes match.
+- Real-client validation: the user confirmed immediate arrival and departure visibility on 2026-12-07. The client was unchanged. History, input and open-tab preservation were not independently asserted. Race detection was unavailable with the current CGO configuration.
+
+## Out of Scope
+
+Offline history, persistent notification delivery, private channels, geographical validation of client zone reports, client binary/plugin changes, and catch reward changes.
+
+## Further Notes
+
+- [Fact] RE and native cross-references establish that 24/28 and 24/29 change a membership UID set, while the public Players widget uses a separate 24/4 snapshot. Its 60-second cache lifetime does not guarantee a periodic reload.
+- [Fact] Read-only inspection of both running clients found the second UID in the first client's membership set but absent from its public-list cache.
+- [Fact] Native handlers for 24/30 and 24/31 accept a string room ID, compare it with the current channel ID, and reselect the public channel through 24/2. The implementation uses 24/31. This is channel reselection, not a direct cache-invalidation command.
+- [Fact] The initial join-only experiment refreshed entry but left departure stale. Server 24/4 responses already correctly excluded departed players. Sending the refresh after both delta types resolved the reproduced UI issue, as confirmed by the user.
+- [Fact] Null-message 24/27 is unsafe because the native filter dereferences the message. No fake messages, relaxed guards, forced reconnects or client patches are used as the normal refresh mechanism.

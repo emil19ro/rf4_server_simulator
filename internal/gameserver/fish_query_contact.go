@@ -20,15 +20,15 @@ func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
 	ids := []uint32{uint32(fishQueryContactUID), uint32(gearAssistantUID)}
 	seen := map[int64]bool{fishQueryContactUID: true, gearAssistantUID: true}
-	s.mu.Lock()
-	for _, peer := range s.sessions {
+	for _, peer := range s.locationPeers(s.currentLevel(ctx.Sess.Userid), sessChannel(ctx.Sess).Name) {
 		if peer != nil && !peer.Closed() && peer.Userid > 0 && !seen[peer.Userid] {
 			ids = append(ids, uint32(peer.Userid))
 			seen[peer.Userid] = true
 		}
 	}
-	s.mu.Unlock()
 	sort.Slice(ids[2:], func(i, j int) bool { return ids[i+2] < ids[j+2] })
+	ctx.Log.Debug("location_chat_members", "level", s.currentLevel(ctx.Sess.Userid),
+		"channel", sessChannel(ctx.Sess).Name, "player_count", len(ids)-2)
 	return encodeSocialTree(ctx, proto.U32Arr(ids))
 }
 
