@@ -100,6 +100,9 @@
 - [14/7 路亚深度字段实证分析与口径修正（2026-12-07）](analysis-lure-depth-from-14-7-2026-12-07.md)：
   三份回环抓包确认 f1/f10 语义，区分相对水层与绝对饵深；结论落到
   specs/changes/lure-depth-from-14-7/spec.md。
+- [浮水型鱼形硬饵收线不下沉分析（2026-12-08）](analysis-floating-lure-retrieve-sink-2026-12-08.md)：
+  一次性逆向/实测快照，解释 wire f1 作为下沉系数的消费链；结论落到
+  specs/changes/lure-retrieve-sink-f1/spec.md。
 
 ## 数据与字段
 
