@@ -1,6 +1,6 @@
 # 按商店类型识别取款机兑换
 
-Status: in-progress
+Status: done
 
 ## Problem Statement
 
@@ -42,4 +42,4 @@ Status: in-progress
 
 - `go test ./...`、`go vet ./...`、`go build ./...`、`go run ./tools/doccheck`：通过。
 - `tools/proto.ps1 class jfafgmcfjkc` 确认 804 字段；命令索引未收录 22/3。
-- 修复后的客户端实机验证尚未完成。
+- 客户端实机验证：廓里湖和旧奥斯特罗格湖各购买一次，服务端流水与日志确认各扣 45.50 金币并到账 5000 银币，未新增钱包物品。客户端实际版本与异常日志未单独核验。
