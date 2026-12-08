@@ -257,7 +257,7 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	if len(ints) > 0 && ints[len(ints)-1] >= 0 {
 		team = ints[len(ints)-1]
 	}
-	c, _, err := db.JoinCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team)
+	c, joined, err := db.JoinCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team)
 	if err != nil {
 		ctx.Log.Info("6/7 加入竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 		if errors.Is(err, store.ErrCompetitionFull) {
@@ -267,6 +267,13 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 			}
 		}
 		return competitionNull(ctx)
+	}
+	// 生涯计数只在本轮真的新增报名行时累加：JoinCompetition 在「已报名」时
+	// 返回 joined=false（幂等），重连重发不会把参赛次数刷高。
+	// 不能改成「数 competition_member 行数」——退出竞赛、被踢、整场清理都会
+	// DELETE 该行，那样数出来的是「当前在报名中的场次」，生涯计数会往回掉。
+	if joined {
+		ctx.Sess.Srv.bumpCareerCounter(ctx.Sess.Userid, careerCounterCompetitions)
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -621,8 +628,21 @@ func hCompetitionResults(ctx *Ctx) ([]byte, bool) {
 				WeightG: st.BestWeight, Grade: st.BestGrade, UpdatedTS: now,
 			})
 		}
-		if err := db.SaveCompetitionResults(ctxDB, c.ID, rows); err != nil {
-			ctx.Log.Error("6/3 竞赛结果落库失败", "comp", c.ID, "err", err)
+		// SaveCompetitionResults 是「先删该场全部行再重插」，所以它只在首次
+		// 落库时代表一次新结算。用 results_saved 标记保证冠军计数只加一次：
+		// 同一场反复读取 6/3、进程重启后重新结算都不会重复累加。
+		if firstSave, err := ctx.Sess.Srv.markCompetitionResultsSaved(ctxDB, c.ID); err != nil {
+			ctx.Log.Error("6/3 竞赛结算标记失败", "comp", c.ID, "err", err)
+		} else if firstSave {
+			if err := db.SaveCompetitionResults(ctxDB, c.ID, rows); err != nil {
+				ctx.Log.Error("6/3 竞赛结果落库失败", "comp", c.ID, "err", err)
+			} else {
+				for _, r := range rows {
+					if r.Rank == 1 {
+						ctx.Sess.Srv.bumpCareerCounter(r.UID, careerCounterWins)
+					}
+				}
+			}
 		}
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, standings, ctx.Sess.Userid))

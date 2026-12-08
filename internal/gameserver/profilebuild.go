@@ -103,14 +103,103 @@ func BuildStats322(_ context.Context, _ *store.DB, _ int64) *proto.Value {
 //
 //	f2 损坏的钓竿  f3 损坏的渔轮  f5 完成咖啡订购
 //	f6 已参加赛事  f7 已赢赛事
-//
-// 目前只接 f5（本次需求）；f2/f3/f6/f7 尚未接入数据源，保持 0。
-func buildStats322W(wNow, cafeOrdersCompleted int64) *proto.Value {
+func buildStats322W(wNow, cafeOrdersCompleted, brokenRods, brokenReels, competitions, wins int64) *proto.Value {
 	return wiregen.MustMakeObj("kkmhfbeldpg", map[int]*proto.Value{
 		0: proto.U32(uint32(wNow)),
+		2: proto.U32(clampU32(brokenRods)),
+		3: proto.U32(clampU32(brokenReels)),
 		4: build315(),
 		5: proto.U32(uint32(cafeOrdersCompleted)),
+		6: proto.U32(clampU32(competitions)),
+		7: proto.U32(clampU32(wins)),
 	})
+}
+
+// clampU32 把计数收敛到 uint32 取值范围，负数按 0 处理，避免超大计数回绕。
+func clampU32(v int64) uint32 {
+	if v <= 0 {
+		return 0
+	}
+	if v > 0xffffffff {
+		return 0xffffffff
+	}
+	return uint32(v)
+}
+
+// careerStatCounts 是统计页四张生涯计数卡的数据。
+type careerStatCounts struct {
+	brokenRods, brokenReels, competitions, wins int64
+}
+
+// 生涯计数用的 player_counters 键。四张卡全部走计数器，不数业务表行：
+// 业务行会被删除（退出竞赛删 competition_member、竞赛清理删 competition_result），
+// 数行得到的是「当前还剩多少」，生涯卡必须单调不减。
+const (
+	careerCounterCompetitions = "competitions_joined"
+	careerCounterWins         = "competitions_won"
+	// careerCounterResultsDonePrefix + comp_id：该场竞赛的结果已落库并计过冠军。
+	careerCounterResultsDonePrefix = "competition_results_saved:"
+)
+
+// careerStatCards 汇总统计页「损坏的钓竿 / 损坏的渔轮 / 已参加赛事 /
+// 已赢赛事」四张卡。
+//
+// 四项都只读 player_counters，不受业务行生命周期影响：
+//   - 断竿断轮读 rod_breaks / reel_breaks。这两项由真正把耐久打到 0 的事件
+//     累加；item_damage_log 里的 reel_overload 还会记录摩擦片磨穿（每次钓鱼
+//     都可能产生），按日志计数会把磨损当成坏轮。
+//   - 参赛/获胜读 competitions_joined / competitions_won，在 6/7 报名成功与
+//     6/3 首次结算时累加。不能数 competition_member / competition_result：
+//     退出或被踢会删成员行、整场清理会删成绩行，数字会往回掉。
+//
+// 任何一项查不到都按 0 返回，不能让一张计数卡拖垮整个档案下发。
+func (s *Server) careerStatCards(ctx context.Context, uid int64) careerStatCounts {
+	var c careerStatCounts
+	if s == nil || s.DB == nil || s.DB.SQL == nil {
+		return c
+	}
+	c.brokenRods = s.playerCounter(ctx, uid, "rod_breaks")
+	c.brokenReels = s.playerCounter(ctx, uid, "reel_breaks")
+	c.competitions = s.playerCounter(ctx, uid, careerCounterCompetitions)
+	c.wins = s.playerCounter(ctx, uid, careerCounterWins)
+	return c
+}
+
+// bumpCareerCounter 累加一项生涯计数器。写失败只记日志：计数卡少一分不影响
+// 当前请求的成功语义（报名/结算本身已经完成，不能因为计数写失败而回滚）。
+func (s *Server) bumpCareerCounter(uid int64, key string) {
+	if s == nil || s.DB == nil || s.DB.SQL == nil || uid <= 0 {
+		return
+	}
+	if _, err := s.DB.SQL.ExecContext(s.dbCtx(), `
+		INSERT INTO player_counters(uid, key, value) VALUES(?,?,1)
+		ON CONFLICT(uid,key) DO UPDATE SET value=value+1`, uid, key); err != nil && s.log != nil {
+		s.log.Warn("生涯计数写入失败", "uid", uid, "key", key, "err", err)
+	}
+}
+
+// markCompetitionResultsSaved 用一次性标记判断「这场竞赛的结果是否已结算过」。
+// 返回 true 表示本次是首次落库，调用方据此把冠军计数加一次；重复读取 6/3、
+// 或进程重启后重新结算同一场都不会重复累加。
+//
+// 用 kv 的一次性键做原子判据：INSERT 命中主键冲突时 RowsAffected 为 0，
+// 并发读同一场竞赛时只有一个调用拿到 1。标记表不可用时返回 error，调用方按
+// 「非首次」处理——宁可漏计一次冠军，也不要在重活的读路径上重复累加。
+func (s *Server) markCompetitionResultsSaved(ctx context.Context, compID string) (bool, error) {
+	if s == nil || s.DB == nil || s.DB.SQL == nil || compID == "" {
+		return false, nil
+	}
+	res, err := s.DB.SQL.ExecContext(ctx, `
+		INSERT INTO kv(k, v) VALUES(?, '1') ON CONFLICT(k) DO NOTHING`,
+		careerCounterResultsDonePrefix+compID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // profileClockBase 返回 307 档案状态块 f13.f0（以及欢乐时光 f1）共用的游戏分钟基准。
@@ -292,6 +381,12 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		s.log.Warn("咖啡厅完成订单数读取失败，按 0 下发", "uid", uid, "err", cafeErr)
 	}
 
+	// 同页另外四张生涯计数卡：损坏的钓竿/渔轮、已参加/已赢赛事。
+	// 断竿断轮读 player_counters 的权威计数器（rod_breaks/reel_breaks），
+	// 不数 item_damage_log：那边 reel_overload 同时记录摩擦片磨穿，按日志数
+	// 会把每次磨损都算成坏轮。查询失败按 0，不影响档案下发。
+	career := s.careerStatCards(ctx, uid)
+
 	// f24(pdomjfdnghk/dlgnjgfjcaj).emegkdcimkp 是欢乐时光状态枚举（客户端
 	// RUIHappyHourWidget 的 0~4 分支）：0=未开放（显示"需要高级会员"）、
 	// 1=已就绪（无倒计时）、2=下一场时间、3=进行中（按剩余分钟倒计时）、
@@ -337,7 +432,8 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		10: proto.U32(membershipKind),
 		11: proto.U64(membershipExp),
 		12: s.buildPose308(ctx, uid),
-		13: buildStats322W(wNow, cafeOrdersCompleted),
+		13: buildStats322W(wNow, cafeOrdersCompleted,
+			career.brokenRods, career.brokenReels, career.competitions, career.wins),
 		14: proto.U32(0),
 		15: proto.U32(profileFlags),
 		16: proto.U32(uint32(rareCatches)),
