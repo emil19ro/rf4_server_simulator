@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: 快速开始
-    details: 下载 Windows 完整包，完成证书与 hosts 配置，并从控制中心启动游戏。
+    details: 下载 Windows 完整包，用“启动服务器”管理服务，再用“加入服务器”登录并启动游戏。
     link: /guide/quick-start.html
   - title: 部署方式
     details: 支持 Windows 发布包、Docker Compose、单容器和源码构建。

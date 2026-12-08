@@ -42,7 +42,7 @@ func currentConditionForUseTx(ctx context.Context, tx *sql.Tx, uid int64) (store
 
 // useAlcoholDrink 将扣物、酒兴/消耗品恢复和业务回执一起提交；其它物品沿用原处理器。
 // 酒类按经验加成规则（drink_rules.go），食品/热饮按状态恢复规则
-// （consumableRestoreForItem：咖啡→精力、茶→舒适度、可可→饱食+精力、食品→饱食度）。
+// （consumableRestoreForItem：咖啡→精力+少量饱食度、茶→舒适度、可可→饱食+精力、食品→饱食度）。
 func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 	if !s.requireDB(ctx) {
 		return nil, false
@@ -163,8 +163,10 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 			// 该消耗品推不动它负责的状态条：扣物只会白白损失一份物品。
 			// 主食类（食品、以及以饱食为主的可可）在饱食度已满时仍回官服结果码 55
 			// 显示「已吃饱」（satiety-full-reject 的既有语义）；其余
-			// （咖啡精力满/茶舒适满/药品满血）落回通用 4/8 handler，
+			// （咖啡精力与饱食都满/茶舒适满/药品满血）落回通用 4/8 handler，
 			// 物品原样保留、客户端不显示扣物。
+			// 咖啡虽回饱食度，但份量非主食口径，不参与「已吃饱」拒绝：
+			// 饱食已满而精力未满时照常扣物，饱食被钳在上限。
 			_ = tx.Rollback()
 			if cur.Secondary >= foodSatietyFullThreshold &&
 				(restoreKind == "food" || restoreKind == "cocoa") {

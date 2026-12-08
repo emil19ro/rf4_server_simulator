@@ -35,6 +35,7 @@ const (
 	tunableMaxBackfillHours       = "condition_max_backfill_hours"
 	tunableFoodHungerRestore      = "condition_food_hunger_restore"
 	tunableCoffeeEnergyRestore    = "condition_coffee_energy_restore"
+	tunableCoffeeHungerRestore    = "condition_coffee_hunger_restore"
 	tunableCocoaHungerRestore     = "condition_cocoa_hunger_restore"
 	tunableCocoaEnergyRestore     = "condition_cocoa_energy_restore"
 	tunableTeaComfortRestore      = "condition_tea_comfort_restore"
@@ -94,6 +95,7 @@ const (
 	// 消耗品恢复量（饮用/食用一次的即时恢复，全部为标定值）。
 	defFoodHungerRestore   = 0.25
 	defCoffeeEnergyRestore = 0.15
+	defCoffeeHungerRestore = 0.15
 	defCocoaHungerRestore  = 0.35
 	defCocoaEnergyRestore  = 0.05
 	defTeaComfortRestore   = 0.30
@@ -142,6 +144,7 @@ type conditionParams struct {
 	MaxBackfillHours       float64
 	FoodHungerRestore      float64
 	CoffeeEnergyRestore    float64
+	CoffeeHungerRestore    float64
 	CocoaHungerRestore     float64
 	CocoaEnergyRestore     float64
 	TeaComfortRestore      float64
@@ -180,6 +183,7 @@ func (s *Server) conditionParams() conditionParams {
 		MaxBackfillHours:       s.tunableF(tunableMaxBackfillHours, defMaxBackfillHours),
 		FoodHungerRestore:      s.tunableF(tunableFoodHungerRestore, defFoodHungerRestore),
 		CoffeeEnergyRestore:    s.tunableF(tunableCoffeeEnergyRestore, defCoffeeEnergyRestore),
+		CoffeeHungerRestore:    s.tunableF(tunableCoffeeHungerRestore, defCoffeeHungerRestore),
 		CocoaHungerRestore:     s.tunableF(tunableCocoaHungerRestore, defCocoaHungerRestore),
 		CocoaEnergyRestore:     s.tunableF(tunableCocoaEnergyRestore, defCocoaEnergyRestore),
 		TeaComfortRestore:      s.tunableF(tunableTeaComfortRestore, defTeaComfortRestore),
@@ -582,7 +586,7 @@ func (s *Server) heldRodGUID(uid int64) string {
 }
 
 // consumableRestoreTarget 计算某个消耗品分类作用在 cur 上的新状态。
-// 分类映射见 consumableRestoreForItem：咖啡→精力、茶→舒适度、
+// 分类映射见 consumableRestoreForItem：咖啡→精力+少量饱食度、茶→舒适度、
 // 可可→饱食+少量精力、药品→健康（f4 下降）、其余食品→饱食度。
 // 恢复量全部为 tunables 标定值。
 //
@@ -593,6 +597,7 @@ func consumableRestoreTarget(cur store.PlayerCondition, kind string, p condition
 	switch kind {
 	case "coffee":
 		next.Primary = clampFloat(next.Primary+p.CoffeeEnergyRestore, 0, p.EnergyMax)
+		next.Secondary = clampFloat(next.Secondary+p.CoffeeHungerRestore, 0, 1)
 	case "tea":
 		next.Comfort = clampFloat(next.Comfort+p.TeaComfortRestore, 0, 1)
 	case "cocoa":

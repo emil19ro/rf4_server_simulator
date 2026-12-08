@@ -38,13 +38,14 @@ Pour le détail des mécaniques, des interrupteurs et de la portée prise en cha
 L'archive complète intègre automatiquement les derniers outils OFCL du canal correspondant : `bin\launcher.exe`, `bin\join.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Aucun téléchargement client séparé ni assemblage manuel n'est nécessaire.
 
 1. Ouvrez [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest), téléchargez l'archive Windows x64 dont le nom se termine par `windows-amd64.zip` et extrayez-la entièrement ; ne choisissez pas `Source code`.
-2. Préparez le client **4.0.25034** et suivez le fichier `快速开始.txt` fourni dans l'archive pour approuver le certificat local et configurer le fichier hosts. Voir le [guide du paquet Windows](docs/deploy.md#使用-windows-发布包) pour les détails.
-3. Double-cliquez sur `启动服务器.cmd` ou lancez `bin\launcher.exe` ; utilisez `加入服务器.cmd` pour ouvrir le lanceur multijoueur. Ouvrez le [centre de contrôle local](http://127.0.0.1:9500/) et attendez que les services du jeu soient prêts. Les données locales sont initialisées au premier lancement.
-4. Enregistrez le chemin de `rf4_x64.exe` dans le centre de contrôle, puis cliquez sur **Lancer le jeu**. Le même centre de contrôle donne accès à la console d'administration pour les personnages et les paramètres de jeu.
+2. Préparez le client **4.0.25034**. Le fichier `快速开始.txt` extrait avec l'archive est la seule séquence de première utilisation applicable à cette version ; ce README explique uniquement quel point d'entrée utiliser.
+3. Double-cliquez sur `启动服务器.cmd` (équivalent à `bin\launcher.exe`) et attendez que le [centre de contrôle local](http://127.0.0.1:9500/) soit prêt. Cette entrée initialise, démarre et supervise uniquement le serveur ; elle ne connecte pas le joueur au jeu.
+4. Double-cliquez sur `加入服务器.cmd` (équivalent à `bin\join.exe`). Pour jouer en local, utilisez `127.0.0.1:443` avec le compte joueur par défaut `player` / `player123`. En réseau local, saisissez l'adresse fournie par l'hôte. L'outil de connexion prépare le certificat, le fichier hosts, la session de jeu et le lancement du client ; autorisez l'invite UAC de Windows si elle apparaît et sélectionnez `rf4_x64.exe` si le client n'est pas trouvé automatiquement.
+5. Pour gérer les personnages ou les paramètres de jeu, ouvrez la console d'administration depuis le centre de contrôle : `http://127.0.0.1:9500/admin/`. L'archive Windows utilise `admin` / `admin123` par défaut.
 
 Pour essayer les fonctionnalités récemment fusionnées, choisissez sur la page [toutes les versions](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) une version marquée **Pre-release**. Les versions d'aperçu sont mises à jour plus souvent et peuvent contenir des changements moins largement validés. Sauvegardez vos données et votre configuration avant toute mise à jour ; voir [Données et sauvegardes](docs/deploy.md#数据).
 
-### Docker ou déploiement depuis les sources
+### Docker ou développement depuis les sources
 
 Depuis la racine du dépôt, démarrez le serveur avec Compose :
 
@@ -54,7 +55,9 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 La console d'administration Docker est disponible à l'adresse `http://127.0.0.1:8080/`. Le client doit être configuré et démarré séparément. Voir le [guide Docker Compose](docker/README.md) pour les plateformes prises en charge, les sauvegardes et l'accès du client. Une [option mono-conteneur](DOCKER.md) est également disponible.
 
-Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
+Les scripts `开发启动服务端.cmd` et `开发打包服务端.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils OFCL launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
+
+Les anciens scripts `一键启动服务端.cmd` et `一键打包服务端.cmd` ont été renommés respectivement en `开发启动服务端.cmd` et `开发打包服务端.cmd`.
 
 ## Avancement actuel
 

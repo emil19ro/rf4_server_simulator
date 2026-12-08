@@ -13,9 +13,9 @@ description: Windows、Docker 与源码部署
 
 1. 从 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) 下载 Windows ZIP。
 2. 完整解压，不要直接在压缩包内运行。
-3. 阅读包内 `快速开始.txt`，完成证书和 hosts 配置。
-4. 运行 `启动服务器.cmd` 或 `bin\launcher.exe`。
-5. 打开 `http://127.0.0.1:9500/` 完成游戏路径设置。
+3. 阅读包内 `快速开始.txt`；它是该版本唯一的新手操作顺序。
+4. 运行 `启动服务器.cmd` 或 `bin\launcher.exe`，打开 `http://127.0.0.1:9500/` 并等待服务就绪。
+5. 运行 `加入服务器.cmd` 或 `bin\join.exe` 登录并启动游戏。本地默认使用 `127.0.0.1:443` 和 `player` / `player123`。
 
 ## Docker Compose
 
@@ -39,7 +39,7 @@ Copy-Item config.example.yaml config.yaml
 bin\seed.exe -config config.yaml
 ```
 
-随后分别启动：
+也可以在安装 Go 后运行 `开发启动服务端.cmd`，由脚本按依赖顺序初始化并启动服务。需要手动拆分启动时：
 
 ```powershell
 bin\gameserver.exe -config config.yaml
@@ -47,7 +47,7 @@ bin\gateway.exe -config config.yaml
 bin\admin.exe -config config.yaml
 ```
 
-源码构建会生成 `gateway`、`gameserver`、`admin` 和 `seed` 命令。需要管理后台时，另开终端运行 `bin\admin.exe`，默认地址为 `http://127.0.0.1:8080/`。完整发布包中的 launcher、join 和客户端诊断工具来自 [OFCL](https://github.com/OpenFisherCommunity/OFCL)。
+源码构建和 `开发打包服务端.cmd` 只生成服务端工具，不包含 OFCL launcher/join，也不生成可供普通玩家直接使用的完整 Windows 包。需要管理后台时，另开终端运行 `bin\admin.exe`，默认地址为 `http://127.0.0.1:8080/`。完整发布包中的 launcher、join 和客户端诊断工具来自 [OFCL](https://github.com/OpenFisherCommunity/OFCL)。
 
 ## 默认端口
 

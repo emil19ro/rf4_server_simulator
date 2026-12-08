@@ -18,7 +18,7 @@ hero:
 
 features:
   - title: Quick start
-    details: Download the Windows bundle, configure the client, and launch from the local control center.
+    details: Download the Windows bundle, start the services, then use the join tool to sign in and launch the game.
     link: /en/guide/quick-start.html
   - title: Deployment
     details: Use the Windows bundle, Docker Compose, a single container, or build from source.

@@ -44,7 +44,7 @@ The complete ZIP automatically embeds the newest OFCL tools for the matching rel
 
 To try recently merged features, choose a release marked **Pre-release** on the [all releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) page. Preview releases update faster and may include changes that have not received as much validation. Back up your save data and configuration before updating; see [Data and backups](docs/deploy.md#数据).
 
-### Docker or source deployment
+### Docker or source development
 
 From the repository root, start the server with Compose:
 
@@ -54,7 +54,9 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 The Docker admin panel is available at `http://127.0.0.1:8080/`. Configure and start the client separately. See the [Docker Compose guide](docker/README.md) for platform requirements, saves, and client access. A [single-container option](DOCKER.md) is also available.
 
-For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
+The repository-level `开发启动服务端.cmd` and `开发打包服务端.cmd` scripts are developer tools. They require Go **1.27.3+**, do not embed the OFCL launcher/join tools, and cannot replace the Windows bundle produced by Release/Preview. For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
+
+The former `一键启动服务端.cmd` and `一键打包服务端.cmd` scripts have been renamed to `开发启动服务端.cmd` and `开发打包服务端.cmd`.
 
 ## Current progress
 

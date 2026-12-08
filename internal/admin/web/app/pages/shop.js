@@ -1,4 +1,4 @@
-import { t } from '../i18n.js';
+import { t, tr } from '../i18n.js';
 // 商店：货架价格 / 库存。结构照演示页——hero + 二级页签 + 两栏（左表格右信息块）。
 import { h, apiList, post, errText, pageHead, work, ib, h2s, h3s, hint, kv, pill, empty, btn, confirmDialog, replaceHash, pushHash, setCrumbTail } from '../core.js';
 
@@ -26,7 +26,16 @@ const tabs = { price: t('admin.shop.price'), stock: t('admin.shop.stock') };
 const units = { silver: t('admin.shop.t979'), gold: t('admin.shop.t980'), stock: t('admin.shop.t981') };
 const fieldName = { silver: t('admin.shop.t982'), gold: t('admin.shop.gold'), stock: t('admin.shop.stock') };
 const LIMIT = 2000; // ListAdminStoreItems 先按 q 过滤，再截取 limit；没有 offset。
-const storeLabel = (s) => (s.map_key || s.store_id).replace(/^level_\d+_?/, '') || s.map_key;
+// 水域 key → 中文名，来自 /api/fish/areas（静态库 loc_alias）；未登记的 key 回退原始 key。
+// 模块只求值一次，但每次取店铺列表都会整表重建，跨次进出页面不会读到上一轮的旧数据。
+let waterNames = new Map();
+const waterName = (key) => (waterNames.has(key) ? tr(waterNames.get(key)) : key);
+// 表格「水域」列定宽 24%，常规宽度下带上 key 会折行，所以只有下拉保留 key。
+const waterOption = (key) => (waterNames.has(key) ? t('admin.common.named_id', { name: waterName(key), id: key }) : key);
+const storeLabel = (s) => waterName(s.map_key || s.store_id);
+// storeKind 的正则都是 ^ 锚定、以 fishing_/admin/atm 这类裸前缀开头，level_NNN_* 的店 id 匹配不上会回退成原始 id；
+// 这时前缀与末尾的 store_id 相同，只保留末尾那一段。
+const storeText = (s) => (storeKind(s.store_id) === s.store_id ? `${storeLabel(s)} · ${s.store_id}` : `${storeKind(s.store_id)} · ${storeLabel(s)} · ${s.store_id}`);
 const label = (x) => t('admin.common.named_id', { name: x.name || x.item_id, id: x.item_id });
 
 export default function shop(params, scope) {
@@ -75,11 +84,11 @@ export default function shop(params, scope) {
   const picker = h('div', { class:'storebar' }, h('label', {}, t('admin.shop.waters_3'), waterSelect), h('label', {}, t('admin.shop.shop_3'), storeSelect));
   function syncStores() {
     const options = stores.filter(s => !water || s.map_key === water);
-    waterSelect.replaceChildren(h('option', {value:''}, t('admin.shop.all')), ...[...new Set(stores.map(s => s.map_key).filter(Boolean))].sort().map(k => h('option', {value:k}, k)));
+    waterSelect.replaceChildren(h('option', {value:''}, t('admin.shop.all')), ...[...new Set(stores.map(s => s.map_key).filter(Boolean))].sort().map(k => h('option', {value:k}, waterOption(k))));
     waterSelect.value = water;
     storeSelect.replaceChildren(h('option', {value:''}, t('admin.shop.select')),
       ...(cur && !options.includes(cur) ? [h('option', {value:cur.store_id}, t('admin.shop.editing_other_water', { v0: cur.store_id }))] : []),
-      ...options.map(s => h('option', {value:s.store_id}, `${storeKind(s.store_id)} · ${storeLabel(s)} · ${s.store_id}`)));
+      ...options.map(s => h('option', {value:s.store_id}, storeText(s))));
     listSlot.replaceChildren(storesBlock());
   }
   function storesBlock() {
@@ -200,7 +209,7 @@ export default function shop(params, scope) {
     syncSave();
   }
   function drawAside() {
-    aside.replaceChildren(ib(t('admin.shop.edit_2'), cur ? `${storeKind(cur.store_id)} · ${storeLabel(cur)}` : t('admin.shop.select_3'), kv([[t('admin.shop.t1045'), cur?.store_id || '—'], [t('admin.shop.t1046'), cur?.item_count ?? '—'], [t('admin.shop.t1047'), cur?.override_count ?? '—']]),
+    aside.replaceChildren(ib(t('admin.shop.edit_2'), cur ? storeText(cur) : t('admin.shop.select_3'), kv([[t('admin.shop.t1045'), cur?.store_id || '—'], [t('admin.shop.t1046'), cur?.item_count ?? '—'], [t('admin.shop.t1047'), cur?.override_count ?? '—']]),
       hint(t('admin.m3.t035')),
       hint(t('admin.shop.stock_5'))));
   }
@@ -211,8 +220,9 @@ export default function shop(params, scope) {
     progress.textContent = t('admin.shop.t1050'); syncSave();
     try {
       if (refreshStores || !stores.length) {
-        const list = await apiList('/api/stores');
+        const [list, areas] = await Promise.all([apiList('/api/stores'), apiList('/api/fish/areas').catch(() => [])]);
         if (!active || id !== generation) return;
+        waterNames = new Map(areas.filter(a => a?.level && a?.loc).map(a => [a.level, a.loc]));
         storeId ||= list[0]?.store_id;
         stores = list; cur = stores.find(s => s.store_id === storeId);
         if (water && !stores.some(s => s.map_key === water)) water = '';

@@ -116,7 +116,7 @@ func drinkRuleForItem(itemID string) (drinkRule, bool) {
 }
 
 // consumableRestoreForItem 食品/热饮/药品的恢复分类（4/8 使用通道）：
-// 咖啡→精力、茶→舒适度、可可→饱食+少量精力、药品→健康、其余食品→饱食度。
+// 咖啡→精力+少量饱食度、茶→舒适度、可可→饱食+少量精力、药品→健康、其余食品→饱食度。
 // 分类映射来自维护者实测经验与官方游戏提示（热茶提高舒适度等），
 // 见 specs/changes/player-condition-core Further Notes；恢复量为 tunables
 // 标定值，非官服常量。白名单只收可直接食用的成品；烹饪材料

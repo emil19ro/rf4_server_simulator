@@ -58,7 +58,35 @@ jobs:
           for script in .github/scripts/*.sh; do
             bash -n "$script"
           done
+          bash .github/scripts/test-stage-windows-quickstart.sh
           (cd tools && python3 -m unittest test_select_ofcl_release.py test_stage_ofcl_package.py)
+
+      - name: powershell contract
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($file in @(
+            'tools/guard-dirs.ps1',
+            'tools/package-server.ps1',
+            'tools/run-local.ps1',
+            'tools/start-server.ps1',
+            'tools/test-guard-dirs.ps1'
+          )) {
+            $tokens = $null
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile(
+              (Resolve-Path $file),
+              [ref]$tokens,
+              [ref]$errors
+            ) | Out-Null
+            if ($errors.Count -gt 0) {
+              $errors | ForEach-Object { Write-Error "${file}: $($_.Message)" }
+              $failed = $true
+            }
+          }
+          if ($failed) { exit 1 }
+          & ./tools/test-guard-dirs.ps1
+          if (-not $?) { exit 1 }
 
   test:
     name: Test

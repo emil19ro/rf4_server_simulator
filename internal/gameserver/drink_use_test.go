@@ -521,7 +521,7 @@ func TestDrinkRestoreCategories(t *testing.T) {
 	if row.Secondary != 0.30 || row.Primary != 0.50 {
 		t.Fatalf("茶不应动饱食/精力: %+v", row)
 	}
-	// 咖啡→精力。
+	// 咖啡→精力 + 少量饱食度。
 	reset()
 	coffee := drinkUseTestItem(t, s, "big_coffee", 1, 0)
 	if body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 52, coffee.GUID, 0)); !handled || len(body) == 0 {
@@ -534,8 +534,8 @@ func TestDrinkRestoreCategories(t *testing.T) {
 	if math.Abs(row.Primary-0.65) > 1e-9 {
 		t.Fatalf("咖啡应恢复精力 0.50+0.15: %v", row.Primary)
 	}
-	if row.Secondary != 0.30 || row.Comfort != 0.10 {
-		t.Fatalf("咖啡不应动饱食/舒适度: %+v", row)
+	if math.Abs(row.Secondary-0.45) > 1e-9 || row.Comfort != 0.10 {
+		t.Fatalf("咖啡应恢复饱食度 0.30+0.15、不动舒适度: %+v", row)
 	}
 	// 可可→饱食 + 少量精力。
 	reset()
