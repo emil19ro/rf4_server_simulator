@@ -3,6 +3,9 @@ package gameserver
 import (
 	"context"
 	"testing"
+	"time"
+
+	"rf4server/internal/proto"
 )
 
 // TestProfile307CareerStatCards 锁定统计页另外四张生涯计数卡的数据源：
@@ -131,6 +134,147 @@ func TestCareerCountersSurviveCompetitionRowDeletion(t *testing.T) {
 	}
 	if before.competitions != 1 || before.wins != 1 {
 		t.Fatalf("计数基线应为 1/1，实得 %d/%d", before.competitions, before.wins)
+	}
+}
+
+func createCareerTestCompetition(t *testing.T, env *dlineTestEnv, name string) string {
+	t.Helper()
+	v := env.invoke(t, 6, 4, proto.Args524(
+		proto.StrVal(name), proto.StrVal("level_a"), proto.U32(4), proto.U32(2),
+	))
+	return *v.Fields[0].Str
+}
+
+// TestCareerJoinCounterCountsEachCompetitionOnce 锁定参赛卡的“不同场次”口径：
+// 重复报名同一场、退出后重新报名同一场都不重复累计；报名第二场才 +1。
+func TestCareerJoinCounterCountsEachCompetitionOnce(t *testing.T) {
+	env := newDLineTestEnv(t, 1)
+	registerCompetitionHandlers(env.srv.dispatch)
+	ctx := context.Background()
+
+	firstComp := createCareerTestCompetition(t, env, "First Cup")
+	env.sess.Userid = 2
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(firstComp)))
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(firstComp)))
+	if got := env.srv.playerCounter(ctx, 2, careerCounterCompetitions); got != 1 {
+		t.Fatalf("重复报名同一场后参赛计数应为 1，实得 %d", got)
+	}
+
+	env.invoke(t, 6, 8, proto.Args524(proto.StrVal(firstComp)))
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(firstComp)))
+	if got := env.srv.playerCounter(ctx, 2, careerCounterCompetitions); got != 1 {
+		t.Fatalf("退出后重报同一场不得重复累计，实得 %d", got)
+	}
+
+	env.sess.Userid = 1
+	secondComp := createCareerTestCompetition(t, env, "Second Cup")
+	env.sess.Userid = 2
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(secondComp)))
+	if got := env.srv.playerCounter(ctx, 2, careerCounterCompetitions); got != 2 {
+		t.Fatalf("报名第二场后参赛计数应为 2，实得 %d", got)
+	}
+}
+
+func setupFinishedCareerTestCompetition(t *testing.T, env *dlineTestEnv) (string, int64) {
+	t.Helper()
+	ctx := context.Background()
+	registerCompetitionHandlers(env.srv.dispatch)
+	compID := createCareerTestCompetition(t, env, "Atomic Cup")
+	env.sess.Userid = 2
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(compID)))
+	env.sess.Userid = 1
+	env.invoke(t, 6, 12, proto.Args524(proto.StrVal(compID)))
+	if err := env.db.CatchLogInsert(ctx, 1, "level_a", 1, "c.roach", "蟑螂", 500,
+		0.2, "keep", "worm", 1, 5, 10, "level_a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.CatchLogInsert(ctx, 2, "level_a", 2, "perch", "鲈鱼", 900,
+		0.3, "keep", "worm", 2, 8, 20, "level_a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.db.FinishCompetition(ctx, compID); err != nil {
+		t.Fatal(err)
+	}
+	// FinishCompetition 的 finished_ts 按整秒截断；测试里的钓获时间带亚秒精度，
+	// 若同一秒结束会被窗口过滤掉。把结束时刻推后几秒，只用于稳定构造排名。
+	if _, err := env.db.SQL.Exec(`UPDATE competition SET finished_ts=? WHERE id=?`,
+		float64(time.Now().Add(5*time.Second).Unix()), compID); err != nil {
+		t.Fatal(err)
+	}
+	return compID, 2
+}
+
+// TestCompetitionResultsAtomicRetryAndOnce 锁定结算事务：结果写失败时标记与
+// 冠军计数必须一起回滚；故障恢复后重试应补齐结果，并且后续读取不再重复计数。
+func TestCompetitionResultsAtomicRetryAndOnce(t *testing.T) {
+	env := newDLineTestEnv(t, 1)
+	compID, winner := setupFinishedCareerTestCompetition(t, env)
+	ctx := context.Background()
+	if _, err := env.db.SQL.Exec(`
+		CREATE TRIGGER review_fail_competition_result
+		BEFORE INSERT ON competition_result
+		BEGIN
+			SELECT RAISE(ABORT, 'forced result save failure');
+		END`); err != nil {
+		t.Fatal(err)
+	}
+
+	// 原子结算和降级保存都应失败；标记必须回滚。
+	env.invoke(t, 6, 3, nil)
+	var rows, markers int
+	if err := env.db.SQL.QueryRow(`SELECT COUNT(*) FROM competition_result WHERE comp_id=?`, compID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := env.db.SQL.QueryRow(`SELECT COUNT(*) FROM kv WHERE k=?`,
+		careerCounterResultsDonePrefix+compID).Scan(&markers); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 0 || markers != 0 {
+		t.Fatalf("失败事务不得留下结果或标记，实得 rows=%d markers=%d", rows, markers)
+	}
+
+	if _, err := env.db.SQL.Exec(`DROP TRIGGER review_fail_competition_result`); err != nil {
+		t.Fatal(err)
+	}
+	env.invoke(t, 6, 3, nil)
+	env.invoke(t, 6, 3, nil)
+	if err := env.db.SQL.QueryRow(`SELECT COUNT(*) FROM competition_result WHERE comp_id=?`, compID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Fatalf("故障恢复后应补齐 2 条成绩，实得 %d", rows)
+	}
+	var resultWinner int64
+	if err := env.db.SQL.QueryRow(`SELECT uid FROM competition_result WHERE comp_id=? AND rank=1`, compID).Scan(&resultWinner); err != nil {
+		t.Fatal(err)
+	}
+	if resultWinner != winner {
+		t.Fatalf("第一名应为 %d，实得 %d", winner, resultWinner)
+	}
+	if got := env.srv.playerCounter(ctx, winner, careerCounterWins); got != 1 {
+		t.Fatalf("重复读取 6/3 后冠军计数应为 1，实得 %d", got)
+	}
+}
+
+// TestCompetitionResultsSaveWithoutMarkerTable 锁定降级路径：标志表不可用时
+// 仍必须保存比赛结果，只跳过冠军生涯计数。
+func TestCompetitionResultsSaveWithoutMarkerTable(t *testing.T) {
+	env := newDLineTestEnv(t, 1)
+	compID, _ := setupFinishedCareerTestCompetition(t, env)
+	ctx := context.Background()
+	if _, err := env.db.SQL.Exec(`DROP TABLE kv`); err != nil {
+		t.Fatal(err)
+	}
+	env.invoke(t, 6, 3, nil)
+	var rows int
+	if err := env.db.SQL.QueryRow(`SELECT COUNT(*) FROM competition_result WHERE comp_id=?`, compID).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Fatalf("标记表缺失时仍应保存 2 条成绩，实得 %d", rows)
+	}
+	if got := env.srv.playerCounter(ctx, 2, careerCounterWins); got != 0 {
+		t.Fatalf("标记表缺失时冠军计数应降级为 0，实得 %d", got)
 	}
 }
 

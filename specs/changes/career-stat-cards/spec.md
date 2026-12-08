@@ -1,6 +1,6 @@
 # 接入统计页四张生涯计数卡（断竿/断轮/参赛/获胜）
 
-Status: in-progress
+Status: done
 
 ## Problem Statement
 
@@ -22,7 +22,7 @@ Status: in-progress
 1. 作为玩家，我希望统计页的断竿/断轮/参赛/获胜四张卡显示真实累计值，而不是恒 0。
 2. 边界：退出竞赛、被踢、整场清理之后，参赛与获胜计数**不回退**。
 3. 边界：重复上报 6/7 报名（重连重发）不会把参赛次数刷高。
-4. 边界：同一场竞赛反复读取 6/3 不会把冠军数重复累加。
+4. 边界：同一场竞赛反复读取 6/3 不会把冠军数重复累加，结果写入失败后可以安全重试。
 5. 边界：计数表不可用时四张卡按 0 下发，档案其它字段照常，不崩。
 
 ## Implementation Decisions
@@ -59,14 +59,19 @@ SELECT COUNT(*) FROM competition_result WHERE uid=? AND rank=1
 
 修复方式：
 
-- 参赛：`hCompetitionJoin`（6/7）在 `JoinCompetition` 返回 `joined=true` 时累加 `competitions_joined`。该布尔在「已报名」时为 false，因此幂等重发不会刷高。
-- 获胜：`hCompetitionResults`（6/3）在首次落库成绩时，对 `rank=1` 的玩家累加 `competitions_won`。用 `kv` 表的一次性键 `competition_results_saved:<comp_id>` 做原子判据（`INSERT ... ON CONFLICT DO NOTHING` 看 `RowsAffected`），保证同一场只加一次。
+- 参赛：`hCompetitionJoin`（6/7）在 `JoinCompetition` 返回 `joined=true` 时，以
+  `competition_join_counted:<uid>:<comp_id>` 做一次性标记，并在同一事务中累加
+  `competitions_joined`。重复报名、退出后重报同一场都不会刷高；真正报名不同场次才 +1。
+- 获胜：`SaveCompetitionResultsOnce` 在同一事务中完成
+  `competition_results_saved:<comp_id>` 标记、结果行覆盖和 `rank=1` 的
+  `competitions_won` 累加。结果写失败时标记与计数一起回滚，下一轮 6/3 可安全重试；
+  重复读取仍刷新结果行，但不会重复累计冠军。
 
 ### 失败降级
 
 - `careerStatCards` 任一项查询失败按 0，不阻塞档案下发。
-- `bumpCareerCounter` 写失败只记日志，不回滚已完成的业务（报名/结算本身已成功，不能因为计数写失败而失败）。
-- `markCompetitionResultsSaved` 不可用时按「非首次」处理：宁可漏计一次冠军，也不在重活的读路径上重复累加。
+- 参赛计数事务失败只记日志，不回滚已完成的报名；后续重报不会误判为首次，因此可能少计但不会多计。
+- 结算标记/计数表不可用时，6/3 降级为只调用普通结果保存：成绩必须保住，冠军计数宁可漏计也不重复。
 
 ### 数据与迁移
 
@@ -80,6 +85,9 @@ SELECT COUNT(*) FROM competition_result WHERE uid=? AND rank=1
   - **单调性**：`TestCareerCountersSurviveCompetitionRowDeletion` 先计数再删 `competition_member` / `competition_result` 行，断言参赛与获胜不回退。
   - 失败路径：删掉 `player_counters` 等表，档案仍下发、四张卡为 0。
 - 行为（24/18 他人资料）：`profile_stats_2418_test.go` 给被查看玩家与会话玩家写**不同**计数器值，断言 f2/f3/f6/f7 取的是**被查看玩家**的值，排除「取会话玩家」与「固定 0」两种错误。
+- 行为（6/7 去重）：`TestCareerJoinCounterCountsEachCompetitionOnce` 覆盖重复报名、退出后重报同一场、报名第二场。
+- 行为（6/3 原子性）：`TestCompetitionResultsAtomicRetryAndOnce` 用 SQLite trigger 强制结果写入失败，验证标记同步回滚、故障恢复后补齐成绩且冠军只计一次。
+- 行为（降级）：`TestCompetitionResultsSaveWithoutMarkerTable` 删除 `kv` 后验证成绩仍保存、冠军计数跳过。
 - 回滚：把 `careerStatCards` 的参赛/获胜改回数行数，`TestCareerCountersSurviveCompetitionRowDeletion` 会红（已实测：`参赛 1→0`）。
 
 ## 证据等级
