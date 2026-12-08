@@ -55,9 +55,9 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Docker モードの管理画面は `http://127.0.0.1:8080/` で、クライアントは別途設定して起動する必要があります。対応プラットフォーム、セーブデータ、接続手順は [Docker Compose ガイド](docker/README.md) を参照してください。ほかに [Docker 単一コンテナ構成](DOCKER.md) もあり、どちらかを選べます。
 
-リポジトリ直下の `开发启动服务端.cmd` と `开发打包服务端.cmd` は開発者向けです。Go **1.27.3+** が必要で、OFCL launcher/join は含まれず、Release/Preview が生成する Windows 完全版の代わりにはなりません。自分でビルドし、設定して手動で起動する場合は、[デプロイガイド](docs/deploy.md) を参照してください。
+リポジトリ直下の `start-server.cmd` と `package-server.cmd` は開発者向けです。Go **1.27.3+** が必要で、OFCL launcher/join は含まれず、Release/Preview が生成する Windows 完全版の代わりにはなりません。自分でビルドし、設定して手動で起動する場合は、[デプロイガイド](docs/deploy.md) を参照してください。
 
-旧 `一键启动服务端.cmd` と `一键打包服务端.cmd` は、それぞれ `开发启动服务端.cmd` と `开发打包服务端.cmd` に改名されました。
+旧 `一键启动服务端.cmd` と `一键打包服务端.cmd` は、それぞれ `start-server.cmd` と `package-server.cmd` に改名されました。
 
 ## 現在の進捗
 

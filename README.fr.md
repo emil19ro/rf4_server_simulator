@@ -55,9 +55,9 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 La console d'administration Docker est disponible à l'adresse `http://127.0.0.1:8080/`. Le client doit être configuré et démarré séparément. Voir le [guide Docker Compose](docker/README.md) pour les plateformes prises en charge, les sauvegardes et l'accès du client. Une [option mono-conteneur](DOCKER.md) est également disponible.
 
-Les scripts `开发启动服务端.cmd` et `开发打包服务端.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils OFCL launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
+Les scripts `start-server.cmd` et `package-server.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils OFCL launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
 
-Les anciens scripts `一键启动服务端.cmd` et `一键打包服务端.cmd` ont été renommés respectivement en `开发启动服务端.cmd` et `开发打包服务端.cmd`.
+Les anciens scripts `一键启动服务端.cmd` et `一键打包服务端.cmd` ont été renommés respectivement en `start-server.cmd` et `package-server.cmd`.
 
 ## Avancement actuel
 

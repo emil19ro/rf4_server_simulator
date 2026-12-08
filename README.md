@@ -54,9 +54,9 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配置和启动。平台要求、存档与接入步骤见 [Docker Compose 指南](docker/README.md)；另有 [Docker 单容器方案](DOCKER.md)，两种方案任选其一。
 
-仓库根目录的 `开发启动服务端.cmd` 和 `开发打包服务端.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 OFCL launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
+仓库根目录的 `start-server.cmd` 和 `package-server.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 OFCL launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
 
-原来的 `一键启动服务端.cmd` 和 `一键打包服务端.cmd` 已分别更名为 `开发启动服务端.cmd` 和 `开发打包服务端.cmd`。
+原来的 `一键启动服务端.cmd` 和 `一键打包服务端.cmd` 已分别更名为 `start-server.cmd` 和 `package-server.cmd`。
 
 ## 当前进展
 

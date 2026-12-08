@@ -11,10 +11,10 @@ rf4ss 的 GitHub Release 和 Preview 工作流会自动下载对应通道的最�
 | 玩家运行 Windows 完整包 | `启动服务器.cmd` | 启动、初始化并监管服务端与控制中心；不会登录游戏。 |
 | 玩家进入游戏 | `加入服务器.cmd` | 调用 OFCL `join.exe`，准备证书、hosts、游戏会话并启动客户端。 |
 | 玩家管理后台 | `http://127.0.0.1:9500/admin/` | 通过完整包内 OFCL launcher 的代理进入，不单独使用 8080。 |
-| 源码开发者启动服务端 | `开发启动服务端.cmd` | 需要 Go 1.27.3+；不包含 OFCL。 |
-| 源码开发者生成仅服务端包 | `开发打包服务端.cmd` | 生成 `bin/` + `tools/` 的开发包；不能替代完整玩家包。 |
+| 源码开发者启动服务端 | `start-server.cmd` | 需要 Go 1.27.3+；不包含 OFCL。 |
+| 源码开发者生成仅服务端包 | `package-server.cmd` | 生成 `bin/` + `tools/` 的开发包；不能替代完整玩家包。 |
 
-旧名 `一键启动服务端.cmd`、`一键打包服务端.cmd` 已分别更名为 `开发启动服务端.cmd`、`开发打包服务端.cmd`。
+旧名 `一键启动服务端.cmd`、`一键打包服务端.cmd` 已分别更名为 `start-server.cmd`、`package-server.cmd`。
 
 ## 发布流程
 
@@ -54,11 +54,11 @@ rf4_server_simulator-<version>-windows-amd64/
 
 ## 源码构建
 
-`build.ps1`、`tools/build.ps1`、`make build` 和 `开发打包服务端.cmd` 只构建 rf4ss 服务端程序。`tools/package-server.ps1` 生成的仅服务端包会采用以下布局，启动脚本也不再要求目标机器安装 Go：
+`build.ps1`、`tools/build.ps1`、`make build` 和 `package-server.cmd` 只构建 rf4ss 服务端程序。`tools/package-server.ps1` 生成的仅服务端包会采用以下布局，启动脚本也不再要求目标机器安装 Go：
 
 ```text
 server-<version>/
-├── 开发启动服务端.cmd
+├── start-server.cmd
 ├── bin/
 ├── tools/start-server.ps1
 ├── config.example.yaml
