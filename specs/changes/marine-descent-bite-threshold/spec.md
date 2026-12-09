@@ -47,7 +47,7 @@ Status: done
 - 判定逻辑放 `internal/gameserver/marine_layer.go`：阈值读取（默认 `0`、钳到 `[0,1]`）
   与「海钓钓组 + 状态机已启动 + 实时水层低于阈值」的判定，供闸门调用。
 - 阈值以上不做任何改动，仍按 `base × 水层 ÷ 钩位数` 线性缩放，保持最小 diff。
-- 不新增定时器或重排逻辑：开口率 `0` 走现有「鱼口未命中 → `emptyWeatherBiteLocked` 重排」路径。
+- 不新增定时器或重排逻辑：闸门判定为「限制」时走现有「鱼口未命中 → `emptyWeatherBiteLocked` 重排」路径。
 - 不并入官方鱼汛预设，不改 `store.biteModeKeys` 的六键语义与 mixed 判定。
 - 管理端两处登记：`internal/admin/web/legacy.html`（数值列表与「玩法手感」分组）与
   `internal/admin/web/app/pages/tuning.js`（SPA 列表），并补
@@ -60,8 +60,8 @@ Status: done
 ## Testing Decisions
 
 - 单元（`internal/gameserver/marine_layer_test.go`）：
-  - 阈值 `0.6`、水层 `0.4` → 整杆开口率 `0`；
-  - 阈值 `0.6`、水层 `0.6` 与 `0.93` → 与现有线性值完全相同；
+  - 阈值 `0.6`、水层 `0.4` → `marineLayerBelowBiteMinLocked` 返回 `true`，由定时器闸门走空轮重排；
+  - 阈值 `0.6`、水层 `0.6` 与 `0.93` → 判定返回 `false`，现有线性开口率路径不被截断；
   - 状态机未启动（`MarineLayerSeen=false`）→ 不做限制；
   - 阈值 `0` → 与改动前逐位一致；
   - 非海钓 rig → 不受影响。
@@ -69,12 +69,12 @@ Status: done
   `marine_layer_test.go` 覆盖；闸门本身复用现有空轮重排路径，实现时人工核对它位于
   GM 武装分支之后——`arm_next_fish` 必须继续绕过阈值。
 - 期望值来自手算：现有线性口径 `base × layer ÷ 钩位数`（已有用例断言 `0.93/4`、
-  `0.8×0.5/2` 等），阈值只做「低于则 0」的截断，不重新推导曲线。
+  `0.8×0.5/2` 等）；阈值判定只决定是否跳过本轮，不重新推导曲线。
 - 管理端：沿用现有 tunable 读写与 SPA 用例口径，不为这一个数值新增端到端用例。
 - 回滚后哪些测试会变红：只有上面新增的阈值用例会红（它们断言的是新行为）；
   现有 marine_layer / bite_pace 用例在阈值 `0` 下必须保持绿。
-- 本次只写 spec，未执行 `go test` / `go vet` / `go build`；实现后必须在有 Go 工具链的
-  环境补跑并把输出贴进 PR。
+- 实现后已执行 `go test ./...` / `go vet ./...` / `go build ./...`；
+  PR 中记录实际命令与结果。
 
 ## Out of Scope
 
