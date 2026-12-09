@@ -11,12 +11,42 @@ import (
 // ErrPublicHostForbidden 表示配置或连接使用了公网地址或公网域名。
 var ErrPublicHostForbidden = errors.New("本项目仅限本地或局域网游玩，禁止架设到公网")
 
-// IsLocalOrLANIP 判断 IP 是否属于本机回环、私网（RFC 1918 / RFC 4193）或链路本地单播地址。
-func IsLocalOrLANIP(ip net.IP) bool {
-	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast())
+var (
+	virtualLANRadminCIDR  = mustCIDR("26.0.0.0/8")    // Radmin VPN 等虚拟局域网常用 26 段
+	virtualLANHamachiCIDR = mustCIDR("25.0.0.0/8")    // Hamachi 等虚拟局域网
+	virtualLANCGNATCIDR   = mustCIDR("100.64.0.0/10") // Tailscale / ZeroTier / 蒲公英 / EasyTier 等常见组网段
+	virtualLANTUNCIDR     = mustCIDR("198.18.0.0/15") // 虚拟网卡 / TUN 隧道网段
+)
+
+func mustCIDR(s string) *net.IPNet {
+	_, n, err := net.ParseCIDR(s)
+	if err != nil {
+		panic(err)
+	}
+	return n
 }
 
-// CheckLocalOrLANHost 校验对外通告的主机（如 advertise_host）只能是 localhost 或本机/局域网内网 IP。
+// IsVirtualLANIP 判断 IPv4 地址是否属于主流虚拟局域网组网段（26.x / 25.x / 100.64.x / 198.18.x）。
+func IsVirtualLANIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	v4 := ip.To4()
+	if v4 == nil {
+		return false
+	}
+	return virtualLANRadminCIDR.Contains(v4) ||
+		virtualLANHamachiCIDR.Contains(v4) ||
+		virtualLANCGNATCIDR.Contains(v4) ||
+		virtualLANTUNCIDR.Contains(v4)
+}
+
+// IsLocalOrLANIP 判断 IP 是否属于本机回环、私网（RFC 1918 / RFC 4193）、链路本地单播或虚拟局域网组网段。
+func IsLocalOrLANIP(ip net.IP) bool {
+	return ip != nil && (ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || IsVirtualLANIP(ip))
+}
+
+// CheckLocalOrLANHost 校验对外通告的主机（如 advertise_host）只能是 localhost 或本机/局域网/虚拟局域网 IP。
 func CheckLocalOrLANHost(field, host string) error {
 	h := strings.Trim(strings.TrimSpace(host), "[]")
 	if h == "" {
@@ -27,7 +57,7 @@ func CheckLocalOrLANHost(field, host string) error {
 	}
 	ip := net.ParseIP(h)
 	if ip == nil {
-		return fmt.Errorf("%w: %s=%q 必须为 localhost 或本机/局域网内网 IP（127.x / 10.x / 172.16-31.x / 192.168.x）", ErrPublicHostForbidden, field, host)
+		return fmt.Errorf("%w: %s=%q 必须为 localhost 或本机/局域网/虚拟局域网 IP（127.x / 10.x / 172.16-31.x / 192.168.x / 26.x / 25.x / 100.64.x）", ErrPublicHostForbidden, field, host)
 	}
 	if !IsLocalOrLANIP(ip) {
 		return fmt.Errorf("%w: %s=%q 为公网或非局域网地址", ErrPublicHostForbidden, field, host)
@@ -72,7 +102,8 @@ func IsLocalOrLANAddr(addr net.Addr) bool {
 	return IsLocalOrLANIP(net.ParseIP(strings.Trim(host, "[]")))
 }
 
-// LocalLANIPs 返回本机当前可用网卡的私网 IPv4 地址，按常见局域网段（192.168.x → 10.x → 172.16-31.x）排序。
+// LocalLANIPs 返回本机当前可用网卡（含虚拟局域网适配器）的内网与虚拟组网 IPv4 地址，
+// 按常规物理局域网优先（192.168.x → 10.x → 172.16-31.x → 26.x → 100.64.x → 25.x → 198.18.x）排序。
 func LocalLANIPs() []net.IP {
 	ifaces, err := net.Interfaces()
 	if err != nil {
@@ -81,7 +112,7 @@ func LocalLANIPs() []net.IP {
 	seen := make(map[string]struct{})
 	var out []net.IP
 	for _, iface := range ifaces {
-		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || iface.Flags&net.FlagPointToPoint != 0 {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
 		}
 		addrs, err := iface.Addrs()
@@ -94,7 +125,7 @@ func LocalLANIPs() []net.IP {
 				continue
 			}
 			v4 := ip.To4()
-			if v4 == nil || !v4.IsPrivate() || v4.IsLoopback() || v4.IsLinkLocalUnicast() {
+			if v4 == nil || v4.IsLoopback() || v4.IsLinkLocalUnicast() || !IsLocalOrLANIP(v4) {
 				continue
 			}
 			key := v4.String()
@@ -115,8 +146,16 @@ func LocalLANIPs() []net.IP {
 			return 0
 		case v4[0] == 10:
 			return 1
-		default:
+		case v4.IsPrivate():
 			return 2
+		case virtualLANRadminCIDR.Contains(v4):
+			return 3
+		case virtualLANCGNATCIDR.Contains(v4):
+			return 4
+		case virtualLANHamachiCIDR.Contains(v4):
+			return 5
+		default:
+			return 6
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {

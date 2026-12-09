@@ -17,12 +17,12 @@ sqlite:
   static_path: "server_data/static.sqlite3" # 运行时以只读方式附加的静态目录。
 
 gateway:
-  login_addr: ":443"                  # HTTPS 登录监听地址。
+  login_addr: ":443"                  # HTTPS 登录监听地址；兼容联机工具改用其他端口时可改为 ":26" 等自定义端口。
   login_compat_addr: "127.0.0.1:7515" # 可选：旧版 CN 客户端明文 HTTP 登录兼容口；留空则关闭。
   realtime_addr: ":9341"              # 游戏客户端 realtime 监听地址。
   cert_file: "certs/server.crt"       # HTTPS 证书；缺失时自动生成。
   key_file: "certs/server.key"        # HTTPS 私钥；缺失时自动生成。
-  advertise_host: "127.0.0.1"         # 登录应答中返回给客户端的 realtime 主机。
+  advertise_host: "127.0.0.1"         # 登录应答中返回给客户端的 realtime 主机；局域网/Radmin(26.x)/Tailscale(100.64.x) 可填 "auto" 或对应虚拟网卡 IP。
   advertise_port: 9341                # 登录应答中返回给客户端的 realtime 端口。
   region: "EN"                        # 客户端区域值；EN 时 game.language 自动为 en。
   server_name: "RF4_566"              # 登录应答中返回的服务器名称。

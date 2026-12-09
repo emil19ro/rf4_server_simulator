@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"rf4server/internal/config"
+	"rf4server/internal/joinconfig"
 	"rf4server/internal/store"
 )
 
@@ -227,5 +228,68 @@ func TestJoinSessionEndpointRejectsRevokedAndDisabled(t *testing.T) {
 	}
 	if code := postVerify(tok2, loginTok2, true); code != http.StatusUnauthorized {
 		t.Fatalf("disabled account session code = %d, want 401", code)
+	}
+}
+
+func TestVirtualLANAndPort26Adapt(t *testing.T) {
+	dir := t.TempDir()
+	certFile := filepath.Join(dir, "server.crt")
+	keyFile := filepath.Join(dir, "server.key")
+	if err := EnsureCertForHost(certFile, keyFile, "api.rf4game.ru", "26.12.34.100"); err != nil {
+		t.Fatalf("EnsureCertForHost(26.12.34.100) failed: %v", err)
+	}
+	pemBytes, err := os.ReadFile(certFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, _ := pem.Decode(pemBytes)
+	if block == nil {
+		t.Fatal("decode cert failed")
+	}
+	cert, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found26 := false
+	for _, ip := range cert.IPAddresses {
+		if ip.String() == "26.12.34.100" {
+			found26 = true
+			break
+		}
+	}
+	if !found26 {
+		t.Fatalf("cert IPAddresses %v missing virtual LAN IP 26.12.34.100", cert.IPAddresses)
+	}
+
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	s, err := NewLoginServer(config.Gateway{
+		LoginAddr:     ":26",
+		CertFile:      certFile,
+		KeyFile:       keyFile,
+		AdvertiseHost: "auto",
+		AdvertisePort: 9341,
+		Region:        "CN",
+		ServerName:    "RF4_566",
+		TokenTTL:      365,
+		UseridStart:   1000001,
+	}, NewMemStore(1000001), log, nil)
+	if err != nil {
+		t.Fatalf("NewLoginServer(:26) failed: %v", err)
+	}
+
+	req26 := httptest.NewRequest(http.MethodGet, "https://26.12.34.100:26/login.php", nil)
+	req26.RemoteAddr = "26.12.34.50:54321"
+	ctx26 := context.WithValue(req26.Context(), http.LocalAddrContextKey, &net.TCPAddr{
+		IP:   net.ParseIP("26.12.34.100"),
+		Port: 26,
+	})
+	req26 = req26.WithContext(ctx26)
+	if got := s.advertiseHostForRequest(req26); got != "26.12.34.100" {
+		t.Fatalf("advertiseHostForRequest(26.x) = %q, want 26.12.34.100", got)
+	}
+
+	host, port, err := joinconfig.LoginHostPort(":26", "26.12.34.100")
+	if err != nil || host != "26.12.34.100" || port != 26 {
+		t.Fatalf("LoginHostPort(:26, 26.12.34.100) = (%q, %d, %v), want (26.12.34.100, 26, nil)", host, port, err)
 	}
 }
