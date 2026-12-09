@@ -2096,6 +2096,8 @@
  "admin.tuning.groundbait_label": "Préparation des amorces",
  "admin.tuning.lure_cast_hit_percent": "Taux de prise par lancer au leurre",
  "admin.tuning.lure_cast_hit_percent_desc": "En pourcentage. Chaque lancer au leurre tire d'abord si ce lancer contient un poisson : en cas de réussite une touche est programmée, en cas d'échec le lancer est annulé et il faut rembobiner puis relancer ; en cas de réussite, un seul poisson par lancer. 0 = désactivé (ancien comportement : un lancer dans l'eau peut produire plusieurs poissons). Eau douce au leurre uniquement ; flotteur, fond et mer ne sont pas concernés.",
+ "admin.tuning.marine_layer_bite_min_layer": "Seuil de couche pour les touches en mer",
+ "admin.tuning.marine_layer_bite_min_layer_desc": "Lorsque la machine d'états de couche marine est active, les montages 50-60 ne donnent pas de touche pour un tour dont la couche relative est inférieure à cette valeur : la canne continue d'attendre et reprend la distribution normale une fois le seuil franchi. Couche relative : 0 = surface, 0.93 = au fond, ce n'est pas des mètres. 0 = sans limite ; nécessite l'influence de couche marine activée.",
  "admin.tuning.lure_crafting_label": "Fabrication de leurres",
  "admin.rules.spawn_switched": "Mode « {title} » sélectionné ; effet dans environ 30 secondes.",
  "admin.players.mail_attachment_only": "Pièces jointes uniquement",

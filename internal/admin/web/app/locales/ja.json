@@ -2096,6 +2096,8 @@
  "admin.tuning.groundbait_label": "撒き餌の調合",
  "admin.tuning.lure_cast_hit_percent": "ルアーの1投あたり釣果率",
  "admin.tuning.lure_cast_hit_percent_desc": "パーセント。ルアーを投げるたびに「この1投に魚がいるか」をまず抽選します。当たれば食い付きを予約し、外れればこの1投は無効で、巻き取って投げ直す必要があります。当たった場合は1投につき魚は1匹だけです。0 = オフ（従来どおり、水中にある1投で何度も魚が出る）。淡水ルアーのみに作用し、ウキ釣り・底釣り・海釣りには影響しません。",
+ "admin.tuning.marine_layer_bite_min_layer": "海釣り食い付きレイヤーのしきい値",
+ "admin.tuning.marine_layer_bite_min_layer_desc": "海釣りレイヤー状態機械が動作中、リアルタイムの相対レイヤーがこの値未満のラウンドではリグ50〜60は食い付きません（待ち続け、しきい値を超えると通常の判定に戻ります）。相対レイヤー：0=水面、0.93=底付近、メートルではありません。0=制限なし。海釣りレイヤー影響の有効化が必要です。",
  "admin.tuning.lure_crafting_label": "ルアー製作",
  "admin.rules.spawn_switched": "「{title}」に切り替えました。約30秒で反映されます。",
  "admin.players.mail_attachment_only": "添付のみ",

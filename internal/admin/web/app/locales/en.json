@@ -2096,6 +2096,8 @@
  "admin.tuning.groundbait_label": "Groundbait mixing",
  "admin.tuning.lure_cast_hit_percent": "Lure per-cast bite rate",
  "admin.tuning.lure_cast_hit_percent_desc": "Percent. Each lure cast first rolls whether this cast has a fish: only a hit schedules a bite, a miss voids the cast and the line must be reeled in and recast; a hit yields exactly one fish per cast. 0 = off (old behaviour: one cast in the water can keep producing fish). Freshwater lure only; float, bottom and sea rigs are unaffected.",
+ "admin.tuning.marine_layer_bite_min_layer": "Marine bite layer threshold",
+ "admin.tuning.marine_layer_bite_min_layer_desc": "While the marine layer state machine runs, rigs 50-60 skip the bite for any round whose relative layer is below this value; the rod keeps waiting and resumes normal bite rolls once it crosses the threshold. Relative layer: 0 = surface, 0.93 = on bottom, not metres. 0 = no limit; requires marine layer influence enabled.",
  "admin.tuning.lure_crafting_label": "Lure crafting",
  "admin.rules.spawn_switched": "Switched to “{title}”; takes effect in about 30 seconds.",
  "admin.players.mail_attachment_only": "Attachments only",

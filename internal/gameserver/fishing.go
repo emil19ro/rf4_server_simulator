@@ -3625,6 +3625,15 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		s.log.Info("咬钩到点但竿上无饵，按空竿处理", "rod", shortGUID(rodGUID))
 		return
 	}
+	// 海钓接口水层阈值：实时水层低于 marine_layer_bite_min_layer 时本轮不开口。
+	// 放在 GM 武装分支之后、判鱼之前，整杆骰子、检查点与逐钩路径都不会绕过。
+	if s.marineLayerBelowBiteMinLocked(st) {
+		s.log.Info("海钓水层未达接口阈值，本轮不开口", "rod", shortGUID(st.GearGuid),
+			"rig_type", st.RigType, "水层", st.MarineLayer, "阈值", s.marineLayerBiteMinLayer())
+		s.emptyWeatherBiteLocked(sess, st, now)
+		st.mu.Unlock()
+		return
+	}
 	// 路亚空轮到点：按独立间隔重抽整组饵效；仍未抽中则继续重排。
 	lureHit, lureStillEmpty := s.rerollBaitFirstLureLocked(sess, st, now)
 	if lureStillEmpty {

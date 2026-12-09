@@ -45,6 +45,7 @@ const G = {
       ['pace_groundbait_floor', t('admin.tuning.t1142'), t('admin.tuning.sec_19'), 3, 'float', t('admin.tuning.sec'), 0, 600],
       ['pace_groundbait_gain', t('admin.tuning.t1145'), t('admin.tuning.t1146'), 0.62, 'float', '', 0, 1],
       ['pace_groundbait_min_factor', t('admin.tuning.min_16'), t('admin.tuning.t1148'), 0.35, 'float', '', 0, 1],
+      ['marine_layer_bite_min_layer', t('admin.tuning.marine_layer_bite_min_layer'), t('admin.tuning.marine_layer_bite_min_layer_desc'), 0, 'float', '', 0, 1],
     ],
   },
   bait: {
