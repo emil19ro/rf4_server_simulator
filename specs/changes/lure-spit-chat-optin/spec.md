@@ -1,10 +1,9 @@
 # 路亚叼住吐出可选播报（lure_spit_chat）
 
-Status: in-progress
+Status: done
 
 <!-- 状态取值：draft | ready | in-progress | done | cancelled
-     完成时原地改这里，不要归档、不要搬家、不要另开第二份。
-     本文停在 in-progress：能力契约的放宽点还等维护者确认，确认后改 done。 -->
+     完成时原地改这里，不要归档、不要搬家、不要另开第二份。 -->
 
 ## Problem Statement
 
@@ -40,16 +39,16 @@ Status: in-progress
   分组行）与五语言词条同步，`tools/gen_admin_i18n.py` 重新生成 `locales.data.js`。
 - 不改协议形状、不改表结构、无迁移。回滚 = 关闭开关或 revert 单提交。
 
-## 约束冲突（需维护者裁决）
+## 约束放宽裁决
 
-`specs/capabilities/settlement-and-idempotency.md` §3 现文是「咬饵未咬钩**一律静默**」，
+`specs/capabilities/settlement-and-idempotency.md` §3 原先是「咬饵未咬钩**一律静默**」，
 并明确 ❌「把 f0=1 吐饵当跑鱼播报 → 官方无此类播报载体，客户端出现误导性提示」。
 本改动在默认关闭前提下提供一条**吐饵**提示，字面与「一律静默」冲突，因此按
-`docs/agents/workflow.md` 走约束路径，把拟放宽点原样写在这里等维护者确认。
+`docs/agents/workflow.md` 走约束路径，并在维护者裁决后放宽该条。
 
-### 拟议条文（逐字可落笔，只等会签）
+### 落盘条文
 
-`specs/capabilities/settlement-and-idempotency.md` §3 的前两条拟改为：
+`specs/capabilities/settlement-and-idempotency.md` §3 的前两条现为：
 
 ```text
 - ✅ 跑鱼播报对齐官方语义（咬饵≠咬钩，2026-11-16 两阶段模型收敛）：咬饵未咬钩
@@ -65,14 +64,15 @@ Status: in-progress
 原文的 ❌ 只写「当跑鱼播报」，没有区分「独立的吐饵提示」；不补这句适用范围，
 下一个读契约的人会以为本改动违规（复审 2026-12-10 也点了这一条）。
 
-### 会签状态
+### 裁决记录
 
 - 复审（Quunn815，2026-12-10T08:19）技术意见：新实现逐条未踩 ❌ 的三条立法理由
   （不借官方模板、文案明确「没咬牢」、不计 escapes/不触发补偿），应改契约文字
-  而非实现；但明确不代维护者裁决。
-- 待办：维护者 + 至少一名相关领域核心贡献者会签（`CLAUDE.md` 元规则）。
-- 未会签前契约原文保持不动，本 PR 不合并。若裁决不放宽，退路 = 去掉播报只留日志
-  （`handlers_game.go` 一处 + 删测试与 i18n 条目），本 spec 随之改 cancelled。
+  而非实现；同时明确不代维护者裁决。
+- 维护者（glance522，2026-12-10）裁决采用方案 A：保留独立吐饵提示，并放宽
+  能力契约文字。相关领域贡献者 Quunn815 的技术确认与本裁决共同满足
+  `CLAUDE.md` 的约束路径要求。
+- 能力契约已按上述条文落盘，本 spec 完成。
 
 ## Testing Decisions
 
