@@ -4175,6 +4175,35 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 	sess.pushChatProbe(27, 3, "", fishTVKv(text, weight))
 }
 
+// notifyLureSpit 路亚叼住吐出（14/12 f0=1，咬饵未咬钩）的可选播报。
+//
+// 与真脱钩播报刻意分成两条路径：官方模板表（4/5/6/7/10/30）没有「吐饵」载体，
+// 复用 notifyFishEscape 会把从未挂牢的鱼播成跑鱼、玩家也分不清「咬饵没咬钩」
+// 和「搏鱼期跑鱼」（能力契约 settlement-and-idempotency §3）。这里只发一条
+// 蓝色 KV 自由文案，说的是「叼了一口饵又吐了」，重量照旧走键 2 由客户端追加。
+// 不计 escapes、不触发大鱼脱钩补偿——那些口径只属于真脱钩。
+func (s *Server) notifyLureSpit(sess *Session, f *RolledFish) {
+	if s == nil || sess == nil || f == nil {
+		return
+	}
+	weight := int64(0)
+	if f.WeightG > 0 {
+		weight = f.WeightG
+	}
+	name := s.speciesChatName(s.dbCtx(), f.Species)
+	if name == "" {
+		name = f.Species
+	}
+	tier := ""
+	if f.Grade >= 4 {
+		tier = s.chatText(msgEscapeSuperTrophy)
+	} else if f.Grade == 3 {
+		tier = s.chatText(msgEscapeTrophy)
+	}
+	text := fmt.Sprintf(s.chatText(msgLureSpit), tier, name)
+	sess.pushChatProbe(27, 3, "", fishTVKv(text, weight))
+}
+
 // catchStreakKey 是「连续上鱼不断档」计数器，与 escapes 等共用 player_counters：
 // 成功上鱼 +1，escapes/line_breaks/component_breaks/rod_breaks 任一发生归零。
 // 存库而不是放内存，换线重连或进程重启后连续数仍在。

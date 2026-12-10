@@ -1890,16 +1890,18 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 		st.mu.Unlock()
 		if hooked && !alreadyResolved {
 			if f0 == 1 {
-				// 阶段一吐饵：鱼从未真正挂牢——官方无播报、不计 escapes、
+				// 阶段一吐饵：鱼从未真正挂牢——默认无播报、不计 escapes、
 				// 不触发大鱼脱钩补偿；咬饵拉扯照样磨轮，重排照常。
-				// lure_spit_chat=1 只补播报，统计与补偿口径不变。
+				// lure_spit_chat=1 只补一条「吐饵」提示，刻意不复用脱钩播报：
+				// 官方模板表没有吐饵载体，照搬脱钩文案会把咬饵未咬钩播成跑鱼
+				// （specs/capabilities/settlement-and-idempotency.md §3）。
 				fid := ""
 				if pending != nil {
 					fid = shortGUID(pending.FishGUID)
 				}
 				if srv.tunableF("lure_spit_chat", 0) > 0 {
-					srv.notifyFishEscape(ctx.Sess, pending, "脱钩离开")
-					ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），按 lure_spit_chat 播报", "f0", f0, "fish", fid)
+					srv.notifyLureSpit(ctx.Sess, pending)
+					ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），按 lure_spit_chat 播报吐饵提示", "f0", f0, "fish", fid)
 				} else {
 					ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），官方静默", "f0", f0, "fish", fid)
 				}

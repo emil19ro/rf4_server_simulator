@@ -17,7 +17,7 @@ import (
 	"rf4server/internal/logging"
 )
 
-// 这 17 项是替代 || 链时的完整清单。新增开关要同时改这里和 boolTunableKeys，
+// 这份清单是替代 || 链时的完整清单。新增开关要同时改这里和 boolTunableKeys，
 // 让「少写一个键」变成测试红灯而不是静默放行。
 var expectedBoolTunableKeys = []string{
 	"fish_ecology_enabled",
@@ -38,6 +38,7 @@ var expectedBoolTunableKeys = []string{
 	"bite_pace_enabled",
 	"sonar_echo",
 	"bite_watchdog_enabled",
+	"lure_spit_chat",
 }
 
 func TestBoolTunableKeysCoverExpectedSwitches(t *testing.T) {

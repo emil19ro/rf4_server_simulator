@@ -42,6 +42,7 @@
   "chat.grade.super_trophy": "super trophy",
   "chat.grade.ordinary": "ordinary",
   "chat.fish.escaped_taunt": "Fish lost: %s%s. %s! (%s)",
+  "chat.fish.lure_spit": "A fish mouthed the lure and spat it out, never hooked: your %s%s",
   "chat.taunt.bad_luck": "What bad luck",
   "chat.taunt.got_away": "It still got away",
   "chat.taunt.almost_caught": "Almost had it",

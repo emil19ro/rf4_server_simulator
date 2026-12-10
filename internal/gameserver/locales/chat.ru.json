@@ -42,6 +42,7 @@
   "chat.grade.super_trophy": "супертрофейная",
   "chat.grade.ordinary": "обычная",
   "chat.fish.escaped_taunt": "Ушла рыба: %s%s. %s! (%s)",
+  "chat.fish.lure_spit": "Рыба взяла приманку и выплюнула её, не подсеклась: ваша %s%s",
   "chat.taunt.bad_luck": "Вот незадача",
   "chat.taunt.got_away": "И всё-таки ушла",
   "chat.taunt.almost_caught": "Была почти в руках",

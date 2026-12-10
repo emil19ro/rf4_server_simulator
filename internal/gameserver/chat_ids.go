@@ -49,6 +49,7 @@ const (
 	msgEscapeSuperTrophy       i18n.MessageID = "chat.fish.escape.super_trophy"
 	msgEscapeTrophy            i18n.MessageID = "chat.fish.escape.trophy"
 	msgFishEscapedTaunt        i18n.MessageID = "chat.fish.escaped_taunt"
+	msgLureSpit                i18n.MessageID = "chat.fish.lure_spit"
 	msgTauntBadLuck            i18n.MessageID = "chat.taunt.bad_luck"
 	msgTauntGotAway            i18n.MessageID = "chat.taunt.got_away"
 	msgTauntAlmostCaught       i18n.MessageID = "chat.taunt.almost_caught"

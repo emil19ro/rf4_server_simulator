@@ -42,6 +42,7 @@
   "chat.grade.super_trophy": "蓝冠",
   "chat.grade.ordinary": "普通",
   "chat.fish.escaped_taunt": "你的 %s%s，跑掉了，%s！ (%s)",
+  "chat.fish.lure_spit": "鱼叼了一口饵又吐了，没咬牢：你的 %s%s",
   "chat.taunt.bad_luck": "真是FW啊",
   "chat.taunt.got_away": "这都能跑",
   "chat.taunt.almost_caught": "煮熟的鸭子飞了",
