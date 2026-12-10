@@ -150,7 +150,12 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	if err := p.Validate(); err != nil {
 		return err
 	}
-	_, err := d.SQL.ExecContext(ctx,
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(loc,fish_key) DO UPDATE SET
@@ -162,8 +167,13 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 		   zone_cells_json=excluded.zone_cells_json`,
 		p.Loc, p.FishKey, p.Mode, p.Weight, p.Color, p.DeepMinM, p.CellsJSON(),
 		boolInt(p.Enabled), float64(time.Now().UnixNano())/1e9, who, p.Group, boolInt(p.ZoneEnabled),
-		normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON())
-	return err
+		normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON()); err != nil {
+		return err
+	}
+	if err := d.refreshAutoFishActiveBoostTx(ctx, tx, p.Loc, p.FishKey, float64(p.Weight)); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // ReplaceFishPaintLoc 在一个事务里整图替换画笔配置，供 JSON 导入使用。
@@ -218,6 +228,16 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 			`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
 			 VALUES(?,?,?,?,?,?)`,
 			loc, fishKey, boost.Boost, rarityClass, boost.Source, now); err != nil {
+			return err
+		}
+	}
+	for i := range rows {
+		p := &rows[i]
+		if boost, ok := boosts[p.FishKey]; ok &&
+			!strings.HasPrefix(boost.Source, autoFishActiveBoostPrefix) {
+			continue
+		}
+		if err := d.refreshAutoFishActiveBoostTx(ctx, tx, loc, p.FishKey, weights[p.FishKey]); err != nil {
 			return err
 		}
 	}

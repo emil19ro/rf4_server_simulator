@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -285,6 +286,105 @@ func TestFishActiveBoostDefaultsSeeded(t *testing.T) {
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestSaveFishPaintRefreshesAutoBoostAndKeepsManual(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "boost-save-refresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var loc, fishKey string
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT loc,fish_key FROM brush_weight_preset WHERE weight>0 LIMIT 1`,
+	).Scan(&loc, &fishKey); err != nil {
+		t.Fatal(err)
+	}
+	const curve = `[1,0.5,0.2,0.3]`
+	if _, err := db.SQL.ExecContext(ctx,
+		`INSERT INTO fish_ecology(fish_key,diel_curve,enabled) VALUES(?,?,1)
+		 ON CONFLICT(fish_key) DO UPDATE SET diel_curve=excluded.diel_curve`,
+		fishKey, curve); err != nil {
+		t.Fatal(err)
+	}
+	p := FishPaint{Loc: loc, FishKey: fishKey, Mode: "global", Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	wantBoost, wantRarity := baitfirst.HotspotBoostFor(float64(p.Weight), curve)
+	var boost float64
+	var rarity int64
+	var source string
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT boost,rarity_class,source FROM fish_active_boost WHERE loc=? AND fish_key=?`,
+		loc, fishKey).Scan(&boost, &rarity, &source); err != nil {
+		t.Fatal(err)
+	}
+	if boost != wantBoost || rarity != wantRarity || !strings.HasPrefix(source, autoFishActiveBoostPrefix) {
+		t.Fatalf("auto boost=%v rarity=%d source=%q, want %v/%d/auto", boost, rarity, source, wantBoost, wantRarity)
+	}
+
+	if _, err := db.SQL.ExecContext(ctx,
+		`UPDATE fish_active_boost SET boost=9,rarity_class=4,source='admin' WHERE loc=? AND fish_key=?`,
+		loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	p.Weight = 4
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	boost, rarity, source, found = db.FishActiveBoostInfoFor(ctx, loc, fishKey)
+	if !found || boost != 9 || rarity != 4 || source != "admin" {
+		t.Fatalf("manual boost changed: %v/%d/%q found=%v", boost, rarity, source, found)
+	}
+}
+
+func TestRecomputeAutoFishActiveBoostsAfterEcologyLoad(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "boost-startup-refresh.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var loc, fishKey string
+	var weight float64
+	if err := db.SQL.QueryRowContext(ctx, `
+		SELECT b.loc,b.fish_key,CAST(p.weight AS REAL)
+		  FROM fish_active_boost b
+		  JOIN brush_weight_preset p ON p.loc=b.loc AND p.fish_key=b.fish_key
+		 WHERE b.source LIKE ? AND p.weight>0
+		 LIMIT 1`, autoFishActiveBoostPrefix+"%").Scan(&loc, &fishKey, &weight); err != nil {
+		t.Fatal(err)
+	}
+	const curve = `[1,0.36,0.09,0.14]`
+	if _, err := db.SQL.ExecContext(ctx,
+		`INSERT INTO fish_ecology(fish_key,diel_curve,enabled) VALUES(?,?,1)
+		 ON CONFLICT(fish_key) DO UPDATE SET diel_curve=excluded.diel_curve`,
+		fishKey, curve); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecomputeAutoFishActiveBoosts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantBoost, wantRarity := baitfirst.HotspotBoostFor(weight, curve)
+	var boost float64
+	var rarity int64
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT boost,rarity_class FROM fish_active_boost WHERE loc=? AND fish_key=?`,
+		loc, fishKey).Scan(&boost, &rarity); err != nil {
+		t.Fatal(err)
+	}
+	if boost != wantBoost || rarity != wantRarity {
+		t.Fatalf("startup recompute boost=%v rarity=%d, want %v/%d", boost, rarity, wantBoost, wantRarity)
 	}
 }
 

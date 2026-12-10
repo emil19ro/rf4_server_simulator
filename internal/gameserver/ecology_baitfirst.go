@@ -196,7 +196,7 @@ func (s *Server) lureOnlyFish(fishKey string) bool {
 }
 
 // baitFirstDielWeight 返回当前时刻该鱼的昼夜活跃度；生态关闭时中性。
-// 分母与本格候选真实权重共用本函数。
+// 该系数只进入候选分子，不进入概率分母。
 func (s *Server) baitFirstDielWeight(ctx context.Context, c fishRollContext, key string) float64 {
 	if s.tunableF("fish_ecology_enabled", 0) != 1 {
 		return 1
@@ -221,7 +221,7 @@ func (s *Server) baitFirstPointDenominator(ctx context.Context, c fishRollContex
 
 // baitFirstCandidateTable 构造当前点位的四表候选与份额，供落饵整表抽鱼和
 // 三档检查点单档抽鱼复用，保证两处口径完全一致。
-// 返回值 denomBase 是本格在场鱼基准权重和（只叠昼夜），
+// 返回值 denomBase 是本格在场鱼基础权重和，
 // 分子是会吃饵候选的 Weight×Chance。
 func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) ([]baitfirst.Candidate, []float64, map[string]baitfirst.Candidate, float64, bool) {
 	if s.DB == nil || statLoc == "" || len(c.baits) == 0 {

@@ -62,7 +62,7 @@ func generateFishActiveZone(loc, fishKey, mode string, painted [][2]int, epoch i
 
 // fishActiveBoostFor 读取 (水域,鱼种) 的活跃倍率真源。缓存整水域一份，
 // 30 秒 TTL 对齐 tunables 热更；库里没有该鱼种时 ok=false，由调用方回退全局 boost。
-// 这是持久配置，不随 3 天 epoch 重掷改变（与 temp_weight 快照解耦）。
+// 自动行在启动生态初始化及画笔权重保存时刷新，手改行保持库值；不随 3 天 epoch 重掷改变。
 func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (boost float64, rarityClass int64, ok bool) {
 	if s.DB == nil || loc == "" || fishKey == "" {
 		return 0, 0, false

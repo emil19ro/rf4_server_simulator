@@ -87,7 +87,7 @@ const hexToRgb = (hex) => { const n = parseInt((hex || '#888').slice(1), 16); re
 // 基础权重上限固定 199（画笔页输入框口径）；热点倍率按冷格≥1动态封顶，预设只决定新配置初值。
 const W_MAX = 199;
 const clampW = (w) => Math.max(1, Math.min(W_MAX, Math.round(Number(w) || 1)));
-// fish_active_boost.source 的默认导入前缀；无热点区时对默认分档显示倍率 1，
+  // fish_active_boost.source 的自动生成前缀；无热点区时对自动分档显示倍率 1，
 // 后台手改过（source 不是默认前缀）的值照常显示、照常参与热点权重计算。
 const AUTO_BOOST_SOURCE = 'fish_config_all';
 // alpha 从 21 起，到上限时 150；不同地图上限不同但视觉刻度一致。
@@ -154,7 +154,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   let autoSaveAgain = false;
   const AUTO_SAVE_MS = 700;
   // 涂热点格后重画属性栏：无热点区时倍率显示 1，一旦有热点格要立刻回读
-  // fish_active_boost 的真实分档（普通鱼 12），避免界面还停在 1 造成误解。
+  // fish_active_boost 的真实分档（普通鱼按 15 ÷ 昼夜四项和），避免界面还停在 1 造成误解。
   let boostRefreshTimer = null;
   function scheduleBoostRefresh() {
     if (boostRefreshTimer) clearTimeout(boostRefreshTimer);
@@ -1447,7 +1447,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
         })));
       const zoneCount = cfg.zoneCells ? cfg.zoneCells.size : 0;
       const zoneToggle = h('input', { type: 'checkbox', checked: cfg.zoneEnabled !== false, onchange: (e) => setZoneEnabled(key, e.target.checked) });
-      // 热点倍率真源是 fish_active_boost（默认分档 3/6/12，手改保留分档）。
+      // 热点倍率真源是 fish_active_boost（默认按 6/8/15 ÷ 昼夜四项和，手改保留分档）。
       const boostInput = h('input', { class: 'input num', type: 'number', min: '1', step: '0.1', value: '1',
         oninput: refreshHotWeight, onchange: (e) => {
           const v = Math.round(Math.max(1, Number(e.target.value) || 1) * 100) / 100;
@@ -1456,7 +1456,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
             refreshHotWeight();
           });
         } });
-      // 无热点区时默认倍率显示 1；一旦涂了热点格就回读真源显示真实分档（普通鱼 12）。
+      // 无热点区时默认倍率显示 1；一旦涂了热点格就回读真源显示真实分档。
       // 手改过的值（source 不是默认导入前缀）始终照常显示、照常参与计算。
       const syncBoostValue = () => {
         api('/api/fish/paint/boost?loc=' + encodeURIComponent(loc) + '&fish_key=' + encodeURIComponent(key))

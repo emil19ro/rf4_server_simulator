@@ -34,6 +34,9 @@ func (s *Server) attachDB(db *store.DB, log *slog.Logger) {
 	} else if n > 0 {
 		s.log.Info("鱼种生态档案初始化", "inserted", n)
 	}
+	if err := db.RecomputeAutoFishActiveBoosts(context.Background()); err != nil {
+		s.log.Warn("自动热点倍率重算失败", "err", err)
+	}
 	if err := s.reloadFishEcologyCache(context.Background()); err != nil {
 		s.log.Warn("鱼种生态缓存加载失败", "err", err)
 	}

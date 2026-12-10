@@ -3,10 +3,14 @@ package gameserver
 import (
 	"context"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
+	"rf4server/internal/config"
+	baitfirst "rf4server/internal/ecology/baitfirst"
 	"rf4server/internal/ecology/paint"
+	"rf4server/internal/logging"
 	"rf4server/internal/store"
 )
 
@@ -194,7 +198,46 @@ func TestFishActiveBoostUsesPaintWeightFallback(t *testing.T) {
 	}
 }
 
-func TestFishActiveBoostCacheReadsStoredValue(t *testing.T) {
+func TestSetDBRefreshesAutoBoostAfterEcologyInitialization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fresh-boost.db")
+	db, err := store.OpenWithStatic(path, staticTestDBPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var loc string
+	var weight float64
+	if err := db.SQL.QueryRow(`
+		SELECT loc,CAST(weight AS REAL)
+		  FROM brush_weight_preset
+		 WHERE fish_key='a.sleeper' AND weight>0
+		 LIMIT 1`).Scan(&loc, &weight); err != nil {
+		t.Fatal(err)
+	}
+	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "fresh-boost"}}, logging.Discard(), nil)
+	srv.SetDB(db)
+	var curve string
+	if err := db.SQL.QueryRow(`SELECT COALESCE(diel_curve,'') FROM fish_ecology WHERE fish_key='a.sleeper'`).Scan(&curve); err != nil {
+		t.Fatal(err)
+	}
+	wantBoost, wantRarity := baitfirst.HotspotBoostFor(weight, curve)
+	var boost float64
+	var rarity int64
+	if err := db.SQL.QueryRow(
+		`SELECT boost,rarity_class FROM fish_active_boost WHERE loc=? AND fish_key='a.sleeper'`,
+		loc,
+	).Scan(&boost, &rarity); err != nil {
+		t.Fatal(err)
+	}
+	if boost != wantBoost || rarity != wantRarity {
+		t.Fatalf("fresh DB boost=%v rarity=%d, want %v/%d (curve=%s)", boost, rarity, wantBoost, wantRarity, curve)
+	}
+}
+
+func TestFishActiveBoostCachePreservesManualValue(t *testing.T) {
 	s, db := seedBaitRuleTest(t)
 	p := store.FishPaint{
 		Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global",
@@ -203,10 +246,10 @@ func TestFishActiveBoostCacheReadsStoredValue(t *testing.T) {
 	if err := db.SaveFishPaint(context.Background(), &p, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// 判鱼 SQL 直接读库里的倍率，不再按画笔权重现算覆盖；用明显不同的值验证。
+	// 后台手改行直接读库，不按画笔权重覆盖；自动行会在画笔/生态更新时刷新。
 	if _, err := db.SQL.Exec(`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
-		VALUES(?,?,9,4,'fish_config_all_test',0)
-		ON CONFLICT(loc,fish_key) DO UPDATE SET boost=9, rarity_class=4`, p.Loc, p.FishKey); err != nil {
+		VALUES(?,?,9,4,'admin',0)
+		ON CONFLICT(loc,fish_key) DO UPDATE SET boost=9, rarity_class=4, source='admin'`, p.Loc, p.FishKey); err != nil {
 		t.Fatal(err)
 	}
 	s.invalidateFishActiveBoosts()
