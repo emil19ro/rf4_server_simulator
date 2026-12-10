@@ -5,10 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	baitfirst "rf4server/internal/ecology/baitfirst"
 )
 
 // FishActiveBoost 是一条 (水域,鱼种) 的活跃倍率配置：按权重稀有度分档，
-// 极其罕见(权重1~5)×3、罕见(6~12)×6、普通(13+)×12（2026-12-02 重设）。作为判鱼/生成活跃区
+// 基础值 6/8/15 再除该鱼昼夜曲线四项和，结果作为固定值落库。作为判鱼/生成活跃区
 // 的持久真源，与 3 天重掷的 temp_weight 快照解耦。
 type FishActiveBoost struct {
 	Loc         string
@@ -45,7 +47,7 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 	if err == nil {
 		if strings.HasPrefix(source, "fish_config_all") {
 			if weight, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
-				boost, rarityClass = defaultFishActiveBoost(weight)
+				boost, rarityClass = d.defaultFishActiveBoost(ctx, loc, fishKey, weight)
 			}
 		}
 		return boost, rarityClass, source, true
@@ -57,8 +59,8 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 	if !ok {
 		return 0, 0, "", false
 	}
-	boost, rarityClass = defaultFishActiveBoost(weight)
-	return boost, rarityClass, "fish_config_all_20261202_tier3_6_12", true
+	boost, rarityClass = d.defaultFishActiveBoost(ctx, loc, fishKey, weight)
+	return boost, rarityClass, "fish_config_all_20261202_tier6_8_15", true
 }
 
 // SetFishActiveBoost 写入/更新单条 (水域,鱼种) 的活跃倍率，供后台画笔逐鱼编辑。
@@ -112,13 +114,16 @@ func (d *DB) fishWeightForBoost(ctx context.Context, loc, fishKey string) (float
 	return weight, err == nil && weight > 0
 }
 
-func defaultFishActiveBoost(weight float64) (boost float64, rarityClass int64) {
-	switch {
-	case weight <= 5:
-		return 3, 1
-	case weight <= 12:
-		return 6, 2
-	default:
-		return 12, 4
+// fishDielCurveForBoost 按鱼种读昼夜曲线；查不到返回空串，由 DielCurveSum 回落到四项和 4。
+func (d *DB) fishDielCurveForBoost(ctx context.Context, fishKey string) string {
+	var raw string
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(diel_curve,'') FROM fish_ecology WHERE fish_key=?`, fishKey).Scan(&raw); err != nil {
+		return ""
 	}
+	return raw
+}
+
+func (d *DB) defaultFishActiveBoost(ctx context.Context, loc, fishKey string, weight float64) (boost float64, rarityClass int64) {
+	return baitfirst.HotspotBoostFor(weight, d.fishDielCurveForBoost(ctx, fishKey))
 }

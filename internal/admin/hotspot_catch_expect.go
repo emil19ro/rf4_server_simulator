@@ -26,7 +26,7 @@ import (
 //     分母 = 本格「满配」鱼获（每条鱼各用自己最适口饵的理论钓获之和），占比反映
 //     这款饵对本格鱼口的覆盖效率。
 //   - 逐游戏小时重算点位权重链（底权重 → 热点零和 → 昼夜生态）与抽鱼命中概率，
-//     分母和判鱼一致：本格在场鱼基准权重和 × 昼夜（含不吃这款饵的鱼）；
+//     分母和判鱼一致：本格在场鱼基础权重之和（含不吃这款饵的鱼）；
 //   - 浮钓/底钓按 3 竿、路亚按 1 竿；每条鱼按自己对目标饵的适口档取等待与概率门，
 //     与判鱼「按鱼定档」一致；份额超过分母按必中计；
 //   - 白天/夜里分开累计，不返回杂鱼明细。
@@ -467,8 +467,8 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	accumulate := func(vs map[string]hotspotExpectVerdict, targetKey string) (day, night hotspotCatchSegment) {
 		for hour := 0; hour < 24; hour++ {
 			unix := gameserver.ExportedWorldUnixForHour(hour)
-			// 分母与判鱼共用同一求和函数：手涂后基准 × 昼夜，生态开启时按曲线叠
-			// （profile.Enabled 不参与分母），关闭时直接用基准；热点折算只在分子。
+			// 分母与判鱼共用同一求和函数：手涂后在场鱼基准权重直接相加；
+			// 昼夜只在分子按 dielOf 作用一次，热点折算也只在分子。
 			dielOf := func(key string) float64 {
 				if !ecologyOn {
 					return 1
@@ -476,7 +476,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				row := ecology[key]
 				return gameserver.ExportedFishDielWeight(key, int64(hour), row.dielCurve, row.dielMask)
 			}
-			denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, dielOf)
+			denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
 			cands := make([]hotspotExpectCandidate, 0, len(roster))
 			for _, rr := range roster {
 				key := rr.FishKey

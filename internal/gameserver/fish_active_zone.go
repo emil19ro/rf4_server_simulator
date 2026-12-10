@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"time"
 
+	baitfirst "rf4server/internal/ecology/baitfirst"
 	"rf4server/internal/ecology/paint"
 
 	"rf4server/internal/store"
@@ -83,19 +84,8 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 		all := make(map[string]map[string]store.FishActiveBoost)
 		// 一次性读全表，避免每鱼一次查询。
 		rows, err := s.DB.SQL.QueryContext(ctx, `
-			SELECT b.loc,b.fish_key,
-			       CASE
-			           WHEN b.source LIKE 'fish_config_all%' AND COALESCE(p.weight,0)>0 THEN
-			               CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END
-			           ELSE b.boost
-			       END,
-			       CASE
-			           WHEN b.source LIKE 'fish_config_all%' AND COALESCE(p.weight,0)>0 THEN
-			               CASE WHEN p.weight<=5 THEN 1 WHEN p.weight<=12 THEN 2 ELSE 4 END
-			           ELSE b.rarity_class
-			       END
-			  FROM fish_active_boost b
-			  LEFT JOIN fish_paint p ON p.loc=b.loc AND p.fish_key=b.fish_key`)
+			SELECT b.loc,b.fish_key,b.boost,b.rarity_class
+			  FROM fish_active_boost b`)
 		if err == nil {
 			for rows.Next() {
 				var b store.FishActiveBoost
@@ -109,12 +99,15 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 			_ = rows.Close()
 		}
 		// 缺省分档跟随当前画笔基础权重；自定义权重也不需要额外写表。
-		paintRows, paintErr := s.DB.SQL.QueryContext(ctx, `SELECT loc,fish_key,weight FROM fish_paint`)
+		paintRows, paintErr := s.DB.SQL.QueryContext(ctx, `
+			SELECT p.loc,p.fish_key,p.weight,COALESCE(e.diel_curve,'')
+			  FROM fish_paint p
+			  LEFT JOIN fish_ecology e ON e.fish_key=p.fish_key`)
 		if paintErr == nil {
 			for paintRows.Next() {
-				var loc, fishKey string
+				var loc, fishKey, dielCurve string
 				var weight float64
-				if paintRows.Scan(&loc, &fishKey, &weight) != nil || weight <= 0 {
+				if paintRows.Scan(&loc, &fishKey, &weight, &dielCurve) != nil || weight <= 0 {
 					continue
 				}
 				if all[loc] != nil {
@@ -124,7 +117,7 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 				} else {
 					all[loc] = make(map[string]store.FishActiveBoost)
 				}
-				boost, rarity := fishActiveBoostDefault(weight)
+				boost, rarity := fishActiveBoostDefault(weight, dielCurve)
 				all[loc][fishKey] = store.FishActiveBoost{
 					Loc: loc, FishKey: fishKey, Boost: boost, RarityClass: rarity,
 				}
@@ -140,15 +133,8 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 	return 0, 0, false
 }
 
-func fishActiveBoostDefault(weight float64) (boost float64, rarityClass int64) {
-	switch {
-	case weight <= 5:
-		return 3, 1
-	case weight <= 12:
-		return 6, 2
-	default:
-		return 12, 4
-	}
+func fishActiveBoostDefault(weight float64, dielCurve string) (boost float64, rarityClass int64) {
+	return baitfirst.HotspotBoostFor(weight, dielCurve)
 }
 
 // invalidateFishActiveBoosts 清倍率缓存，供后台单鱼编辑与 reload_tunables 后失效。

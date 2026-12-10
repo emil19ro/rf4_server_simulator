@@ -135,7 +135,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	// 与判鱼同序算点位真实权重：底权重 → 手涂热点零和 → 环境意愿。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
 	ck := paint.CellKey(gx, gz)
-	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜，与判鱼共用同一求和函数。
+	// denomBase 为本格在场鱼基础权重之和（手涂后、热点前），与判鱼共用同一求和函数。
 	denomKeys := make([]string, 0, len(roster))
 	denomWts := make([]float64, 0, len(roster))
 	presentWeight := 0.0
@@ -160,7 +160,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
-		// 分母基准在热点折算前收集，随后与判鱼共用同一函数按昼夜求和。
+		// 分母基准在热点折算前收集，随后与判鱼共用同一函数直接求和。
 		denomKeys = append(denomKeys, key)
 		denomWts = append(denomWts, base)
 		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
@@ -195,13 +195,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, func(key string) float64 {
-		if !ecologyOn {
-			return 1
-		}
-		row := ecology[key]
-		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
-	})
+	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
 
 	fishName := names[fishKey]
 	if fishName == "" {

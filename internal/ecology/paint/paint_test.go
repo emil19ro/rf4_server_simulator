@@ -328,7 +328,7 @@ func (d *zoneConfigDeps) UpdateFishBoost(context.Context, string, string, float6
 	return nil
 }
 func (d *zoneConfigDeps) FishBoostFor(context.Context, string, string) (float64, string, bool) {
-	return 12, "fish_config_all_20261202_tier3_6_12", true
+	return 3.75, "fish_config_all_20261202_tier6_8_15", true
 }
 func (d *zoneConfigDeps) Hotspots(context.Context, string) ([]HotSpotRow, error) { return nil, nil }
 func (d *zoneConfigDeps) TunableGet(context.Context, string) (string, bool, error) {

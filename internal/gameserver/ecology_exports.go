@@ -88,21 +88,16 @@ func ExportedFishDielWeight(fishKey string, hour int64, dielCurve string, dielMa
 	}, hour)
 }
 
-// ExportedBaitFirstDenomSum 对「手涂格筛选后的基准权重」按昼夜求和，得到抽鱼概率分母。
-// 判鱼链与后台三个诊断接口共用本函数，保证分母口径一致：生态开启时按每条鱼的昼夜曲线
-// 叠权重（profile.Enabled 不参与分母），关闭时直接用基准权重；非正/非法权重不计入。
-// dielOf 由调用方按自己的生态数据来源提供每条鱼此刻的昼夜系数。
-func ExportedBaitFirstDenomSum(keys []string, wts []float64, dielOf func(key string) float64) float64 {
+// ExportedBaitFirstDenomSum 对「手涂格筛选后的在场鱼基准权重」直接求和，得到抽鱼概率分母。
+// 判鱼链与后台三个诊断接口共用本函数，保证分母口径一致；昼夜、热点、窝料、环境、
+// 食性折算只作用在分子上，各一次。非正/非法权重不计入。
+func ExportedBaitFirstDenomSum(keys []string, wts []float64) float64 {
 	denom := 0.0
-	for i, key := range keys {
-		w := wts[i]
+	for _, w := range wts {
 		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
 			continue
 		}
-		w *= dielOf(key)
-		if w > 0 && !math.IsNaN(w) && !math.IsInf(w, 0) {
-			denom += w
-		}
+		denom += w
 	}
 	return denom
 }

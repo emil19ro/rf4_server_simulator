@@ -17,7 +17,7 @@ import (
 
 // 饵落点查看：按编辑器点选的 8m 格，给出当前鱼饵下所有本图鱼种的点位权重。
 // 口径与生态化发鱼链一致：
-//   画笔格后的基准权重 × 昼夜 → 概率分母；
+//   画笔格后的在场鱼基础权重之和 → 概率分母；
 //   再由热点/窝料/钓点/环境/食性修正候选分子。
 // 分母含不吃这款饵的本格在场鱼；热点与环境等只改分子。
 // suppress/inhibit/污染池已废弃；诊断接口只读，不掷骰、不写库。
@@ -87,14 +87,10 @@ func baitDropClamp(v, lo, hi float64) float64 {
 func (s *Server) ecologyPaintBoosts(ctx context.Context, loc string) map[string]float64 {
 	out := map[string]float64{}
 	rows, err := s.db.SQL.QueryContext(ctx, `
-		SELECT p.fish_key,
-		       CASE
-		           WHEN b.source LIKE 'fish_config_all%' AND p.weight>0 THEN
-		               CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END
-		           ELSE COALESCE(b.boost, CASE WHEN p.weight<=5 THEN 3 WHEN p.weight<=12 THEN 6 ELSE 12 END)
-		       END
+		SELECT p.fish_key, COALESCE(b.boost,0), p.weight, COALESCE(e.diel_curve,'')
 		  FROM fish_paint p
 		  LEFT JOIN fish_active_boost b ON b.loc=p.loc AND b.fish_key=p.fish_key
+		  LEFT JOIN fish_ecology e ON e.fish_key=p.fish_key
 		 WHERE p.loc=?`, loc)
 	if err != nil {
 		return out
@@ -102,8 +98,16 @@ func (s *Server) ecologyPaintBoosts(ctx context.Context, loc string) map[string]
 	defer rows.Close()
 	for rows.Next() {
 		var key string
-		var boost float64
-		if rows.Scan(&key, &boost) == nil && boost > 0 {
+		var boost, weight float64
+		var dielCurve string
+		if rows.Scan(&key, &boost, &weight, &dielCurve) != nil {
+			continue
+		}
+		// 库里有固定值就直接用；缺行时才按同一公式现算兜底。
+		if boost <= 0 {
+			boost, _ = baitfirst.HotspotBoostFor(weight, dielCurve)
+		}
+		if boost > 0 {
 			out[key] = boost
 		}
 	}
@@ -286,7 +290,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
 	// suppress / inhibit / 污染池已废弃。
 	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
-	// denomBase 为本格在场鱼基准权重和（手涂后、热点前）× 昼夜，与判鱼共用同一求和函数。
+	// denomBase 为本格在场鱼基础权重之和（手涂后、热点前），与判鱼共用同一求和函数。
 	denomKeys := make([]string, 0, len(roster))
 	denomWts := make([]float64, 0, len(roster))
 	envBase := make(map[string]float64, len(roster))
@@ -312,7 +316,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 			continue
 		}
-		// 分母基准在热点折算前收集，随后与判鱼共用同一函数按昼夜求和。
+		// 分母基准在热点折算前收集，随后与判鱼共用同一函数直接求和。
 		denomKeys = append(denomKeys, key)
 		denomWts = append(denomWts, base)
 
@@ -345,13 +349,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			envBase[key] = base
 		}
 	}
-	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts, func(key string) float64 {
-		if !ecologyOn {
-			return 1
-		}
-		row := ecology[key]
-		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
-	})
+	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
 
 	// companion 证据与官服渔获占比共同决定好/中/差档，顺序与 baitFirstTier 一致。
 	evidence := map[string][]baitDropEvidence{}

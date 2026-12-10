@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	baitfirst "rf4server/internal/ecology/baitfirst"
 	"rf4server/internal/ecology/paint"
 )
 
@@ -212,7 +213,7 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		if boost.Boost <= 0 {
 			return fmt.Errorf("%s 热点倍率必须大于 0", fishKey)
 		}
-		_, rarityClass := defaultFishActiveBoost(weights[fishKey])
+		rarityClass := baitfirst.RarityClassForWeight(weights[fishKey])
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
 			 VALUES(?,?,?,?,?,?)`,
