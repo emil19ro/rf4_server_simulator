@@ -19,8 +19,10 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -100,8 +102,9 @@ const (
 	joinLoginEndpoint = "/api/join-login"
 	// joinSessionEndpoint 启动器校验缓存会话是否仍有效的接口。
 	joinSessionEndpoint = "/api/join-session"
-	// maxJoinLoginBody 登录表单体积上限。
-	maxJoinLoginBody = 8 << 10
+	// maxLoginBody 是登录类请求（/api/join-login、/api/join-session、/login.php）
+	// 的表单体上限，统一 8 KiB。
+	maxLoginBody = 8 << 10
 )
 
 // joinLoginResponse 是 /api/join-login 的成功响应：账号信息 + 拍平后的配置字段。
@@ -476,7 +479,7 @@ func (s *LoginServer) handleJoinSession(w http.ResponseWriter, r *http.Request) 
 		writeJoinLoginError(w, http.StatusServiceUnavailable, "token store unavailable")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxJoinLoginBody)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	if err := r.ParseForm(); err != nil {
 		writeJoinLoginError(w, http.StatusBadRequest, "invalid session form")
 		return
@@ -539,7 +542,7 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 		writeJoinLoginError(w, http.StatusServiceUnavailable, "token store unavailable")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxJoinLoginBody)
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
 	if err := r.ParseForm(); err != nil {
 		writeJoinLoginError(w, http.StatusBadRequest, "invalid form data")
 		return
@@ -723,6 +726,9 @@ func (s *LoginServer) PortalAddr() string {
 
 func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	loginRequests.Inc()
+	// 客户端可能把 login/password 放在 URL query，也可能放在 POST form body。
+	// ParseForm 一次读出 body 并合并 query；解析前限制体积，避免畸形请求无上限占用内存。
+	s.parseLoginForm(w, r)
 	_ = r.Body.Close()
 
 	var userid int64
@@ -831,6 +837,154 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		"userid", userid, "region", s.cfg.Region, "realtime", advHost)
 }
 
+// parseLoginForm 解析 query 与 form body，并在「参与了凭据判断却取不出可用凭据」时留痕。
+//
+// 不变量：只要请求里**出现过**凭据字段（login/password，query 或 body 都算），
+// 却最终没能得出可用凭据，就必然落到 default 分支按来源 IP 分配 UID ——
+// 这种情况下必须有一条 warn，否则用户看到的是「登进去了，但不是我的号」，
+// 日志里没有任何痕迹。
+//
+// 完全不带任何凭据字段的老请求（纯设备身份）保持静默：那是既有的兼容路径，
+// 不是退化，打 warn 只会把日志变成噪音。
+func (s *LoginServer) parseLoginForm(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxLoginBody)
+	bodyErr := r.ParseForm()
+
+	// query 的转义错误会被 ParseForm 静默吞掉（出错的那一对参数直接丢弃），
+	// 与有没有 body 无关，也不体现在它返回的错误里，所以要单独判一次。
+	// 两处错误来源不同、排查方向也不同，必须用不同文案分开报。
+	if queryErr := queryParseError(r); queryErr != nil {
+		s.log.Warn("登录 URL query 解析失败，出错的参数已被丢弃",
+			"remote", r.RemoteAddr, "path", r.URL.Path,
+			"query_keys", queryKeys(r.URL.Query()),
+			"raw_query_len", len(r.URL.RawQuery), "err", queryErr)
+	} else if bodyErr != nil {
+		s.log.Warn("登录请求的参数解析失败，出错的参数已被丢弃",
+			"remote", r.RemoteAddr, "path", r.URL.Path,
+			"content_type", r.Header.Get("Content-Type"), "err", bodyErr)
+	}
+
+	// login_token.php 是免密续登路径，只从 URL query 读取 token；
+	// 下面的账号密码告警不适用于它，但上面的 query 解析错误仍要保留。
+	if strings.Contains(r.URL.Path, "login_token.php") {
+		return
+	}
+
+	// login=return2 是旧客户端显式请求按来源地址分配 UID 的兼容路径，
+	// 不是「凭据不完整」，不要为它制造假告警。
+	if strings.TrimSpace(r.URL.Query().Get("login")) == "return2" {
+		return
+	}
+
+	hasBody := r.ContentLength != 0 || len(r.TransferEncoding) > 0
+	queryHas := queryHasCredentialField(r)
+	bodyHas := hasCredentialField(r.PostForm)
+
+	if hasBody {
+		switch {
+		case len(r.PostForm) == 0:
+			// body 一点表单都没解析出来（JSON、chunked 畸形、超限等）。
+			// 但 query 里可能有完整凭据（如老客户端把 login/password 放 query），
+			// 此时登录会成功绑定账号，不能留下「凭据不会被采用」的假告警。
+			if hasUsableCredentials(r) {
+				return
+			}
+			s.log.Warn("登录请求带 body 但未解析出表单字段，凭据不会被采用",
+				"remote", r.RemoteAddr, "path", r.URL.Path,
+				"content_type", r.Header.Get("Content-Type"),
+				"content_length", r.ContentLength,
+				"transfer_encoding", r.TransferEncoding,
+				"parse_err", bodyErr)
+			return
+		case !bodyHas && !queryHas:
+			// body 和 query 都没有凭据字段名（典型是字段名写成 user/pass）。
+			s.log.Warn("登录请求的表单字段名不含 login/password，凭据不会被采用",
+				"remote", r.RemoteAddr, "path", r.URL.Path,
+				"content_type", r.Header.Get("Content-Type"),
+				"post_form_keys", formKeys(r.PostForm),
+				"query_keys", queryKeys(r.URL.Query()))
+			return
+		}
+	} else if !queryHas {
+		// 既没 body 也没凭据字段：既有的按设备身份分配路径，保持静默。
+		return
+	}
+
+	if hasUsableCredentials(r) {
+		return
+	}
+
+	// 凭据字段出现过，但取不出可用的（只带 login、只带 password、值只有空白…）。
+	// 一定会走 default，必须留痕。
+	s.log.Warn("登录凭据不完整，未能得出可用账号，将按来源地址分配 UID",
+		"remote", r.RemoteAddr, "path", r.URL.Path,
+		"content_type", r.Header.Get("Content-Type"),
+		"content_length", r.ContentLength,
+		"post_form_keys", formKeys(r.PostForm),
+		"query_keys", queryKeys(r.URL.Query()))
+}
+
+// queryParseError 单独解析 URL query，只用于把「query 编码错误」与 body 错误分开。
+// ParseForm 内部对 query 的错误只体现在它的返回值里、且与 body 错误混在一起，
+// 两者来源不同、排查方向也不同，所以要单独判一次。
+func queryParseError(r *http.Request) error {
+	if r.URL.RawQuery == "" {
+		return nil
+	}
+	_, err := url.ParseQuery(r.URL.RawQuery)
+	return err
+}
+
+// queryHasCredentialField 判断 URL query 里是否出现过 login/password 字段。
+func queryHasCredentialField(r *http.Request) bool {
+	q := r.URL.Query()
+	return q.Has("login") || q.Has("password")
+}
+
+// queryKeys 返回 query 的字段名，用于日志定位（不输出取值）。
+func queryKeys(q url.Values) []string {
+	if len(q) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(q))
+	for k := range q {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// hasCredentialField 判断表单里是否出现任一账号密码字段名。
+//
+// 不含 token：免密续登只接受 URL query 的 token，body 里的 token 不参与判断，
+// 否则会给这条「不从 body 取 token」的边界留下误导性日志。
+func hasCredentialField(form url.Values) bool {
+	if len(form) == 0 {
+		return false
+	}
+	return form.Has("login") || form.Has("password")
+}
+
+// hasUsableCredentials 判断这次请求是否真能取出账号密码（query 或 body 均可）。
+func hasUsableCredentials(r *http.Request) bool {
+	login := loginParam(r, "login")
+	password := loginParam(r, "password")
+	return login != "" && login != "return2" && password != ""
+}
+
+// formKeys 只返回表单字段名，用于日志定位「字段名不对」，不泄漏取值。
+func formKeys(form url.Values) []string {
+	if len(form) == 0 {
+		return nil
+	}
+	keys := make([]string, 0, len(form))
+	for k := range form {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
 func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {
 	// 从共享存储获取下一个 userid；共享存储不可用时退化为进程内序号。
 	if v, err := s.store.NextUserid(ctx); err == nil {
@@ -846,24 +1000,32 @@ func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {
 // 4.0.25034 客户端带凭据；旧部署/测试客户端可能不带（纯设备身份）。
 // 只有真的带了凭据才走账号校验，避免把「没填账号」误判成「密码错」。
 func (s *LoginServer) hasCredentials(r *http.Request) bool {
-	query := r.URL.Query()
-	login := strings.TrimSpace(query.Get("login"))
-	return login != "" && login != "return2" && strings.TrimSpace(query.Get("password")) != ""
+	login := strings.TrimSpace(loginParam(r, "login"))
+	return login != "" && login != "return2" && strings.TrimSpace(loginParam(r, "password")) != ""
 }
 
-// credentialsValid 校验客户端登录的 login/password 查询参数。
+// loginParam 读登录参数，URL query 与 POST form body 一视同仁。
 //
-// 4.0.25034 客户端送 password 为 40 字符 SHA1 十六进制。
-// login=return2 是旧版明文 HTTP 引导探测，不带密码，只在兼容口接受。
-func (s *LoginServer) credentialsValid(r *http.Request) bool {
-	query := r.URL.Query()
-	login := strings.TrimSpace(query.Get("login"))
-	password := strings.TrimSpace(query.Get("password"))
-
-	if login == "return2" {
-		return clientPlainHTTP(r)
+// 客户端可能把 login/password 放在 query（老客户端）或放在 form body（新封装）。
+// 只读 query 会让 body 里的凭据被静默忽略，登录请求落到「按来源 IP 分配 UID」
+// 的兼容分支，表现为「后台建好账号却登不到该账号上」。
+//
+// 「query 优先」按每个 key 独立、以 **TrimSpace 后非空**为准，不用
+// URL.Query().Has：
+//   - 有些封装会先拼出 `?login=&password=` 再把真实凭据放进 body，把空值算作
+//     「query 已表态」会让凭据被丢弃、重新落回按 IP 分号；
+//   - 但纯空白（`?login=%20`）同样没有意义，若不跳过，body 里的真实凭据就永远
+//     读不到，结果是 200 + 别人的号且零日志。
+//
+// 因此判定口径是「去掉首尾空白后还有内容」，空串与纯空白都视为未指定。
+func loginParam(r *http.Request, key string) string {
+	if v := strings.TrimSpace(r.URL.Query().Get(key)); v != "" {
+		return v
 	}
-	return s.passwordCredentialsValid(r.Context(), login, password)
+	if r.Form != nil {
+		return strings.TrimSpace(r.Form.Get(key))
+	}
+	return ""
 }
 
 // passwordCredentialsValid 按「账号表优先、配置账号兜底」校验密码。
@@ -897,8 +1059,8 @@ func (s *LoginServer) passwordCredentialsValid(ctx context.Context, login, passw
 // 账号库命中时用账号的固定 UID（多账号各自独立存档）；
 // 配置账号（兼容旧部署）仍按来源 IP 解析。
 func (s *LoginServer) authenticate(r *http.Request) (int64, bool) {
-	login := strings.TrimSpace(r.URL.Query().Get("login"))
-	password := strings.TrimSpace(r.URL.Query().Get("password"))
+	login := strings.TrimSpace(loginParam(r, "login"))
+	password := strings.TrimSpace(loginParam(r, "password"))
 	if login == "return2" {
 		// 旧版明文 HTTP 引导探测：不带密码，只在兼容口接受。
 		if !clientPlainHTTP(r) {
@@ -947,6 +1109,10 @@ func (s *LoginServer) lookupAccount(ctx context.Context, username string) (store
 }
 
 // tokenLoginInfo 用网关 token 存储校验免密续登 token。
+//
+// 免密续登的 token **只从 URL query 读**：这是既有的客户端契约，本改动不改它。
+// 把 token 也扩成接受 body 会扩大鉴权接受面（多一个凭据来源），
+// 属于需要单独 spec 与测试的行为变更，不在「登录凭据解析」的范围内。
 func (s *LoginServer) tokenLoginInfo(r *http.Request) (TokenInfo, bool) {
 	token := strings.TrimSpace(r.URL.Query().Get("token"))
 	if token == "" {
@@ -1010,7 +1176,7 @@ func (s *LoginServer) rejectLogin(w http.ResponseWriter, r *http.Request, reason
 	loginErrors.Inc()
 	s.log.Warn("登录被拒绝",
 		"reason", reason, "remote", r.RemoteAddr, "path", r.URL.Path,
-		"login", r.URL.Query().Get("login"))
+		"login", loginParam(r, "login"))
 	xml := loginFailedXML
 	if clientPlainHTTP(r) {
 		xml = legacyLoginFailedXML

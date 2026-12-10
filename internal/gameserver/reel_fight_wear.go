@@ -630,10 +630,11 @@ func (s *Server) applyLeaderStressWear(ctx context.Context, uid int64, w *fightR
 	if next >= row.Durability {
 		return
 	}
-	if err := s.DB.SetItemDurability(ctx, row.GUID, next); err != nil {
+	// 走 persistItemDurability：只更新 item.durability 列不会推进版本戳，
+	// 客户端 4/22 按版本比较跳过配置替换，搏鱼仍用未磨损的旧强度（issue #573）。
+	if err := s.persistItemDurability(ctx, row, next); err != nil {
 		return
 	}
-	row.Durability = next
 	w.leaderGUID = leaderGUID
 }
 

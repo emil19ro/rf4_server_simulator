@@ -39,7 +39,7 @@ Run `加入服务器.cmd` or:
 bin\join.exe
 ```
 
-For local play use `127.0.0.1:443` and the default player account `player` / `player123`. For LAN play, enter the address supplied by the host. The join tool validates the server configuration, prepares the certificate, hosts file, and game session, then launches the client. Allow the Windows UAC prompt if it appears, and select `rf4_x64.exe` if the client is not found automatically.
+For local play use `127.0.0.1:443`. Prefer an account created in the admin panel; when the account table has no match, the compatibility account `gateway.login_account` / `login_password` (template default `player` / `player123`) still works — change it before exposing the server to a LAN. For LAN play, enter the address supplied by the host. The join tool validates the server configuration, prepares the certificate, hosts file, and game session, then launches the client. Allow the Windows UAC prompt if it appears, and select `rf4_x64.exe` if the client is not found automatically.
 
 ## 5. Admin panel
 

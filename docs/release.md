@@ -30,27 +30,16 @@ rf4ss 的 GitHub Release 和 Preview 工作流会自动下载对应通道的最�
 
 ## 完整包布局
 
-```text
-rf4_server_simulator-<version>-windows-amd64/
-├── 启动服务器.cmd
-├── 加入服务器.cmd
-├── bin/
-│   ├── seed.exe
-│   ├── gameserver.exe
-│   ├── gateway.exe
-│   ├── admin.exe
-│   ├── launcher.exe          # OFCL
-│   ├── join.exe              # OFCL
-│   ├── join-config-key.exe   # OFCL
-│   └── join.json             # 本机服务端可信配置
-├── certs/
-│   ├── server.crt
-│   ├── server.key
-│   └── join-config.key
-├── config.yaml
-├── ofcl-package.json
-└── ...
-```
+完整包的文件落点、发布必需生成物与红线统一由
+[打包与部署规范](packaging-and-deploy.md) 维护，本文不重复抄写（两边各写一份必然漂移）。
+本节只说明**本流水线负责产出其中哪些部分**：
+
+- `启动服务器.cmd`、`快速开始.txt`：`.github/scripts/stage-windows-quickstart.sh`
+- `加入服务器.cmd`、`bin/join.json`、`certs/join-config.key`、`ofcl-package.json`：
+  `tools/stage_ofcl_package.py`
+- `config.yaml`、`certs/server.{crt,key}`、`version.json`、`发布说明.md`：
+  `build-release.sh` / `build-preview.sh`
+- `README.md`、`LICENSE`、`docs/*.md`、`server_data/`：`tools/stage_preview.py`
 
 ## 源码构建
 

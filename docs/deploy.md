@@ -152,7 +152,7 @@ bin\gateway.exe -config config.yaml
 
 手动运行这两个进程不会启动管理控制台；管理控制台随 `launcher` 的 9500 统一入口提供。
 
-Windows 发布包默认本地开发凭据为管理员 `admin` / `admin123`、玩家 `player` / `player123`；源码部署使用配置中的账号和密码。默认凭据与默认 `admin.jwt_secret` 只适用于本机：独立管理后台的 `admin.http_addr` 默认绑定 `127.0.0.1:8080`，确需局域网访问时才显式改成 `:8080`。对于任何未与本地计算机隔离的环境，请在 `config.yaml` 中替换凭据和密钥。
+Windows 发布包默认本地开发凭据为管理员 `admin` / `admin123`；玩家账号优先用后台创建，`gateway.login_account` / `login_password`（模板默认 `player` / `player123`）只是账号库未命中时的兼容回退，须在开服前改掉；源码部署使用配置中的账号和密码。默认凭据与默认 `admin.jwt_secret` 只适用于本机：独立管理后台的 `admin.http_addr` 默认绑定 `127.0.0.1:8080`，确需局域网访问时才显式改成 `:8080`。对于任何未与本地计算机隔离的环境，请在 `config.yaml` 中替换凭据和密钥。
 
 ## 部署后自证版本
 

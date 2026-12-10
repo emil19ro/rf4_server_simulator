@@ -187,7 +187,12 @@ func (s *Server) persistItemDurability(ctx context.Context, row *store.Item, dur
 	}
 	idx := fieldIdxByCS(row.WireClass, csDurability)
 	if idx >= 0 {
-		if !setWireFloat(fields, row.WireClass, idx, durability) {
+		// 字段已是目标值时 setWireFloat 返回 false，不能当成写入失败：
+		// 版本戳仍要推进，否则客户端按版本比较跳过配置替换，继续用旧强度。
+		switch fieldOpAt(row.WireClass, idx) {
+		case "FLOAT", "DOUBLE", "U32":
+			setWireFloat(fields, row.WireClass, idx, durability)
+		default:
 			return fmt.Errorf("耐久字段写入失败: class=%s idx=%d", row.WireClass, idx)
 		}
 	}

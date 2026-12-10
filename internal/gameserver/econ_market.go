@@ -1965,14 +1965,21 @@ var wearPerCatch = map[string]float64{
 	"default": 0.0006, // 其它组件
 }
 
-// slotWearKey 将组件槽位映射到磨损类别。
+// slotWearKey 是历史槽位序号（1~8）到磨损类别的映射，与生产槽位不一致：
+// 生产 rig_component.slot 写的是品类码（serverdb.go:521；投影见 rigops.go:840/855），
+// 实测轮(6)→lure 0.0008，主线(11)/钩(12)/拟饵(17)/浮漂(28)→default 0.0006；
+// 竿是父级，不在组件投影里，不走这张表。
+// 另外本函数只被未注册的 fishingEnd 调用，线上 14/4 磨损走 prepareCatchWear
+// （catch_settlement.go，已写字段并推进版本戳），因此这张表的错位只影响休眠路径。
+// 对齐键位会改动磨损扣减量，属独立问题，不在 #573（版本戳）修复范围内。
 var slotWearKey = map[int64]string{
 	1: "line", 2: "line", 3: "hook", 4: "bait", 5: "float",
 	6: "lure", 7: "lure", 8: "lure",
 }
 
 // wearRigForCatch 在 14/4 成功后降低钓组各组件的耐久。
-// 4/5 重建以 item.durability 列为准，更新该列即可同步字段。
+// 必须走 persistItemDurability：只更新 item.durability 列不会推进版本戳，
+// 客户端 4/22 按版本比较跳过配置替换，搏鱼仍用未磨损的旧强度（issue #573）。
 func (s *Server) wearRigForCatch(ctx context.Context, rigGUID string) {
 	if rigGUID == "" || s.DB == nil {
 		return
@@ -1997,14 +2004,17 @@ func (s *Server) wearRigForCatch(ctx context.Context, rigGUID string) {
 		if err != nil || row == nil {
 			continue
 		}
-		newD := math.Max(0.0, row.Durability-amount)
-		if math.Abs(newD-row.Durability) < 1e-9 {
+		before := row.Durability
+		newD := math.Max(0.0, before-amount)
+		if math.Abs(newD-before) < 1e-9 {
 			continue
 		}
-		if err := s.DB.SetItemDurability(ctx, row.GUID, newD); err == nil {
-			s.log.Info("钓获磨损", "guid", shortGUID(row.GUID),
-				"类别", key, "耐久", fmt.Sprintf("%.4f->%.4f", row.Durability, newD))
+		if err := s.persistItemDurability(ctx, row, newD); err != nil {
+			s.log.Warn("钓获磨损写库失败", "guid", shortGUID(row.GUID), "err", err)
+			continue
 		}
+		s.log.Info("钓获磨损", "guid", shortGUID(row.GUID),
+			"类别", key, "耐久", fmt.Sprintf("%.4f->%.4f", before, newD))
 	}
 }
 
