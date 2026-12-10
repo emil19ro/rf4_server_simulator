@@ -1014,6 +1014,8 @@
  "admin.tuning.hint": "Messages du chat",
  "admin.tuning.hint_2": "Messages affichés dans le chat pendant la pêche.",
  "admin.tuning.hint_3": "Afficher l'espèce et le poids lors d'une touche",
+ "admin.tuning.lure_spit_chat": "Message quand le poisson recrache le leurre",
+ "admin.tuning.lure_spit_chat_help": "Affiche un message de poisson perdu quand un poisson recrache le leurre sans avoir jamais été ferré ; désactivé par défaut, comme le silence officiel. L'activation n'ajoute que ce message : les décrochages et la compensation gros poisson restent inchangés.",
  "admin.tuning.max": "Attente maximale, bon appât (régulation par efficacité de l'appât)",
  "admin.tuning.max_10": "Attente maximale en secondes du moulinet au leurre avec un mauvais appât ou une action manifestement inadaptée, hors limite d'« Attente maximale au leurre ».",
  "admin.tuning.max_11": "Attente maximale, appât moyen (régulation par efficacité de l'appât)",

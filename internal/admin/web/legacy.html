@@ -452,6 +452,7 @@ const TUNABLE_DEFS=[
   ['release_xp_ratio','放生经验比例',0.5,'放生时拿到入护经验的几成，0.5=一半'],
   ['fish_escape_taunt','跑鱼提示',1,'1=随机嘲讽文案；0=回退官方“鱼脱钩了”模板'],
   ['fish_hooked_chat','上钩播报',0,'确认鱼已挂钩时仅向本人显示快捷栏竿号、鱼种和克级重量；默认关闭'],
+  ['lure_spit_chat','叼住吐出播报',0,'路亚鱼叼住饵又吐出（咬饵未咬钩）时补一条跑鱼提示；默认关闭=官方静默。开启后只多这条播报，不计脱钩数、不触发大鱼脱钩补偿'],
   ['condition_health_enabled','健康动态（饥寒掉血）',1,'0=关闭：饿/冻不再掉血、生命恒满血；药品（Sorbimax）不扣数量也无恢复效果。1=饥饿或严寒时生命条缓慢下降，脱离后缓慢自愈'],
   ['condition_fishing_pause_enabled','垂钓中精力停摆',1,'0=关闭：竿在水里时精力照常自然恢复；1=竿在水里时精力暂停恢复，收竿后照常快速回满'],
   ['loot_box_enabled','钓获礼包开关',0,'默认关闭；1=钓上鱼按概率开礼包'],
@@ -1195,6 +1196,10 @@ async function loadTunables(){
    const on=parseFloat(String(t[key]??'1'))>0;
    return `<div class="tunable-field"><div><label for="tun_fish_escape_taunt">${esc(label)}</label><div class="tunable-hint">${esc(hint)}</div></div><div><button class="btn sm" id="tun_fish_escape_taunt" style="min-width:230px;${on?'background:#2f7d4f;border-color:#2f7d4f':'opacity:.6'}" onclick="saveTunableVal('fish_escape_taunt',${on?0:1})">${on?'嘲讽文案：开（点击关闭）':'官方“鱼脱钩了”（点击开启嘲讽）'}</button></div></div>`;
   }
+  if(key==='lure_spit_chat'){
+   const on=parseFloat(String(t[key]??def))>0;
+   return `<div class="tunable-field"><div><label for="tun_lure_spit_chat">${esc(label)}</label><div class="tunable-hint">${esc(hint)}</div></div><div><button class="btn sm" id="tun_lure_spit_chat" style="min-width:230px;${on?'background:#2f7d4f;border-color:#2f7d4f':'opacity:.6'}" onclick="saveTunableVal('lure_spit_chat',${on?0:1})">${on?'叼住吐出播报：开（点击关闭）':'叼住吐出播报：关（点击开启）'}</button></div></div>`;
+  }
   if(key==='hook_nibble_enabled'){
     const on=parseFloat(String(t[key]??def))>0;
     return `<div class="tunable-field"><div><label for="tun_hook_nibble_enabled">${esc(label)}</label><div class="tunable-hint">${esc(hint)}</div></div><div><button class="btn sm" id="tun_hook_nibble_enabled" style="min-width:230px;${on?'background:#2f7d4f;border-color:#2f7d4f':'opacity:.6'}" onclick="saveTunableVal('hook_nibble_enabled',${on?0:1})">${on?'嘬饵机制：开（点击关闭）':'嘬饵机制：关（点击开启）'}</button></div></div>`;
@@ -1228,7 +1233,7 @@ async function loadTunables(){
     ['经验与结算','改后只对新结算的鱼生效，已入护的不重算',['xp_gain','release_xp_ratio']],
     ['钓获掉卡','本地自定概率；最多 30 秒生效，重连或重复结算不补抽',['card_drop_normal','card_drop_star','card_drop_blue','card_drop_rare_scale']],
     ['钓获礼包','钓上鱼当场开箱，奖励直接进背包并播报',['loot_box_enabled','loot_box_chance','loot_box_trophy_guarantee']],
-    ['聊天通知','跑鱼提示与上钩播报分别设置；保存后最多 30 秒生效',['fish_escape_taunt','fish_hooked_chat']],
+    ['聊天通知','跑鱼提示、上钩播报与叼住吐出播报分别设置；保存后最多 30 秒生效',['fish_escape_taunt','fish_hooked_chat','lure_spit_chat']],
   ],
   spawnCard:true},
   {id:'event',tab:'限时活动',sub:'新年 · 周年 · 分支与结束时间',groups:[

@@ -1014,6 +1014,8 @@
  "admin.tuning.hint": "聊天提示",
  "admin.tuning.hint_2": "钓鱼时在聊天栏里显示的提示。",
  "admin.tuning.hint_3": "中鱼时提示鱼种和重量",
+ "admin.tuning.lure_spit_chat": "叼住吐出播报",
+ "admin.tuning.lure_spit_chat_help": "路亚鱼叼住饵又吐出（咬饵未咬钩）时补一条跑鱼提示；默认关闭，保持官方静默。开启后只多这条播报，不计脱钩数、不触发大鱼脱钩补偿。",
  "admin.tuning.max": "好饵等待上限（饵效控速）",
  "admin.tuning.max_10": "差饵或明显不对口的动作下路亚轮的等待上限秒，不受「路亚最长等待」约束。",
  "admin.tuning.max_11": "中饵等待上限（饵效控速）",

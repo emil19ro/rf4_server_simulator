@@ -1892,11 +1892,17 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 			if f0 == 1 {
 				// 阶段一吐饵：鱼从未真正挂牢——官方无播报、不计 escapes、
 				// 不触发大鱼脱钩补偿；咬饵拉扯照样磨轮，重排照常。
+				// lure_spit_chat=1 只补播报，统计与补偿口径不变。
 				fid := ""
 				if pending != nil {
 					fid = shortGUID(pending.FishGUID)
 				}
-				ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），官方静默", "f0", f0, "fish", fid)
+				if srv.tunableF("lure_spit_chat", 0) > 0 {
+					srv.notifyFishEscape(ctx.Sess, pending, "脱钩离开")
+					ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），按 lure_spit_chat 播报", "f0", f0, "fish", fid)
+				} else {
+					ctx.Log.Info("14/12 叼住吐出（咬饵未咬钩），官方静默", "f0", f0, "fish", fid)
+				}
 			} else {
 				srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 				srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)

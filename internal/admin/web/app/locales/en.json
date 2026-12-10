@@ -1014,6 +1014,8 @@
  "admin.tuning.hint": "Chat notices",
  "admin.tuning.hint_2": "Notices shown in chat while fishing.",
  "admin.tuning.hint_3": "Announce species and weight when a fish is hooked",
+ "admin.tuning.lure_spit_chat": "Chat when a fish spits the lure",
+ "admin.tuning.lure_spit_chat_help": "Post a fish-lost line when a lure fish spits the bait without ever being hooked; off by default, matching the official silence. It only adds the chat line: escapes and big-fish compensation stay unchanged.",
  "admin.tuning.max": "Good-bait upper wait (bait-paced)",
  "admin.tuning.max_10": "Upper wait bound in seconds for the lure reel with poor bait or a clearly mismatched action; not capped by \"Lure max wait\".",
  "admin.tuning.max_11": "Mid-tier upper wait (bait-paced)",

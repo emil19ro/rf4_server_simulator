@@ -126,6 +126,7 @@ const G = {
     main: [
       ['fish_escape_taunt', t('admin.tuning.t1241'), t('admin.tuning.close_2'), 1, 'bool'],
       ['fish_hooked_chat', t('admin.tuning.hint_3'), t('admin.tuning.fish_4'), 0, 'bool'],
+      ['lure_spit_chat', t('admin.tuning.lure_spit_chat'), t('admin.tuning.lure_spit_chat_help'), 0, 'bool'],
     ],
   },
 };
