@@ -8,6 +8,9 @@ package paint
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -32,6 +35,64 @@ type FishPaint struct {
 	// ZoneCells 是手涂热点格 [gx,gz]。区域鱼必须落在自己的活动区内，
 	// 全域鱼落在已涂水域格内；热点不得覆盖整块活动区（见 ValidateHotspot）。
 	ZoneCells [][2]int `json:"zone_cells,omitempty"`
+
+	// ===== 以下为本 PR 新增字段：只声明与提供纯计算方法，当前无任何调用方 =====
+	// FixedPoints 是这条鱼自己的热点几何：圆心 X/Z、半径 Radius、形状 Shape 与休眠 Dormant。
+	FixedPoints []FixedPoint `json:"zone_fixed_points,omitempty"`
+	// SharedPoints 是同科其它鱼同步过来的临时热点；水深带/权重/自身几何不跨鱼复制。
+	SharedPoints []FixedPoint `json:"zone_shared_points,omitempty"`
+	// DepthBands 是这条鱼适合的水深区间 [[min,max],...]（米，闭区间，可多段）。
+	DepthBands [][2]float64 `json:"zone_depth_bands,omitempty"`
+	// PrefDepth 是这条鱼在这张图上的最爱水深（米）；0 = 未设置。
+	PrefDepth float64 `json:"zone_pref_depth,omitempty"`
+}
+
+// FixedPoint 是一个固定点（热点区的代表落点），同时承载热点几何。
+// Active 表示「现在是否生效」——热点开关打开、未休眠且半径有效时为真。
+type FixedPoint struct {
+	GX     int    `json:"gx"`
+	GZ     int    `json:"gz"`
+	Active bool   `json:"active"`
+	Source string `json:"source,omitempty"`
+	// Radius 是热点半径（米，0=未设，按钓法规则现算）。路亚方块用它当该点的半宽。
+	Radius float64 `json:"radius,omitempty"`
+	// Shape 是该点位自己的形状：lure=路亚方块，round=圆。
+	// 空串由 area.go 的几何函数按圆处理；需要路亚方块语义时，调用方必须
+	// 按鱼的钓法/食性显式解析为 lure 后再调用，几何函数不依赖鱼种上下文。
+	Shape string `json:"shape,omitempty"`
+	// X/Z 是点的真实世界坐标（米，带小数）；GX/GZ 是派生值（floor(X/8)）。
+	// 不用 omitempty：0 是合法世界坐标，省掉会让读取方拿到 undefined 误回退格中心。
+	X float64 `json:"x"`
+	Z float64 `json:"z"`
+	// XPresent/ZPresent 记录原始 JSON 里是否带 x/z 字段，仅用于区分
+	// 「显式写的 0」与「旧数据缺坐标」。不参与序列化、不落库。
+	XPresent bool `json:"-"`
+	ZPresent bool `json:"-"`
+	// PX/PZ 是算出这个落饵点的玩家站位（世界米），缺省时省略。
+	PX float64 `json:"px,omitempty"`
+	PZ float64 `json:"pz,omitempty"`
+	// Hidden 只在编辑器里隐藏这个热点，不影响服务端判鱼。
+	Hidden bool `json:"hidden,omitempty"`
+	// Dormant 是热点休眠开关：休眠的热点不参与聚团。
+	Dormant bool `json:"dormant,omitempty"`
+}
+
+// UnmarshalJSON 在常规解析之外记录 x/z 字段是否出现：0 是合法坐标，
+// 必须能区分「显式写了 0」与「旧数据压根没有 x/z」。别名类型避免递归调用本方法。
+func (fp *FixedPoint) UnmarshalJSON(data []byte) error {
+	type plain FixedPoint
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*fp = FixedPoint(p)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	_, fp.XPresent = fields["x"]
+	_, fp.ZPresent = fields["z"]
+	return nil
 }
 
 // GlobalZonePoints 是全域鱼共享的通用点位；与区域鱼专属点位分表存储。
@@ -100,9 +161,12 @@ const (
 const (
 	CellM          = 8.0
 	FishCellAbsMax = 8192
-	ZoneCellM      = 8.0
-	ZoneSide       = 3
-	ZoneDays       = int64(3)
+	// FishWorldAbsMaxM 是 FixedPoint.X/Z 的世界坐标上限（米）。
+	// 8192 是格坐标上限（见 FishCellAbsMax），米数必须乘 CellM，不能混用。
+	FishWorldAbsMaxM = float64(FishCellAbsMax) * CellM
+	ZoneCellM        = 8.0
+	ZoneSide         = 3
+	ZoneDays         = int64(3)
 )
 
 const (
@@ -161,8 +225,10 @@ func (p *FishPaint) Validate() error {
 	if len(p.Color) > 32 {
 		return fmt.Errorf("颜色值过长")
 	}
-	if p.Mode == "area" && len(p.Cells) == 0 {
-		return fmt.Errorf("区域模式至少要涂一个格子")
+	// 区域鱼的活动区有两种来源：老库涂格 / 新库深度带。只要有一种就算配置了活动区。
+	// 兼容分支 PR-4 删除后，这里只保留深度带一种来源。
+	if p.Mode == "area" && len(p.Cells) == 0 && len(p.DepthBands) == 0 {
+		return fmt.Errorf("区域模式至少要涂一个格子或配置水深活动带")
 	}
 	if len(p.Cells) > MaxCells {
 		return fmt.Errorf("格子数超过上限 %d", MaxCells)
@@ -171,6 +237,13 @@ func (p *FishPaint) Validate() error {
 		if c[2] < 1 || c[2] > AbsMaxWeight {
 			return fmt.Errorf("格子权重需在 1–%d 之间", AbsMaxWeight)
 		}
+	}
+	// 固定点校验前先归一：现网库有历史脏点（少数点缺 x/z），归一会把它们回推成
+	// 合法世界坐标；不先归一会让「读→存」把历史数据误判为超范围而拒绝保存。
+	// NormalizeFixedPoints 幂等，store 两条写路径已在 Validate 前调用，这里重复无副作用。
+	p.NormalizeFixedPoints()
+	if err := p.ValidateFixedPoints(); err != nil {
+		return err
 	}
 	return p.ValidateHotspot()
 }
@@ -205,8 +278,9 @@ func (p *FishPaint) NormalizeZoneCells() {
 	p.ZoneCells = DedupPoints(p.ZoneCells)
 }
 
-// ValidateHotspot 校验手涂热点：区域鱼的热点必须全部落在自己的活动区格内，
-// 且不得覆盖整块活动区（至少留 1 格）；全域鱼/深水鱼的热点格数只受上限约束
+// ValidateHotspot 校验手涂热点：有 Cells 的区域鱼，热点必须全部落在自己的活动区格内，
+// 且不得覆盖整块活动区（至少留 1 格）；只有深度带的区域鱼没有 Cells 可对照，
+// 跳过这两条基于 Cells 的检查；全域鱼/深水鱼的热点格数只受上限约束
 // （水域归属由写入方结合水域标记校验）。空热点视为关闭，合法。
 func (p FishPaint) ValidateHotspot() error {
 	if len(p.ZoneCells) > MaxCells {
@@ -217,7 +291,9 @@ func (p FishPaint) ValidateHotspot() error {
 			return fmt.Errorf("热点格坐标超出合理范围（±%d）", FishCellAbsMax)
 		}
 	}
-	if p.Mode == "area" && len(p.ZoneCells) > 0 {
+	// 仅深度带的区域鱼没有 Cells 可对照：活动区由水深带表达，跳过下面两条
+	// 基于 Cells 的检查；坐标上限检查对所有鱼仍然生效。
+	if p.Mode == "area" && len(p.ZoneCells) > 0 && len(p.Cells) > 0 {
 		activity := map[[2]int]struct{}{}
 		for _, c := range p.Cells {
 			activity[[2]int{c[0], c[1]}] = struct{}{}
@@ -304,4 +380,308 @@ func (g GlobalZonePoints) PointsJSON() string {
 	}
 	b, _ := json.Marshal(g.Points)
 	return string(b)
+}
+
+// ===== 以下为本 PR 新增的热点/水深计算方法：纯新增，当前无调用方 =====
+
+// NormalizeFixedPoints 补齐旧数据缺失的世界坐标并归一化热点几何（精度/夹取/派生格号等）。
+// 只归一、不删点；去重由 DedupFixedPoints 单独负责。
+func (p *FishPaint) NormalizeFixedPoints() {
+	if len(p.FixedPoints) == 0 {
+		return
+	}
+	out := make([]FixedPoint, 0, len(p.FixedPoints))
+	for _, fp := range p.FixedPoints {
+		// 只在字段确实缺失时逐轴回推，0 是合法坐标不能被搬走。
+		if !fp.XPresent && fp.X == 0 {
+			fp.X = (float64(fp.GX) + 0.5) * CellM
+		}
+		if !fp.ZPresent && fp.Z == 0 {
+			fp.Z = (float64(fp.GZ) + 0.5) * CellM
+		}
+		fp.X = roundCoord(fp.X)
+		fp.Z = roundCoord(fp.Z)
+		// X/Z 是世界米数，上限是格上限 × CellM，不能直接用 FishCellAbsMax 夹取。
+		fp.X = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.X))
+		fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
+		fp.GX = int(math.Floor(fp.X / CellM))
+		fp.GZ = int(math.Floor(fp.Z / CellM))
+		fp.Source = strings.TrimSpace(fp.Source)
+		switch fp.Shape {
+		case "lure", "round":
+		default:
+			fp.Shape = ""
+		}
+		if fp.Radius < 0 {
+			fp.Radius = 0
+		}
+		if fp.Radius > 200 {
+			fp.Radius = 200
+		}
+		fp.Radius = roundCoord(fp.Radius)
+		out = append(out, fp)
+	}
+	p.FixedPoints = out
+}
+
+// FixedPointGeomKey 是热点的几何/来源键：保存时 Active 会被重算、休眠/隐藏也会变，
+// 保留历史重复名额时不能带这些易变状态。
+func FixedPointGeomKey(fp FixedPoint) string {
+	return fmt.Sprintf("%.1f/%.1f/%.1f/%s/%s",
+		roundCoord(fp.X), roundCoord(fp.Z), roundCoord(fp.Radius), fp.Shape, fp.Source)
+}
+
+// FixedPointDedupKey 是热点去重键：只认几何/状态完全一样的点，
+// 同坐标但半径或形状不同的两个点是两个独立热点。
+func FixedPointDedupKey(fp FixedPoint) string {
+	return fmt.Sprintf("%s/%.1f/%.1f/%t/%t/%t",
+		FixedPointGeomKey(fp), fp.PX, fp.PZ, fp.Active, fp.Hidden, fp.Dormant)
+}
+
+// DedupFixedPoints 去掉完全相同的重复点，只保留第一个。
+// preserve 可选：为库里已经存在的重复点保留原有名额。当前无调用方。
+func (p *FishPaint) DedupFixedPoints(preserve ...map[string]int) {
+	if len(p.FixedPoints) == 0 {
+		return
+	}
+	var quota map[string]int
+	if len(preserve) > 0 {
+		quota = preserve[0]
+	}
+	seen := map[string]int{}
+	out := make([]FixedPoint, 0, len(p.FixedPoints))
+	for _, fp := range p.FixedPoints {
+		k := FixedPointDedupKey(fp)
+		allow := 1
+		if n, ok := quota[FixedPointGeomKey(fp)]; ok && n > allow {
+			allow = n
+		}
+		if seen[k] >= allow {
+			continue
+		}
+		seen[k]++
+		out = append(out, fp)
+	}
+	p.FixedPoints = out
+}
+
+// FixedPointsJSON 供落库使用；空返回 "[]" 以便读侧区分「没存过」与「明确为空」。
+func (p FishPaint) FixedPointsJSON() string {
+	if len(p.FixedPoints) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(p.FixedPoints)
+	return string(b)
+}
+
+// SharedPointsJSON 供落库使用；同科临时热点整体替换，空返回 "[]"。
+func (p FishPaint) SharedPointsJSON() string {
+	if len(p.SharedPoints) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(p.SharedPoints)
+	return string(b)
+}
+
+// EffectiveHotspots 返回本鱼实际生效的全部热点几何：自身热点 + 同科临时热点。
+// 重复几何只保留一份；半径<=0 或休眠的点不算生效。当前无调用方。
+func (p FishPaint) EffectiveHotspots() []FixedPoint {
+	all := make([]FixedPoint, 0, len(p.FixedPoints)+len(p.SharedPoints))
+	seen := make(map[string]bool, cap(all))
+	add := func(fp FixedPoint) {
+		if fp.Radius <= 0 || fp.Dormant {
+			return
+		}
+		k := strconv.FormatFloat(roundCoord(fp.X), 'f', 1, 64) + "," +
+			strconv.FormatFloat(roundCoord(fp.Z), 'f', 1, 64) + "," +
+			strconv.FormatFloat(roundCoord(fp.Radius), 'f', 1, 64) + "," + fp.Shape
+		if seen[k] {
+			return
+		}
+		seen[k] = true
+		all = append(all, fp)
+	}
+	for _, fp := range p.FixedPoints {
+		add(fp)
+	}
+	for _, fp := range p.SharedPoints {
+		add(fp)
+	}
+	return all
+}
+
+func roundCoord(v float64) float64 { return math.Round(v*10) / 10 }
+
+// NormalizeSharedPoints 归一化同科临时热点：坐标/半径精度与自身热点一致，
+// Source 统一标记为 group_shared。只归一、不删点。
+func (p *FishPaint) NormalizeSharedPoints() {
+	if len(p.SharedPoints) == 0 {
+		p.SharedPoints = nil
+		return
+	}
+	out := make([]FixedPoint, 0, len(p.SharedPoints))
+	for _, fp := range p.SharedPoints {
+		if !fp.XPresent && fp.X == 0 {
+			fp.X = (float64(fp.GX) + 0.5) * CellM
+		}
+		if !fp.ZPresent && fp.Z == 0 {
+			fp.Z = (float64(fp.GZ) + 0.5) * CellM
+		}
+		fp.X = roundCoord(fp.X)
+		fp.Z = roundCoord(fp.Z)
+		// 同 NormalizeFixedPoints：世界坐标按米夹取，不能拿格上限当米数。
+		fp.X = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.X))
+		fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
+		fp.GX = int(math.Floor(fp.X / CellM))
+		fp.GZ = int(math.Floor(fp.Z / CellM))
+		if fp.Radius < 0 {
+			fp.Radius = 0
+		}
+		if fp.Radius > 200 {
+			fp.Radius = 200
+		}
+		fp.Radius = roundCoord(fp.Radius)
+		if fp.Shape != "lure" && fp.Shape != "round" {
+			fp.Shape = ""
+		}
+		fp.Source = "group_shared"
+		out = append(out, fp)
+	}
+	p.SharedPoints = out
+}
+
+// DedupSharedPoints 同科临时热点写入前去重：完全相同的点只留一条，半径<=0 的点剔除。
+// preserve 与 DedupFixedPoints 同口径。当前无调用方。
+func (p *FishPaint) DedupSharedPoints(preserve ...map[string]int) {
+	if len(p.SharedPoints) == 0 {
+		return
+	}
+	var quota map[string]int
+	if len(preserve) > 0 {
+		quota = preserve[0]
+	}
+	out := make([]FixedPoint, 0, len(p.SharedPoints))
+	seen := map[string]int{}
+	for _, fp := range p.SharedPoints {
+		if fp.Radius <= 0 {
+			continue
+		}
+		k := FixedPointDedupKey(fp)
+		allow := 1
+		if n, ok := quota[FixedPointGeomKey(fp)]; ok && n > allow {
+			allow = n
+		}
+		if seen[k] >= allow {
+			continue
+		}
+		seen[k]++
+		out = append(out, fp)
+	}
+	p.SharedPoints = out
+}
+
+// ValidateFixedPoints 校验固定点坐标范围：X/Z 是权威世界坐标（米），GX/GZ 是派生格号。
+// 只查派生物会把 X=1e9 这类脏数据放过，因此两者都要查。
+func (p FishPaint) ValidateFixedPoints() error {
+	for _, fp := range p.FixedPoints {
+		if fp.X < -FishWorldAbsMaxM || fp.X > FishWorldAbsMaxM ||
+			fp.Z < -FishWorldAbsMaxM || fp.Z > FishWorldAbsMaxM {
+			return fmt.Errorf("固定点世界坐标超出合理范围（±%.0f 米）", FishWorldAbsMaxM)
+		}
+		if fp.GX < -FishCellAbsMax || fp.GX > FishCellAbsMax || fp.GZ < -FishCellAbsMax || fp.GZ > FishCellAbsMax {
+			return fmt.Errorf("固定点格坐标超出合理范围（±%d）", FishCellAbsMax)
+		}
+	}
+	return nil
+}
+
+// NormalizeDepthBands 去掉非法/反向区间，按 min 排序并合并重叠段；数值四舍五入到厘米。
+func (p *FishPaint) NormalizeDepthBands() {
+	if len(p.DepthBands) == 0 {
+		p.DepthBands = nil
+		return
+	}
+	type span struct{ lo, hi float64 }
+	spans := make([]span, 0, len(p.DepthBands))
+	for _, b := range p.DepthBands {
+		lo, hi := b[0], b[1]
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if hi <= 0 || lo > 500 {
+			continue
+		}
+		if lo < 0 {
+			lo = 0
+		}
+		if hi > 500 {
+			hi = 500
+		}
+		lo, hi = roundDepth(lo), roundDepth(hi)
+		if hi-lo < 0.01 {
+			continue
+		}
+		spans = append(spans, span{lo, hi})
+	}
+	if len(spans) == 0 {
+		p.DepthBands = nil
+		return
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].lo < spans[j].lo })
+	out := make([][2]float64, 0, len(spans))
+	for _, s := range spans {
+		if n := len(out); n > 0 && s.lo <= out[n-1][1]+0.005 {
+			if s.hi > out[n-1][1] {
+				out[n-1][1] = s.hi
+			}
+			continue
+		}
+		out = append(out, [2]float64{s.lo, s.hi})
+	}
+	p.DepthBands = out
+}
+
+// roundDepth 把米数四舍五入到厘米。
+func roundDepth(v float64) float64 {
+	return math.Round(v*100) / 100
+}
+
+// DepthBandsJSON 供落库使用；空返回 "[]"。
+func (p FishPaint) DepthBandsJSON() string {
+	if len(p.DepthBands) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(p.DepthBands)
+	return string(b)
+}
+
+// NormalizePrefDepth 把最爱水深夹到 0~500 米并四舍五入到厘米；0 = 未设置。
+func (p *FishPaint) NormalizePrefDepth() {
+	if p.PrefDepth < 0 {
+		p.PrefDepth = 0
+	}
+	if p.PrefDepth > 500 {
+		p.PrefDepth = 500
+	}
+	p.PrefDepth = roundDepth(p.PrefDepth)
+}
+
+// InDepthBand 判断某个水深（米，浮点）是否在这条鱼的活动带内；无带 = 不限制。
+// 深度带边界是厘米精度的浮点（如 0.05~5.0），必须直接按浮点比较，
+// 不能取整——否则 bream/c_barbel 这类浅水带鱼在浅水处会被误判为带外。
+// 反向区间按 CellsInBand 同口径处理（交换两端），避免历史脏数据整段失效。
+func (p FishPaint) InDepthBand(depthM float64) bool {
+	if len(p.DepthBands) == 0 {
+		return true
+	}
+	for _, b := range p.DepthBands {
+		lo, hi := b[0], b[1]
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		if depthM >= lo && depthM <= hi {
+			return true
+		}
+	}
+	return false
 }

@@ -413,6 +413,24 @@ var ecologyColumnMigrations = map[string][]struct {
 		table: "fish_paint", column: "zone_cells_json",
 		alter: "ALTER TABLE fish_paint ADD COLUMN zone_cells_json TEXT NOT NULL DEFAULT '';",
 	}},
+	// 生态编辑器数据模型层（只建列、不灌数据）。分支库可能已由手工迁移建过同名列，
+	// 列存在时只登记新编号，避免 duplicate column。
+	"migrations/00106_fish_paint_pref_depth.sql": {{
+		table: "fish_paint", column: "zone_pref_depth",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_pref_depth REAL NOT NULL DEFAULT 0;",
+	}},
+	"migrations/00107_fish_paint_fixed_points.sql": {{
+		table: "fish_paint", column: "zone_fixed_points_json",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_fixed_points_json TEXT NOT NULL DEFAULT '[]';",
+	}},
+	"migrations/00108_fish_paint_depth_bands.sql": {{
+		table: "fish_paint", column: "zone_depth_bands_json",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_depth_bands_json TEXT NOT NULL DEFAULT '[]';",
+	}},
+	"migrations/00109_fish_paint_shared_points.sql": {{
+		table: "fish_paint", column: "zone_shared_points_json",
+		alter: "ALTER TABLE fish_paint ADD COLUMN zone_shared_points_json TEXT NOT NULL DEFAULT '[]';",
+	}},
 }
 
 var ecologyColumnRemainders = map[string]string{

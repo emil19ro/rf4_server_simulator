@@ -75,7 +75,7 @@ func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
 // ListFishPaint 按水域取全部画笔配置。
 func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error) {
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json
+		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json
 		   FROM fish_paint WHERE loc=? ORDER BY fish_key`, loc)
 	if err != nil {
 		return nil, err
@@ -84,10 +84,10 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 	var out []FishPaint
 	for rows.Next() {
 		var p FishPaint
-		var cells, points, zoneMode, zoneCells string
+		var cells, points, zoneMode, zoneCells, bands string
 		var enabled, zoneEnabled int
 		if err := rows.Scan(&p.Loc, &p.FishKey, &p.Mode, &p.Weight, &p.Color, &p.DeepMinM,
-			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells); err != nil {
+			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands); err != nil {
 			return nil, err
 		}
 		p.Enabled = enabled != 0
@@ -102,6 +102,9 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 		if zoneCells != "" {
 			_ = json.Unmarshal([]byte(zoneCells), &p.ZoneCells)
 		}
+		if bands != "" {
+			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -110,7 +113,7 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 // ListAllFishPaint 判鱼侧一次性加载所有水域（带缓存）。
 func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json
+		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json
 		   FROM fish_paint WHERE enabled=1 ORDER BY loc,fish_key`)
 	if err != nil {
 		return nil, err
@@ -119,10 +122,10 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 	var out []FishPaint
 	for rows.Next() {
 		var p FishPaint
-		var cells, points, zoneMode, zoneCells string
+		var cells, points, zoneMode, zoneCells, bands string
 		var enabled, zoneEnabled int
 		if err := rows.Scan(&p.Loc, &p.FishKey, &p.Mode, &p.Weight, &p.Color, &p.DeepMinM,
-			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells); err != nil {
+			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands); err != nil {
 			return nil, err
 		}
 		p.Enabled = true
@@ -137,9 +140,75 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 		if zoneCells != "" {
 			_ = json.Unmarshal([]byte(zoneCells), &p.ZoneCells)
 		}
+		if bands != "" {
+			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()
+}
+
+// reconcileActivitySource 在 PR-1~PR-3 兼容期保护旧数据（PR-4 删除兼容分支）：
+//   - 只有深度带 → 清涂格（新口径已明确切换）；
+//   - 两列都有 → 读侧按涂格优先判定，写入侧不清任何一列；
+//   - 涂格有、深度带空 → 读库回填深度带再写回；
+//   - 两列都空 → 读库回填原活动区。
+//
+// 第二、三点不沿用早期「写涂格就清深度带」的互斥做法：PR-1~PR-3 前端仍是老版，
+// 涂格保存是正常操作；一旦清掉深度带，这条鱼在后续阶段切到水深带口径后会永久
+// 不出且无提示。两列并存没有歧义——WeightAt 已固定涂格优先，所以写入侧不必强制
+// 清空，还要把库里已有深度带带回本次 upsert，否则同样会被写成 []。
+// 第四点也是数据保护关键：老前端会原样回传空 cells、不带深度带，回填后 Validate
+// 才能放行新库 area 鱼。互斥清理等 PR-3 前端切换后再恢复。
+func (d *DB) reconcileActivitySource(ctx context.Context, p *FishPaint) {
+	if len(p.Cells) == 0 && len(p.DepthBands) > 0 {
+		p.Cells = nil
+		return
+	}
+	if len(p.Cells) > 0 && len(p.DepthBands) > 0 {
+		return
+	}
+	var oldCells, oldBands string
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(cells_json,''), COALESCE(zone_depth_bands_json,'[]')
+		   FROM fish_paint WHERE loc=? AND fish_key=?`, p.Loc, p.FishKey).Scan(&oldCells, &oldBands); err != nil {
+		return
+	}
+	if len(p.Cells) == 0 && oldCells != "" {
+		_ = json.Unmarshal([]byte(oldCells), &p.Cells)
+	}
+	if len(p.DepthBands) == 0 && oldBands != "" && oldBands != "[]" {
+		_ = json.Unmarshal([]byte(oldBands), &p.DepthBands)
+	}
+}
+
+// reconcileInvisibleCols 回填老前端看不见的四列（固定点/共享点/偏爱水深/深度带）。
+// 单条保存是 upsert、旧行还在，直接在库里按「本次为空才回填」取旧值；与整图导入
+// ReplaceFishPaintLoc 的回填口径完全相同，避免两条写入路径规则漂移。
+// 回填后调用方会统一归一，库里历史上缺 x/z 的旧点因此能被 NormalizeFixedPoints
+// 回推成合法坐标，ValidateFixedPoints 不会误伤现网数据。
+func (d *DB) reconcileInvisibleCols(ctx context.Context, p *FishPaint) {
+	var fixed, bands, shared string
+	var pref float64
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(zone_fixed_points_json,'[]'), COALESCE(zone_depth_bands_json,'[]'),
+		        COALESCE(zone_shared_points_json,'[]'), COALESCE(zone_pref_depth,0)
+		   FROM fish_paint WHERE loc=? AND fish_key=?`, p.Loc, p.FishKey).Scan(
+		&fixed, &bands, &shared, &pref); err != nil {
+		return
+	}
+	if len(p.FixedPoints) == 0 && fixed != "" && fixed != "[]" {
+		_ = json.Unmarshal([]byte(fixed), &p.FixedPoints)
+	}
+	if len(p.DepthBands) == 0 && bands != "" && bands != "[]" {
+		_ = json.Unmarshal([]byte(bands), &p.DepthBands)
+	}
+	if len(p.SharedPoints) == 0 && shared != "" && shared != "[]" {
+		_ = json.Unmarshal([]byte(shared), &p.SharedPoints)
+	}
+	if p.PrefDepth == 0 && pref != 0 {
+		p.PrefDepth = pref
+	}
 }
 
 // SaveFishPaint 整行 upsert。
@@ -147,6 +216,19 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	p.NormalizeCells()
 	p.NormalizePoints()
 	p.NormalizeZoneCells()
+	p.NormalizeDepthBands()
+	p.NormalizeFixedPoints()
+	p.NormalizeSharedPoints()
+	p.NormalizePrefDepth()
+	// reconcileActivitySource 的互斥判定依赖归一后的输入，必须排在归一之后。
+	// 它和 reconcileInvisibleCols 回填的库内旧值可能含历史脏点（缺 x/z），
+	// 再归一一次补齐；各 Normalize 幂等，重复调用无副作用。
+	d.reconcileActivitySource(ctx, p)
+	d.reconcileInvisibleCols(ctx, p)
+	p.NormalizeDepthBands()
+	p.NormalizeFixedPoints()
+	p.NormalizeSharedPoints()
+	p.NormalizePrefDepth()
 	if err := p.Validate(); err != nil {
 		return err
 	}
@@ -156,18 +238,23 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_fixed_points_json,zone_depth_bands_json,zone_pref_depth,zone_shared_points_json)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
 		 ON CONFLICT(loc,fish_key) DO UPDATE SET
 		   mode=excluded.mode, weight=excluded.weight, color=excluded.color,
 		   deep_min_m=excluded.deep_min_m, cells_json=excluded.cells_json,
 		   enabled=excluded.enabled, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by,
 		   group_name=excluded.group_name, zone_enabled=excluded.zone_enabled,
 		   zone_mode=excluded.zone_mode, zone_points_json=excluded.zone_points_json,
-		   zone_cells_json=excluded.zone_cells_json`,
+		   zone_cells_json=excluded.zone_cells_json,
+		   zone_fixed_points_json=excluded.zone_fixed_points_json,
+		   zone_depth_bands_json=excluded.zone_depth_bands_json,
+		   zone_pref_depth=excluded.zone_pref_depth,
+		   zone_shared_points_json=excluded.zone_shared_points_json`,
 		p.Loc, p.FishKey, p.Mode, p.Weight, p.Color, p.DeepMinM, p.CellsJSON(),
 		boolInt(p.Enabled), float64(time.Now().UnixNano())/1e9, who, p.Group, boolInt(p.ZoneEnabled),
-		normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON()); err != nil {
+		normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON(),
+		p.FixedPointsJSON(), p.DepthBandsJSON(), p.PrefDepth, p.SharedPointsJSON()); err != nil {
 		return err
 	}
 	if err := d.refreshAutoFishActiveBoostTx(ctx, tx, p.Loc, p.FishKey, float64(p.Weight)); err != nil {
@@ -186,6 +273,12 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		p.NormalizeCells()
 		p.NormalizePoints()
 		p.NormalizeZoneCells()
+		p.NormalizeDepthBands()
+		p.NormalizeFixedPoints()
+		p.NormalizeSharedPoints()
+		p.NormalizePrefDepth()
+		// 与单条保存一致：读侧已固定涂格优先，导入两列并存时不再强制清空，
+		// 避免老前端导出的整图 JSON 把库里已有深度带抹掉。
 		if err := p.Validate(); err != nil {
 			return err
 		}
@@ -197,6 +290,36 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		return err
 	}
 	defer tx.Rollback()
+
+	// PR-1~PR-3 的老前端/老导出文件不认识这四列，导入行里恒为空。DELETE 之前先
+	// 按 fish_key 留住旧值；插入时只在导入值为空时回填，新前端带来的非空值仍然生效。
+	type extraCols struct {
+		fixed, bands, shared string
+		pref                 float64
+	}
+	old := map[string]extraCols{}
+	oldRows, err := tx.QueryContext(ctx,
+		`SELECT fish_key, COALESCE(zone_fixed_points_json,'[]'), COALESCE(zone_depth_bands_json,'[]'),
+		        zone_pref_depth, COALESCE(zone_shared_points_json,'[]')
+		   FROM fish_paint WHERE loc=?`, loc)
+	if err != nil {
+		return err
+	}
+	for oldRows.Next() {
+		var key string
+		var e extraCols
+		if err := oldRows.Scan(&key, &e.fixed, &e.bands, &e.pref, &e.shared); err != nil {
+			_ = oldRows.Close()
+			return err
+		}
+		old[key] = e
+	}
+	if err := oldRows.Err(); err != nil {
+		_ = oldRows.Close()
+		return err
+	}
+	_ = oldRows.Close()
+
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fish_paint WHERE loc=?`, loc); err != nil {
 		return err
 	}
@@ -204,18 +327,35 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 		return err
 	}
 	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json)
-		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_fixed_points_json,zone_depth_bands_json,zone_pref_depth,zone_shared_points_json)
+		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for i := range rows {
 		p := &rows[i]
+		fixed, bands, shared := p.FixedPointsJSON(), p.DepthBandsJSON(), p.SharedPointsJSON()
+		pref := p.PrefDepth
+		if e, ok := old[p.FishKey]; ok {
+			if fixed == "[]" {
+				fixed = e.fixed
+			}
+			if bands == "[]" {
+				bands = e.bands
+			}
+			if pref == 0 {
+				pref = e.pref
+			}
+			if shared == "[]" {
+				shared = e.shared
+			}
+		}
 		if _, err := stmt.ExecContext(ctx,
 			loc, p.FishKey, p.Mode, p.Weight, p.Color, p.DeepMinM, p.CellsJSON(),
 			boolInt(p.Enabled), now, who, p.Group, boolInt(p.ZoneEnabled),
-			normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON()); err != nil {
+			normalizeFishZoneMode(p.ZoneMode), p.PointsJSON(), p.ZoneCellsJSON(),
+			fixed, bands, pref, shared); err != nil {
 			return err
 		}
 	}
