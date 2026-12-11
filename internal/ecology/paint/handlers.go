@@ -69,11 +69,90 @@ func FishPaintSaveHandler(sv *Service) http.HandlerFunc {
 		}
 		ctx, cancel := handlerCtx(r)
 		defer cancel()
-		if err := sv.SavePaint(ctx, &p, sv.Deps.Actor(r)); err != nil {
+		slept, warnings, err := sv.SavePaint(ctx, &p, sv.Deps.Actor(r))
+		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true})
+		writeOK(w, map[string]any{"ok": true, "slept": slept, "warnings": warnings})
+	}
+}
+
+// FishPaintGroupHandler POST /api/fish/paint/group
+// 加入/退出同科。加入时按自身面积权重校验并自动休眠超额热点；退出时清空该鱼全部
+// 同科临时热点并更新热点表。返回被自动休眠的点供前端提示。
+func FishPaintGroupHandler(sv *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Loc     string `json:"loc"`
+			FishKey string `json:"fish_key"`
+			Group   string `json:"group"`
+		}
+		if err := decode(r, &req); err != nil {
+			writeErr(w, bad("参数错误"))
+			return
+		}
+		ctx, cancel := handlerCtx(r)
+		defer cancel()
+		slept, err := sv.SetGroup(ctx, req.Loc, req.FishKey, req.Group, sv.Deps.Actor(r))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeOK(w, map[string]any{"ok": true, "slept": slept})
+	}
+}
+
+// FishFixedPointsHandler GET /api/fish/paint/fixed-points?loc=
+// 读本水域所有鱼的热点（自身 + 同科临时热点），Active 读取时现算。
+func FishFixedPointsHandler(sv *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := handlerCtx(r)
+		defer cancel()
+		rows, err := sv.ListFixedPoints(ctx, r.URL.Query().Get("loc"))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeOK(w, map[string]any{"ok": true, "rows": rows})
+	}
+}
+
+// FishFixedPointsSaveHandler POST /api/fish/paint/fixed-points
+// 整体替换一条鱼的热点，points 每项可为 {gx,gz,x?,z?} 或 [gx,gz]。
+func FishFixedPointsSaveHandler(sv *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Loc     string            `json:"loc"`
+			FishKey string            `json:"fish_key"`
+			Points  []json.RawMessage `json:"points"`
+		}
+		if err := decode(r, &req); err != nil {
+			writeErr(w, bad("参数错误"))
+			return
+		}
+		points := make([]FixedPoint, 0, len(req.Points))
+		for _, raw := range req.Points {
+			var pair [2]int
+			if err := json.Unmarshal(raw, &pair); err == nil {
+				points = append(points, FixedPoint{GX: pair[0], GZ: pair[1], Source: "manual"})
+				continue
+			}
+			var fp FixedPoint
+			if err := json.Unmarshal(raw, &fp); err != nil {
+				writeErr(w, bad("points 每项需为 {gx,gz,x?,z?} 或 [gx,gz]"))
+				return
+			}
+			points = append(points, fp)
+		}
+		ctx, cancel := handlerCtx(r)
+		defer cancel()
+		saved, slept, err := sv.SetFixedPoints(ctx, req.Loc, req.FishKey, points, sv.Deps.Actor(r))
+		if err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeOK(w, map[string]any{"ok": true, "points": saved, "slept": slept})
 	}
 }
 
@@ -160,6 +239,54 @@ func FishPaintBoostHandler(sv *Service) http.HandlerFunc {
 		defer cancel()
 		actor := sv.Deps.Actor(r)
 		if err := sv.SetBoost(ctx, req.Loc, req.FishKey, req.Boost, actor); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeOK(w, map[string]any{"ok": true})
+	}
+}
+
+// FishPaintBoostBaseHandler POST /api/fish/paint/boost-base
+// 逐鱼倍率基础值：只改这一条鱼并重算它自己的倍率，不动全局 tunable、不动其它鱼。
+func FishPaintBoostBaseHandler(sv *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Loc     string  `json:"loc"`
+			FishKey string  `json:"fish_key"`
+			Base    float64 `json:"base"`
+		}
+		if err := decode(r, &req); err != nil {
+			writeErr(w, bad("参数错误"))
+			return
+		}
+		ctx, cancel := handlerCtx(r)
+		defer cancel()
+		actor := sv.Deps.Actor(r)
+		if err := sv.SetBoostBase(ctx, req.Loc, req.FishKey, req.Base, actor); err != nil {
+			writeErr(w, err)
+			return
+		}
+		writeOK(w, map[string]any{"ok": true})
+	}
+}
+
+// FishPaintRarityHandler POST /api/fish/paint/rarity
+// 手动指定稀有度档位（1/2/4）或取消覆盖（0），只改标记不改权重。
+func FishPaintRarityHandler(sv *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Loc     string `json:"loc"`
+			FishKey string `json:"fish_key"`
+			Rarity  int64  `json:"rarity"`
+		}
+		if err := decode(r, &req); err != nil {
+			writeErr(w, bad("参数错误"))
+			return
+		}
+		ctx, cancel := handlerCtx(r)
+		defer cancel()
+		actor := sv.Deps.Actor(r)
+		if err := sv.SetRarity(ctx, req.Loc, req.FishKey, req.Rarity, actor); err != nil {
 			writeErr(w, err)
 			return
 		}

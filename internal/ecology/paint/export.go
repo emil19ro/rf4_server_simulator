@@ -283,7 +283,8 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_paint_import", loc,
 		fmt.Sprintf("rows=%d zone_cells=%d evidence_points=%d from=%s", len(b.Rows), zoneCells, points, b.Loc))
-	_ = sv.Deps.QueuePush(ctx, `{"op":"reload_fish_paint"}`)
+	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
+	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return map[string]any{"ok": true, "rows": len(b.Rows), "zone_cells": zoneCells, "evidence_points": points}, nil
 }
 

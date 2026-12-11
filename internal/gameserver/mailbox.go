@@ -1138,6 +1138,13 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 			s.RebuildFishActiveZonesForAllLocs(s.dbCtx())
 		}
 		s.log.Info("管理指令：鱼群画笔分布已刷新")
+	case "invalidate_fish_paint":
+		// 热点/倍率/科组编辑后只失效缓存，不重掷活跃区、不碰 3 天周期。
+		// 热点直读 fish_paint 即时生效；与 reload_fish_paint（全量重掷）并存，
+		// 供服务层细粒度写入路径使用。
+		s.invalidateFishPaint()
+		s.invalidateFishActiveBoosts()
+		s.log.Info("管理指令：鱼群画笔缓存已失效", "水域", cmd.Loc)
 	case "invalidate_fish_active_zones":
 		// 手动改倍率/移动活跃区：只丢缓存，不重掷、不碰 3 天周期。
 		s.invalidateFishActiveZones()

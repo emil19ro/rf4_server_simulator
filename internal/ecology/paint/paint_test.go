@@ -2,6 +2,7 @@ package paint
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"math/rand"
 	"net/http"
@@ -263,6 +264,10 @@ type zoneConfigDeps struct {
 	saveCalls      int
 	clearCalls     int
 	replaceCalls   int
+	waterCalls     int
+	pushErr        error
+	zoneConfigErr  error
+	waterErr       error
 }
 
 func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) { return nil, nil }
@@ -284,6 +289,18 @@ func (d *zoneConfigDeps) ClearFishPaintLoc(context.Context, string) error {
 	d.clearCalls++
 	return nil
 }
+func (d *zoneConfigDeps) SetFishPaintFixedPoints(context.Context, string, string, []FixedPoint, string) error {
+	return nil
+}
+func (d *zoneConfigDeps) SetFishPaintSharedPoints(context.Context, string, string, []FixedPoint, string) error {
+	return nil
+}
+func (d *zoneConfigDeps) SetFishPaintGroup(context.Context, string, string, string, string) error {
+	return nil
+}
+func (d *zoneConfigDeps) FishLayer(context.Context, string) (float64, float64, float64, bool) {
+	return 0, 0, 0, false
+}
 func (d *zoneConfigDeps) FishPaintGroupFor(context.Context, string, string) string { return "" }
 func (d *zoneConfigDeps) FishPaintGroupKeys(context.Context, string, string, string) ([]string, error) {
 	return nil, nil
@@ -293,6 +310,9 @@ func (d *zoneConfigDeps) SetFishPaintZoneConfigs(_ context.Context, _ string, it
 	return nil
 }
 func (d *zoneConfigDeps) SetFishPaintZoneConfigForKeys(_ context.Context, _ string, keys []string, mode string, points [][2]int) error {
+	if d.zoneConfigErr != nil {
+		return d.zoneConfigErr
+	}
 	for _, key := range keys {
 		d.configs = append(d.configs, ZoneConfigItem{FishKey: key, ZoneMode: mode, ZonePoints: points})
 	}
@@ -309,6 +329,10 @@ func (d *zoneConfigDeps) SaveGlobalZonePoints(context.Context, *GlobalZonePoints
 }
 func (d *zoneConfigDeps) ClearGlobalZonePoints(context.Context, string) error { return nil }
 func (d *zoneConfigDeps) ListFishWaterCells(context.Context, string) ([]WaterCell, error) {
+	d.waterCalls++
+	if d.waterErr != nil {
+		return nil, d.waterErr
+	}
 	return append([]WaterCell(nil), d.water...), nil
 }
 func (d *zoneConfigDeps) ReplaceFishWaterCells(context.Context, string, []WaterCell) error {
@@ -330,12 +354,23 @@ func (d *zoneConfigDeps) UpdateFishBoost(context.Context, string, string, float6
 func (d *zoneConfigDeps) FishBoostFor(context.Context, string, string) (float64, string, bool) {
 	return 3.75, "fish_config_all_20261202_tier6_8_15", true
 }
+func (d *zoneConfigDeps) FishBoostBaseFor(context.Context, string, string) float64 { return 15 }
+func (d *zoneConfigDeps) SetFishBoostBase(context.Context, string, string, float64, string) error {
+	return nil
+}
+func (d *zoneConfigDeps) FishRarityOverrideFor(context.Context, string, string) int64 { return 0 }
+func (d *zoneConfigDeps) SetFishRarityOverride(context.Context, string, string, int64, string) error {
+	return nil
+}
 func (d *zoneConfigDeps) Hotspots(context.Context, string) ([]HotSpotRow, error) { return nil, nil }
 func (d *zoneConfigDeps) TunableGet(context.Context, string) (string, bool, error) {
 	return "", false, nil
 }
 func (d *zoneConfigDeps) TunableSet(context.Context, string, string, string) error { return nil }
 func (d *zoneConfigDeps) QueuePush(_ context.Context, payload string) error {
+	if d.pushErr != nil {
+		return d.pushErr
+	}
 	d.queues = append(d.queues, payload)
 	return nil
 }
@@ -363,7 +398,7 @@ func TestSaveZoneConfigImmediate(t *testing.T) {
 	if len(d.configs[0].ZonePoints) != 5 {
 		t.Fatalf("duplicate points not removed: %+v", d.configs[0].ZonePoints)
 	}
-	if len(d.queues) != 1 || !strings.Contains(d.queues[0], "rebuild_fish_active_zones") || !strings.Contains(d.queues[0], "琥珀湖") {
+	if len(d.queues) != 1 || !strings.Contains(d.queues[0], "invalidate_fish_paint") || !strings.Contains(d.queues[0], "琥珀湖") {
 		t.Fatalf("queue: %+v", d.queues)
 	}
 	if len(d.audits) != 1 || !strings.Contains(d.audits[0], "fish_zone_config_save") {
@@ -385,7 +420,7 @@ func TestSavePaintRejectsGlobalHotspotOutsideWater(t *testing.T) {
 		Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff",
 		DeepMinM: 8, ZoneEnabled: true, ZoneCells: [][2]int{{9, 9}},
 	}
-	if err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "不在水域") {
+	if _, _, err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "不在水域") {
 		t.Fatalf("SavePaint error=%v, want water validation", err)
 	}
 	if d.saveCalls != 0 {
@@ -400,7 +435,65 @@ func TestSavePaintRejectsDeepHotspotBelowThreshold(t *testing.T) {
 		Loc: "琥珀湖", FishKey: "carp", Mode: "deep", Weight: 20, Color: "#fff",
 		DeepMinM: 15, ZoneEnabled: true, ZoneCells: [][2]int{{1, 1}},
 	}
-	if err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "阈值范围") {
+	if _, _, err := sv.SavePaint(context.Background(), p, "test"); err == nil || !strings.Contains(err.Error(), "阈值范围") {
 		t.Fatalf("SavePaint error=%v, want deep threshold validation", err)
+	}
+}
+
+func TestSavePaintWarningLevels(t *testing.T) {
+	base := func() *FishPaint {
+		return &FishPaint{Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8}
+	}
+	// 缓存推送失败：主记录已落库，记 error 级 warning，不阻断。
+	d := &zoneConfigDeps{pushErr: errors.New("queue down")}
+	slept, warnings, err := NewService(d).SavePaint(context.Background(), base(), "test")
+	if err != nil || slept != nil || d.saveCalls != 1 {
+		t.Fatalf("queue failure should not block: err=%v slept=%v calls=%d", err, slept, d.saveCalls)
+	}
+	if len(warnings) != 1 || warnings[0].Level != "error" || !strings.Contains(warnings[0].Message, "缓存刷新指令未送达") {
+		t.Fatalf("cache failure warning: %+v", warnings)
+	}
+	// 同科派生数据失败：记 warn 级，不阻断。
+	d2 := &zoneConfigDeps{zoneConfigErr: errors.New("write blocked")}
+	p2 := base()
+	p2.Group = "cyprinidae"
+	_, warnings, err = NewService(d2).SavePaint(context.Background(), p2, "test")
+	if err != nil || len(warnings) != 1 || warnings[0].Level != "warn" || !strings.Contains(warnings[0].Message, "同科固定点位未同步") {
+		t.Fatalf("group sync warning: warnings=%+v err=%v", warnings, err)
+	}
+}
+
+func TestSavePaintReusesWaterCellsOnce(t *testing.T) {
+	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	p := &FishPaint{Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8}
+	if _, _, err := NewService(d).SavePaint(context.Background(), p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// 一次保存只查一次全图水纹；同科成员复用调用方传入的 cells。
+	if d.waterCalls != 1 {
+		t.Fatalf("水纹查询 %d 次，期望 1 次", d.waterCalls)
+	}
+}
+
+func TestSavePaintPushesInvalidateWithLoc(t *testing.T) {
+	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	p := &FishPaint{Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8}
+	if _, _, err := NewService(d).SavePaint(context.Background(), p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.queues) != 1 || !strings.Contains(d.queues[0], `"op":"invalidate_fish_paint"`) || !strings.Contains(d.queues[0], "琥珀湖") {
+		t.Fatalf("queue: %+v", d.queues)
+	}
+}
+
+func TestSavePaintWaterCellsFailureWarns(t *testing.T) {
+	d := &zoneConfigDeps{waterErr: errors.New("water table locked")}
+	p := &FishPaint{Loc: "琥珀湖", FishKey: "carp", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8}
+	_, warnings, err := NewService(d).SavePaint(context.Background(), p, "test")
+	if err != nil || d.saveCalls != 1 {
+		t.Fatalf("water failure should not block: err=%v calls=%d", err, d.saveCalls)
+	}
+	if len(warnings) != 1 || warnings[0].Level != "warn" || !strings.Contains(warnings[0].Message, "水纹读取失败") {
+		t.Fatalf("water failure warning: warnings=%+v", warnings)
 	}
 }

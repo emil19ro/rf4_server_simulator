@@ -26,6 +26,12 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+// 启动重算脚本不是迁移：放 assets 下避免被 Migrate 当一次性迁移执行并在
+// schema_migrations 里留记录；已应用的 00105 保持原样。
+//
+//go:embed assets/recompute_fish_active_boost_v2.sql
+var recomputeFishActiveBoostSQL string
+
 // DB 存储句柄。StaticPath 非空时，每个物理连接都只读 ATTACH 该配置库，
 // 并由 staticConnector 创建同名 TEMP 视图与写保护 authorizer。
 type DB struct {
@@ -431,6 +437,19 @@ var ecologyColumnMigrations = map[string][]struct {
 		table: "fish_paint", column: "zone_shared_points_json",
 		alter: "ALTER TABLE fish_paint ADD COLUMN zone_shared_points_json TEXT NOT NULL DEFAULT '[]';",
 	}},
+	// 服务层：稀有度手动档与逐鱼倍率基础值。分支库/手工库可能已建列未登记，
+	// 列存在时只登记新编号，避免 duplicate column。00111 只 seed tunable、无 ALTER，
+	// INSERT OR IGNORE 本身幂等，无需列键。
+	"migrations/00110_fish_boost_rarity.sql": {{
+		table: "fish_active_boost", column: "rarity_override",
+		alter: "ALTER TABLE fish_active_boost ADD COLUMN rarity_override INTEGER NOT NULL DEFAULT 0;",
+	}},
+	"migrations/00112_fish_boost_base_per_fish.sql": {
+		{table: "fish_active_boost", column: "boost_base",
+			alter: "ALTER TABLE fish_active_boost ADD COLUMN boost_base REAL NOT NULL DEFAULT 0;"},
+		{table: "fish_active_boost", column: "boost_base_manual",
+			alter: "ALTER TABLE fish_active_boost ADD COLUMN boost_base_manual INTEGER NOT NULL DEFAULT 0;"},
+	},
 }
 
 var ecologyColumnRemainders = map[string]string{

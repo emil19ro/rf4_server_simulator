@@ -575,3 +575,76 @@ func (d *DB) SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, e
 		boolInt(enabled), loc, fishKey)
 	return err
 }
+
+// existingPointQuota 读取本鱼库里已有的热点几何计数，供所有写入口保留历史重复点。
+// 新上送的重复点仍由 Dedup* 收敛；只有库里本来就有多个的才留多个。
+// shared 选择同科临时热点列；列名只取下面两个固定字面量，不拼接外部输入。
+func (d *DB) existingPointQuota(ctx context.Context, loc, fishKey string, shared bool) map[string]int {
+	column := "zone_fixed_points_json"
+	if shared {
+		column = "zone_shared_points_json"
+	}
+	var raw string
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT `+column+` FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey,
+	).Scan(&raw); err != nil || raw == "" {
+		return nil
+	}
+	var pts []paint.FixedPoint
+	if err := json.Unmarshal([]byte(raw), &pts); err != nil || len(pts) == 0 {
+		return nil
+	}
+	p := paint.FishPaint{}
+	if shared {
+		p.SharedPoints = pts
+		p.NormalizeSharedPoints()
+		pts = p.SharedPoints
+	} else {
+		p.FixedPoints = pts
+		p.NormalizeFixedPoints()
+		pts = p.FixedPoints
+	}
+	quota := make(map[string]int, len(pts))
+	for _, fp := range pts {
+		quota[paint.FixedPointGeomKey(fp)]++
+	}
+	return quota
+}
+
+// existingFixedPointQuota 是自身热点的快捷入口（SaveFishPaint / ReplaceFishPaintLoc / SetFishPaintFixedPoints 共用）。
+func (d *DB) existingFixedPointQuota(ctx context.Context, loc, fishKey string) map[string]int {
+	return d.existingPointQuota(ctx, loc, fishKey, false)
+}
+
+// SetFishPaintFixedPoints 只覆盖本鱼的热点几何 JSON，不动水带/pref/权重/模式/开关。
+// 去重统一在这里做：service 的 SetFixedPoints 拿不到库，这里按库里既有名额保留重复点，
+// 否则编辑器「只存热点几何」会删掉历史重复点。
+func (d *DB) SetFishPaintFixedPoints(ctx context.Context, loc, fishKey string, points []paint.FixedPoint, who string) error {
+	p := paint.FishPaint{FixedPoints: points}
+	p.NormalizeFixedPoints()
+	p.DedupFixedPoints(d.existingFixedPointQuota(ctx, loc, fishKey))
+	_, err := d.SQL.ExecContext(ctx,
+		`UPDATE fish_paint SET zone_fixed_points_json=?, updated_ts=?, updated_by=? WHERE loc=? AND fish_key=?`,
+		p.FixedPointsJSON(), float64(time.Now().UnixNano())/1e9, who, loc, fishKey)
+	return err
+}
+
+// SetFishPaintGroup 只改本鱼的科组归属，不碰权重/水带/自身热点。
+func (d *DB) SetFishPaintGroup(ctx context.Context, loc, fishKey, group string, who string) error {
+	_, err := d.SQL.ExecContext(ctx,
+		`UPDATE fish_paint SET group_name=?, updated_ts=?, updated_by=? WHERE loc=? AND fish_key=?`,
+		strings.TrimSpace(group), float64(time.Now().UnixNano())/1e9, who, loc, fishKey)
+	return err
+}
+
+// SetFishPaintSharedPoints 只覆盖一条鱼的同科临时热点 JSON。
+// 与自身热点同口径：系统重算同科点时也要保住库里已有的重复名额。
+func (d *DB) SetFishPaintSharedPoints(ctx context.Context, loc, fishKey string, points []paint.FixedPoint, who string) error {
+	p := paint.FishPaint{SharedPoints: points}
+	p.NormalizeSharedPoints()
+	p.DedupSharedPoints(d.existingPointQuota(ctx, loc, fishKey, true))
+	_, err := d.SQL.ExecContext(ctx,
+		`UPDATE fish_paint SET zone_shared_points_json=?, updated_ts=?, updated_by=? WHERE loc=? AND fish_key=?`,
+		p.SharedPointsJSON(), float64(time.Now().UnixNano())/1e9, who, loc, fishKey)
+	return err
+}

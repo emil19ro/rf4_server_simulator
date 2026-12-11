@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"math"
 	"strings"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -18,16 +20,19 @@ const (
 // 基础值 6/8/15 再除该鱼昼夜曲线四项和，结果作为固定值落库。作为判鱼/生成活跃区
 // 的持久真源，与 3 天重掷的 temp_weight 快照解耦。
 type FishActiveBoost struct {
-	Loc         string
-	FishKey     string
-	Boost       float64
-	RarityClass int64
+	Loc            string
+	FishKey        string
+	Boost          float64
+	BoostBase      float64
+	RarityClass    int64
+	RarityOverride int64 // 0=按权重自动分档；1/2/4=编辑器手动指定的稀有度（只改标记不改权重）
 }
 
 // FishActiveBoostsFor 读取某水域全部鱼种的活跃倍率；找不到时由调用方回退全局 boost。
 func (d *DB) FishActiveBoostsFor(ctx context.Context, loc string) (map[string]FishActiveBoost, error) {
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,boost,rarity_class FROM fish_active_boost WHERE loc=?`, loc)
+		`SELECT loc,fish_key,boost,COALESCE(boost_base,0),rarity_class,COALESCE(rarity_override,0)
+		   FROM fish_active_boost WHERE loc=?`, loc)
 	if err != nil {
 		return nil, err
 	}
@@ -35,8 +40,11 @@ func (d *DB) FishActiveBoostsFor(ctx context.Context, loc string) (map[string]Fi
 	out := make(map[string]FishActiveBoost)
 	for rows.Next() {
 		var b FishActiveBoost
-		if err := rows.Scan(&b.Loc, &b.FishKey, &b.Boost, &b.RarityClass); err != nil {
+		if err := rows.Scan(&b.Loc, &b.FishKey, &b.Boost, &b.BoostBase, &b.RarityClass, &b.RarityOverride); err != nil {
 			return nil, err
+		}
+		if b.RarityOverride == 1 || b.RarityOverride == 2 || b.RarityOverride == 4 {
+			b.RarityClass = b.RarityOverride
 		}
 		out[b.FishKey] = b
 	}
@@ -46,11 +54,15 @@ func (d *DB) FishActiveBoostsFor(ctx context.Context, loc string) (map[string]Fi
 // FishActiveBoostInfoFor 读取单条倍率的来源分档，供画笔页区分「默认分档」与
 // 「手动改过」：没有热点区时默认显示倍率 1，但手改过的值要照常显示、照常计算。
 func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (boost float64, rarityClass int64, source string, found bool) {
+	var override int64
 	err := d.SQL.QueryRowContext(ctx,
-		`SELECT boost,rarity_class,source FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).
-		Scan(&boost, &rarityClass, &source)
+		`SELECT boost,rarity_class,source,COALESCE(rarity_override,0) FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).
+		Scan(&boost, &rarityClass, &source, &override)
 	if err == nil {
-		if strings.HasPrefix(source, "fish_config_all") {
+		if override == 1 || override == 2 || override == 4 {
+			// 手动档位优先：只改稀有度标记不改权重，展示标签跟随手动档。
+			rarityClass = override
+		} else if strings.HasPrefix(source, "fish_config_all") {
 			if weight, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
 				boost, rarityClass = d.defaultFishActiveBoost(ctx, loc, fishKey, weight)
 			}
@@ -65,7 +77,7 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 		return 0, 0, "", false
 	}
 	boost, rarityClass = d.defaultFishActiveBoost(ctx, loc, fishKey, weight)
-	return boost, rarityClass, "fish_config_all_20261202_tier6_8_15", true
+	return boost, rarityClass, autoFishActiveBoostSource, true
 }
 
 // SetFishActiveBoost 写入/更新单条 (水域,鱼种) 的活跃倍率，供后台画笔逐鱼编辑。
@@ -130,7 +142,10 @@ func (d *DB) fishDielCurveForBoost(ctx context.Context, fishKey string) string {
 }
 
 func (d *DB) defaultFishActiveBoost(ctx context.Context, loc, fishKey string, weight float64) (boost float64, rarityClass int64) {
-	return baitfirst.HotspotBoostFor(weight, d.fishDielCurveForBoost(ctx, fishKey))
+	rarityClass = baitfirst.RarityClassForWeight(weight)
+	base := d.fishBoostBaseFor(ctx, loc, fishKey, rarityClass)
+	boost = baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(d.fishDielCurveForBoost(ctx, fishKey)))
+	return boost, rarityClass
 }
 
 // refreshAutoFishActiveBoostTx 按当前画笔权重和昼夜曲线刷新一条自动倍率。
@@ -158,11 +173,143 @@ func (d *DB) refreshAutoFishActiveBoostTx(ctx context.Context, tx *sql.Tx, loc, 
 
 // RecomputeAutoFishActiveBoosts 在生态档案初始化或升级后重算系统自动倍率。
 // 新库迁移发生在 fish_ecology 种子之前，因此启动阶段必须再执行一次。
+// 执行 assets 下的启动重算脚本（非迁移）而不是已应用的 00105：脚本按当前口径直接
+// 相加昼夜四项，基础值优先逐鱼 boost_base/tunable，并跳过手设基础值与手动稀有度的行。
 func (d *DB) RecomputeAutoFishActiveBoosts(ctx context.Context) error {
-	body, err := migrationsFS.ReadFile("migrations/00105_recompute_fish_active_boost.sql")
-	if err != nil {
+	_, err := d.SQL.ExecContext(ctx, recomputeFishActiveBoostSQL)
+	return err
+}
+
+// isDefaultBoostSource 判断是否为系统自动倍率行（默认前缀 fish_config_all）。
+func isDefaultBoostSource(source string) bool {
+	return strings.HasPrefix(source, autoFishActiveBoostPrefix)
+}
+
+// boostBase 读「普通鱼」可调基础值 tunable，非法/缺值回落到 15；不影响 6/8 两档。
+func (d *DB) boostBase(ctx context.Context) float64 {
+	v := d.tunableFloat(ctx, "fish_hotspot_boost_base", baitfirst.DefaultBoostBase)
+	if v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return baitfirst.DefaultBoostBase
+	}
+	return v
+}
+
+// effectiveBoostRarity 手动档位优先，否则按权重自动分档；只用于该鱼自己的倍率。
+func (d *DB) effectiveBoostRarity(ctx context.Context, loc, fishKey string) int64 {
+	if ov := d.FishRarityOverrideFor(ctx, loc, fishKey); ov == 1 || ov == 2 || ov == 4 {
+		return ov
+	}
+	if w, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
+		return baitfirst.RarityClassForWeight(w)
+	}
+	return 4
+}
+
+// fishBoostBaseFor 只有该鱼显式设过基础值（boost_base_manual=1）才用落库值，
+// 否则按当前档位默认值算：权重/档位变动时默认基础值会跟随，手设值则保留。
+func (d *DB) fishBoostBaseFor(ctx context.Context, loc, fishKey string, rarity int64) float64 {
+	var base float64
+	var manual int64
+	err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(boost_base,0),COALESCE(boost_base_manual,0) FROM fish_active_boost WHERE loc=? AND fish_key=?`,
+		loc, fishKey).Scan(&base, &manual)
+	if err == nil && manual == 1 && base > 0 && !math.IsNaN(base) && !math.IsInf(base, 0) {
+		return base
+	}
+	return baitfirst.BoostBaseForRarity(rarity, d.boostBase(ctx))
+}
+
+// FishBoostBaseFor 读取该鱼当前的倍率基础值（逐鱼真源，未设过则按档位默认）。
+func (d *DB) FishBoostBaseFor(ctx context.Context, loc, fishKey string) float64 {
+	return d.fishBoostBaseFor(ctx, loc, fishKey, d.effectiveBoostRarity(ctx, loc, fishKey))
+}
+
+// SetFishBoostBase 只改一条鱼的基础值并按该鱼昼夜曲线重算它的倍率。
+// 不写 tunable、不刷其它鱼，罕见/极其罕见档同样可改。
+// actor 为接口一致性保留：fish_active_boost 表没有操作人列，当前不记录调用者。
+func (d *DB) SetFishBoostBase(ctx context.Context, loc, fishKey string, base float64, actor string) error {
+	if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
+		return fmt.Errorf("倍率基础值需为大于 0 的有限数值")
+	}
+	rarity := d.effectiveBoostRarity(ctx, loc, fishKey)
+	boost := baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(d.fishDielCurveForBoost(ctx, fishKey)))
+	_, err := d.SQL.ExecContext(ctx,
+		`INSERT INTO fish_active_boost(loc,fish_key,boost,boost_base,boost_base_manual,rarity_class,source,updated_ts)
+		 VALUES(?,?,?,?,1,?,?,strftime('%s','now'))
+		 ON CONFLICT(loc,fish_key) DO UPDATE SET
+		   boost=excluded.boost, boost_base=excluded.boost_base,
+		   boost_base_manual=1, rarity_class=excluded.rarity_class,
+		   source=excluded.source, updated_ts=excluded.updated_ts`,
+		loc, fishKey, boost, base, rarity, autoFishActiveBoostSource)
+	_ = actor
+	return err
+}
+
+// RecomputeFishBoost 按当前权重档位与昼夜曲线重算一条鱼的实际倍率并物化写库，
+// 供权重/档位/昼夜因子/可调基础值变化时使用。手改行不覆盖。
+func (d *DB) RecomputeFishBoost(ctx context.Context, loc, fishKey string) error {
+	weight, ok := d.fishWeightForBoost(ctx, loc, fishKey)
+	if !ok {
+		return nil
+	}
+	var source string
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(source,'') FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&source); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	_, err = d.SQL.ExecContext(ctx, string(body))
+	if source != "" && !isDefaultBoostSource(source) {
+		return nil // 手改值优先，不被重算覆盖
+	}
+	rarity := d.FishRarityOverrideFor(ctx, loc, fishKey)
+	if rarity != 1 && rarity != 2 && rarity != 4 {
+		rarity = baitfirst.RarityClassForWeight(weight)
+	}
+	base := d.fishBoostBaseFor(ctx, loc, fishKey, rarity)
+	boost := baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(d.fishDielCurveForBoost(ctx, fishKey)))
+	return d.SetFishActiveBoost(ctx, loc, fishKey, boost, rarity, autoFishActiveBoostSource)
+}
+
+// FishRarityOverrideFor 读手动档位覆盖；0 表示按权重自动分档。
+func (d *DB) FishRarityOverrideFor(ctx context.Context, loc, fishKey string) int64 {
+	var v int64
+	if err := d.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(rarity_override,0) FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&v); err != nil {
+		return 0
+	}
+	return v
+}
+
+// SetFishActiveBoostRarity 手动指定稀有度标记（1/2/4）或取消覆盖（0），
+// 只改标记不改权重；改完按手动档位重算该鱼倍率。base 用该鱼自己的显式基础值，
+// 没设过就跟新档位的默认值走。actor 仅为接口一致性保留，本表不记录操作人。
+func (d *DB) SetFishActiveBoostRarity(ctx context.Context, loc, fishKey string, rarity int64, actor string) error {
+	if rarity != 0 && rarity != 1 && rarity != 2 && rarity != 4 {
+		return fmt.Errorf("稀有度只能是 1/2/4 或 0")
+	}
+	effective := rarity
+	if effective == 0 {
+		if w, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
+			effective = baitfirst.RarityClassForWeight(w)
+		} else {
+			effective = 4
+		}
+	}
+	base := d.fishBoostBaseFor(ctx, loc, fishKey, effective)
+	boost := baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(d.fishDielCurveForBoost(ctx, fishKey)))
+	source := autoFishActiveBoostSource
+	if rarity > 0 {
+		source = "fish_config_all_rarity_override"
+	}
+	_, err := d.SQL.ExecContext(ctx,
+		`INSERT INTO fish_active_boost(loc,fish_key,boost,boost_base,rarity_class,rarity_override,source,updated_ts)
+		 VALUES(?,?,?,?,?,?,?,strftime('%s','now'))
+		 ON CONFLICT(loc,fish_key) DO UPDATE SET
+		   boost=excluded.boost, rarity_class=excluded.rarity_class,
+		   boost_base=CASE WHEN fish_active_boost.boost_base_manual=1
+		                   THEN fish_active_boost.boost_base ELSE excluded.boost_base END,
+		   rarity_override=excluded.rarity_override, source=excluded.source,
+		   updated_ts=excluded.updated_ts`,
+		loc, fishKey, boost, base, effective, rarity, source)
+	_ = actor
 	return err
 }

@@ -50,6 +50,29 @@ func (b *paintBridge) ClearFishPaintLoc(ctx context.Context, loc string) error {
 	return b.s.db.ClearFishPaintLoc(ctx, loc)
 }
 
+func (b *paintBridge) SetFishPaintFixedPoints(ctx context.Context, loc, fishKey string, points []paint.FixedPoint, by string) error {
+	return b.s.db.SetFishPaintFixedPoints(ctx, loc, fishKey, points, by)
+}
+
+func (b *paintBridge) SetFishPaintSharedPoints(ctx context.Context, loc, fishKey string, points []paint.FixedPoint, by string) error {
+	return b.s.db.SetFishPaintSharedPoints(ctx, loc, fishKey, points, by)
+}
+
+func (b *paintBridge) SetFishPaintGroup(ctx context.Context, loc, fishKey, group string, by string) error {
+	return b.s.db.SetFishPaintGroup(ctx, loc, fishKey, group, by)
+}
+
+// FishLayer 读鱼种静态活跃水层比例；只给「新增鱼默认水层」用，判鱼侧不读。
+func (b *paintBridge) FishLayer(ctx context.Context, fishKey string) (float64, float64, float64, bool) {
+	var minL, prefL, maxL float64
+	if err := b.s.db.SQL.QueryRowContext(ctx,
+		`SELECT layer_min, layer_pref, layer_max FROM fish_ecology WHERE fish_key=?`, fishKey).
+		Scan(&minL, &prefL, &maxL); err != nil {
+		return 0, 0, 0, false
+	}
+	return minL, prefL, maxL, true
+}
+
 func (b *paintBridge) FishPaintGroupFor(ctx context.Context, loc, fishKey string) string {
 	return b.s.db.FishPaintGroupFor(ctx, loc, fishKey)
 }
@@ -113,6 +136,22 @@ func (b *paintBridge) UpdateFishBoost(ctx context.Context, loc, fishKey string, 
 func (b *paintBridge) FishBoostFor(ctx context.Context, loc, fishKey string) (float64, string, bool) {
 	boost, _, source, found := b.s.db.FishActiveBoostInfoFor(ctx, loc, fishKey)
 	return boost, source, found
+}
+
+func (b *paintBridge) FishBoostBaseFor(ctx context.Context, loc, fishKey string) float64 {
+	return b.s.db.FishBoostBaseFor(ctx, loc, fishKey)
+}
+
+func (b *paintBridge) SetFishBoostBase(ctx context.Context, loc, fishKey string, base float64, by string) error {
+	return b.s.db.SetFishBoostBase(ctx, loc, fishKey, base, by)
+}
+
+func (b *paintBridge) FishRarityOverrideFor(ctx context.Context, loc, fishKey string) int64 {
+	return b.s.db.FishRarityOverrideFor(ctx, loc, fishKey)
+}
+
+func (b *paintBridge) SetFishRarityOverride(ctx context.Context, loc, fishKey string, rarity int64, by string) error {
+	return b.s.db.SetFishActiveBoostRarity(ctx, loc, fishKey, rarity, by)
 }
 
 func (b *paintBridge) Hotspots(ctx context.Context, loc string) ([]paint.HotSpotRow, error) {
