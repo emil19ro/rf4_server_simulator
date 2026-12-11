@@ -630,7 +630,7 @@ export async function accountsTab({ onOpenPlayer, onChanged } = {}) {
       return h('tr', { dataset: { status: a.status } },
         h('td', { class: 'acct-col-uid' }, h('span', { class: 'acct-uid', text: String(a.userid), title: String(a.userid) })),
         h('td', { class: 'acct-col-user' },
-          h('span', { class: 'acct-uname', text: a.username }),
+          h('span', { class: 'acct-uname', text: a.username, title: a.username }),
           a.note ? h('span', { class: 'acct-note', text: a.note, title: a.note }) : null),
         h('td', { class: 'acct-col-status' },
           badge((STATUS_NAME()[a.status] || a.status), STATUS_KIND[a.status] || 'warn', true)),

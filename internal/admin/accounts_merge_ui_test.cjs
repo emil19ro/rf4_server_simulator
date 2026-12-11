@@ -258,6 +258,7 @@ test('账号列表把时间压成一行、操作收成图标按钮且不溢出�
     const row = table.querySelector('tbody tr');
     const actsCell = row.querySelector('td.acct-col-acts');
     const actsBox = actsCell.querySelector('.acct-rowacts');
+    const uname = row.querySelector('.acct-uname');
     // 时间列必须只有一层（相对/短时间 + 创建者并排），不能退回「相对时间/完整时间/创建者」三行。
     const when = row.querySelector('.acct-when');
     const whenLines = when ? Math.round(when.getBoundingClientRect().height / parseFloat(getComputedStyle(when.firstChild).lineHeight || '16')) : 0;
@@ -291,6 +292,8 @@ test('账号列表把时间压成一行、操作收成图标按钮且不溢出�
       // 行内操作必须是 28px 的图标按钮，不是文字按钮
       btnWidths: [...actsBox.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().width)),
       btnHasSvg: [...actsBox.querySelectorAll('button')].every((b) => b.querySelector('svg')),
+      unameText: uname.textContent,
+      unameTitle: uname.title,
     };
   });
 
@@ -310,6 +313,7 @@ test('账号列表把时间压成一行、操作收成图标按钮且不溢出�
   assert.deepEqual(info.btnWidths, [28, 28, 28, 28], '行内操作应是 28px 图标按钮');
   assert.equal(info.btnHasSvg, true, '行内操作应使用图标而非文字');
   assert.ok(info.whenHeight < 30, `时间列应压成一行: ${JSON.stringify(info)}`);
+  assert.equal(info.unameTitle, info.unameText, `用户名 tooltip 应保留完整值: ${JSON.stringify(info)}`);
 
   // 图标按钮的无障碍名称要在（只有图标时靠 aria-label 才能被读出）。
   for (const name of ['查看档案', '改密', '停用', '删除']) {
