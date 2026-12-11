@@ -1361,13 +1361,15 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 					workStarted = true
 				}
 			} else if marineRigType(st.RigType) {
-				// 海钓底部钓组（55–59）不是路亚族，原逻辑不消费 f1/f10；资格
+				// 海钓底部钓组（55–60）不是路亚族，原逻辑不消费 f1/f10；资格
 				// 8401/8503 的 ≥120m 判定需要绝对饵深，这里只写 LureDepthCM，
-				// 不动 LureLayer（海钓判鱼仍走原口径）。
+				// 不动 LureLayer（海钓判鱼仍走原口径）。底部钓组的 f1 语义尚未
+				// 由实机抓包确认，缺帧或异常帧不能把最后一次有效深度清掉，否则
+				// 咬钩前偶发缺帧会让深水资格退回 17/12 的小值。
 				switch {
 				case hasDepthY && depthY <= 0 && !lureDepthAnomalous(depthY, waterDepthM):
 					st.LureDepthCM = lureDepthCMFromY(depthY, waterDepthM)
-				default:
+				case hasDepthY && depthY > 0:
 					st.LureDepthCM = 0
 				}
 			}
