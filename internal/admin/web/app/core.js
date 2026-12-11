@@ -78,6 +78,7 @@ export const ICONS = {
   eyeOff: '<path d="M10.7 5.1A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a16.8 16.8 0 0 1-3.3 4.3M6.6 6.6A16.8 16.8 0 0 0 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6"/><path d="m2 2 20 20"/>',
   userPlus: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M16 11h6"/>',
   key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3"/>',
+  lock: '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
   logo: '<path d="M5.5 12c1.3-3.2 4.2-5.2 7.3-5.2 3.4 0 5.9 2.3 6.9 5.2-1 2.9-3.5 5.2-6.9 5.2-3.1 0-6-2-7.3-5.2Z"/><path d="M5.5 12 2.5 9.2v5.6L5.5 12Z"/><path d="M16 11.2v.01"/>',
 };
 export const icon = (name, size) => svg(ICONS[name] || '', size);

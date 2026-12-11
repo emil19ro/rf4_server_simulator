@@ -2230,6 +2230,7 @@
  "admin.accounts.profile": "Профиль",
  "admin.accounts.profile_level": "{name} · Lv.{level}",
  "admin.accounts.profile_missing": "Нет сохранения (создастся при входе)",
+ "admin.accounts.profile_missing_short": "Нет сохранения",
  "admin.accounts.profile_ready": "Готов",
  "admin.accounts.profile_reset_hint": "Удаление только профиля сохраняет аккаунт; при следующем входе в игру автоматически создастся новое сохранение.",
  "admin.accounts.required": "Обязательно",

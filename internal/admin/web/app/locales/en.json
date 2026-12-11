@@ -2230,6 +2230,7 @@
  "admin.accounts.profile": "Profile",
  "admin.accounts.profile_level": "{name} · Lv.{level}",
  "admin.accounts.profile_missing": "No save (created automatically on game login)",
+ "admin.accounts.profile_missing_short": "No save",
  "admin.accounts.profile_ready": "Ready",
  "admin.accounts.profile_reset_hint": "Deleting only the player profile keeps the login account intact; a fresh save will be generated on next game login.",
  "admin.accounts.required": "Required",

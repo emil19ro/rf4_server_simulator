@@ -2230,6 +2230,7 @@
  "admin.accounts.profile": "角色档案",
  "admin.accounts.profile_level": "{name} · Lv.{level}",
  "admin.accounts.profile_missing": "无存档（进游戏自动新建）",
+ "admin.accounts.profile_missing_short": "无存档",
  "admin.accounts.profile_ready": "已就绪",
  "admin.accounts.profile_reset_hint": "仅删除玩家档案会保留登录账号，玩家下次进游戏时将自动生成新存档重新开始。",
  "admin.accounts.required": "必填",

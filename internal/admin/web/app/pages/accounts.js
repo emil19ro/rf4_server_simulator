@@ -4,13 +4,23 @@
 //   1. 导出美化后的「新增玩家账号」「重设密码」弹窗与停用/删除操作，供玩家管理页多入口复用；
 //   2. 导出 accountsTab()，在玩家管理页的「玩家账号」二级页签中渲染账号列表与操作指南；
 //   3. 默认导出保留 #accounts 路由兼容，自动跳转到 #players/accounts。
-import { t } from '../i18n.js';
+import { t, LANG } from '../i18n.js';
 import {
   h, apiList, post, icon, toast, errText, work, ib, h2s, hint, bullets, callout,
-  badge, empty, btn, searchBox, confirmDialog, dialog, relTime, replaceHash, render, navigate,
+  badge, empty, btn, searchBox, confirmDialog, dialog, relTime, timeText, replaceHash, render, navigate,
 } from '../core.js';
 
 const USERNAME_RE = /^[A-Za-z0-9_]{3,20}$/;
+
+// 表格里的时间只用「短」形式：7 天内用相对时间，更早的只留日期（完整时间放 title 气泡）。
+// 直接用 relTime 会在旧账号上返回完整年月日时分秒，把本来就不宽的时间列撑开。
+function whenShort(ts) {
+  const n = Number(ts) > 1e12 ? Number(ts) / 1000 : Number(ts);
+  if (!n) return '—';
+  const diff = (Date.now() - n * 1000) / 1000;
+  if (diff < 86400 * 7) return relTime(ts);
+  return new Date(n * 1000).toLocaleDateString(LANG, { year: 'numeric', month: 'numeric', day: 'numeric' });
+}
 const STATUS_NAME = () => ({
   active: t('admin.accounts.status_active'),
   disabled: t('admin.accounts.status_disabled'),
@@ -148,6 +158,17 @@ function fieldLabel(name, { required = false, trailing } = {}) {
     h('span', { class: 'acct-label' }, name,
       h('span', { class: 'acct-tag' + (required ? '' : ' opt'), text: t(required ? 'admin.accounts.required' : 'admin.accounts.optional') })),
     trailing || null);
+}
+
+// 表格行内操作：图标按钮 + 原生 title 气泡，避免四个文字按钮把操作列撑成半行。
+function iconBtn(iconName, label, onClick, kind = '') {
+  return h('button', {
+    type: 'button',
+    class: 'acct-rowbtn' + (kind ? ' ' + kind : ''),
+    title: label,
+    'aria-label': label,
+    onclick: onClick,
+  }, icon(iconName, 15));
 }
 
 async function copyText(text) {
@@ -570,35 +591,52 @@ export async function accountsTab({ onOpenPlayer, onChanged } = {}) {
     });
     count.textContent = t('admin.accounts.count', { v0: rows.length });
     tbody.replaceChildren(...(rows.length ? rows.map((a) => {
+      // 角色档案：有存档时是可点的「名字 + 等级」，没存档给状态徽章（长文案收进 tooltip）。
       const profileCell = a.has_profile
         ? h('button', {
             type: 'button',
             class: 'acct-profile-link',
+            title: t('admin.accounts.profile_level', { name: a.profile_name || a.username, level: a.profile_level || 1 }),
             onclick: () => (onOpenPlayer ? onOpenPlayer(a.userid) : navigate('players', a.userid, 'profile')),
-          }, h('span', {
-            text: t('admin.accounts.profile_level', {
-              name: a.profile_name || a.username,
-              level: a.profile_level || 1,
-            }),
-          }))
-        : badge(t('admin.accounts.profile_missing'), 'warn');
+          },
+          h('span', { class: 'acct-profile-name', text: a.profile_name || a.username }),
+          h('span', { class: 'acct-profile-lv', text: 'Lv.' + (a.profile_level || 1) }))
+        : (() => {
+            const label = t('admin.accounts.profile_missing');
+            return h('span', { class: 'acct-missing', title: label },
+              h('span', { class: 'acct-missing-dot', 'aria-hidden': 'true' }),
+              h('span', { class: 'acct-missing-txt', text: t('admin.accounts.profile_missing_short') }));
+          })();
 
-      return h('tr', {},
-        h('td', { class: 'mono small' }, String(a.userid)),
-        h('td', {}, h('b', { text: a.username }), a.note ? h('span', { class: 'sub', text: a.note }) : null),
-        h('td', {}, badge((STATUS_NAME()[a.status] || a.status), STATUS_KIND[a.status] || 'warn')),
-        h('td', {}, profileCell),
-        h('td', { class: 'muted small' },
-          h('span', { text: relTime(a.created_ts) }),
-          a.created_by ? h('span', { class: 'sub', text: a.created_by }) : null),
-        h('td', { class: 'nowrap' },
-          a.has_profile
-            ? btn(t('admin.accounts.view_profile'), () => (onOpenPlayer ? onOpenPlayer(a.userid) : navigate('players', a.userid, 'profile')), 'ghost small')
-            : null,
-          btn(t('admin.accounts.reset_password'), () => openResetPasswordDialog(a, { onUpdated: refresh }), 'ghost small'),
-          btn(a.status === 'active' ? t('admin.accounts.disable') : t('admin.accounts.enable'),
-            () => toggleAccountStatus(a, { onUpdated: refresh }), 'ghost small'),
-          btn(t('admin.accounts.delete'), () => deleteAccountWithConfirm(a, { onDeleted: refresh }), 'danger small')));
+      // 时间列只留短时间；完整时间与创建者收进 title，避免「admin」这类次要信息常驻表格。
+      const createdTitle = a.created_by ? `${timeText(a.created_ts)} · ${a.created_by}` : timeText(a.created_ts);
+      const createdCell = h('div', { class: 'acct-when', title: createdTitle },
+        h('span', { class: 'acct-when-rel', text: whenShort(a.created_ts) }));
+
+      // 行内操作用图标按钮 + 悬停气泡，不再四个文字按钮并排占满一列。
+      const actions = h('div', { class: 'acct-rowacts' },
+        a.has_profile
+          ? iconBtn('users', t('admin.accounts.view_profile'),
+              () => (onOpenPlayer ? onOpenPlayer(a.userid) : navigate('players', a.userid, 'profile')))
+          : null,
+        iconBtn('lock', t('admin.accounts.reset_password'),
+          () => openResetPasswordDialog(a, { onUpdated: refresh })),
+        iconBtn(a.status === 'active' ? 'power' : 'check',
+          a.status === 'active' ? t('admin.accounts.disable') : t('admin.accounts.enable'),
+          () => toggleAccountStatus(a, { onUpdated: refresh })),
+        iconBtn('trash', t('admin.accounts.delete'),
+          () => deleteAccountWithConfirm(a, { onDeleted: refresh }), 'danger'));
+
+      return h('tr', { dataset: { status: a.status } },
+        h('td', { class: 'acct-col-uid' }, h('span', { class: 'acct-uid', text: String(a.userid), title: String(a.userid) })),
+        h('td', { class: 'acct-col-user' },
+          h('span', { class: 'acct-uname', text: a.username }),
+          a.note ? h('span', { class: 'acct-note', text: a.note, title: a.note }) : null),
+        h('td', { class: 'acct-col-status' },
+          badge((STATUS_NAME()[a.status] || a.status), STATUS_KIND[a.status] || 'warn', true)),
+        h('td', { class: 'acct-col-profile' }, profileCell),
+        h('td', { class: 'acct-col-when' }, createdCell),
+        h('td', { class: 'acct-col-acts' }, actions));
     }) : [h('tr', {}, h('td', { colspan: 6 }, empty(error || t('admin.accounts.none'))))]));
   };
 
@@ -627,14 +665,14 @@ export async function accountsTab({ onOpenPlayer, onChanged } = {}) {
         searchBox(t('admin.accounts.search_placeholder'), (v) => { q = v.toLowerCase(); draw(); })),
       h('span', { class: 'spacer' }),
       count),
-    h('div', { class: 'tbl', style: { maxHeight: 'calc(100vh - 330px)', overflow: 'auto' } }, h('table', {},
+    h('div', { class: 'tbl acct-tbl', style: { maxHeight: 'calc(100vh - 330px)', overflow: 'auto' } }, h('table', {},
       h('thead', {}, h('tr', {},
-        h('th', { text: t('admin.accounts.uid') }),
-        h('th', { text: t('admin.accounts.username') }),
-        h('th', { text: t('admin.accounts.status') }),
-        h('th', { text: t('admin.accounts.profile') }),
-        h('th', { text: t('admin.accounts.created_at') }),
-        h('th', { text: t('admin.accounts.actions') }))),
+        h('th', { class: 'acct-col-uid', text: t('admin.accounts.uid') }),
+        h('th', { class: 'acct-col-user', text: t('admin.accounts.username') }),
+        h('th', { class: 'acct-col-status', text: t('admin.accounts.status') }),
+        h('th', { class: 'acct-col-profile', text: t('admin.accounts.profile') }),
+        h('th', { class: 'acct-col-when', text: t('admin.accounts.created_at') }),
+        h('th', { class: 'acct-col-acts', text: t('admin.accounts.actions') }))),
       tbody)),
   ], aside);
 }

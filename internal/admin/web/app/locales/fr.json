@@ -2230,6 +2230,7 @@
  "admin.accounts.profile": "Profil",
  "admin.accounts.profile_level": "{name} · Lv.{level}",
  "admin.accounts.profile_missing": "Aucune sauvegarde (recréée en jeu)",
+ "admin.accounts.profile_missing_short": "Aucune sauvegarde",
  "admin.accounts.profile_ready": "Prêt",
  "admin.accounts.profile_reset_hint": "Supprimer uniquement le profil conserve le compte de connexion ; une nouvelle sauvegarde sera générée à la prochaine connexion au jeu.",
  "admin.accounts.required": "Requis",

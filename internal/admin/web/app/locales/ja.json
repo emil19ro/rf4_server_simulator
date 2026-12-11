@@ -2230,6 +2230,7 @@
  "admin.accounts.profile": "プロフィール",
  "admin.accounts.profile_level": "{name} · Lv.{level}",
  "admin.accounts.profile_missing": "セーブなし（ゲームログイン時に新規作成）",
+ "admin.accounts.profile_missing_short": "セーブなし",
  "admin.accounts.profile_ready": "準備済み",
  "admin.accounts.profile_reset_hint": "プロフィールのみ削除してもログインアカウントは残り、次回ゲーム起動時に新しいセーブが自動生成されます。",
  "admin.accounts.required": "必須",

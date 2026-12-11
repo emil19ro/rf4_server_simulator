@@ -246,6 +246,79 @@ test('新增玩家账号弹窗美观布局、全宽输入行、暖金主按钮�
   assert.deepEqual(errors, []);
 });
 
+test('账号列表把时间压成一行、操作收成图标按钮且不溢出容器', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors } = await openMockAdmin(browser, { theme: 'dark', hash: '#players/accounts' });
+  await page.getByRole('heading', { name: '账号列表', exact: true }).waitFor();
+
+  const info = await page.evaluate(() => {
+    const tbl = document.querySelector('#work .tbl.acct-tbl');
+    const table = tbl.querySelector('table');
+    const row = table.querySelector('tbody tr');
+    const actsCell = row.querySelector('td.acct-col-acts');
+    const actsBox = actsCell.querySelector('.acct-rowacts');
+    // 时间列必须只有一层（相对/短时间 + 创建者并排），不能退回「相对时间/完整时间/创建者」三行。
+    const when = row.querySelector('.acct-when');
+    const whenLines = when ? Math.round(when.getBoundingClientRect().height / parseFloat(getComputedStyle(when.firstChild).lineHeight || '16')) : 0;
+    // 档案链接是全站「裸 button = 深墨实底」规则的例外：内边距必须为 0，
+    // 否则 9px 18px 的内边距会吃掉整列宽度，档案名被压成 0 宽只剩等级胶囊。
+    const profileLink = row.querySelector('.acct-profile-link');
+    const profileName = row.querySelector('.acct-profile-name');
+    // 表头与数据统一水平/垂直居中：逐列读取计算样式，并量一次操作组中心与单元格中心的偏差。
+    const ths = [...table.querySelectorAll('thead th')];
+    const cells = [...row.children];
+    const actButtons = [...actsBox.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+    const actsCellRect = actsCell.getBoundingClientRect();
+    const groupCenter = (Math.min(...actButtons.map((b) => b.left)) + Math.max(...actButtons.map((b) => b.right))) / 2;
+    const actsCenter = (actsCellRect.left + actsCellRect.right) / 2;
+    return {
+      hasTblClass: tbl.classList.contains('acct-tbl'),
+      overflowX: tbl.scrollWidth > tbl.clientWidth,
+      actsRight: Math.round(actsBox.getBoundingClientRect().right),
+      cellRight: Math.round(actsCell.getBoundingClientRect().right),
+      actsCount: actsBox.children.length,
+      whenLines,
+      whenHeight: Math.round(when.getBoundingClientRect().height),
+      profilePadLeft: profileLink ? getComputedStyle(profileLink).paddingLeft : '',
+      profileNameW: profileName ? Math.round(profileName.getBoundingClientRect().width) : 0,
+      profileNameText: profileName ? profileName.textContent : '',
+      headerAlign: ths.map((th) => getComputedStyle(th).textAlign),
+      bodyAlign: cells.map((td) => getComputedStyle(td).textAlign),
+      headerVAlign: ths.map((th) => getComputedStyle(th).verticalAlign),
+      bodyVAlign: cells.map((td) => getComputedStyle(td).verticalAlign),
+      actsCenterDelta: Math.round(Math.abs(groupCenter - actsCenter) * 10) / 10,
+      // 行内操作必须是 28px 的图标按钮，不是文字按钮
+      btnWidths: [...actsBox.querySelectorAll('button')].map((b) => Math.round(b.getBoundingClientRect().width)),
+      btnHasSvg: [...actsBox.querySelectorAll('button')].every((b) => b.querySelector('svg')),
+    };
+  });
+
+  assert.equal(info.hasTblClass, true);
+  assert.equal(info.overflowX, false, '表格不应横向溢出（操作列被挤出容器）');
+  assert.ok(info.actsRight <= info.cellRight, `操作按钮组应落在单元格内: ${JSON.stringify(info)}`);
+  assert.deepEqual(info.headerAlign, Array(6).fill('center'), `表头应全部水平居中: ${JSON.stringify(info)}`);
+  assert.deepEqual(info.bodyAlign, Array(6).fill('center'), `数据单元格应全部水平居中: ${JSON.stringify(info)}`);
+  assert.ok(info.headerVAlign.every((v) => v === 'middle'), `表头应垂直居中: ${JSON.stringify(info)}`);
+  assert.ok(info.bodyVAlign.every((v) => v === 'middle'), `数据单元格应垂直居中: ${JSON.stringify(info)}`);
+  assert.ok(info.actsCenterDelta <= 1.5, `操作图标组应与列中心对齐: ${JSON.stringify(info)}`);
+  assert.equal(info.profilePadLeft, '0px', `档案链接不应继承全局按钮内边距: ${JSON.stringify(info)}`);
+  assert.ok(info.profileNameW >= 10, `档案名应有可见宽度: ${JSON.stringify(info)}`);
+  assert.ok(info.profileNameText.length > 0);
+  // 有档案的行：查看档案 / 改密 / 停用 / 删除 = 4 个
+  assert.equal(info.actsCount, 4, '有档案的行应有 4 个行内操作');
+  assert.deepEqual(info.btnWidths, [28, 28, 28, 28], '行内操作应是 28px 图标按钮');
+  assert.equal(info.btnHasSvg, true, '行内操作应使用图标而非文字');
+  assert.ok(info.whenHeight < 30, `时间列应压成一行: ${JSON.stringify(info)}`);
+
+  // 图标按钮的无障碍名称要在（只有图标时靠 aria-label 才能被读出）。
+  for (const name of ['查看档案', '改密', '停用', '删除']) {
+    assert.ok(await page.locator('#work .acct-rowacts button', { has: page.locator('svg') }).count() > 0);
+    assert.ok(await page.getByRole('button', { name, exact: true }).count() > 0, `缺少行内操作: ${name}`);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('删除账号提示连带清空档案并提交删除请求', async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());

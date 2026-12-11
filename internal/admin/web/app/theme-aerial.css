@@ -3512,9 +3512,11 @@ main{min-height:100vh!important}
    ⑤ 深色右栏「这一页的分组」整行底色发白 → 统一成半透明。
    ========================================================================== */
 
-:root[data-theme=dark] #work button:not(.primary):not(.ok),
-:root[data-theme=dark] .work>aside button:not(.primary):not(.ok),
-:root[data-theme=dark] dialog button:not(.primary):not(.ok){
+/* .acct-rowbtn / .acct-profile-link 是账号列表的行内图标按钮与档案链接，自带透明底与悬停样式，
+   不能被下面这条「深色下所有非主按钮 = 半透明描边块」的规则套上一层边框。 */
+:root[data-theme=dark] #work button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link),
+:root[data-theme=dark] .work>aside button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link),
+:root[data-theme=dark] dialog button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link){
   background:rgba(233,240,232,.075)!important;color:#e8efe9!important;
   border:1px solid rgba(233,240,232,.20)!important;box-shadow:none!important}
 :root[data-theme=dark] #work button.pill,
@@ -4523,11 +4525,111 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
 #work .acct-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
 #work .acct-toolbar .acct-toolbar-search{flex:1 1 200px;min-width:160px;max-width:340px}
 #work .acct-toolbar .search{margin:0}
-#work .acct-profile-link{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px!important;
-  border:1px solid var(--line)!important;background:transparent!important;color:var(--ink)!important;
-  font-family:var(--sans)!important;font-size:12.4px!important;font-weight:600!important;box-shadow:none!important}
-#work .acct-profile-link:hover{border-color:var(--accent)!important;color:var(--accent)!important;
-  background:color-mix(in srgb,var(--accent) 10%,transparent)!important}
+
+/* ===== 账号列表表格：把每行压成「一列一件事」，行高一致，操作收成图标组 =====
+   改版前的问题：时间列塞了相对时间 + 完整日期 + 创建者三行，行高被撑高且三行参差；
+   操作列四个文字按钮并排，读起来像工具栏而不是行内操作。 ===== */
+#work .tbl.acct-tbl{margin-top:8px}
+#work .tbl.acct-tbl table{width:100%;border-collapse:separate;border-spacing:0}
+#work .tbl.acct-tbl thead th{
+  font-size:11.4px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);padding:9px 14px;border-bottom:1px solid var(--line);white-space:nowrap;
+  text-align:center;vertical-align:middle}
+#work .tbl.acct-tbl tbody td{
+  padding:13px 14px!important;vertical-align:middle;border-bottom:1px solid var(--line-soft);
+  font-size:13.2px;color:var(--ink);text-align:center}
+#work .tbl.acct-tbl tbody tr:last-child td{border-bottom:0}
+/* 行高统一：没有备注的行只有一行内容，不锁高度会比有备注的行矮一截，表格出现锯齿。 */
+#work .tbl.acct-tbl tbody tr{height:68px;transition:background .12s}
+#work .tbl.acct-tbl tbody tr:hover{background:color-mix(in srgb,var(--accent) 5%,transparent)}
+/* 停用行整体压暗，扫一眼就能分出可用/不可用 */
+#work .tbl.acct-tbl tbody tr[data-status=disabled] td{opacity:.62}
+#work .tbl.acct-tbl tbody tr[data-status=disabled]:hover td{opacity:.82}
+
+/* 列宽：操作列按「4 个 28px 图标 + 间距 = 118px」再留左右各 6px = 130px；
+   时间列只显示短时间（创建者移入 title），112px 足够，其余空间留给角色档案。 */
+#work .tbl.acct-tbl table{table-layout:fixed!important;width:100%!important;min-width:700px}
+#work .tbl.acct-tbl .acct-col-uid{width:82px}
+/* 状态列按最长译文（俄语 Отключён，徽章 86px）留出内容宽度；左右内边距收窄到 10px。 */
+#work .tbl.acct-tbl .acct-col-status{width:108px;padding-left:10px!important;padding-right:10px!important}
+#work .tbl.acct-tbl .acct-col-when{width:112px}
+#work .tbl.acct-tbl .acct-col-acts{width:130px;text-align:center}
+#work .tbl.acct-tbl .acct-col-user{width:22%}
+#work .tbl.acct-tbl .acct-col-profile{width:auto}
+#work .tbl.acct-tbl td.acct-col-acts{padding-left:6px!important;padding-right:6px!important}
+/* 首列左右对称留 8px：表头与数据的中心线一致，又不至于贴边。 */
+#work .tbl.acct-tbl tbody td:first-child{padding-left:8px!important;padding-right:8px!important}
+#work .tbl.acct-tbl thead th:first-child{padding:9px 8px}
+#work .tbl.acct-tbl thead th:last-child{padding:9px 6px}
+
+/* UID 是定宽列：正常 7 位账号完整显示；极端长数值用省略号收住并靠 title 看全量，不能压进用户名列。 */
+#work .acct-uid{display:block;width:fit-content;max-width:100%;margin:0 auto;font-family:var(--mono);
+  font-size:12.2px;color:var(--muted);letter-spacing:.02em;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#work .acct-col-user{min-width:0;overflow:hidden}
+#work .acct-col-profile{min-width:0;overflow:hidden}
+#work .acct-uname{display:block;width:fit-content;max-width:100%;margin:0 auto;font-weight:600;
+  font-size:13.6px;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#work .acct-note{display:block;width:fit-content;max-width:100%;margin:2px auto 0;font-size:12px;line-height:1.4;
+  color:color-mix(in srgb,var(--ink) 22%,var(--muted));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 深色下副标题（备注/创建者一类次要信息）提亮，避免 11~12px 小字在中性灰上读不清。 */
+:root[data-theme=dark] #work .acct-note{color:rgba(233,240,232,.68)}
+
+/* 无存档：胶囊换成「圆点 + 可截断短文案」，长译文（日文/俄文）也不会顶出列宽 */
+#work .acct-missing{display:inline-flex;align-items:center;gap:6px;max-width:100%;min-width:0;
+  font-size:11.8px;color:var(--warn)}
+#work .acct-missing-dot{flex:none;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.85}
+#work .acct-missing-txt{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+
+/* 角色档案：名字 + 等级分两段，等级用强调色，比「名字 · Lv.N」一长串好扫。
+   padding 必须带 !important：文件上方「裸 button = 深墨实底」规则用了 padding:9px 18px!important，
+   否则这里的 0 内边距会被吃掉，名字被挤成 0 宽，只剩等级胶囊。 */
+#work .acct-profile-link{display:inline-flex;align-items:center;gap:0;padding:0!important;border:0!important;
+  background:transparent!important;box-shadow:none!important;font-family:var(--sans)!important;
+  cursor:pointer;max-width:100%;min-width:0}
+#work .acct-profile-name{font-size:12.8px;font-weight:600;color:var(--ink);overflow:hidden;
+  text-overflow:ellipsis;white-space:nowrap;min-width:0;transition:color .12s}
+#work .acct-profile-lv{flex:none;font-size:11px;font-weight:700;letter-spacing:.02em;color:var(--accent);
+  padding:1px 6px;margin-left:10px;border-radius:999px;
+  background:color-mix(in srgb,var(--accent) 13%,transparent);
+  border:1px solid color-mix(in srgb,var(--accent) 26%,transparent)}
+#work .acct-profile-link:hover .acct-profile-name{color:var(--accent);text-decoration:underline;
+  text-underline-offset:2px}
+
+/* 时间列只留短时间；完整时间与创建者在 title 气泡里 */
+#work .acct-when{display:flex;align-items:baseline;justify-content:center;gap:8px;min-width:0}
+#work .acct-when-rel{font-size:12.6px;font-weight:600;color:var(--ink);white-space:nowrap;cursor:default;
+  overflow:hidden;text-overflow:ellipsis;min-width:0}
+
+/* 行内操作：图标按钮，整组水平居中；悬停才露金色描边 */
+#work .acct-rowacts{display:flex;align-items:center;justify-content:center;gap:2px}
+#work .tbl.acct-tbl button.acct-rowbtn{
+  display:grid;place-items:center;flex:none;width:28px;height:28px;min-width:28px;padding:0!important;
+  margin:0!important;border:1px solid transparent!important;border-radius:8px!important;
+  background:transparent!important;color:var(--muted)!important;box-shadow:none!important;cursor:pointer;
+  transition:background .12s,border-color .12s,color .12s}
+#work .tbl.acct-tbl button.acct-rowbtn:hover{
+  background:var(--raise)!important;border-color:var(--line)!important;color:var(--ink)!important}
+#work .tbl.acct-tbl button.acct-rowbtn:active{transform:translateY(1px)}
+#work .tbl.acct-tbl button.acct-rowbtn.danger:hover{
+  background:color-mix(in srgb,var(--bad) 12%,transparent)!important;
+  border-color:color-mix(in srgb,var(--bad) 46%,transparent)!important;color:var(--bad)!important}
+#work .tbl.acct-tbl button.acct-rowbtn svg{width:15px;height:15px}
+:root[data-theme=dark] #work .tbl.acct-tbl button.acct-rowbtn:hover{background:rgba(233,240,232,.09)!important}
+:root[data-theme=dark] #work .tbl.acct-tbl button.acct-rowbtn.danger:hover{
+  background:rgba(224,138,122,.14)!important;color:var(--bad)!important}
+/* 行悬停时先把垃圾桶染红，危险操作在点之前就有提示 */
+#work .tbl.acct-tbl tbody tr:hover button.acct-rowbtn.danger{color:var(--bad)!important}
+
+/* 行内状态徽章：统一成小胶囊 + 圆点，避免深浅描边粗细不一 */
+#work .tbl.acct-tbl .badge{height:21px;padding:0 8px;border-radius:999px;font-size:11.4px;font-weight:600}
+#work .tbl.acct-tbl .badge.warn{background:color-mix(in srgb,var(--warn) 12%,transparent)}
+
+@media(max-width:900px){
+  /* 时间列隐藏后主栏可能只剩 ~640px，取消 700px 最小宽度，避免出现没必要的横向滚动。 */
+  #work .tbl.acct-tbl table{min-width:0}
+  #work .tbl.acct-tbl .acct-col-when{display:none}
+}
 
 #work .roster-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #work .roster-actions .search{width:min(100%,16rem);min-width:140px;margin:0}
