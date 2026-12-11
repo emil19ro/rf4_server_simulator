@@ -1284,9 +1284,10 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			}
 			// 挪威海 215 坑抓包已给出海钓 14/7 实证：f10 稳定 214.78~215.93m、
 			// 触底 -f1/f10=1.002、226 帧 0 异常，f1/f10 在海图深水下同样成立。
-			// 因此海钓路亚（50–54 等）与淡水路亚统一消费 f1/f10；f10 缺失时
+			// 因此海钓路亚（50–54 等）与淡水路亚统一消费 f1/f10；海钓底部钓组
+			// （55–59）不属于路亚族，另走下面的只写绝对深度分支。f10 缺失时
 			// 不再用 5m 兜底分母钳成贴底，而是回退运动位（见 lureLayerFromDepth）。
-			depthFromTelemetry := isLure
+			depthFromTelemetry := isLure || marineRigType(st.RigType)
 			// 原值（含 NaN/Inf）留给日志核对；只有有限值才作为深度证据。
 			depthY, yFinite := stepTelemetryF32(o, stepTelemetryFieldY)
 			waterDepthM, waterFinite := stepTelemetryF32(o, stepTelemetryFieldWaterM)
@@ -1358,6 +1359,16 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 						st.LureWorkAt = now
 					}
 					workStarted = true
+				}
+			} else if marineRigType(st.RigType) {
+				// 海钓底部钓组（55–59）不是路亚族，原逻辑不消费 f1/f10；资格
+				// 8401/8503 的 ≥120m 判定需要绝对饵深，这里只写 LureDepthCM，
+				// 不动 LureLayer（海钓判鱼仍走原口径）。
+				switch {
+				case hasDepthY && depthY <= 0 && !lureDepthAnomalous(depthY, waterDepthM):
+					st.LureDepthCM = lureDepthCMFromY(depthY, waterDepthM)
+				default:
+					st.LureDepthCM = 0
 				}
 			}
 			// 入水证据见 rigAnimInWater：基础位族之外，浮钓接受顺流 0x40 与
