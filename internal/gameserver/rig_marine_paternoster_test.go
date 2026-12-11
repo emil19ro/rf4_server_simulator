@@ -370,6 +370,36 @@ func TestPaternosterRemoveLeaderCascadesBranch(t *testing.T) {
 	}
 }
 
+// TestPaternosterRemoveLeaderRollsBackOnChildFailure 锁定级联拆卸的原子性：
+// 任一子件退回背包失败时，主引线也不能提前从 f5 删除，否则会留下 rig 孤儿行。
+func TestPaternosterRemoveLeaderRollsBackOnChildFailure(t *testing.T) {
+	s, db := newRigTestServer(t)
+	ctx := context.Background()
+	rod := paternosterTestRod(t, s)
+
+	leader := paternosterMountRet(t, s, rod, 13, "sh_leader_40815", 150)
+	hook := paternosterMountRet(t, s, rod, 12, "clas_20163", 250)
+	trigger := `CREATE TRIGGER fail_hook_return BEFORE UPDATE ON item
+		WHEN OLD.guid='` + hook + `' BEGIN SELECT RAISE(ABORT, 'boom'); END`
+	if _, err := db.SQL.ExecContext(ctx, trigger); err != nil {
+		t.Fatal(err)
+	}
+
+	if results := s.rigRemoveComponentInstanceAll(ctx, 1000001, rod, catLead, leader, 150); results != nil {
+		t.Fatalf("子件写入失败时级联拆卸应整体失败，实得 %d 条结果", len(results))
+	}
+	comps := paternosterComps(t, s, rod)
+	for _, guid := range []string{leader, hook} {
+		if _, _, ok := rigCompKeyForGUID(comps, guid); !ok {
+			t.Fatalf("事务回滚后组件 %s 应仍在竿上", shortGUID(guid))
+		}
+		row, err := db.GetItemByGUID(ctx, guid)
+		if err != nil || row == nil || row.Container != "rig" || row.RigGUID != rod {
+			t.Fatalf("事务回滚后组件 %s 归属错误: row=%+v err=%v", shortGUID(guid), row, err)
+		}
+	}
+}
+
 // TestNormalizeLegacyPaternosterBaitIndex 锁定旧档归一：rig57 上历史遗留的
 // 350 饵位要改写到 300 段；rig55/56 的 350/351 本身合法，不得改写。
 func TestNormalizeLegacyPaternosterBaitIndex(t *testing.T) {

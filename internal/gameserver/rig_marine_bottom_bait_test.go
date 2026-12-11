@@ -13,6 +13,34 @@ func TestMarineBottomBaitSlots(t *testing.T) {
 	}
 }
 
+// TestMarineBottomSecondBaitCanMountFirst 锁定客户端可以先挂第二支线：
+// 空钩组直接上报 351 时必须保留第二饵位，不能被 freeOrdinal 改写成 350。
+func TestMarineBottomSecondBaitCanMountFirst(t *testing.T) {
+	for _, rt := range []int64{55, 56} {
+		t.Run(rigNameForType(rt), func(t *testing.T) {
+			s, _ := newStaticRigTestServer(t)
+			ctx := t.Context()
+			rod, err := s.CreateItem(ctx, 1000001, "boatr_10222_80_100", "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.rigSetType(ctx, 1000001, rod.GUID, rt) {
+				t.Fatal("rig type rejected")
+			}
+			_, mounted := baitTestMount(t, s, rod.GUID, "fb_squid", 4, 351)
+			comps := s.storedRigComponents(ctx, rod.GUID)
+			key, comp, ok := rigCompKeyForGUID(comps, mounted)
+			if !ok {
+				t.Fatal("351 bait was not mounted")
+			}
+			if rigCompOrdinal(key) != 1 || comp.Extra != 351 {
+				t.Fatalf("351 mounted as ordinal=%d extra=%d, want ordinal=1 extra=351",
+					rigCompOrdinal(key), comp.Extra)
+			}
+		})
+	}
+}
+
 func testMarineBottomBaitSlots(t *testing.T, rt int64) {
 	// 4.0.25034：17/2 上报钩 250/251 后，天然饵依次上报 350/351。
 

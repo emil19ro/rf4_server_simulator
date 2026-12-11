@@ -1762,6 +1762,15 @@ func (s *Server) rigSetTarget(ctx context.Context, parentGUID string, slot int64
 				return rigCompOrdinal(key), c.GUID
 			}
 		}
+		// rig55/56 的 350/351 由序号固定映射，不能拿“最小空闲序号”当目标序号：
+		// 空钓组先挂 351 时，序号 0 会在写回阶段再次规范成 350，饵就落到错误支线。
+		if slot == catBait && hasIndexedBaitPair(rt) {
+			for ordinal, idx := range idxs {
+				if idx == extra {
+					return int64(ordinal), ""
+				}
+			}
+		}
 		// 空闲槽位：写入未占用的序号，实际索引仍由 extra 决定。
 		if (highIndexSlot || extraIsTargetIndex(slot, extra, rt)) && (highIndexSlot || count < limit) {
 			return freeOrdinal(), ""
@@ -2051,7 +2060,7 @@ func (s *Server) rigRemoveComponentInstance(ctx context.Context, uid int64, pare
 }
 
 // rigRemoveComponentInstanceAll 拆一件组件，并在拆支线引线时级联拆掉该支线上
-// 的钩、弓角、拟饵/海饵与吸引成分（见 cascadeBranchDetach）。
+// 的钩、弓角、拟饵/海饵与吸引成分（见 detachPaternosterBranchAtomic）。
 // 返回值第一条是主件，其余是级联子件，调用方据此合并 800 快照。
 func (s *Server) rigRemoveComponentInstanceAll(ctx context.Context, uid int64, parentGUID string, slot int64, itemGUID string, extra int64) []*rigDetachResult {
 	// 拟饵钩位在实例 f0，不在 f5 组件表：按钩 GUID/序号直接改数组。
@@ -2061,18 +2070,21 @@ func (s *Server) rigRemoveComponentInstanceAll(ctx context.Context, uid int64, p
 		}
 		return nil
 	}
-	finish := func(res *rigDetachResult, removedExtra int64) []*rigDetachResult {
+	finish := func(slot, ordinal, extra int64, guid string) []*rigDetachResult {
+		if results, handled := s.detachPaternosterBranchAtomic(ctx, parentGUID, slot, ordinal, extra, guid); handled {
+			return results
+		}
+		res := s.rigDetachAt(ctx, parentGUID, slot, ordinal, guid)
 		if res == nil {
 			return nil
 		}
 		out := []*rigDetachResult{res}
-		out = append(out, s.cascadeBranchDetach(ctx, parentGUID, slot, removedExtra)...)
 		return out
 	}
 	comps := s.storedRigComponents(ctx, parentGUID)
 	if validRigGUID(itemGUID) {
 		if key, comp, ok := rigCompKeyForGUID(comps, itemGUID); ok && rigCompCategory(key) == slot {
-			return finish(s.rigDetachAt(ctx, parentGUID, slot, rigCompOrdinal(key), comp.GUID), comp.Extra)
+			return finish(slot, rigCompOrdinal(key), comp.Extra, comp.GUID)
 		}
 	}
 	keys := rigCompKeysOfCategory(comps, slot)
@@ -2080,17 +2092,17 @@ func (s *Server) rigRemoveComponentInstanceAll(ctx context.Context, uid int64, p
 		if extra != 0 && comps[key].Extra != extra {
 			continue
 		}
-		return finish(s.rigDetachAt(ctx, parentGUID, slot, rigCompOrdinal(key), comps[key].GUID), comps[key].Extra)
+		return finish(slot, rigCompOrdinal(key), comps[key].Extra, comps[key].GUID)
 	}
 	if len(keys) > 0 {
 		key := keys[0]
-		return finish(s.rigDetachAt(ctx, parentGUID, slot, rigCompOrdinal(key), comps[key].GUID), comps[key].Extra)
+		return finish(slot, rigCompOrdinal(key), comps[key].Extra, comps[key].GUID)
 	}
 	// 非竿容器没有 f5，回退到索引表的第一件。
 	if rows, err := s.DB.ListRigComponents(ctx, parentGUID); err == nil {
 		for _, c := range rows {
 			if c.Slot == slot && (extra == 0 || c.Extra == extra) {
-				return finish(s.rigDetachAt(ctx, parentGUID, c.Slot, c.Ordinal, c.GUID), c.Extra)
+				return finish(c.Slot, c.Ordinal, c.Extra, c.GUID)
 			}
 		}
 	}
@@ -2098,23 +2110,28 @@ func (s *Server) rigRemoveComponentInstanceAll(ctx context.Context, uid int64, p
 	return nil
 }
 
-// cascadeBranchDetach 拆掉链斗式的支线引线后，把该支线上的钩、弓角、拟饵/海饵
-// 与吸引成分一并退回背包。
+// detachPaternosterBranchAtomic 原子拆掉链斗式的一条支线：主引线及其钩、弓角、
+// 拟饵/海饵与吸引成分必须在同一事务里全部退回背包，避免任一步失败后留下 rig 孤儿。
 //
 // 实机证据（2026-12-11，rig57 竿 3cdbfe32）：客户端以支线引线为锚点，引线拆掉
 // 后该支线其余组件在界面上仍显示，但点「拆」不再发 17/3（12:06:16 起日志零
 // 请求），竿上却还挂着钩和荧光管，玩家彻底拆不下来。客户端不会自己级联，
 // 服务端不补齐就是死锁。
 // 索引按支线序号对齐：引线 150+i ↔ 钩/弓角 250+i ↔ 拟饵/海饵 300+i ↔ 吸引成分 325+i。
-func (s *Server) cascadeBranchDetach(ctx context.Context, parentGUID string, slot, extra int64) []*rigDetachResult {
+func (s *Server) detachPaternosterBranchAtomic(ctx context.Context, parentGUID string, slot, ordinal, extra int64, guid string) ([]*rigDetachResult, bool) {
 	if slot != catLead || extra < 150 || extra > 152 {
-		return nil
+		return nil, false
 	}
 	if s.rigTypeForWrite(ctx, parentGUID) != rigTypeMarinePaternoster {
-		return nil
+		return nil, false
 	}
 	branch := extra - 150
-	var out []*rigDetachResult
+	type detachSpec struct {
+		slot, ordinal, extra int64
+		guid                 string
+	}
+	specs := []detachSpec{{slot: slot, ordinal: ordinal, extra: extra, guid: guid}}
+	comps := s.storedRigComponents(ctx, parentGUID)
 	for _, target := range []struct{ cat, idx int64 }{
 		{catHook, 250 + branch},
 		{catLure, 250 + branch}, // 弓角软饵占的是钩位
@@ -2122,20 +2139,120 @@ func (s *Server) cascadeBranchDetach(ctx context.Context, parentGUID string, slo
 		{catBait, 300 + branch}, // 天然饵
 		{catLure, 325 + branch}, // 吸引成分
 	} {
-		comps := s.storedRigComponents(ctx, parentGUID)
 		for key, comp := range comps {
 			if rigCompCategory(key) != target.cat || comp.Extra != target.idx {
 				continue
 			}
-			if res := s.rigDetachAt(ctx, parentGUID, target.cat, rigCompOrdinal(key), comp.GUID); res != nil {
-				out = append(out, res)
-			}
+			specs = append(specs, detachSpec{
+				slot: target.cat, ordinal: rigCompOrdinal(key), extra: comp.Extra, guid: comp.GUID,
+			})
 			break
 		}
 	}
-	_, _ = s.DB.SQL.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`,
-		parentGUID, fmt.Sprintf("rebait:%d", branch))
-	return out
+
+	tx, err := s.DB.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		s.log.Warn("级联拆卸事务启动失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	parent, err := s.DB.GetItemByGUIDTx(ctx, tx, parentGUID)
+	if err != nil || parent == nil {
+		s.log.Warn("级联拆卸读取竿失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	fields, err := FieldsFromJSON(parent.FieldsJSON)
+	if err != nil {
+		s.log.Warn("级联拆卸解析竿字段失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	idx := fieldIdxByCS(parent.WireClass, csRigObject)
+	if idx < 0 || idx >= len(fields) {
+		s.log.Warn("级联拆卸竿缺少钓组字段", "parent", shortGUID(parentGUID))
+		return nil, true
+	}
+	stored := fields[idx].Val
+	txComps := rigCompsOf(stored)
+	out := make([]*rigDetachResult, 0, len(specs))
+	for _, spec := range specs {
+		current, ok := txComps[rigCompKey(spec.slot, spec.ordinal)]
+		if !ok || current.GUID != spec.guid {
+			s.log.Warn("级联拆卸组件已变化，整组回滚",
+				"parent", shortGUID(parentGUID), "slot", spec.slot, "guid", shortGUID(spec.guid))
+			return nil, true
+		}
+		res := &rigDetachResult{CompGUID: spec.guid}
+		if spec.guid != "" {
+			prev, oerr := s.DB.GetItemByGUIDTx(ctx, tx, spec.guid)
+			if oerr != nil && oerr != sql.ErrNoRows {
+				s.log.Warn("级联拆卸读取组件失败", "item", shortGUID(spec.guid), "err", oerr)
+				return nil, true
+			}
+			if prev != nil {
+				refund := stackCountTx(ctx, tx, prev)
+				if refund < 1 {
+					refund = 1
+				}
+				srcGUID, refunded, rerr := s.refundSplitChildTx(ctx, tx, prev, refund)
+				if rerr != nil {
+					s.log.Warn("级联拆卸退回来源堆失败", "item", shortGUID(spec.guid), "err", rerr)
+					return nil, true
+				}
+				if refunded {
+					res.DeletedGUID = spec.guid
+					res.SourceGUID = srcGUID
+				} else if derr := s.detachComponentToBackpackTx(ctx, tx, prev); derr != nil {
+					s.log.Warn("级联拆卸退回背包失败", "item", shortGUID(spec.guid), "err", derr)
+					return nil, true
+				}
+			}
+		}
+		delete(txComps, rigCompKey(spec.slot, spec.ordinal))
+		out = append(out, res)
+	}
+
+	name, rigType, typeOK := rigIdentity(stored)
+	if !typeOK {
+		rigType = s.defaultRigTypeForRod(ctx, parent.ItemID)
+		name = rigNameForType(rigType)
+	}
+	fields[idx].Op = "VAL"
+	fields[idx].Val = buildRig153Like(stored, name, rigType, txComps,
+		rigDepthOf(stored, defaultDepthFor(name, rigType)), rigClipOf(stored))
+	if err := updateItemFieldsTx(ctx, s.DB, tx, parent, fields); err != nil {
+		s.log.Warn("级联拆卸写回竿失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	if err := s.DB.ReplaceRigComponentsTx(ctx, tx, parentGUID,
+		rigProjection(parent.WireClass, fields, fields[idx].Val)); err != nil {
+		s.log.Warn("级联拆卸重建投影失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`,
+		parentGUID, fmt.Sprintf("rebait:%d", branch)); err != nil {
+		s.log.Warn("级联拆卸清理补饵记录失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+	if err := tx.Commit(); err != nil {
+		s.log.Warn("级联拆卸提交失败", "parent", shortGUID(parentGUID), "err", err)
+		return nil, true
+	}
+
+	for _, res := range out {
+		if res.DeletedGUID != "" && res.SourceGUID != "" {
+			if src, serr := s.DB.GetItemByGUID(ctx, res.SourceGUID); serr == nil && src != nil {
+				res.SourceTree, _ = s.itemTree(ctx, src)
+			}
+			continue
+		}
+		if res.CompGUID != "" {
+			if fresh, ferr := s.DB.GetItemByGUID(ctx, res.CompGUID); ferr == nil && fresh != nil {
+				res.ReturnedTree, _ = s.itemTree(ctx, fresh)
+			}
+		}
+	}
+	return out, true
 }
 
 // rigRemoveItemComponent 按物品 GUID 拆下组件，供不带显式槽位的删除命令使用。
