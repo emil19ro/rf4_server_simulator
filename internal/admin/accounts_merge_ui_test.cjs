@@ -1,7 +1,7 @@
-// 玩家管理与玩家账号融合 + 创建账号交互 UI 美化回归测试：
+// 玩家管理与玩家账号融合 + 新增账号交互 UI 美化回归测试：
 //   1) 左栏已合并为 12 项导航，#accounts 自动跳转到 #players/accounts；
-//   2) 创建玩家账号弹窗在深色/浅色下具备全宽输入框、主按钮暖金高亮、随机密码生成、
-//      Enter 提交、表单校验、创建成功凭证回执以及「管理玩家档案」跳转；
+//   2) 新增玩家账号弹窗在深色/浅色下具备全宽输入行、主按钮暖金高亮、随机密码生成、
+//      Enter 提交、表单校验、新增成功凭证回执以及「管理玩家档案」跳转；
 //   3) 账号列表展示关联档案并支持删除账号（提示连带清空档案）；
 //   4) 玩家详情右栏展示关联登录账号卡片及快捷操作，零页面错误。
 const { test } = require('node:test');
@@ -158,22 +158,28 @@ test('#accounts 重定向到 #players/accounts，且左侧导航只保留 13 项
   assert.deepEqual(errors, []);
 });
 
-test('创建玩家账号弹窗美观布局、全宽输入、暖金主按钮与凭证回执联动档案', async (t) => {
+test('新增玩家账号弹窗美观布局、全宽输入行、暖金主按钮与凭证回执联动档案', async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());
   const { page, errors, writes } = await openMockAdmin(browser, { theme: 'dark', hash: '#players/accounts' });
 
-  await page.getByRole('button', { name: '创建账号' }).click();
-  const dlg = page.getByRole('dialog', { name: '创建玩家账号' });
+  await page.getByRole('button', { name: '新增账号' }).click();
+  const dlg = page.getByRole('dialog', { name: '新增玩家账号' });
   await dlg.waitFor();
 
-  // 检查弹窗类与输入框宽度、主按钮配色（不能在暗色下变成刺眼纯白或窄输入框）。
+  // 检查弹窗类与输入行宽度、主按钮配色（不能在暗色下变成刺眼纯白或窄输入框），
+  // 以及「随机生成」/「眼睛」两个附属控件没被全站裸 button 规则吃成白块。
   const metrics = await dlg.evaluate((el) => {
     const bodyRect = el.querySelector('.dialog-body').getBoundingClientRect();
     const userInput = el.querySelector('input[maxlength="20"]');
     const userRect = userInput.getBoundingClientRect();
+    const shellRect = userInput.closest('.acct-shell').getBoundingClientRect();
     const primaryBtn = el.querySelector('.dialog-foot .btn.primary');
     const primaryBg = getComputedStyle(primaryBtn).backgroundColor;
+    const genBtn = el.querySelector('.acct-gen-btn');
+    const genBg = getComputedStyle(genBtn).backgroundColor;
+    const eyeBtn = el.querySelector('.acct-icon-btn');
+    const eyeBg = getComputedStyle(eyeBtn).backgroundColor;
     const swatch = document.createElement('span');
     el.append(swatch);
     swatch.style.backgroundColor = 'var(--accent)';
@@ -183,19 +189,28 @@ test('创建玩家账号弹窗美观布局、全宽输入、暖金主按钮与�
       hasAccountClass: el.classList.contains('account-dialog'),
       bodyW: bodyRect.width,
       inputW: userRect.width,
+      shellW: shellRect.width,
       ratio: userRect.width / bodyRect.width,
       primaryBg,
       accentBg,
+      genBg,
+      eyeBg,
+      genPadding: getComputedStyle(genBtn).padding,
     };
   });
   assert.equal(metrics.hasAccountClass, true);
-  assert.ok(metrics.ratio > 0.85, `输入框应占满内容宽度: ${JSON.stringify(metrics)}`);
+  assert.ok(metrics.ratio > 0.6, `输入框应占满输入行（图标 + 尾部按钮之外）: ${JSON.stringify(metrics)}`);
+  assert.ok(metrics.shellW / metrics.bodyW > 0.85, `输入行应占满内容宽度: ${JSON.stringify(metrics)}`);
   assert.equal(metrics.primaryBg, metrics.accentBg, `主按钮应使用主题强调色: ${JSON.stringify(metrics)}`);
+  // 附属控件是透明/半透明胶囊，不能是「深墨实底」或暗色下的纯白实底。
+  assert.ok(!/rgb\(233, 239, 230\)/.test(metrics.genBg), `随机生成按钮不应为暗色下纯白实底: ${metrics.genBg}`);
+  assert.ok(!/rgb\(233, 239, 230\)/.test(metrics.eyeBg), `眼睛按钮不应为暗色下纯白实底: ${metrics.eyeBg}`);
+  assert.ok(metrics.genPadding.startsWith('0px 10px'), `随机生成按钮应为小胶囊: ${metrics.genPadding}`);
 
   // 校验拦截：短密码不能提交。
   await dlg.locator('input[maxlength="20"]').fill('new_angler');
   await dlg.locator('input[maxlength="64"]').fill('123');
-  await dlg.getByRole('button', { name: '创建账号', exact: true }).click();
+  await dlg.getByRole('button', { name: '新增账号', exact: true }).click();
   await dlg.getByRole('alert').getByText('至少需要 6 位字符').waitFor();
   assert.deepEqual(writes, []);
 
@@ -206,8 +221,14 @@ test('创建玩家账号弹窗美观布局、全宽输入、暖金主按钮与�
   await dlg.locator('input[maxlength="24"]').fill('新锐钓手');
   await dlg.locator('input[maxlength="80"]').fill('测试建号');
 
-  await dlg.getByRole('button', { name: '创建账号', exact: true }).click();
-  await dlg.getByRole('heading', { name: '玩家账号已创建' }).waitFor();
+  await dlg.getByRole('button', { name: '新增账号', exact: true }).click();
+  await dlg.getByRole('heading', { name: '玩家账号已新增' }).waitFor();
+  // 回执里 UID / 用户名 / 档案都可见，密码默认隐藏、点眼睛才显示。
+  await dlg.getByText('1001002', { exact: true }).waitFor();
+  await dlg.getByText('new_angler', { exact: true }).waitFor();
+  assert.equal(await dlg.getByText(generatedPw, { exact: true }).count(), 0, '回执默认不应明文显示密码');
+  await dlg.locator('.acct-cred-card button.acct-icon-btn').click();
+  await dlg.getByText(generatedPw, { exact: true }).waitFor();
   assert.equal(writes.length, 1);
   assert.deepEqual(writes[0], ['/api/accounts', {
     username: 'new_angler',

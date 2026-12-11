@@ -1,7 +1,7 @@
 // 玩家账号管理组件与弹窗（已融合到「玩家管理」工作台）。
 //
 // 职责：
-//   1. 导出美化后的「创建玩家账号」「重设密码」弹窗与停用/删除操作，供玩家管理页多入口复用；
+//   1. 导出美化后的「新增玩家账号」「重设密码」弹窗与停用/删除操作，供玩家管理页多入口复用；
 //   2. 导出 accountsTab()，在玩家管理页的「玩家账号」二级页签中渲染账号列表与操作指南；
 //   3. 默认导出保留 #accounts 路由兼容，自动跳转到 #players/accounts。
 import { t } from '../i18n.js';
@@ -49,6 +49,15 @@ function passwordScore(pw) {
   return Math.min(score, 3);
 }
 
+// 输入壳：左侧图标 + 输入框 + 可选尾部控件；整行只描一圈边，聚焦/报错都画在壳上，
+// 这样「图标 + 输入 + 眼睛按钮」是一件东西，而不是三个各自带框的控件。
+function inputShell({ iconName, input, trailing, className = '' }) {
+  return h('div', { class: ('acct-shell ' + className).trim() },
+    h('span', { class: 'acct-shell-lead', 'aria-hidden': 'true' }, icon(iconName, 16)),
+    input,
+    trailing || null);
+}
+
 function buildPasswordControl({ placeholder, autocomplete = 'new-password', onInput }) {
   const input = h('input', {
     class: 'input acct-input',
@@ -76,18 +85,19 @@ function buildPasswordControl({ placeholder, autocomplete = 'new-password', onIn
   }, icon('eye', 16));
 
   const bars = [h('span'), h('span'), h('span')];
-  const strengthText = h('span', { class: 'acct-strength-text', text: t('admin.accounts.rule_password_short') });
-  const strengthWrap = h('div', { class: 'acct-strength-row' },
+  const strengthText = h('span', { class: 'acct-strength-text' });
+  const strengthWrap = h('div', { class: 'acct-strength-row', dataset: { level: '0' } },
     h('div', { class: 'acct-strength', dataset: { level: '0' } }, ...bars),
     strengthText);
 
+  // 空值时整行不占位：密码规则已经写在 placeholder 上，再挂一条灰色说明只是重复。
   const syncStrength = () => {
     const val = input.value;
     const score = passwordScore(val);
-    const barBox = strengthWrap.firstChild;
-    barBox.dataset.level = String(score);
+    strengthWrap.dataset.level = val ? '1' : '0';
+    strengthWrap.firstChild.dataset.level = String(score);
     if (!val) {
-      strengthText.textContent = t('admin.accounts.rule_password_short');
+      strengthText.textContent = '';
       strengthText.dataset.state = '';
     } else if (score === 0) {
       strengthText.textContent = t('admin.accounts.rule_password_short');
@@ -108,13 +118,36 @@ function buildPasswordControl({ placeholder, autocomplete = 'new-password', onIn
     syncStrength();
   };
 
+  const genBtn = h('button', {
+    type: 'button',
+    class: 'acct-gen-btn',
+    onclick: () => {
+      input.value = generatePassword(12);
+      reveal();
+      input.removeAttribute('aria-invalid');
+    },
+  }, icon('refresh', 13), h('span', { text: t('admin.accounts.generate_password') }));
+
+  const shell = inputShell({ iconName: 'key', input, trailing: toggleBtn, className: 'mono' });
+
   return {
     input,
-    wrap: h('div', { class: 'acct-pass-wrap' }, input, toggleBtn),
+    genBtn,
+    shell,
     strengthWrap,
+    // 密码整块：输入行 + 强度条，两个字段共用同一套间距。
+    field: h('div', { class: 'acct-control' }, shell, strengthWrap),
     syncStrength,
     reveal,
   };
+}
+
+// 字段标题行：左「名称 + 必填/可选」，右可放状态或快捷操作。
+function fieldLabel(name, { required = false, trailing } = {}) {
+  return h('div', { class: 'acct-label-row' },
+    h('span', { class: 'acct-label' }, name,
+      h('span', { class: 'acct-tag' + (required ? '' : ' opt'), text: t(required ? 'admin.accounts.required' : 'admin.accounts.optional') })),
+    trailing || null);
 }
 
 async function copyText(text) {
@@ -158,11 +191,13 @@ function bindEnterSubmit(container, fn) {
   });
 }
 
-// 美化后的「创建玩家账号」弹窗：创建后自动关联新档案并展示凭证回执。
+// 美化后的「新增玩家账号」弹窗：提交成功后自动关联新档案并展示凭证回执。
 export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
-  const errBox = h('div', { class: 'acct-error', role: 'alert', hidden: true });
-  const clearError = () => { errBox.hidden = true; errBox.textContent = ''; };
-  const showError = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
+  const errText_ = h('span');
+  const errBox = h('div', { class: 'acct-error', role: 'alert', hidden: true },
+    h('span', { class: 'acct-error-ic', 'aria-hidden': 'true' }, icon('alert', 15)), errText_);
+  const clearError = () => { errBox.hidden = true; errText_.textContent = ''; };
+  const showError = (msg) => { errBox.hidden = false; errText_.textContent = msg; };
 
   const userStatus = h('span', { class: 'acct-status', text: t('admin.accounts.rule_username') });
   const username = h('input', {
@@ -196,16 +231,8 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
       pwCtrl.input.removeAttribute('aria-invalid');
     },
   });
-  const genBtn = h('button', {
-    type: 'button',
-    class: 'acct-gen-btn',
-    onclick: () => {
-      pwCtrl.input.value = generatePassword(12);
-      pwCtrl.reveal();
-      clearError();
-      pwCtrl.input.removeAttribute('aria-invalid');
-    },
-  }, icon('refresh', 13), h('span', { text: t('admin.accounts.generate_password') }));
+  pwCtrl.genBtn.addEventListener('click', clearError);
+  const genBtn = pwCtrl.genBtn;
 
   const nickname = h('input', {
     class: 'input acct-input',
@@ -222,26 +249,23 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
 
   const formEl = h('div', { class: 'acct-form' },
     errBox,
-    h('div', { class: 'acct-field' },
-      h('div', { class: 'acct-label-row' },
-        h('span', { class: 'acct-label' }, t('admin.accounts.username'), h('span', { class: 'acct-tag', text: t('admin.accounts.required') })),
-        userStatus),
-      username),
-    h('div', { class: 'acct-field' },
-      h('div', { class: 'acct-label-row' },
-        h('span', { class: 'acct-label' }, t('admin.accounts.password'), h('span', { class: 'acct-tag', text: t('admin.accounts.required') })),
-        genBtn),
-      pwCtrl.wrap,
-      pwCtrl.strengthWrap),
-    h('div', { class: 'acct-grid-2' },
+    // 第一组：玩家登录用的凭证。必填项集中在一处，生成/校验状态都贴在对应行上。
+    h('div', { class: 'acct-group' },
       h('div', { class: 'acct-field' },
-        h('div', { class: 'acct-label-row' },
-          h('span', { class: 'acct-label' }, t('admin.accounts.nickname'), h('span', { class: 'acct-tag opt', text: t('admin.accounts.optional') }))),
-        nickname),
+        fieldLabel(t('admin.accounts.username'), { required: true, trailing: userStatus }),
+        inputShell({ iconName: 'users', input: username })),
       h('div', { class: 'acct-field' },
-        h('div', { class: 'acct-label-row' },
-          h('span', { class: 'acct-label' }, t('admin.accounts.note'), h('span', { class: 'acct-tag opt', text: t('admin.accounts.optional') }))),
-        noteInput)),
+        fieldLabel(t('admin.accounts.password'), { required: true, trailing: genBtn }),
+        pwCtrl.field)),
+    // 第二组：可选的档案信息，两列并排，不阻塞提交。
+    h('div', { class: 'acct-group' },
+      h('div', { class: 'acct-two' },
+        h('div', { class: 'acct-field' },
+          fieldLabel(t('admin.accounts.nickname')),
+          inputShell({ iconName: 'userPlus', input: nickname })),
+        h('div', { class: 'acct-field' },
+          fieldLabel(t('admin.accounts.note')),
+          inputShell({ iconName: 'edit', input: noteInput })))),
     h('div', { class: 'acct-link-note' }, icon('info', 16), h('span', { text: t('admin.accounts.link_note') })));
 
   let ref = null;
@@ -302,6 +326,7 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
 
   function showSuccessReceipt(created, plainPassword) {
     if (!ref?.box) return;
+    ref.box.dataset.state = 'done';
     attachHeadIcon(ref.box, 'check', 'ok');
     const h3 = ref.box.querySelector('.dialog-head h3');
     const desc = ref.box.querySelector('.dialog-head p');
@@ -315,10 +340,15 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
       class: 'acct-icon-btn inline',
       title: t('admin.accounts.show_password'),
       'aria-label': t('admin.accounts.show_password'),
+      'aria-pressed': 'false',
       onclick: () => {
         shown = !shown;
         pwVal.textContent = shown ? plainPassword : '••••••••';
         eyeToggle.replaceChildren(icon(shown ? 'eyeOff' : 'eye', 14));
+        eyeToggle.setAttribute('aria-pressed', String(shown));
+        const label = shown ? t('admin.accounts.hide_password') : t('admin.accounts.show_password');
+        eyeToggle.title = label;
+        eyeToggle.setAttribute('aria-label', label);
       },
     }, icon('eye', 14));
 
@@ -326,21 +356,28 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
       ? t('admin.accounts.profile_level', { name: created.profile_name || created.username, level: created.profile_level || 1 })
       : t('admin.accounts.profile_missing');
 
+    const credRow = (label, value, extra) => h('div', { class: 'acct-cred-row' },
+      h('span', { class: 'acct-cred-key', text: label }),
+      h('span', { class: 'acct-cred-val' }, value, extra || null));
+
     const bodyEl = ref.box.querySelector('.dialog-body');
     if (bodyEl) {
+      // 头部图标已经变成绿色对勾，正文不再重复一个大图标，直接给凭证卡片。
       bodyEl.replaceChildren(h('div', { class: 'acct-success' },
         h('div', { class: 'acct-cred-card' },
-          h('div', { class: 'acct-cred-row' }, h('span', { text: t('admin.accounts.uid') }), h('code', { class: 'mono', text: String(created.userid) })),
-          h('div', { class: 'acct-cred-row' }, h('span', { text: t('admin.accounts.username') }), h('b', { text: created.username })),
-          h('div', { class: 'acct-cred-row' }, h('span', { text: t('admin.accounts.password') }), h('span', { class: 'acct-cred-pw' }, pwVal, eyeToggle)),
-          h('div', { class: 'acct-cred-row' }, h('span', { text: t('admin.accounts.profile') }), badge(profileText, created.has_profile ? 'ok' : 'warn')))));
+          credRow(t('admin.accounts.uid'), h('code', { class: 'mono acct-cred-uid', text: String(created.userid) })),
+          credRow(t('admin.accounts.username'), h('code', { class: 'mono', text: created.username })),
+          credRow(t('admin.accounts.password'), pwVal, eyeToggle),
+          h('div', { class: 'acct-cred-row' },
+            h('span', { class: 'acct-cred-key', text: t('admin.accounts.profile') }),
+            h('span', { class: 'acct-cred-val' }, badge(profileText, created.has_profile ? 'ok' : 'warn'))))));
     }
 
     const footEl = ref.box.querySelector('.dialog-foot');
     if (footEl) {
       const copyBtn = h('button', {
         type: 'button',
-        class: 'btn ghost',
+        class: 'btn ghost acct-copy-btn',
         onclick: async () => {
           const payload = `${t('admin.accounts.uid')}: ${created.userid}\n${t('admin.accounts.username')}: ${created.username}\n${t('admin.accounts.password')}: ${plainPassword}`;
           try {
@@ -357,7 +394,7 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
         ref.close();
         if (onManageProfile) onManageProfile(created);
         else navigate('players', created.userid, 'profile');
-      }, 'primary');
+      }, 'primary', { icon: 'users' });
       footEl.replaceChildren(copyBtn, doneBtn, manageBtn);
     }
   }
@@ -384,9 +421,11 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
 
 // 美化后的「重设密码」弹窗。
 export function openResetPasswordDialog(account, { onUpdated } = {}) {
-  const errBox = h('div', { class: 'acct-error', role: 'alert', hidden: true });
-  const clearError = () => { errBox.hidden = true; errBox.textContent = ''; };
-  const showError = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
+  const errText_ = h('span');
+  const errBox = h('div', { class: 'acct-error', role: 'alert', hidden: true },
+    h('span', { class: 'acct-error-ic', 'aria-hidden': 'true' }, icon('alert', 15)), errText_);
+  const clearError = () => { errBox.hidden = true; errText_.textContent = ''; };
+  const showError = (msg) => { errBox.hidden = false; errText_.textContent = msg; };
 
   const pwCtrl = buildPasswordControl({
     placeholder: t('admin.accounts.new_password_placeholder'),
@@ -395,25 +434,13 @@ export function openResetPasswordDialog(account, { onUpdated } = {}) {
       pwCtrl.input.removeAttribute('aria-invalid');
     },
   });
-  const genBtn = h('button', {
-    type: 'button',
-    class: 'acct-gen-btn',
-    onclick: () => {
-      pwCtrl.input.value = generatePassword(12);
-      pwCtrl.reveal();
-      clearError();
-      pwCtrl.input.removeAttribute('aria-invalid');
-    },
-  }, icon('refresh', 13), h('span', { text: t('admin.accounts.generate_password') }));
+  pwCtrl.genBtn.addEventListener('click', clearError);
 
   const formEl = h('div', { class: 'acct-form' },
     errBox,
     h('div', { class: 'acct-field' },
-      h('div', { class: 'acct-label-row' },
-        h('span', { class: 'acct-label' }, t('admin.accounts.password'), h('span', { class: 'acct-tag', text: t('admin.accounts.required') })),
-        genBtn),
-      pwCtrl.wrap,
-      pwCtrl.strengthWrap));
+      fieldLabel(t('admin.accounts.password'), { required: true, trailing: pwCtrl.genBtn }),
+      pwCtrl.field));
 
   let ref = null;
   let busy = false;
@@ -606,7 +633,7 @@ export async function accountsTab({ onOpenPlayer, onChanged } = {}) {
         h('th', { text: t('admin.accounts.username') }),
         h('th', { text: t('admin.accounts.status') }),
         h('th', { text: t('admin.accounts.profile') }),
-        h('th', { text: t('admin.accounts.created') }),
+        h('th', { text: t('admin.accounts.created_at') }),
         h('th', { text: t('admin.accounts.actions') }))),
       tbody)),
   ], aside);

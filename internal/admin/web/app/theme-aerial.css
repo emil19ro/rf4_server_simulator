@@ -2367,13 +2367,15 @@ td{padding:10px 0!important;border-bottom:1px solid rgba(16,29,26,.12)!important
 input[type=number],input[type=text],input[type=search],select,textarea{
   background:#fffef7!important;border:1px solid rgba(16,29,26,.28)!important;border-radius:0!important;
   box-shadow:none!important;font-family:ui-monospace,'SF Mono',monospace!important;font-size:13.6px!important}
-button:not(.ghost):not(.primary):not(.ok):not(.seg>*):not(.chips>*):not(.chip>*):not(.who-out){background:#101d1a!important;color:#f8f7ec!important;
+/* .acct-gen-btn / .acct-icon-btn 是账号弹窗里的输入附属控件（胶囊按钮、眼睛按钮），
+   不该被这条“裸 button = 深墨实底”的规则吃成白/黑方块，见文件末尾的账号弹窗样式。 */
+button:not(.ghost):not(.primary):not(.ok):not(.seg>*):not(.chips>*):not(.chip>*):not(.who-out):not(.acct-gen-btn):not(.acct-icon-btn){background:#101d1a!important;color:#f8f7ec!important;
   border:1px solid #101d1a!important;border-radius:0!important;box-shadow:none!important;
   font-weight:600!important;font-size:13.4px!important;padding:9px 18px!important}
 button:hover:not(:disabled):not(.ghost){background:#1c2c26!important}
 button.ghost{background:transparent!important;border:1px solid rgba(16,29,26,.30)!important;
   color:#101815!important;border-radius:0!important;box-shadow:none!important}
-:root[data-theme=dark] button:not(.ghost):not(.primary):not(.ok):not(.seg>*):not(.chips>*):not(.chip>*):not(.who-out){background:#e9efe6!important;color:#0f1413!important;border-color:#e9efe6!important}
+:root[data-theme=dark] button:not(.ghost):not(.primary):not(.ok):not(.seg>*):not(.chips>*):not(.chip>*):not(.who-out):not(.acct-gen-btn):not(.acct-icon-btn){background:#e9efe6!important;color:#0f1413!important;border-color:#e9efe6!important}
 :root[data-theme=dark] button.ghost{color:#dfe9e0!important;border-color:rgba(233,240,232,.35)!important}
 :root[data-theme=dark] input[type=number],:root[data-theme=dark] input[type=text],
 :root[data-theme=dark] input[type=search],:root[data-theme=dark] select{
@@ -4384,7 +4386,9 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
 }
 
 
-/* ===== 玩家账号与弹窗美化（挂在 body 上的 .overlay/.dialog 不在 #app 内，需单独对齐主题令牌） ===== */
+/* ===== 新增玩家账号 / 重设密码弹窗（挂在 body 上的 .overlay/.dialog 不在 #app 内，需单独对齐主题令牌）
+   结构：头部（图标 + 标题 + 说明）→ 分组表单（凭证 / 档案）→ 提示条 → 底部操作。
+   输入行统一用 .acct-shell 包一层：图标 + 输入 + 尾部控件共用一条描边，聚焦/报错画在壳上。 ===== */
 .overlay .dialog{border-radius:14px;border:1px solid var(--line);background:var(--raise);color:var(--ink)}
 .overlay .dialog .btn{border-radius:10px;font-weight:600;padding:8px 16px;font-size:13.4px}
 .overlay .dialog .btn.primary{background:var(--accent)!important;border-color:var(--accent)!important;color:var(--accent-ink)!important}
@@ -4395,85 +4399,126 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
 .overlay .dialog .btn.is-loading::before{content:'';width:12px;height:12px;flex:none;border:2px solid currentColor;
   border-right-color:transparent;border-radius:50%;animation:rf4-btn-spin .7s linear infinite}
 
-.overlay:has(.account-dialog){backdrop-filter:blur(4px)}
-.dialog.account-dialog{width:min(504px,calc(100vw - 32px));border-radius:16px;overflow:hidden;
+.overlay:has(.account-dialog){backdrop-filter:blur(5px)}
+.dialog.account-dialog{width:min(524px,calc(100vw - 32px));border-radius:18px;overflow:hidden;
   background:var(--raise);border:1px solid var(--line);
-  box-shadow:0 28px 72px -18px rgba(0,0,0,.58),inset 0 1px 0 rgba(255,255,255,.06);
+  box-shadow:0 30px 80px -20px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.06);
   animation:acct-pop .16s cubic-bezier(.22,.72,.28,1)}
 @keyframes acct-pop{from{opacity:0;transform:translateY(8px) scale(.985)}}
 @media(prefers-reduced-motion:reduce){.dialog.account-dialog{animation:none}}
 
-.dialog.account-dialog .dialog-head{display:flex;align-items:flex-start;gap:14px;padding:20px 22px 16px;border-bottom:1px solid var(--line-soft)}
-.dialog.account-dialog .dialog-head h3{font-family:var(--display);font-size:20px;line-height:1.25;margin:0}
-.dialog.account-dialog .dialog-head p{margin:4px 0 0;font-size:12.8px;line-height:1.55;color:var(--muted)}
-.dialog.account-dialog .dialog-body{padding:18px 22px}
-.dialog.account-dialog .dialog-foot{padding:14px 22px 18px;border-top:1px solid var(--line-soft);background:var(--sunk);gap:10px;flex-wrap:wrap}
+.dialog.account-dialog .dialog-head{display:flex;align-items:flex-start;gap:14px;padding:22px 24px 18px;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 6%,transparent),transparent)}
+.dialog.account-dialog .dialog-head h3{font-family:var(--display);font-size:20.5px;line-height:1.25;margin:0;letter-spacing:.01em}
+.dialog.account-dialog .dialog-head p{margin:5px 0 0;font-size:12.8px;line-height:1.6;color:var(--muted);max-width:40em}
+.dialog.account-dialog .dialog-body{padding:4px 24px 18px}
+.dialog.account-dialog .dialog-foot{padding:14px 24px 16px;border-top:1px solid var(--line-soft);
+  background:var(--sunk);gap:10px;flex-wrap:wrap;align-items:center}
 
-.acct-head-icon{width:40px;height:40px;border-radius:11px;flex:none;display:grid;place-items:center;
-  background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent);
-  border:1px solid color-mix(in srgb,var(--accent) 34%,transparent)}
-.acct-head-icon.ok{background:color-mix(in srgb,#3fbf7f 16%,transparent);color:#3fbf7f;
-  border-color:color-mix(in srgb,#3fbf7f 36%,transparent)}
+.acct-head-icon{width:44px;height:44px;border-radius:13px;flex:none;display:grid;place-items:center;
+  background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 24%,transparent),color-mix(in srgb,var(--accent) 10%,transparent));
+  color:var(--accent);border:1px solid color-mix(in srgb,var(--accent) 38%,transparent);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.18)}
+.acct-head-icon.ok{background:linear-gradient(160deg,color-mix(in srgb,#3fbf7f 24%,transparent),color-mix(in srgb,#3fbf7f 10%,transparent));
+  color:#3fbf7f;border-color:color-mix(in srgb,#3fbf7f 40%,transparent)}
 
-.acct-form{display:flex;flex-direction:column;gap:14px}
-.acct-field{display:flex;flex-direction:column;gap:6px;min-width:0}
-.acct-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-.acct-label{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:var(--ink)}
-.acct-tag{font-size:11px;font-weight:600;padding:1px 7px;border-radius:999px;
-  background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--accent)}
-.acct-tag.opt{background:var(--sunk);color:var(--muted);border:1px solid var(--line-soft)}
-.acct-status{font-size:11.8px;color:var(--muted)}
+.acct-form{display:flex;flex-direction:column;gap:16px}
+.acct-group{display:flex;flex-direction:column;gap:13px}
+.acct-group+.acct-group{padding-top:16px;border-top:1px dashed var(--line-soft)}
+.acct-field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.acct-control{display:flex;flex-direction:column;gap:8px;min-width:0}
+.acct-two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+@media(max-width:520px){.acct-two{grid-template-columns:1fr}}
+.acct-label-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:22px;flex-wrap:wrap}
+.acct-label{display:inline-flex;align-items:center;gap:6px;font-size:12.8px;font-weight:600;color:var(--ink)}
+.acct-tag{display:inline-flex;align-items:center;height:18px;padding:0 7px;border-radius:999px;
+  font-size:10.5px;font-weight:700;letter-spacing:.02em;
+  background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent);
+  border:1px solid color-mix(in srgb,var(--accent) 30%,transparent)}
+.acct-tag.opt{background:transparent;color:var(--muted);font-weight:600;border-color:var(--line-soft)}
+.acct-status{font-size:11.6px;color:var(--muted);white-space:nowrap}
 .acct-status[data-state=ok]{color:#3fbf7f;font-weight:600}
 .acct-status[data-state=bad]{color:var(--bad);font-weight:600}
 
-.dialog.account-dialog .acct-input{width:100%;height:40px;padding:0 12px;border-radius:10px!important;
-  border:1px solid var(--line);background:var(--paper);color:var(--ink);font-size:13.8px;box-sizing:border-box}
-.dialog.account-dialog .acct-input:focus{border-color:var(--accent)!important;
-  box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)!important;outline:none!important}
-.dialog.account-dialog .acct-input[aria-invalid=true]{border-color:var(--bad)!important}
-:root[data-theme=dark] .dialog.account-dialog .acct-input{background:#121715;border-color:rgba(233,240,232,.2);color:var(--ink)}
-:root[data-theme=dark] .dialog.account-dialog .acct-input:focus{background:#161d1a}
+/* ---- 输入壳：一条描边包住「前置图标 + 输入框 + 尾部按钮」 ---- */
+.acct-shell{display:flex;align-items:center;gap:9px;height:44px;padding:0 10px 0 12px;border-radius:12px;
+  border:1px solid var(--line);background:var(--paper);
+  transition:border-color .14s,box-shadow .14s,background .14s}
+.acct-shell:hover{border-color:color-mix(in srgb,var(--accent) 40%,var(--line))}
+.acct-shell:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 20%,transparent)}
+.acct-shell-lead{display:grid;place-items:center;flex:none;color:var(--muted);transition:color .14s}
+.acct-shell:focus-within .acct-shell-lead{color:var(--accent)}
+.dialog.account-dialog .acct-shell .acct-input{flex:1 1 auto;width:100%;min-width:0;height:42px;padding:0;
+  border:0!important;border-radius:0!important;background:transparent!important;box-shadow:none!important;
+  outline:none!important;font-size:14px!important;font-family:var(--sans)!important;color:var(--ink)!important}
+.dialog.account-dialog .acct-shell .acct-input::placeholder{color:color-mix(in srgb,var(--muted) 78%,transparent)}
+.dialog.account-dialog .acct-shell.mono .acct-input{font-family:var(--mono)!important;letter-spacing:.04em;font-size:13.6px!important}
+/* 等宽字体只给真实密码；中文占位文案用等宽会出现均匀的字间隙，回退到正文字体。 */
+.dialog.account-dialog .acct-shell.mono .acct-input::placeholder{font-family:var(--sans)!important;letter-spacing:normal}
+:root[data-theme=dark] .acct-shell{background:#151b19;border-color:rgba(233,240,232,.18)}
+:root[data-theme=dark] .acct-shell:hover{border-color:rgba(233,240,232,.34)}
+:root[data-theme=dark] .acct-shell:focus-within{background:#111716;border-color:var(--accent)}
+/* 报错态放在最后：:has() 的特异性高于 :focus-within，红边要压过金边。 */
+.dialog.account-dialog .acct-shell:has([aria-invalid=true]){border-color:var(--bad);
+  box-shadow:0 0 0 3px color-mix(in srgb,var(--bad) 16%,transparent)}
+.dialog.account-dialog .acct-shell:has([aria-invalid=true]) .acct-shell-lead{color:var(--bad)}
 
-.acct-pass-wrap{position:relative;display:flex;align-items:center}
-.dialog.account-dialog .acct-pass-wrap .acct-input{padding-right:42px;font-family:var(--mono)}
-.dialog.account-dialog .acct-icon-btn{position:absolute;right:6px;top:50%;transform:translateY(-50%);
-  width:30px;height:30px;padding:0!important;border:0!important;border-radius:8px!important;
-  background:transparent!important;color:var(--muted)!important;display:grid;place-items:center;box-shadow:none!important}
-.dialog.account-dialog .acct-icon-btn:hover{background:var(--sunk)!important;color:var(--ink)!important}
-.dialog.account-dialog .acct-icon-btn.inline{position:static;transform:none;width:26px;height:26px}
+.dialog.account-dialog button.acct-icon-btn{position:static;flex:none;width:30px;height:30px;padding:0!important;
+  display:grid;place-items:center;border:0!important;border-radius:8px!important;
+  background:transparent!important;color:var(--muted)!important;box-shadow:none!important;cursor:pointer}
+.dialog.account-dialog button.acct-icon-btn:hover{background:var(--sunk)!important;color:var(--ink)!important}
+.dialog.account-dialog button.acct-icon-btn:active{transform:none}
+.dialog.account-dialog button.acct-icon-btn.inline{width:28px;height:28px;border-radius:8px!important;
+  border:1px solid var(--line)!important}
 
-.dialog.account-dialog .acct-gen-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;
-  border-radius:999px!important;border:1px solid var(--line)!important;background:transparent!important;
-  color:var(--muted)!important;font-family:var(--sans)!important;font-size:11.8px!important;font-weight:600!important}
-.dialog.account-dialog .acct-gen-btn:hover{border-color:var(--accent)!important;color:var(--accent)!important;
-  background:color-mix(in srgb,var(--accent) 10%,transparent)!important}
+/* 「随机生成」：标签行右侧的胶囊按钮，金色描边而不是实底 */
+.dialog.account-dialog button.acct-gen-btn{display:inline-flex;align-items:center;gap:5px;flex:none;height:24px;padding:0 10px!important;
+  border-radius:999px!important;border:1px solid color-mix(in srgb,var(--accent) 34%,var(--line))!important;
+  background:color-mix(in srgb,var(--accent) 12%,transparent)!important;color:var(--accent)!important;
+  font-family:var(--sans)!important;font-size:11.6px!important;font-weight:600!important;letter-spacing:.01em;
+  box-shadow:none!important;cursor:pointer}
+.dialog.account-dialog button.acct-gen-btn:hover{background:color-mix(in srgb,var(--accent) 20%,transparent)!important;
+  border-color:var(--accent)!important;color:var(--accent)!important}
+.dialog.account-dialog button.acct-gen-btn:active{transform:translateY(1px)}
 
-.acct-strength-row{display:flex;align-items:center;gap:10px;margin-top:2px}
+.acct-strength-row{display:flex;align-items:center;gap:10px}
+.acct-strength-row[data-level="0"]{display:none}
 .acct-strength{flex:1;display:grid;grid-template-columns:repeat(3,1fr);gap:5px;height:4px}
 .acct-strength span{border-radius:99px;background:var(--line-soft);transition:background .15s}
 .acct-strength[data-level="1"] span:nth-child(1){background:var(--bad)}
 .acct-strength[data-level="2"] span:nth-child(-n+2){background:var(--warn)}
 .acct-strength[data-level="3"] span{background:#3fbf7f}
-.acct-strength-text{font-size:11.5px;color:var(--muted);white-space:nowrap}
+.acct-strength-text{font-size:11.4px;color:var(--muted);white-space:nowrap}
 .acct-strength-text[data-state=bad]{color:var(--bad)}
 .acct-strength-text[data-state=ok]{color:var(--warn)}
 .acct-strength-text[data-state=strong]{color:#3fbf7f}
 
-.acct-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
-@media(max-width:520px){.acct-grid-2{grid-template-columns:1fr}}
+.acct-link-note{display:flex;align-items:flex-start;gap:9px;padding:11px 13px;border-radius:12px;
+  border:1px solid color-mix(in srgb,var(--accent) 22%,var(--line-soft));
+  background:color-mix(in srgb,var(--accent) 7%,transparent);
+  font-size:12.2px;line-height:1.6;color:var(--muted)}
+.acct-link-note svg{flex:none;margin-top:1px;color:var(--accent)}
 
-.acct-link-note{display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border-radius:10px;
-  border:1px solid var(--line-soft);background:var(--sunk);font-size:12.2px;line-height:1.55;color:var(--muted)}
-.acct-link-note svg{flex:none;margin-top:2px;color:var(--accent)}
+.acct-error{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:11px;
+  border:1px solid color-mix(in srgb,var(--bad) 42%,transparent);
+  background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);font-size:12.6px;font-weight:600}
+.acct-error-ic{display:grid;place-items:center;flex:none;color:var(--bad)}
+.acct-error-ic svg{width:15px;height:15px}
 
-.acct-error{padding:9px 12px;border-radius:10px;border:1px solid color-mix(in srgb,var(--bad) 45%,transparent);
-  background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad);font-size:12.8px;line-height:1.5}
-
-.acct-cred-card{display:flex;flex-direction:column;gap:10px;padding:14px 16px;border-radius:12px;
-  border:1px solid var(--line);background:var(--paper)}
-.acct-cred-row{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13.4px}
-.acct-cred-row>span:first-child{color:var(--muted);font-size:12.5px}
-.acct-cred-pw{display:inline-flex;align-items:center;gap:6px}
+/* ---- 新增成功后的凭证回执 ---- */
+.acct-success{display:flex;flex-direction:column;gap:13px;padding-top:6px}
+.acct-cred-card{display:flex;flex-direction:column;border-radius:14px;border:1px solid var(--line);
+  background:var(--paper);overflow:hidden}
+.acct-cred-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:11px 14px;font-size:13.2px}
+.acct-cred-row+.acct-cred-row{border-top:1px solid var(--line-soft)}
+.acct-cred-key{color:var(--muted);font-size:12.4px;flex:none}
+.acct-cred-val{display:inline-flex;align-items:center;gap:8px;min-width:0;justify-content:flex-end}
+.dialog.account-dialog .acct-cred-val code,.dialog.account-dialog .acct-cred-val b{
+  font-size:13px;color:var(--ink);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dialog.account-dialog .acct-cred-val code{font-family:var(--mono)}
+.acct-cred-uid{letter-spacing:.03em}
+.dialog.account-dialog[data-state=done] .dialog-head{background:linear-gradient(180deg,color-mix(in srgb,#3fbf7f 7%,transparent),transparent)}
+.acct-copy-btn svg{flex:none}
 
 #work .acct-toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 14px}
 #work .acct-toolbar .acct-toolbar-search{flex:1 1 200px;min-width:160px;max-width:340px}
