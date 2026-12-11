@@ -4214,27 +4214,101 @@ main{container:workspace / inline-size;overflow:visible!important}
 #pg-branch .branch-option span{white-space:nowrap}
 #pg-branch .branch-option:focus-within{outline:2px solid var(--accent);outline-offset:1px}
 
-#work .roster-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-bottom:8px}
-#work .roster-toolbar h3{margin:0;font-size:15px;letter-spacing:0}
-#work .roster-toolbar .search{width:min(100%,18rem);min-width:0;margin:0}
-#work .whorow{display:block;margin:0 0 20px}
-#work .whorow .player-roster{display:inline-flex;width:fit-content;max-width:100%;flex-wrap:wrap;justify-content:flex-start;gap:6px}
-#work .player-roster .roster-option{display:grid;grid-template-columns:minmax(0,auto) auto auto auto;gap:6px;align-items:center;flex:0 1 auto;max-width:min(100%,19rem);width:auto;height:auto;min-height:44px;white-space:normal;text-align:start;letter-spacing:0}
-#work .roster-option:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
-.roster-option .player-identity{display:grid;min-width:0;gap:2px}
-.player-identity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14px/1.35 system-ui,sans-serif}
-.player-identity small,.roster-level{font-size:12px;line-height:1.35;font-weight:400;color:inherit;font-variant-numeric:tabular-nums;white-space:nowrap}
-.roster-state{display:grid;justify-items:start;gap:2px}
-.roster-mark{display:grid;place-items:center;color:inherit}
-.player-roster .player-presence{background:var(--raise);color:var(--ink);border:1px solid var(--line);border-radius:999px;font-weight:400}
-.player-roster .player-presence[data-state=online]::before{background:var(--ok);border-color:var(--ok)}
-@media(max-width:480px){#work .roster-toolbar .search{width:100%}}
+#work .roster-toolbar{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;margin:0 0 12px}
+#work .roster-toolbar h3{margin:0!important;font-size:16px!important;letter-spacing:.01em;flex:none}
+#work .roster-actions{display:flex;align-items:center;gap:8px;flex-wrap:nowrap;margin-left:auto;min-width:0}
+#work .roster-actions .search{width:min(100%,17rem);min-width:0;flex:0 1 17rem;margin:0}
+#work .roster-actions .btn{flex:none;min-height:38px;padding:0 14px}
+#work .whorow{display:block;margin:0 0 18px}
+/* 玩家切换卡片：宽度统一、信息列固定，桌面 2–4 列，手机单列，避免长短名字把行撑成锯齿。 */
+#work .whorow .player-roster{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:8px;
+  width:100%;max-width:none;background:transparent!important;border:0!important;padding:0!important}
+#work .player-roster .roster-option{display:grid;grid-template-columns:minmax(0,1fr) auto auto 16px;align-items:center;
+  gap:10px;width:100%;max-width:none;min-height:64px;height:auto;padding:10px 12px!important;
+  border-radius:12px!important;text-align:left;letter-spacing:0;white-space:normal;color:var(--ink)!important}
+#work .player-roster .roster-option.on{color:var(--accent-ink)!important}
+/* 深色下全站「裸 button = 半透明描边块」规则会压掉选中卡片的金色底，这里用同权重且靠后的规则压回来。 */
+:root[data-theme=dark] #work .whorow .player-roster button.roster-option.on{
+  background:var(--accent)!important;border-color:var(--accent)!important;color:var(--accent-ink)!important}
+#work .player-roster .roster-option:hover{border-color:var(--accent)!important}
+#work .player-roster .roster-option:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.roster-option .player-identity{display:grid;min-width:0;gap:3px}
+.player-identity strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 14.5px/1.35 system-ui,sans-serif;color:inherit}
+.player-identity small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;line-height:1.35;
+  font-weight:400;color:var(--muted)}
+.roster-option.on .player-identity small{color:inherit;opacity:.72}
+.roster-level{font-size:11px;line-height:1.2;font-weight:600;color:var(--muted);font-variant-numeric:tabular-nums;
+  white-space:nowrap;padding:2px 7px;border:1px solid var(--line);border-radius:999px}
+.roster-option.on .roster-level{color:inherit;border-color:currentColor;opacity:.8}
+.roster-state{display:grid;justify-items:end;gap:2px}
+.roster-state small{font-size:10.8px;color:var(--bad);white-space:nowrap}
+.roster-option.on .roster-state small{color:inherit;opacity:.75}
+.player-roster .player-presence{display:inline-flex;align-items:center;gap:5px;padding:0!important;border:0!important;
+  background:transparent!important;border-radius:0!important;font-size:11.5px;font-weight:500;line-height:1.3;
+  white-space:nowrap;color:var(--muted)}
+.player-roster .player-presence[data-state=online]{color:var(--ok)}
+.player-roster .player-presence[data-state=unknown]{color:var(--warn)}
+.player-roster .player-presence[data-state=offline]{color:var(--muted)}
+.player-roster .player-presence::before{width:6px;height:6px;border:0;background:currentColor;opacity:.85}
+.roster-option.on .player-presence,
+.roster-option.on .player-presence[data-state=online],
+.roster-option.on .player-presence[data-state=unknown],
+.roster-option.on .player-presence[data-state=offline]{color:inherit!important;opacity:.85}
+.roster-mark{display:grid;place-items:center;width:16px;height:16px;color:inherit}
+/* 超宽屏最多 3 列：6 个玩家正好两行，避免 4+2 留下半行空白。 */
+@media(min-width:1500px){
+  #work .whorow .player-roster{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media(max-width:640px){
+  #work .roster-toolbar h3{width:100%}
+  #work .roster-actions{width:100%;margin-left:0;flex-wrap:wrap}
+  #work .roster-actions .search{flex:1 1 160px;width:auto}
+  #work .roster-actions .btn{flex:0 0 auto;min-height:40px}
+  #work .whorow .player-roster{grid-template-columns:minmax(0,1fr);gap:6px}
+  #work .player-roster .roster-option{min-height:58px;padding:9px 11px!important}
+}
 .player-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
 .player-presence{display:inline-flex;align-items:center;gap:5px;flex:none;padding:3px 7px;border-radius:4px;font:600 12px/1.3 system-ui,sans-serif;white-space:nowrap;color:#49535c;background:#e8ecef}
 .player-presence::before{content:'';width:7px;height:7px;border-radius:50%;border:1px solid currentColor;box-sizing:border-box}
 .player-presence[data-state=online]{color:#175b39;background:#dbf3e4}
 .player-presence[data-state=online]::before{background:currentColor}
 .player-presence[data-state=unknown]{color:#684a12;background:#fff0c7}
+
+/* 玩家概要卡：身份 / 关联账号 / 操作按钮收在同一张卡片里，主次分明。 */
+#work .player-overview{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  padding:16px 18px;margin:0 0 16px;border:1px solid var(--line);background:var(--raise);border-radius:12px}
+#work .player-overview-main{display:grid;gap:8px;min-width:0;flex:1 1 340px}
+#work .player-overview .player-heading{gap:10px}
+#work .player-overview .player-heading h2{margin:0}
+#work .player-overview .hint{margin:0;font-size:12.4px;color:var(--muted);font-variant-numeric:tabular-nums}
+#work .player-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
+#work .player-account-chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;max-width:100%;min-width:0;
+  padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:var(--sunk);color:var(--ink);
+  font-size:12px;text-decoration:none;white-space:nowrap}
+#work .player-account-chip>span:not(.account-state-dot){overflow:hidden;text-overflow:ellipsis;min-width:0}
+#work .player-account-chip:hover{border-color:var(--accent);color:var(--accent)}
+#work .player-account-chip.missing{color:var(--muted);border-style:dashed;background:transparent}
+#work .player-account-chip svg{flex:none;width:14px;height:14px;opacity:.8}
+#work .player-account-chip .account-state-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ok)}
+#work .player-account-chip .account-state-dot[data-state=disabled]{background:var(--bad)}
+#work .player-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 1 auto;padding-top:2px}
+#work .player-actions .btn{min-height:36px;padding:0 13px}
+#work .player-account-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
+#work .player-account-actions .btn{min-height:34px;padding:0 11px}
+@media(max-width:760px){
+  #work .player-overview{padding:14px}
+  #work .player-actions{justify-content:flex-start;width:100%}
+}
+#work .player-profile-form .rows{grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 26px}
+#work .player-profile-form .row{padding:12px 0}
+#work .player-profile-form .savebar-inline{margin-top:18px}
+/* 桌面三列时，帮助文字较长的字段（如累计经验）会把控件挤到下一行；
+   这里让标签区可收缩、控件保持右侧，提示文字在标签区内自然换行。 */
+@media(min-width:881px){
+  #work .player-profile-form .rows .row{flex-wrap:nowrap}
+  #work .player-profile-form .rows .row .lab{flex:1 1 auto;min-width:0}
+  #work .player-profile-form .rows .row .ctrl{flex:none}
+}
 
 #work .membership-options>button,#work .event-mode-options>button,#work .audit-kind-options>button{display:inline-flex;align-items:center;justify-content:center;padding-block:0!important;line-height:1.2}
 .audit-toolbar .search{margin:0}
@@ -4631,6 +4705,4 @@ body{--side-page-width:clamp(26rem,40vw,44rem);
   #work .tbl.acct-tbl .acct-col-when{display:none}
 }
 
-#work .roster-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#work .roster-actions .search{width:min(100%,16rem);min-width:140px;margin:0}
-@media(max-width:480px){#work .roster-actions{width:100%} #work .roster-actions .search{flex:1 1 auto;width:auto}}
+/* 玩家切换区的工具栏与卡片布局见「roster-toolbar」段落；这里不再重复覆盖。 */

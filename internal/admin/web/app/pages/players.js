@@ -67,13 +67,16 @@ export default async function players(params, scope) {
     const focused = whoRow.contains(document.activeElement) ? document.activeElement.dataset.uid : null;
     const shown = list.slice(0, 16);
     whoRow.replaceChildren(...[
-      shown.length ? h('div', { class: 'seg player-roster' }, ...shown.map((p2) => h('button', {
-        type: 'button', dataset: {uid: p2.uid}, 'aria-pressed': String(String(p2.uid) === String(uid)),
-        class: String(p2.uid) === String(uid) ? 'roster-option on' : 'roster-option',
-        onclick: () => { if (String(p2.uid) !== String(uid)) navigate('players', p2.uid, tab); },
-      }, h('span', { class:'player-identity' }, h('strong', {text:p2.name, title:p2.name}), h('small', { text:'UID ' + p2.uid + (p2.account_username ? ' · @' + p2.account_username : '') })),
-      h('span', {class:'roster-level', text:`Lv.${p2.level}`}), h('span', {class:'roster-state'}, presence(p2), p2.banned ? h('small',{text:t('admin.players.t628')}) : null),
-      h('span', {class:'roster-mark', 'aria-hidden':'true'}, String(p2.uid) === String(uid) ? icon('check',16) : null))))
+      shown.length ? h('div', { class: 'seg player-roster' }, ...shown.map((p2) => {
+        const sub = 'UID ' + p2.uid + (p2.account_username ? ' · @' + p2.account_username : '');
+        return h('button', {
+          type: 'button', dataset: {uid: p2.uid}, 'aria-pressed': String(String(p2.uid) === String(uid)),
+          class: String(p2.uid) === String(uid) ? 'roster-option on' : 'roster-option',
+          onclick: () => { if (String(p2.uid) !== String(uid)) navigate('players', p2.uid, tab); },
+        }, h('span', { class:'player-identity' }, h('strong', {text:p2.name, title:p2.name}), h('small', { text:sub, title:sub })),
+        h('span', {class:'roster-level', text:`Lv.${p2.level}`}), h('span', {class:'roster-state'}, presence(p2), p2.banned ? h('small',{text:t('admin.players.t628')}) : null),
+        h('span', {class:'roster-mark', 'aria-hidden':'true'}, String(p2.uid) === String(uid) ? icon('check',16) : null));
+      }))
         : h('span', { class: 'hint', text: listError ? t('admin.players.roster_error', { error: listError }) : QUERY ? t('admin.players.none') : t('admin.players.none_2') }),
       list.length > shown.length ? h('span', { class: 'hint', text: t('admin.players.roster_count', { count: list.length }) }) : null,
     ].filter(Boolean));
@@ -186,7 +189,7 @@ export default async function players(params, scope) {
       }
     },
   }, icon('trash'), deleteLabel, deleteBusy);
-  const actRow = h('div', { class: 'row', style: { gap: '8px', margin: '0 0 14px', padding: '0', borderBottom: '0', flexWrap: 'wrap', justifyContent: 'flex-start' } },
+  const actRow = h('div', { class: 'player-actions' },
     btn(t('admin.players.mail'), () => navigate('mail', p.uid), 'sm', { icon: 'mail' }),
     btn(t('admin.players.t649'), async () => {
       if (!(await confirmDialog({ title: t('admin.players.kick_confirm', { name: p.name }), desc: t('admin.players.player_10'), confirm: t('admin.players.t649') }))) return;
@@ -199,11 +202,34 @@ export default async function players(params, scope) {
     }, p.banned ? 'ghost sm' : 'danger sm'),
     deleteBtn);
 
+  // 关联概览：把「这个玩家是谁、关联了哪个登录账号、能做什么」压在一个卡片里，
+  // 避免标题、元信息、操作按钮三块分散在页面上。
+  const acct = p.account || null;
+  const accountStatusLabel = acct
+    ? (acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active'))
+    : '';
+  const accountChip = acct
+    ? h('a', {
+        class: 'player-account-chip',
+        href: '#players/' + p.uid + '/accounts',
+        title: t('admin.accounts.account_section') + ' · ' + accountStatusLabel + ' · @' + acct.username,
+      }, icon('users', 14), h('span', { text: '@' + acct.username }),
+      h('span', { class: 'account-state-dot', dataset: { state: acct.status }, 'aria-hidden': 'true' }))
+    : h('a', {
+        class: 'player-account-chip missing',
+        href: '#players/' + p.uid + '/accounts',
+        title: t('admin.accounts.no_account_hint'),
+      }, icon('users', 14), h('span', { text: t('admin.accounts.account_section') + ' —' }));
+  const overview = h('section', { class: 'player-overview' },
+    h('div', { class: 'player-overview-main' },
+      h('div', { class: 'player-heading' }, h2s(t('admin.common.name_uid', { name: p.name, uid: p.uid })), headerStatus),
+      h('div', { class: 'player-meta-row' }, hint(meta), accountChip)),
+    actRow);
+
   const builders = { profile, items, keepnet, records, skills, mail };
   const pane = builders[tab](p, reload, scope.setLeaveGuard);
 
   const hh = p.happy_hour || {};
-  const acct = p.account || null;
   const accountAside = acct
     ? ib(t('admin.accounts.account_section'), null,
       kv([
@@ -211,7 +237,7 @@ export default async function players(params, scope) {
         [t('admin.accounts.status'), badge(acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active'), acct.status === 'disabled' ? 'bad' : 'ok')],
         acct.note ? [t('admin.accounts.note'), acct.note] : null,
       ]),
-      h('div', { class: 'row', style: { gap: '6px', marginTop: '10px', flexWrap: 'wrap', borderBottom: '0', padding: '0', justifyContent: 'flex-start' } },
+      h('div', { class: 'player-account-actions' },
         btn(t('admin.accounts.reset_password'), () => openResetPasswordDialog(acct, { onUpdated: reload }), 'ghost sm'),
         btn(acct.status === 'active' ? t('admin.accounts.disable') : t('admin.accounts.enable'),
           () => toggleAccountStatus(acct, { onUpdated: reload }), 'ghost sm'),
@@ -245,7 +271,7 @@ export default async function players(params, scope) {
   return [
     pageHead(t('admin.players.player'), t('admin.players.view')),
     tabsEl,
-    work([searchRow, whoRow, h('div', {class:'player-heading'}, h2s(t('admin.common.name_uid', { name: p.name, uid: p.uid })), headerStatus), hint(meta), actRow, pane], aside),
+    work([searchRow, whoRow, overview, pane], aside),
   ];
 }
 
@@ -304,7 +330,7 @@ function profile(p, reload, setDirty) {
   const resetExp = () => { expRow.hidden = memberField.input.value !== '1'; };
   seg.addEventListener('click', () => setTimeout(resetExp, 0), true);
   resetExp();
-  return h('div', {},
+  return h('div', { class: 'player-profile-form' },
     h('div', { class: 'rows' },
       form.row({ key: 'name', label: t('admin.players.t665'), kind: 'string', required: true }, p.name),
       form.row({ key: 'level', label: t('admin.players.level'), kind: 'int', min: 1, max: 58, unit: t('admin.players.t712') }, p.level),

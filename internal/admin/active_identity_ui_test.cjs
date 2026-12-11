@@ -21,12 +21,19 @@ test('同名玩家分别标明 UID 和在线状态，名单失效不误报离线
   const other = row.getByRole('button',{name:/UID 2.*离线.*已封禁/});
   for (const width of [320,1280]) {
     await page.setViewportSize({width,height:800});
-    const geometry = await other.evaluate(button => {
+    const geometry = await other.evaluate((button, width) => {
       const bounds = el => el.getBoundingClientRect();
       const [identity,level,state,mark] = Array.from(button.children,bounds);
-      return {width:bounds(button).width, viewport:innerWidth,height:bounds(button).height,aligned:identity.right<=level.left && level.right<=state.left && state.right<=mark.left && mark.right<=bounds(button).right};
-    });
+      const [selected] = button.parentElement.querySelectorAll('.roster-option');
+      return {width:bounds(button).width, viewport:innerWidth,height:bounds(button).height,
+        docWidth:document.documentElement.scrollWidth,
+        sameRow:Math.abs(bounds(selected).top-bounds(button).top)<12,
+        aligned:identity.right<=level.left && level.right<=state.left && state.right<=mark.left && mark.right<=bounds(button).right};
+    }, width);
     assert.ok(geometry.aligned && geometry.width<=width && geometry.height>=44,JSON.stringify(geometry));
+    assert.ok(geometry.docWidth<=width+1,`${width}px 下页面横向溢出: ${JSON.stringify(geometry)}`);
+    // 手机单列（大点击区），桌面并排；两种布局都必须完整落在视口内。
+    assert.equal(geometry.sameRow, width>640, `${width}px 下玩家卡片排列不符合响应式预期: ${JSON.stringify(geometry)}`);
   }
   for (const theme of ['light','dark']) {
     const colors = await row.evaluate((el,theme) => {
