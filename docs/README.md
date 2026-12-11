@@ -60,6 +60,9 @@
   specs/changes/wear-fight-time/spec.md。
 - [鱼的作用力对拍：官服抓包 vs 模拟器（2026-11-11）](fish-pull-followup-from-captures.md)；
   后续方案见 [鱼拉力 P3 方案（存档，未开工）](fish-pull-p3-untested-species-and-model.md)。
+- [右侧小地图缩放持久化分析（2026-12-11）](analysis-minimap-zoom-persistence-2026-12-11.md)：
+  一次性抓包/逆向快照，确认缩放走 4/10 上报、纸地图 wire field0 下发；结论落到
+  specs/changes/minimap-zoom-persistence/spec.md。
 
 ### 搏鱼物理与发鱼分析快照
 
