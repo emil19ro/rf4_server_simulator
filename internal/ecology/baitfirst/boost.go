@@ -52,20 +52,27 @@ func BoostBaseForWeight(weight float64, commonBase float64) float64 {
 }
 
 // DielCurveSum 返回昼夜四项系数之和，作为热点倍率的除数。
-// 四项直接相加，不逐项夹取、不对合法和设下界；曲线缺失、非法 JSON、长度不是 4
-// 或和≤0 时按全天活跃返回 4。
-// 取值域 [1,4] 由数据契约保证：每条鱼至少有一个活跃时段且该时段系数非 0，
-// 不活跃时段可为 0、单项上限为 1。契约外的脏数据由上述兜底收敛，不静默夹取。
+// 四项直接相加，不逐项夹取、不对合法和设下界；曲线缺失、非法 JSON、长度不是 4、
+// 任一项为 null/NaN/Inf 或最终和≤0 时按全天活跃返回 4。
+// null 必须整体回 4 而不是当 0 累加：启动重算 SQL（recompute_fish_active_boost_v2.sql）
+// 要求四项 typeof 均为 integer/real、遇 null 整体回 4；Go 侧若把 null 读成 0 会算出
+// base/3 而 SQL 算出 base/4，重启一次物化倍率就翻面。两侧口径必须一致。
+// 返回值只对上面列出的可识别脏数据兜底，不夹取单项、不设上界，也不检查求和溢出：
+// 四项均为有限数但相加溢出到 +Inf 时，本函数会原样返回 +Inf。调用方 DefaultHotspotBoost
+// 对除数再做一次 <=0/NaN/Inf 兜底，那才是溢出情形的实际防线。
 func DielCurveSum(raw string) float64 {
-	var values []float64
+	var values []*float64
 	if err := json.Unmarshal([]byte(raw), &values); err != nil || len(values) != 4 {
 		return 4
 	}
 	sum := 0.0
-	for _, v := range values {
-		sum += v
+	for _, vp := range values {
+		if vp == nil || math.IsNaN(*vp) || math.IsInf(*vp, 0) {
+			return 4
+		}
+		sum += *vp
 	}
-	if math.IsNaN(sum) || math.IsInf(sum, 0) || sum <= 0 {
+	if sum <= 0 {
 		return 4
 	}
 	return sum
@@ -74,8 +81,10 @@ func DielCurveSum(raw string) float64 {
 // DefaultHotspotBoost 按「档位基础值 ÷ 昼夜四项和」算倍率，两位小数收敛。
 // base 由 BoostBaseForRarity/BoostBaseForWeight 给出（非法可调值已在其内回落），
 // 本函数不为 base 兜底，调用方须保证它是正的有限数。
-// dielSum 由 DielCurveSum 给出（契约取值域 [1,4]）；另对 <=0/NaN/Inf 兜底为 4，
-// 防止脏数据绕过 DielCurveSum 时裸除得到无穷大倍率并落库。
+// dielSum 通常由 DielCurveSum 给出，但本函数不依赖其取值域，也不假设它已收敛：
+// DielCurveSum 对四项有限值相加溢出成 +Inf 不做拦截，其它调用方也可能直接传值。
+// 这里对 <=0/NaN/Inf 一律兜底为 4，是除数合法性的最后一道防线，避免裸除得到
+// 无穷大倍率并落库。
 func DefaultHotspotBoost(base, dielSum float64) float64 {
 	if math.IsNaN(dielSum) || math.IsInf(dielSum, 0) || dielSum <= 0 {
 		dielSum = 4

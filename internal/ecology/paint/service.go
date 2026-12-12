@@ -148,19 +148,17 @@ func (sv *Service) ListBoosts(ctx context.Context, loc string) map[string]any {
 	return out
 }
 
-// fallbackBoost 取该鱼倍率真源；缺失时用全局兜底 tunable（默认 12）。
+// fallbackBoost 取该鱼倍率真源；缺失时按全天四项和 4、缺省基础值 DefaultBoostBase=15
+// 算兜底（15÷4=3.75），不再读被替换的旧 tunable fish_active_zone_boost 或写死 12。
+// 注意兜底用的是编译期常量，不读 tunable fish_hotspot_boost_base：管理员把该 tunable
+// 调离 15 后兜底不会跟随，这是已知差异，只在 fish_active_boost 整行缺失时触发。
+// 倍率真源通常不失败（store 内部有 defaultFishActiveBoost 兜底），这里只防极端缺失。
 func (sv *Service) fallbackBoost(ctx context.Context, loc, fishKey string) float64 {
 	b, _, ok := sv.Deps.FishBoostFor(ctx, loc, fishKey)
 	if ok && b > 0 && !math.IsNaN(b) && !math.IsInf(b, 0) {
 		return b
 	}
-	raw, ok, err := sv.Deps.TunableGet(ctx, "fish_active_zone_boost")
-	if err == nil && ok {
-		if v, e := strconv.ParseFloat(strings.TrimSpace(raw), 64); e == nil && v > 0 && !math.IsNaN(v) && !math.IsInf(v, 0) {
-			return v
-		}
-	}
-	return 12
+	return baitfirst.DefaultHotspotBoost(baitfirst.DefaultBoostBase, 4)
 }
 
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
@@ -271,7 +269,9 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 		return nil
 	}
 	hist := BuildDepthHistogram(water)
-	actArea := ActivityArea(p.Mode, hist, p.DepthBands)
+	// deep 鱼的活动区按逐鱼 deep_min_m 阈值统计（>8 时若按默认 8 会高估面积、
+	// 少休眠；<8 时反向过度休眠），与 hotspotFloorMaxBoost/validateHotspotWater 同口径。
+	actArea := ActivityArea(p.Mode, hist, p.DepthBands, p.DeepMinM)
 	if actArea <= 0 {
 		return nil
 	}
@@ -319,14 +319,26 @@ func (sv *Service) persistHotspotDormancy(ctx context.Context, loc, fishKey, act
 	return sv.Deps.SetFishPaintSharedPoints(ctx, loc, fishKey, p.SharedPoints, actor)
 }
 
-// normalizeFishBudget 读取一条鱼的最新配置，按自身+临时热点重算预算并落库。
-// 供同科成员变动后逐鱼更新热点表使用（移出同科时先清空临时点再调这里）。
-// cells 由调用方一次查好传入，避免逐成员重复扫全图水纹；nil 时自行查询兜底。
+// normalizeFishBudget 按 fishKey 读取一条鱼的最新配置后重算预算。
+// 仅在调用方手里没有已加载配置时使用；同科重算应走 normalizeFishBudgetFor，
+// 复用开头一次整表加载的成员对象，避免逐成员再查整表。
 func (sv *Service) normalizeFishBudget(ctx context.Context, loc, fishKey, actor string, cells []WaterCell) ([]SleptPoint, error) {
 	p := sv.findPaint(ctx, loc, fishKey)
 	if p == nil {
 		return nil, nil
 	}
+	return sv.normalizeFishBudgetFor(ctx, p, actor, cells)
+}
+
+// normalizeFishBudgetFor 对已加载的一条鱼配置重算自身+临时热点预算并落库。
+// p 由调用方一次查好传入（同科成员来自 recomputeGroupShared 开头那次整表加载），
+// 避免逐成员再查整表；几何已在加载/normalizeSharedPoints 时归一，与重新读库等价。
+// cells 一次查好传入复用；nil 时自行查询兜底。
+func (sv *Service) normalizeFishBudgetFor(ctx context.Context, p *FishPaint, actor string, cells []WaterCell) ([]SleptPoint, error) {
+	if p == nil {
+		return nil, nil
+	}
+	loc, fishKey := p.Loc, p.FishKey
 	if len(cells) == 0 {
 		var err error
 		cells, err = sv.Deps.ListFishWaterCells(ctx, loc)
@@ -436,7 +448,7 @@ func (sv *Service) recomputeGroupShared(ctx context.Context, loc, group, actor s
 			}
 			continue
 		}
-		more, err := sv.normalizeFishBudget(ctx, loc, me.FishKey, actor, cells)
+		more, err := sv.normalizeFishBudgetFor(ctx, &me, actor, cells)
 		if err != nil {
 			sv.Deps.Warn("同科临时热点预算重算失败", "loc", loc, "fish", me.FishKey, "err", err)
 			if warnSink != nil {
@@ -453,9 +465,9 @@ func (sv *Service) recomputeGroupShared(ctx context.Context, loc, group, actor s
 			}
 		}
 		if refreshed {
-			if fresh := sv.findPaint(ctx, loc, me.FishKey); fresh != nil {
-				members[i] = *fresh
-			}
+			// normalizeFishBudgetFor 已就地更新 me 的自身热点休眠状态并写库，
+			// 直接回写 members[i] 供后续成员构造 shared 时跳过已休眠点，无需再查整表。
+			members[i] = me
 		}
 	}
 	return slept
@@ -482,6 +494,9 @@ func (sv *Service) SetGroup(ctx context.Context, loc, fishKey, group, actor stri
 	if err := sv.Deps.SetFishPaintGroup(ctx, loc, fishKey, group, actor); err != nil {
 		return nil, failed(err)
 	}
+	// 一次取全图水纹，供本鱼预算归一与两次同科重算共用；
+	// 成员循环里 recomputeGroupShared 会把它透传给每个成员，避免逐成员重复扫描。
+	cells, _ := sv.Deps.ListFishWaterCells(ctx, loc)
 	var slept []SleptPoint
 	np := *p
 	np.Group = group
@@ -490,7 +505,7 @@ func (sv *Service) SetGroup(ctx context.Context, loc, fishKey, group, actor stri
 			return nil, failed(err)
 		}
 		np.SharedPoints = nil
-		if cells, err := sv.Deps.ListFishWaterCells(ctx, loc); err == nil {
+		if len(cells) > 0 {
 			more := normalizeHotspotDormancy(&np, cells, sv.fallbackBoost(ctx, loc, fishKey))
 			for i := range more {
 				more[i].Loc, more[i].FishKey = loc, fishKey
@@ -503,10 +518,10 @@ func (sv *Service) SetGroup(ctx context.Context, loc, fishKey, group, actor stri
 			}
 		}
 	} else {
-		slept = append(slept, sv.recomputeGroupShared(ctx, loc, group, actor, nil, nil)...)
+		slept = append(slept, sv.recomputeGroupShared(ctx, loc, group, actor, cells, nil)...)
 	}
 	if oldGroup != "" && oldGroup != group {
-		slept = append(slept, sv.recomputeGroupShared(ctx, loc, oldGroup, actor, nil, nil)...)
+		slept = append(slept, sv.recomputeGroupShared(ctx, loc, oldGroup, actor, cells, nil)...)
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_group_change", loc,
 		"fish="+fishKey+" old="+oldGroup+" group="+group+" slept="+strconv.Itoa(len(slept)))
@@ -942,8 +957,10 @@ func (sv *Service) DeletePaint(ctx context.Context, loc, fishKey, actor string) 
 		return failed(err)
 	}
 	// 同科成员不再能共享这条鱼的热点，更新其余成员的热点表。
+	// 预取一次水纹供成员预算归一复用，避免逐成员重复全图扫描。
 	if old != nil && strings.TrimSpace(old.Group) != "" {
-		sv.recomputeGroupShared(ctx, loc, strings.TrimSpace(old.Group), actor, nil, nil)
+		cells, _ := sv.Deps.ListFishWaterCells(ctx, loc)
+		sv.recomputeGroupShared(ctx, loc, strings.TrimSpace(old.Group), actor, cells, nil)
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_paint_delete", loc, "fish="+fishKey)
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
@@ -1268,10 +1285,15 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	if len(outside) > 0 {
 		return nil, nil, bad("固定点必须落在该鱼某个热点的半径内，越界点: " + formatPoints(outside))
 	}
+	// 显式标记本次提供了固定点字段（哪怕 accepted 为空）：store 的 reconcileInvisibleCols
+	// 见到它不再用库内旧点回填，空数组才能真正清空热点几何。
 	p.FixedPoints = accepted
+	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()
 	var slept []SleptPoint
-	if cells, err := sv.Deps.ListFishWaterCells(ctx, p.Loc); err == nil {
+	// 一次取全图水纹：本鱼预算归一与同科重算共用，避免成员循环里重复扫描。
+	cells, _ := sv.Deps.ListFishWaterCells(ctx, p.Loc)
+	if len(cells) > 0 {
 		boost := sv.fallbackBoost(ctx, p.Loc, p.FishKey)
 		for _, s := range normalizeHotspotDormancy(p, cells, boost) {
 			s.Loc, s.FishKey = p.Loc, p.FishKey
@@ -1281,7 +1303,7 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, failed(err)
 	}
-	slept = append(slept, sv.recomputeGroupShared(ctx, loc, p.Group, actor, nil, nil)...)
+	slept = append(slept, sv.recomputeGroupShared(ctx, loc, p.Group, actor, cells, nil)...)
 	_ = sv.Deps.Audit(ctx, actor, "fish_fixed_points_save", loc,
 		"fish="+fishKey+" points="+strconv.Itoa(len(p.FixedPoints))+
 			" hotspots="+strconv.Itoa(ActiveHotspotCount(p.EffectiveHotspots()))+

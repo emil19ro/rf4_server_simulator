@@ -190,6 +190,7 @@ func TestRecomputeAutoBoostV2MatchesGoDielCurve(t *testing.T) {
 	for _, curve := range []string{
 		`[0.2,"abc",0.3,0.5]`, // 非数字项：Go 解析失败 → 4
 		`[1e999,0,0,0]`,       // 溢出为 Inf：Go 判定非有限 → 4
+		`[null,1,1,1]`,        // null 项：Go 整体回 4，SQL typeof 非数字也整体回 4
 		`[1.5,0.2,0.3,0]`,     // 合法数字但越界：不夹取，照加为 2
 		`[1,1,1,1]`,
 	} {
@@ -266,4 +267,110 @@ func TestBoostBaseMigrationAndPerFish(t *testing.T) {
 	if err := db.SQL.QueryRowContext(ctx, `SELECT value FROM tunables WHERE key='fish_hotspot_boost_base'`).Scan(&tunable); err != nil || tunable != "15" {
 		t.Fatalf("tunable 被误改: %q err=%v", tunable, err)
 	}
+}
+
+// TestDielCurveNullMatchesGo 独立锁定审核第 3 条：昼夜曲线含 null 时，
+// Go 的 DielCurveSum 与启动重算 SQL 必须都整体回落到四项和 4，重启不翻面。
+func TestDielCurveNullMatchesGo(t *testing.T) {
+	if got := baitfirst.DielCurveSum(`[null,1,1,1]`); got != 4 {
+		t.Fatalf("Go DielCurveSum 遇 null 应回 4，实得 %v", got)
+	}
+	db, err := Open(filepath.Join(t.TempDir(), "boost-v2-null.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var loc, fishKey string
+	if err := db.SQL.QueryRowContext(ctx, `
+		SELECT b.loc,b.fish_key FROM fish_active_boost b
+		JOIN brush_weight_preset p ON p.loc=b.loc AND p.fish_key=b.fish_key
+		WHERE b.source LIKE ? AND p.weight>12 LIMIT 1`, autoFishActiveBoostPrefix+"%").Scan(&loc, &fishKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx,
+		`INSERT INTO fish_ecology(fish_key,diel_curve,enabled) VALUES(?,?,1)
+		 ON CONFLICT(fish_key) DO UPDATE SET diel_curve=excluded.diel_curve`, fishKey, `[null,1,1,1]`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx,
+		`INSERT INTO tunables(key,value,updated_by,updated_ts) VALUES('fish_hotspot_boost_base','20','test',0)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.RecomputeAutoFishActiveBoosts(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var boost float64
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT boost FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&boost); err != nil {
+		t.Fatal(err)
+	}
+	want := baitfirst.DefaultHotspotBoost(20, 4) // 20 ÷ 4 = 5
+	if boost != want {
+		t.Fatalf("含 null 曲线：SQL boost=%v, want=%v（两侧都按四项和 4）", boost, want)
+	}
+}
+
+// TestSaveFishPaintKeepsPerFishBoostBase 锁定审核第 4 条的配套：保存一条鱼的画笔
+// （触发 refreshAutoFishActiveBoostTx）不能把管理员设过的逐鱼 boost_base 打回缺省 15，
+// 重算出的 boost 必须继续按该鱼自己的基础值算。
+func TestSaveFishPaintKeepsPerFishBoostBase(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "save-keep-base.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	var loc, fishKey string
+	var weight int
+	if err := db.SQL.QueryRowContext(ctx, `
+		SELECT p.loc,p.fish_key,CAST(p.weight AS INTEGER) FROM brush_weight_preset p
+		WHERE p.weight>12 LIMIT 1`).Scan(&loc, &fishKey, &weight); err != nil {
+		t.Fatal(err)
+	}
+	// 先落一条 fish_paint 与自动来源倍率行，再设逐鱼基础值 20（manual=1）。
+	p := FishPaint{Loc: loc, FishKey: fishKey, Mode: "global", Weight: weight,
+		Color: "#fff", Enabled: true}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetFishBoostBase(ctx, loc, fishKey, 20, "admin"); err != nil {
+		t.Fatal(err)
+	}
+	boostBefore := readBoostValue(t, db, loc, fishKey)
+	// 再保存一次（权重不变），refreshAutoFishActiveBoostTx 会用 defaultBoostTx 重算。
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var base float64
+	var manual int
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT COALESCE(boost_base,0),COALESCE(boost_base_manual,0)
+		   FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&base, &manual); err != nil {
+		t.Fatal(err)
+	}
+	if base != 20 || manual != 1 {
+		t.Fatalf("保存画笔后逐鱼基础值被打回: base=%v manual=%v", base, manual)
+	}
+	boostAfter := readBoostValue(t, db, loc, fishKey)
+	if boostAfter != boostBefore {
+		t.Fatalf("保存画笔后倍率变了: before=%v after=%v", boostBefore, boostAfter)
+	}
+}
+
+func readBoostValue(t *testing.T, db *DB, loc, fishKey string) float64 {
+	t.Helper()
+	var boost float64
+	if err := db.SQL.QueryRowContext(t.Context(),
+		`SELECT boost FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&boost); err != nil {
+		t.Fatal(err)
+	}
+	return boost
 }

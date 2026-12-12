@@ -265,15 +265,20 @@ type zoneConfigDeps struct {
 	clearCalls     int
 	replaceCalls   int
 	waterCalls     int
+	paintCalls     int
+	paintRows      []FishPaint
 	pushErr        error
 	zoneConfigErr  error
 	waterErr       error
 }
 
-func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) { return nil, nil }
-func (d *zoneConfigDeps) FishPaintWeightLimit(context.Context, string) int           { return 100 }
-func (d *zoneConfigDeps) FishPaintPresets(context.Context, string) map[string]int    { return nil }
-func (d *zoneConfigDeps) FishExists(context.Context, string) (bool, error)           { return true, nil }
+func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) {
+	d.paintCalls++
+	return append([]FishPaint(nil), d.paintRows...), nil
+}
+func (d *zoneConfigDeps) FishPaintWeightLimit(context.Context, string) int        { return 100 }
+func (d *zoneConfigDeps) FishPaintPresets(context.Context, string) map[string]int { return nil }
+func (d *zoneConfigDeps) FishExists(context.Context, string) (bool, error)        { return true, nil }
 func (d *zoneConfigDeps) SaveFishPaint(context.Context, *FishPaint, string) error {
 	d.saveCalls++
 	return nil
@@ -495,5 +500,28 @@ func TestSavePaintWaterCellsFailureWarns(t *testing.T) {
 	}
 	if len(warnings) != 1 || warnings[0].Level != "warn" || !strings.Contains(warnings[0].Message, "水纹读取失败") {
 		t.Fatalf("water failure warning: warnings=%+v", warnings)
+	}
+}
+
+func TestRecomputeGroupSharedLoadsPaintOnce(t *testing.T) {
+	// 三个同科成员，各自带一个激活热点，验证重算时整表只加载一次、
+	// cells 已预传时不再逐成员查全图水纹。
+	rows := make([]FishPaint, 0, 3)
+	for i, key := range []string{"carp", "bream", "roach"} {
+		rows = append(rows, FishPaint{
+			Loc: "琥珀湖", FishKey: key, Group: "cyprinidae",
+			Mode: "global", Weight: 10, DeepMinM: 8, ZoneEnabled: true,
+			FixedPoints: []FixedPoint{{X: float64(4 + i*8), Z: 4, Radius: 10}},
+		})
+	}
+	d := &zoneConfigDeps{paintRows: rows, water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	sv := NewService(d)
+	cells := []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}
+	sv.recomputeGroupShared(context.Background(), "琥珀湖", "cyprinidae", "test", cells, nil)
+	if d.paintCalls != 1 {
+		t.Fatalf("整表加载 %d 次，期望 1 次（改前为 1+k）", d.paintCalls)
+	}
+	if d.waterCalls != 0 {
+		t.Fatalf("水纹查询 %d 次，cells 已传入时期望 0 次", d.waterCalls)
 	}
 }

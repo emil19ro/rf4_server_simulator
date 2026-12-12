@@ -14,6 +14,20 @@ import (
 	"strings"
 )
 
+// 活动区口径开关（tunable fish_paint_activity_source）：
+//   - auto（默认，PR-1~PR-3 兼容期）：涂格优先、深度带回落，老库行为零变化；
+//   - band：只看深度带，涂格视为旧口径残留；PR-3 末尾回填数据后切过去验证，
+//     PR-4 删掉 auto 分支与旧列后只留 band 语义。
+//
+// 字段不序列化、不落库，只由 store 读 fish_paint 时按 tunable 赋值，供 WeightAt 分支。
+const (
+	ActivitySourceAuto = "auto"
+	ActivitySourceBand = "band"
+
+	// FishPaintActivitySourceKey 是开关对应的 tunable key。
+	FishPaintActivitySourceKey = "fish_paint_activity_source"
+)
+
 // FishPaint 是一条鱼在某水域的画笔配置。
 // mode: global 全域 / deep 深水 / area 区域涂色。
 // cells 为 8 米细格的 [][3] 元组：{gx, gz, weight}。
@@ -45,6 +59,15 @@ type FishPaint struct {
 	DepthBands [][2]float64 `json:"zone_depth_bands,omitempty"`
 	// PrefDepth 是这条鱼在这张图上的最爱水深（米）；0 = 未设置。
 	PrefDepth float64 `json:"zone_pref_depth,omitempty"`
+
+	// ActivitySource 是当前活动区口径开关，json:"-" 不序列化、不落库，
+	// 由 store 读 fish_paint 时按 tunable fish_paint_activity_source 赋值；
+	// 空串等价于 auto。WeightAt 据此决定走涂格优先回落还是只看深度带。
+	ActivitySource string `json:"-"`
+	// FixedPointsProvided 标记本次请求显式提供了固定点字段（即使为空数组），
+	// json:"-" 不序列化。SetFixedPoints 置 true 后，store 的 reconcileInvisibleCols
+	// 不再用库内旧点回填，空数组才能真正清空；普通整行保存保持 false 走回填保护。
+	FixedPointsProvided bool `json:"-"`
 }
 
 // FixedPoint 是一个固定点（热点区的代表落点），同时承载热点几何。

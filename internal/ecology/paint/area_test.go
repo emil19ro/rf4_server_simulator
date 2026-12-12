@@ -5,6 +5,50 @@ import (
 	"testing"
 )
 
+// TestDormancyBudgetUsesDeepMinM 锁定审核第 2 条：deep 鱼休眠预算必须按逐鱼
+// deep_min_m 统计活动区，否则阈值 >8 时活动区被高估、超额热点不休眠。
+func TestDormancyBudgetUsesDeepMinM(t *testing.T) {
+	cells := []WaterCell{{GX: 0, GZ: 0, Depth: 10}, {GX: 1, GZ: 1, Depth: 16}}
+	hot := FixedPoint{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}
+	// 阈值 15：只有水深 16 的格算活动区（64 m²），热点面积 π·25≈78.5 > 64 → 休眠。
+	deep15 := &FishPaint{Mode: "deep", DeepMinM: 15, ZoneEnabled: true,
+		FixedPoints: []FixedPoint{hot}}
+	if got := normalizeHotspotDormancy(deep15, cells, 1); len(got) != 1 {
+		t.Fatalf("deep_min_m=15 应休眠 1 个超额热点，实得 %d", len(got))
+	}
+	if !deep15.FixedPoints[0].Dormant {
+		t.Fatal("deep_min_m=15 超额热点应被置休眠")
+	}
+	// 同配置阈值 8：两格都算活动区（128 m²），78.5 < 128 → 不休眠。
+	deep8 := &FishPaint{Mode: "deep", DeepMinM: 8, ZoneEnabled: true,
+		FixedPoints: []FixedPoint{hot}}
+	if got := normalizeHotspotDormancy(deep8, cells, 1); len(got) != 0 {
+		t.Fatalf("deep_min_m=8 不应休眠，实得 %d", len(got))
+	}
+}
+
+// TestWeightAtActivitySourceBand 锁定 L0 开关：band 只看深度带、忽略涂格；
+// 默认（auto）保持涂格优先的兼容行为。
+func TestWeightAtActivitySourceBand(t *testing.T) {
+	p := FishPaint{Enabled: true, Mode: "area", Weight: 40, DeepMinM: 8,
+		Cells:      [][3]int{{0, 0, 17}}, // 涂格权重 17
+		DepthBands: [][2]float64{{0, 5}}, // 深度带在场
+	}
+	// auto：涂格优先 → 命中涂格权重 17。
+	if got := WeightAt(p, 0.5, 0.5, true, true, 3); got != 17 {
+		t.Fatalf("auto 应走涂格权重 17，实得 %v", got)
+	}
+	// band：忽略涂格，落点水深 3 在带内 → 权重 40。
+	p.ActivitySource = ActivitySourceBand
+	if got := WeightAt(p, 0.5, 0.5, true, true, 3); got != 40 {
+		t.Fatalf("band 应走深度带权重 40，实得 %v", got)
+	}
+	// band：水深 6 超出深度带 → 不出。
+	if got := WeightAt(p, 0.5, 0.5, true, true, 6); got != 0 {
+		t.Fatalf("band 带外应返回 0，实得 %v", got)
+	}
+}
+
 // 本文件锁定 area.go 的几何口径：Shape 显式语义、整数米直方图、
 // deep 活动区过滤与重叠热点并集采样。
 

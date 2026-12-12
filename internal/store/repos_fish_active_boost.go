@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -141,6 +142,10 @@ func (d *DB) fishDielCurveForBoost(ctx context.Context, fishKey string) string {
 	return raw
 }
 
+// defaultFishActiveBoost 在非事务连接上算一条自动倍率，供只读展示路径使用。
+// 注意：本函数不读 rarity_override，档位只按权重自动分；调用方 FishActiveBoostInfoFor
+// 在进入本函数前已判过 override（非 0 时直接采用手动档），所以此处无需再读。
+// 与事务内的 defaultBoostTx 不是同一实现，两者差异见 defaultBoostTx 的注释。
 func (d *DB) defaultFishActiveBoost(ctx context.Context, loc, fishKey string, weight float64) (boost float64, rarityClass int64) {
 	rarityClass = baitfirst.RarityClassForWeight(weight)
 	base := d.fishBoostBaseFor(ctx, loc, fishKey, rarityClass)
@@ -148,17 +153,54 @@ func (d *DB) defaultFishActiveBoost(ctx context.Context, loc, fishKey string, we
 	return boost, rarityClass
 }
 
+// defaultBoostTx 在事务内算一条自动倍率，全部查询走同一个 tx，
+// 避免单连接库（MaxOpenConns(1)）上 d.SQL 与公司事务抢唯一连接造成死锁。
+// 与普通连接上的 defaultFishActiveBoost 有两处已知差异，不是同一实现，勿当等价函数：
+//  1. 本函数额外读 rarity_override 并让手动档优先（保存重算必须尊重手改档位），
+//     defaultFishActiveBoost 只读权重自动档（其调用方在外层判 override）。
+//  2. 本函数自己在 tx 内解析 tunable fish_hotspot_boost_base 与逐鱼 boost_base，
+//     defaultFishActiveBoost 走 fishBoostBaseFor 普通连接读取；两者取值口径相同。
+//
+// 公共部分：档位基础值 6/8/15 ÷ 昼夜四项和，两位小数收敛。
+func (d *DB) defaultBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string, weight float64) (boost float64, rarityClass int64) {
+	rarityClass = baitfirst.RarityClassForWeight(weight)
+	var override int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(rarity_override,0) FROM fish_active_boost WHERE loc=? AND fish_key=?`,
+		loc, fishKey).Scan(&override); err == nil && (override == 1 || override == 2 || override == 4) {
+		rarityClass = override
+	}
+	var base float64
+	var manual int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT COALESCE(boost_base,0),COALESCE(boost_base_manual,0) FROM fish_active_boost WHERE loc=? AND fish_key=?`,
+		loc, fishKey).Scan(&base, &manual); err != nil || manual != 1 || base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
+		// 逐鱼没显式设过：普通档取 tunable，6/8 两档固定。
+		v := float64(baitfirst.DefaultBoostBase)
+		var raw string
+		if err := tx.QueryRowContext(ctx,
+			`SELECT value FROM tunables WHERE key='fish_hotspot_boost_base'`).Scan(&raw); err == nil {
+			if parsed, e := strconv.ParseFloat(strings.TrimSpace(raw), 64); e == nil &&
+				parsed > 0 && !math.IsNaN(parsed) && !math.IsInf(parsed, 0) {
+				v = parsed
+			}
+		}
+		base = baitfirst.BoostBaseForRarity(rarityClass, v)
+	}
+	var curve string
+	_ = tx.QueryRowContext(ctx,
+		`SELECT COALESCE(diel_curve,'') FROM fish_ecology WHERE fish_key=?`, fishKey).Scan(&curve)
+	return baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(curve)), rarityClass
+}
+
 // refreshAutoFishActiveBoostTx 按当前画笔权重和昼夜曲线刷新一条自动倍率。
 // 后台手改过的行 source 不是 fish_config_all*，必须保持原值。
 func (d *DB) refreshAutoFishActiveBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string, weight float64) error {
-	var curve string
-	err := tx.QueryRowContext(ctx,
-		`SELECT COALESCE(diel_curve,'') FROM fish_ecology WHERE fish_key=?`, fishKey).Scan(&curve)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	boost, rarityClass := baitfirst.HotspotBoostFor(weight, curve)
-	_, err = tx.ExecContext(ctx, `
+	// 与启动时全量重算、逐鱼重算同一口径：普通档基础值取 tunable/逐鱼 boost_base，
+	// 不再用 HotspotBoostFor 写死缺省 15，否则保存一条鱼会把 administrator 设过的
+	// 逐鱼基础值打回 15。全部查询走 tx，避免单连接库上跨连接死锁。
+	boost, rarityClass := d.defaultBoostTx(ctx, tx, loc, fishKey, weight)
+	_, err := tx.ExecContext(ctx, `
 		INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
 		VALUES(?,?,?,?,?,strftime('%s','now'))
 		ON CONFLICT(loc,fish_key) DO UPDATE SET

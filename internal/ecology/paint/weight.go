@@ -25,7 +25,18 @@ func WeightAt(p FishPaint, x, z float64, hasPos, depthKnown bool, depthM float64
 		}
 		return float64(p.Weight)
 	case "area":
-		// 优先级 1：涂格有数据 → 老库口径，逐格判定。
+		// band 口径：只看深度带，涂格视为旧口径残留，整格判定链跳过。
+		// 与 WeightAtBands 的 area 分支逐字一致；开关落地后 PR-4 删 auto 分支只留这段。
+		if p.ActivitySource == ActivitySourceBand {
+			if len(p.DepthBands) == 0 {
+				return 0
+			}
+			if !depthKnown || p.InDepthBand(depthM) {
+				return float64(p.Weight)
+			}
+			return 0
+		}
+		// auto 口径（默认，兼容期）：优先级 1：涂格有数据 → 老库口径，逐格判定。
 		if len(p.Cells) > 0 {
 			if !hasPos || math.IsNaN(x) || math.IsNaN(z) {
 				return 0

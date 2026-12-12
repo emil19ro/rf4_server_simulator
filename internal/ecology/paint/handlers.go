@@ -40,6 +40,22 @@ func writeOK(w http.ResponseWriter, v any) {
 	writeJSONStatus(w, 200, v)
 }
 
+// 响应数组字段始终回传 [] 而不是 null：前端按数组消费（length/迭代），
+// nil 切片 JSON 编码成 null 会让部分前端实现报错。无内容时给空数组。
+func nonNilSlept(v []SleptPoint) []SleptPoint {
+	if v == nil {
+		return []SleptPoint{}
+	}
+	return v
+}
+
+func nonNilWarnings(v []SaveWarning) []SaveWarning {
+	if v == nil {
+		return []SaveWarning{}
+	}
+	return v
+}
+
 func decode(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	return dec.Decode(v)
@@ -74,7 +90,7 @@ func FishPaintSaveHandler(sv *Service) http.HandlerFunc {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true, "slept": slept, "warnings": warnings})
+		writeOK(w, map[string]any{"ok": true, "slept": nonNilSlept(slept), "warnings": nonNilWarnings(warnings)})
 	}
 }
 
@@ -99,7 +115,7 @@ func FishPaintGroupHandler(sv *Service) http.HandlerFunc {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true, "slept": slept})
+		writeOK(w, map[string]any{"ok": true, "slept": nonNilSlept(slept)})
 	}
 }
 
@@ -152,7 +168,7 @@ func FishFixedPointsSaveHandler(sv *Service) http.HandlerFunc {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true, "points": saved, "slept": slept})
+		writeOK(w, map[string]any{"ok": true, "points": saved, "slept": nonNilSlept(slept)})
 	}
 }
 

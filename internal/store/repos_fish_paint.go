@@ -29,6 +29,39 @@ const (
 
 func normalizeFishZoneMode(v string) string { return paint.NormalizeZoneMode(v) }
 
+// activitySource 读活动区口径开关（tunable fish_paint_activity_source）：
+// 只有显式 band 才走纯深度带口径，其它（缺失/auto/非法）一律 auto。
+// 读路径每行用它给 p.ActivitySource 赋值，WeightAt 据此分支。
+func (d *DB) activitySource(ctx context.Context) string {
+	raw, ok, err := d.TunableGet(ctx, paint.FishPaintActivitySourceKey)
+	if err == nil && ok && strings.TrimSpace(raw) == paint.ActivitySourceBand {
+		return paint.ActivitySourceBand
+	}
+	return paint.ActivitySourceAuto
+}
+
+// decodeFixedPoints 反序列化一列固定点 JSON，并按写侧同口径归一：
+// 历史点缺 x/z 时依据 GX/GZ 回推格心、夹取坐标，避免读侧拿到 undefined 坐标
+// 导致固定点「读得到却命不中」。shared=true 用同科临时点的归一函数（会重写 Source）。
+func decodeFixedPoints(raw string, shared bool) []paint.FixedPoint {
+	if raw == "" || raw == "[]" {
+		return nil
+	}
+	var pts []paint.FixedPoint
+	if err := json.Unmarshal([]byte(raw), &pts); err != nil || len(pts) == 0 {
+		return nil
+	}
+	p := paint.FishPaint{}
+	if shared {
+		p.SharedPoints = pts
+		p.NormalizeSharedPoints()
+		return p.SharedPoints
+	}
+	p.FixedPoints = pts
+	p.NormalizeFixedPoints()
+	return p.FixedPoints
+}
+
 // FishPaintWeightLimit 返回该水域修复权重表中的最大预设值，仅作数据参考：
 // 2026-12-02 起画笔写入上限统一为 paint.PaintWeightCap（199），预设只决定新配置初值。
 func (d *DB) FishPaintWeightLimit(ctx context.Context, loc string) int {
@@ -73,9 +106,14 @@ func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
 }
 
 // ListFishPaint 按水域取全部画笔配置。
+// 读整行（含固定点/共享点/偏爱水深）：老前端与窄写入口都看不到这三列，
+// 若 SELECT 漏列，读侧会把库内几何当成空，写回时被 reconcileInvisibleCols 抹掉。
 func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error) {
+	// 必须在打开 rows 之前读 tunable：单连接库上 rows 会占住唯一连接，
+	// 之后再 TunableGet 会与之互等死锁。
+	source := d.activitySource(ctx)
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json
+		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth
 		   FROM fish_paint WHERE loc=? ORDER BY fish_key`, loc)
 	if err != nil {
 		return nil, err
@@ -84,12 +122,14 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 	var out []FishPaint
 	for rows.Next() {
 		var p FishPaint
-		var cells, points, zoneMode, zoneCells, bands string
+		var cells, points, zoneMode, zoneCells, bands, fixed, shared string
 		var enabled, zoneEnabled int
 		if err := rows.Scan(&p.Loc, &p.FishKey, &p.Mode, &p.Weight, &p.Color, &p.DeepMinM,
-			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands); err != nil {
+			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands,
+			&fixed, &shared, &p.PrefDepth); err != nil {
 			return nil, err
 		}
+		p.ActivitySource = source
 		p.Enabled = enabled != 0
 		p.ZoneEnabled = zoneEnabled != 0
 		if cells != "" {
@@ -105,15 +145,20 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 		if bands != "" {
 			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
 		}
+		p.FixedPoints = decodeFixedPoints(fixed, false)
+		p.SharedPoints = decodeFixedPoints(shared, true)
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
 // ListAllFishPaint 判鱼侧一次性加载所有水域（带缓存）。
+// 与 ListFishPaint 读同样的整行，避免判鱼链拿不到库内固定点/偏爱水深。
 func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
+	// 同 ListFishPaint：tunable 读取必须在 rows 打开前完成，避免单连接库死锁。
+	source := d.activitySource(ctx)
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json
+		`SELECT loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_mode,zone_points_json,zone_cells_json,zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth
 		   FROM fish_paint WHERE enabled=1 ORDER BY loc,fish_key`)
 	if err != nil {
 		return nil, err
@@ -122,12 +167,14 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 	var out []FishPaint
 	for rows.Next() {
 		var p FishPaint
-		var cells, points, zoneMode, zoneCells, bands string
+		var cells, points, zoneMode, zoneCells, bands, fixed, shared string
 		var enabled, zoneEnabled int
 		if err := rows.Scan(&p.Loc, &p.FishKey, &p.Mode, &p.Weight, &p.Color, &p.DeepMinM,
-			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands); err != nil {
+			&cells, &enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled, &zoneMode, &points, &zoneCells, &bands,
+			&fixed, &shared, &p.PrefDepth); err != nil {
 			return nil, err
 		}
+		p.ActivitySource = source
 		p.Enabled = true
 		p.ZoneEnabled = zoneEnabled != 0
 		if cells != "" {
@@ -143,6 +190,8 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 		if bands != "" {
 			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
 		}
+		p.FixedPoints = decodeFixedPoints(fixed, false)
+		p.SharedPoints = decodeFixedPoints(shared, true)
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -161,6 +210,29 @@ func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
 // 第四点也是数据保护关键：老前端会原样回传空 cells、不带深度带，回填后 Validate
 // 才能放行新库 area 鱼。互斥清理等 PR-3 前端切换后再恢复。
 func (d *DB) reconcileActivitySource(ctx context.Context, p *FishPaint) {
+	if d.activitySource(ctx) == paint.ActivitySourceBand {
+		// band 口径：只看深度带，涂格是旧口径残留。有深度带就清涂格（互斥清理
+		// 只在这个开关下走）；深度带空则先从库回填，回填到再清涂格。回填仍空的
+		// 未迁移行保留涂格不清，避免把老库涂格态的鱼写成不出——那属 PR-4 风险闸门。
+		if len(p.DepthBands) > 0 {
+			p.Cells = nil
+			return
+		}
+		var oldBands string
+		if err := d.SQL.QueryRowContext(ctx,
+			`SELECT COALESCE(zone_depth_bands_json,'[]')
+			   FROM fish_paint WHERE loc=? AND fish_key=?`, p.Loc, p.FishKey).Scan(&oldBands); err != nil {
+			return
+		}
+		if oldBands != "" && oldBands != "[]" {
+			_ = json.Unmarshal([]byte(oldBands), &p.DepthBands)
+		}
+		if len(p.DepthBands) > 0 {
+			p.Cells = nil
+		}
+		return
+	}
+	// auto 口径（默认，兼容期）：两列并存不清理，缺列只回填，老库行为零变化。
 	if len(p.Cells) == 0 && len(p.DepthBands) > 0 {
 		p.Cells = nil
 		return
@@ -182,11 +254,15 @@ func (d *DB) reconcileActivitySource(ctx context.Context, p *FishPaint) {
 	}
 }
 
-// reconcileInvisibleCols 回填老前端看不见的四列（固定点/共享点/偏爱水深/深度带）。
+// reconcileInvisibleCols 回填老前端看不见的列（固定点/共享点/偏爱水深/深度带）。
 // 单条保存是 upsert、旧行还在，直接在库里按「本次为空才回填」取旧值；与整图导入
 // ReplaceFishPaintLoc 的回填口径完全相同，避免两条写入路径规则漂移。
 // 回填后调用方会统一归一，库里历史上缺 x/z 的旧点因此能被 NormalizeFixedPoints
 // 回推成合法坐标，ValidateFixedPoints 不会误伤现网数据。
+//
+// FixedPointsProvided=true 表示调用方（只存热点几何的 SetFixedPoints）显式提供了
+// 固定点字段，哪怕传空数组也是「清空」意图：此时不再用库内旧点/旧共享点回填，
+// 否则空数组永远被顶回旧值。普通整行保存没有这个标记，仍走回填保护老前端数据。
 func (d *DB) reconcileInvisibleCols(ctx context.Context, p *FishPaint) {
 	var fixed, bands, shared string
 	var pref float64
@@ -197,13 +273,13 @@ func (d *DB) reconcileInvisibleCols(ctx context.Context, p *FishPaint) {
 		&fixed, &bands, &shared, &pref); err != nil {
 		return
 	}
-	if len(p.FixedPoints) == 0 && fixed != "" && fixed != "[]" {
+	if !p.FixedPointsProvided && len(p.FixedPoints) == 0 && fixed != "" && fixed != "[]" {
 		_ = json.Unmarshal([]byte(fixed), &p.FixedPoints)
 	}
 	if len(p.DepthBands) == 0 && bands != "" && bands != "[]" {
 		_ = json.Unmarshal([]byte(bands), &p.DepthBands)
 	}
-	if len(p.SharedPoints) == 0 && shared != "" && shared != "[]" {
+	if !p.FixedPointsProvided && len(p.SharedPoints) == 0 && shared != "" && shared != "[]" {
 		_ = json.Unmarshal([]byte(shared), &p.SharedPoints)
 	}
 	if p.PrefDepth == 0 && pref != 0 {
