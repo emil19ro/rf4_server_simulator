@@ -2310,5 +2310,8 @@
  "admin.players.item_quantity": "修改数量",
  "admin.players.item_quantity_prompt": "输入新的物品数量（正整数）",
  "admin.players.item_quantity_invalid": "数量必须是 1 到 1000000000 的整数",
- "admin.players.item_quantity_queued": "数量修改已提交"
+ "admin.players.item_quantity_queued": "数量修改已提交",
+ "admin.players.item_quantity_done": "数量修改完成",
+ "admin.players.item_quantity_failed": "数量修改失败",
+ "admin.api.item_quantity_target": "只能修改未挂载的可堆叠物品"
 }

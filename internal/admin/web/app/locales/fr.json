@@ -2310,5 +2310,8 @@
  "admin.players.item_quantity": "Modifier la quantité",
  "admin.players.item_quantity_prompt": "Saisissez la nouvelle quantité (entier positif)",
  "admin.players.item_quantity_invalid": "La quantité doit être un entier entre 1 et 1000000000",
- "admin.players.item_quantity_queued": "Modification de la quantité mise en file"
+ "admin.players.item_quantity_queued": "Modification de la quantité mise en file",
+ "admin.players.item_quantity_done": "Quantité mise à jour",
+ "admin.players.item_quantity_failed": "Échec de la modification de quantité",
+ "admin.api.item_quantity_target": "Seuls les objets empilables non montés peuvent être modifiés"
 }

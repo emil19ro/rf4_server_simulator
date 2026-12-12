@@ -2310,5 +2310,8 @@
  "admin.players.item_quantity": "Set quantity",
  "admin.players.item_quantity_prompt": "Enter the new item quantity (positive integer)",
  "admin.players.item_quantity_invalid": "Quantity must be an integer from 1 to 1000000000",
- "admin.players.item_quantity_queued": "Quantity update queued"
+ "admin.players.item_quantity_queued": "Quantity update queued",
+ "admin.players.item_quantity_done": "Quantity updated",
+ "admin.players.item_quantity_failed": "Quantity update failed",
+ "admin.api.item_quantity_target": "Only unmounted stackable items can be changed"
 }

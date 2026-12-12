@@ -2310,5 +2310,8 @@
  "admin.players.item_quantity": "Изменить количество",
  "admin.players.item_quantity_prompt": "Введите новое количество предмета (целое число)",
  "admin.players.item_quantity_invalid": "Количество должно быть целым числом от 1 до 1000000000",
- "admin.players.item_quantity_queued": "Изменение количества поставлено в очередь"
+ "admin.players.item_quantity_queued": "Изменение количества поставлено в очередь",
+ "admin.players.item_quantity_done": "Количество изменено",
+ "admin.players.item_quantity_failed": "Не удалось изменить количество",
+ "admin.api.item_quantity_target": "Можно изменять только ненавешенные складируемые предметы"
 }

@@ -5,7 +5,7 @@ import { auditLabel, AUDIT_LABELS } from '../labels.js';
 
 const KINDS = [
   ['all', t('admin.audit.all'), null],
-  ['player', t('admin.audit.player'), /^(player_update|grant_item|item_delete|keepnet_|skill_|kick|ban|mail_|delete_player|happy_hour_reset)/],
+  ['player', t('admin.audit.player'), /^(player_update|grant_item|item_delete|item_quantity(?:_done|_failed)?|keepnet_|skill_|kick|ban|mail_|delete_player|happy_hour_reset)/],
   ['play', t('admin.audit.t147'), /^(tunable|fish_|bite_mode|spawn_mode|hook_profile|bait_rule)/],
   ['shop', t('admin.audit.shop'), /^shop_/],
   ['login', t('admin.audit.login'), /^login$/],

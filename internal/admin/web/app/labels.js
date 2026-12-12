@@ -2,6 +2,7 @@ import { t } from './i18n.js';
 // 后端动作代码 → 管理员看得懂的中文。
 export const AUDIT_LABELS = {
   login: t('admin.labels.login'), tunable: t('admin.labels.update'), player_update: t('admin.labels.update_2'), grant_item: t('admin.labels.t53'), item_delete: t('admin.labels.delete'),
+  item_quantity: t('admin.players.item_quantity'), item_quantity_done: t('admin.players.item_quantity_done'), item_quantity_failed: t('admin.players.item_quantity_failed'),
   keepnet_add: t('admin.labels.t55'), keepnet_delete: t('admin.labels.t56'), mail_send: t('admin.labels.mail'), mail_delete: t('admin.labels.delete_2'),
   skill_points: t('admin.labels.update_3'), skill_proficiency: t('admin.labels.update_4'), kick: t('admin.labels.t61'), ban: t('admin.labels.t62'),
   happy_hour_reset: t('admin.happy_hour.reset_audit'),

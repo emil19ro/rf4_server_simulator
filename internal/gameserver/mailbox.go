@@ -995,23 +995,42 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 				"qty", cmd.Qty, "rows", len(rows))
 		}
 	case "set_item_qty":
+		auditOutcome := func(action, guid, detail string) {
+			admin := cmd.Admin
+			if admin == "" {
+				admin = "system"
+			}
+			if err := s.DB.AuditLogWrite(ctx, admin, action, strconv.FormatInt(cmd.UID, 10), detail); err != nil {
+				s.log.Warn("管理指令：写入数量修改结果审计失败", "action", action,
+					"uid", cmd.UID, "guid", guid, "err", err)
+			}
+		}
 		for _, guid := range cmd.GUIDs {
 			row, err := s.DB.GetItemByGUID(ctx, guid)
 			if err != nil || row == nil || row.UID != cmd.UID {
 				s.log.Warn("管理指令：修改物品数量失败，实例不存在或归属不符", "uid", cmd.UID, "guid", guid)
+				auditOutcome("item_quantity_failed", guid, "missing_or_owner_mismatch")
+				continue
+			}
+			if row.Container == "rig" || row.RigGUID != "" {
+				s.log.Warn("管理指令：修改物品数量失败，挂载子实例禁止改量", "uid", cmd.UID, "guid", guid)
+				auditOutcome("item_quantity_failed", guid, "mounted_instance")
 				continue
 			}
 			if !s.stackableItem(ctx, row) || cmd.Qty < 1 || cmd.Qty > 1000000000 {
 				s.log.Warn("管理指令：修改物品数量失败，数量或物品类型无效", "uid", cmd.UID, "guid", guid, "qty", cmd.Qty)
+				auditOutcome("item_quantity_failed", guid, fmt.Sprintf("invalid_target_or_qty:%d", cmd.Qty))
 				continue
 			}
 			s.setStackCount(ctx, row, cmd.Qty)
 			updated, err := s.DB.GetItemByGUID(ctx, guid)
 			if err != nil || updated == nil || updated.Qty != cmd.Qty {
 				s.log.Warn("管理指令：读取已修改物品失败", "uid", cmd.UID, "guid", guid, "err", err)
+				auditOutcome("item_quantity_failed", guid, "write_readback_mismatch")
 				continue
 			}
 			s.pushItemUpdate(cmd.UID, updated)
+			auditOutcome("item_quantity_done", guid, fmt.Sprintf("%s=%d", guid, cmd.Qty))
 			s.log.Info("管理指令：修改物品数量", "uid", cmd.UID, "guid", guid, "qty", cmd.Qty)
 		}
 	case "delete_item":

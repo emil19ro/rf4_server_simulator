@@ -584,9 +584,22 @@ func (s *Server) handlePlayerItemQuantity(w http.ResponseWriter, r *http.Request
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	row, err := s.db.GetItemByGUID(ctx, strings.TrimSpace(req.GUID))
+	if err != nil || row == nil || row.UID != req.UID || row.Container == "rig" || row.RigGUID != "" {
+		httpError(w, 400, apiMessage("admin.api.item_quantity_target"))
+		return
+	}
+	def, err := s.db.GetItemDef(ctx, row.NumericID)
+	if err != nil || def == nil || !store.IsCountableItemCategory(def.Category) {
+		httpError(w, 400, apiMessage("admin.api.item_quantity_target"))
+		return
+	}
 	aw := adminWrite{admin: adminOf(r)}
 	aw.push(mustJSON(map[string]any{
 		"op": "set_item_qty", "uid": req.UID, "guids": []string{req.GUID}, "qty": req.Qty,
+		"admin": adminOf(r),
 	}))
 	aw.audit("item_quantity", strconv.FormatInt(req.UID, 10), fmt.Sprintf("%s=%d", req.GUID, req.Qty))
 	if !s.commitAdmin(r.Context(), w, aw) {

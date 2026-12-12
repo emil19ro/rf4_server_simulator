@@ -3,7 +3,7 @@ import { t } from '../i18n.js';
 import {
   h, api, apiList, post, icon, toast, errText, pageHead, pageTabs, work, ib, h2s, h3s, hint, note, kv, bullets, pill, callout, badge,
   empty, btn, loading, Form, savebar,
-  searchBox, debounce, confirmDialog, sidePage, fmt, timeText, relTime, navigate, segmented, hideSavebar, replaceHash, render, setCrumbTail,
+  searchBox, debounce, confirmDialog, dialog, sidePage, fmt, timeText, relTime, navigate, segmented, hideSavebar, replaceHash, render, setCrumbTail,
   getToken, loginDialog,
 } from '../core.js';
 import { itemIcon } from '../widgets.js';
@@ -344,6 +344,61 @@ function profile(p, reload, setDirty) {
 }
 
 // ---------- 背包 ----------
+function editItemQuantity(p, x, reload) {
+  const input = h('input', {
+    type: 'number', min: '1', max: '1000000000', step: '1', inputmode: 'numeric',
+    value: String(x.qty),
+  });
+  const error = h('p', { class: 'hint', role: 'alert', hidden: true });
+  let ref = null;
+  let busy = false;
+  const showError = (message) => {
+    error.hidden = false;
+    error.textContent = message;
+    input.setAttribute('aria-invalid', 'true');
+    input.focus();
+    return true;
+  };
+  const submit = async () => {
+    if (busy) return true;
+    const qty = Number(input.value.trim());
+    if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000000000) {
+      return showError(t('admin.players.item_quantity_invalid'));
+    }
+    busy = true;
+    error.hidden = true;
+    input.removeAttribute('aria-invalid');
+    try {
+      await post('/api/players/items/quantity', { uid: p.uid, guid: x.guid, qty });
+      toast(t('admin.players.item_quantity_queued'));
+      ref?.close();
+      setTimeout(reload, 2300);
+    } catch (e) {
+      showError(errText(e));
+    } finally {
+      busy = false;
+    }
+    return true;
+  };
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    submit();
+  });
+  ref = dialog({
+    title: t('admin.players.item_quantity'),
+    desc: `${p.name || p.uid} · ${x.name || x.item_id}`,
+    body: h('div', {},
+      error,
+      h('label', { class: 'field' },
+        h('span', { text: t('admin.players.item_quantity_prompt') }), input)),
+    actions: [
+      { label: t('admin.shell.cancel'), kind: 'ghost' },
+      { label: t('admin.players.item_quantity'), kind: 'primary', onClick: () => submit() },
+    ],
+  });
+}
+
 function items(p, reload) {
   let q = '';
   const body = h('tbody');
@@ -355,13 +410,9 @@ function items(p, reload) {
       h('td', { class: 'num', text: fmt(x.qty) }),
       h('td', { class: 'num', text: x.durability === undefined || x.durability === null ? '—' : Number(x.durability) <= 1 ? (Number(x.durability) * 100).toFixed(1) + '%' : String(x.durability) }),
       h('td', { class: 'num' },
-        ([14, 18, 19, 20, 26, 27, 29, 30, 42, 45, 46, 58].includes(Number(x.category)) ? btn(t('admin.players.item_quantity'), async () => {
-          const value = window.prompt(t('admin.players.item_quantity_prompt'), String(x.qty));
-          if (value === null) return;
-          const qty = Number(value.trim());
-          if (!Number.isSafeInteger(qty) || qty < 1 || qty > 1000000000) { toast(t('admin.players.item_quantity_invalid'), 'bad'); return; }
-          try { await post('/api/players/items/quantity', { uid: p.uid, guid: x.guid, qty }); toast(t('admin.players.item_quantity_queued')); setTimeout(reload, 700); } catch (e) { toast(errText(e), 'bad'); }
-        }, 'ghost sm') : null), btn(t('admin.players.delete'), async () => {
+        (x.stackable === true && x.container !== 'rig' && !x.rig_guid
+          ? btn(t('admin.players.item_quantity'), () => editItemQuantity(p, x, reload), 'ghost sm')
+          : null), btn(t('admin.players.delete'), async () => {
         if (!(await confirmDialog({ title: t('admin.players.delete_item_confirm', { name: x.name || x.item_id }), desc: t('admin.players.delete_item_detail', { name: p.name, uid: p.uid, guid: x.guid, qty: x.qty }), confirm: t('admin.players.delete'), danger: true }))) return;
         try { await post('/api/players/items/delete', { uid: p.uid, guids: [x.guid] }); toast(t('admin.players.delete_4')); setTimeout(reload, 2300); } catch (e) { toast(errText(e), 'bad'); }
       }, 'ghost sm')))) : [h('tr', {}, h('td', { colspan: 5 }, empty(q ? t('admin.players.none_3') : t('admin.players.empty'))))]));

@@ -158,11 +158,8 @@ const couponCategory = 74
 // 没有可堆叠件用的 ljnnpokapig。
 const couponWireClass = "ahgeldclmdj"
 
-// 客户端计件类别（可堆叠合并）；钓线(11)/前导(15) 同名字段是长度 m；浮漂(28) 显式非计件。
-var countableCategories = map[int64]bool{
-	14: true, 18: true, 19: true, 20: true, 26: true, 27: true,
-	29: true, 30: true, 42: true, 45: true, 46: true, 58: true,
-}
+// 客户端计件类别（可堆叠合并），口径由 store 统一维护。
+var countableCategories = store.CountableItemCategories()
 
 // fieldIdxByCS 按 cs 名（描述符属性名）定位字段 idx。
 func fieldIdxByCS(class, csName string) int {
