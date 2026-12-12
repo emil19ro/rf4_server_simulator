@@ -2,6 +2,7 @@ package paint
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"math/rand"
@@ -255,28 +256,30 @@ func TestWebFS(t *testing.T) {
 
 // zoneConfigDeps 只记录 SaveZoneConfig 会用到的调用，其余接口给空实现。
 type zoneConfigDeps struct {
-	configs          []ZoneConfigItem
-	queues           []string
-	audits           []string
-	water            []WaterCell
-	replacedRows     []FishPaint
-	replacedBoosts   map[string]FishBoost
-	saveCalls        int
-	clearCalls       int
-	replaceCalls     int
-	waterCalls       int
-	paintCalls       int
-	paintRows        []FishPaint
-	pushErr          error
-	zoneConfigErr    error
-	waterErr         error
-	curBoost         float64 // FishBoostFor 返回的当前倍率；0 时默认 3.75
-	previewBoost     float64 // PreviewFishBoost 返回的目标倍率；由测试设置
-	setBaseCalls     int
-	setRarityCalls   int
-	updateBoostCalls int
-	fixedPointWrites [][]FixedPoint // SetFishPaintFixedPoints 每次写入的点副本
-	savedFixedPoints [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
+	configs           []ZoneConfigItem
+	queues            []string
+	audits            []string
+	water             []WaterCell
+	replacedRows      []FishPaint
+	replacedBoosts    map[string]FishBoost
+	saveCalls         int
+	clearCalls        int
+	replaceCalls      int
+	waterCalls        int
+	paintCalls        int
+	paintRows         []FishPaint
+	pushErr           error
+	zoneConfigErr     error
+	waterErr          error
+	curBoost          float64 // FishBoostFor 返回的当前倍率；0 时默认 3.75
+	previewBoost      float64 // PreviewFishBoost 返回的目标倍率；由测试设置
+	setBaseCalls      int
+	setRarityCalls    int
+	updateBoostCalls  int
+	fixedPointWrites  [][]FixedPoint // SetFishPaintFixedPoints 每次写入的点副本
+	savedFixedPoints  [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
+	zoneEnabledWrites int            // SetFishPaintZoneEnabled 调用次数（P3-4 断言被拒时不写）
+	fixedPointErr     error          // SetFishPaintFixedPoints 注入失败：休眠落库失败时开关必须不写
 }
 
 func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) {
@@ -299,7 +302,7 @@ func (d *zoneConfigDeps) ClearFishPaintLoc(context.Context, string) error {
 }
 func (d *zoneConfigDeps) SetFishPaintFixedPoints(_ context.Context, _, _ string, points []FixedPoint, _ string) error {
 	d.fixedPointWrites = append(d.fixedPointWrites, append([]FixedPoint(nil), points...))
-	return nil
+	return d.fixedPointErr
 }
 func (d *zoneConfigDeps) SaveFishPaint(_ context.Context, p *FishPaint, _ string) error {
 	d.saveCalls++
@@ -333,6 +336,7 @@ func (d *zoneConfigDeps) SetFishPaintZoneConfigForKeys(_ context.Context, _ stri
 	return nil
 }
 func (d *zoneConfigDeps) SetFishPaintZoneEnabled(context.Context, string, string, bool) error {
+	d.zoneEnabledWrites++
 	return nil
 }
 func (d *zoneConfigDeps) GetGlobalZonePoints(_ context.Context, loc string) (GlobalZonePoints, error) {
@@ -688,6 +692,229 @@ func TestSetFixedPointsServiceWriteAndClear(t *testing.T) {
 	last := d.savedFixedPoints[len(d.savedFixedPoints)-1]
 	if len(last) != 0 {
 		t.Fatalf("清空应保存 0 个点，实得 %d", len(last))
+	}
+}
+
+// TestSetZoneEnabledAppliesBudgetAndFloor 锁定第 3 轮 P3-4：启用热点必须走预算 + 封顶。
+// 关闭态的软件几何超预算，启用时应休眠并落库；倍率超封顶则应拒绝且不改 zone_enabled；
+// 正常配置启用保持轻量，不产生 slept。
+// TestSaveWaterRecomputesBudgets 锁定审核补充 S-1：改水域后活动区变了，
+// 必须对本 loc 有几何的鱼重算休眠预算；且只置休眠、不自动唤醒（扩水后仍休眠）。
+func TestSaveWaterRecomputesBudgets(t *testing.T) {
+	ctx := context.Background()
+	twoCells := []WaterCell{
+		{GX: 0, GZ: 0, Kind: "river", Depth: 20},
+		{GX: 1, GZ: 0, Kind: "river", Depth: 20},
+	}
+	oneCell := []WaterCell{{GX: 0, GZ: 0, Kind: "river", Depth: 20}}
+	// 半径 5 圆热点 ≈78.5 m²，倍率 1：2 格水域 128 m² 不休眠，缩到 1 格 64 m² 超预算。
+	newFish := func(dormant bool) FishPaint {
+		return FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+			Enabled: true, ZoneEnabled: true,
+			FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 5, Shape: "round", Dormant: dormant, Source: "manual"}}}
+	}
+
+	// 缩水：保存后该点被休眠并落库。
+	d1 := &zoneConfigDeps{paintRows: []FishPaint{newFish(false)}, curBoost: 1}
+	if _, _, err := NewService(d1).SaveWater(ctx, "loc", oneCell, "test"); err != nil {
+		t.Fatalf("缩水保存失败: %v", err)
+	}
+	if len(d1.fixedPointWrites) != 1 || len(d1.fixedPointWrites[0]) != 1 || !d1.fixedPointWrites[0][0].Dormant {
+		t.Fatalf("水域缩小后应新增休眠并落库，实得 %+v", d1.fixedPointWrites)
+	}
+
+	// 扩水：已休眠的点不会自动唤醒，保持 Dormant=true。
+	d2 := &zoneConfigDeps{paintRows: []FishPaint{newFish(true)}, curBoost: 1}
+	if _, _, err := NewService(d2).SaveWater(ctx, "loc", twoCells, "test"); err != nil {
+		t.Fatalf("扩水保存失败: %v", err)
+	}
+	if len(d2.fixedPointWrites) != 0 {
+		t.Fatalf("不自动唤醒：无新增休眠时不应写热点几何，实得 %+v", d2.fixedPointWrites)
+	}
+
+	// 预算充足时不休眠、不写几何（确认不是无条件重算落库）。
+	d3 := &zoneConfigDeps{paintRows: []FishPaint{newFish(false)}, curBoost: 1}
+	if _, _, err := NewService(d3).SaveWater(ctx, "loc", twoCells, "test"); err != nil {
+		t.Fatalf("充足水域保存失败: %v", err)
+	}
+	if len(d3.fixedPointWrites) != 0 {
+		t.Fatalf("预算充足不应写休眠状态，实得 %+v", d3.fixedPointWrites)
+	}
+}
+
+func TestSetZoneEnabledAppliesBudgetAndFloor(t *testing.T) {
+	ctx := context.Background()
+
+	// 1) 超预算：global 鱼 2 格水纹（128 m²）+ 半径 30 圆热点（2827 m²），倍率 3.75，
+	// 远超预算 → 启用时应休眠该点并随开关一起落库。
+	over := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: false,
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 30, Shape: "round", Active: false, Source: "manual"}}}
+	d1 := &zoneConfigDeps{paintRows: []FishPaint{over},
+		water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}, {GX: 2, GZ: 1, Kind: "river", Depth: 20}}}
+	slept1, err := NewService(d1).SetZoneEnabled(ctx, "loc", "fish", true, "test")
+	if err != nil {
+		t.Fatalf("超预算启用应成功: %v", err)
+	}
+	if len(slept1) != 1 || slept1[0].Shared {
+		t.Fatalf("超预算应休眠 1 个自身点，实得 %+v", slept1)
+	}
+	if d1.zoneEnabledWrites != 1 {
+		t.Fatalf("启用应写 zone_enabled 一次，实得 %d", d1.zoneEnabledWrites)
+	}
+	if len(d1.fixedPointWrites) != 1 || len(d1.fixedPointWrites[0]) != 1 || !d1.fixedPointWrites[0][0].Dormant {
+		t.Fatalf("休眠状态未随启用落库: %+v", d1.fixedPointWrites)
+	}
+
+	// 2) 超封顶：涂格态 cap=3.1，当前倍率 3.75 已超限 → 启用被拒，且 zone_enabled 未被写。
+	d2 := floorDeps(0, 3.75)
+	d2.paintRows[0].ZoneEnabled = false
+	slept2, err := NewService(d2).SetZoneEnabled(ctx, "loc", "fish", true, "test")
+	if err == nil || !strings.Contains(err.Error(), "热点倍率上限") {
+		t.Fatalf("超封顶启用应被拒并提示上限，实得 err=%v", err)
+	}
+	if d2.zoneEnabledWrites != 0 {
+		t.Fatalf("被拒时不应写 zone_enabled，实得 %d", d2.zoneEnabledWrites)
+	}
+	if len(slept2) != 0 {
+		t.Fatalf("被拒时不应回传 slept: %+v", slept2)
+	}
+
+	// 3) 正常配置：无热点几何 → 启用轻量，slept 为空，行为与改动前一致。
+	normal := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: false}
+	d3 := &zoneConfigDeps{paintRows: []FishPaint{normal}, water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+	slept3, err := NewService(d3).SetZoneEnabled(ctx, "loc", "fish", true, "test")
+	if err != nil || len(slept3) != 0 || d3.zoneEnabledWrites != 1 {
+		t.Fatalf("正常启用应轻量无 slept: err=%v slept=%+v writes=%d", err, slept3, d3.zoneEnabledWrites)
+	}
+
+	// 4) 关闭分支：不查配置、不算预算，仅写一开关。
+	d4 := &zoneConfigDeps{paintRows: []FishPaint{over}}
+	slept4, err := NewService(d4).SetZoneEnabled(ctx, "loc", "fish", false, "test")
+	if err != nil || len(slept4) != 0 || d4.paintCalls != 0 || d4.zoneEnabledWrites != 1 {
+		t.Fatalf("关闭应轻量: err=%v slept=%+v paintCalls=%d writes=%d", err, slept4, d4.paintCalls, d4.zoneEnabledWrites)
+	}
+
+	// 5) 休眠落库失败：先落休眠再开开关，写失败时 zone_enabled 必须保持关闭态（不产生越权）。
+	// 独立构造，避免复用 over 时其 FixedPoints 已被前面用例就地标成休眠。
+	over5 := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: false,
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 30, Shape: "round", Active: false, Source: "manual"}}}
+	d5 := &zoneConfigDeps{paintRows: []FishPaint{over5},
+		water:         []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}, {GX: 2, GZ: 1, Kind: "river", Depth: 20}},
+		fixedPointErr: errors.New("休眠落库失败")}
+	slept5, err := NewService(d5).SetZoneEnabled(ctx, "loc", "fish", true, "test")
+	if err == nil || len(slept5) != 0 || d5.zoneEnabledWrites != 0 {
+		t.Fatalf("休眠落库失败不应开开关: err=%v slept=%+v writes=%d", err, slept5, d5.zoneEnabledWrites)
+	}
+}
+
+// TestSavePaintUsesBandSourceForBudget 锁定第 3 轮 P3-3：ActivitySource 是 json:"-"，
+// 请求体带不来；band 口径下必须用旧行/tunable 补齐，预算按深度带而非涂格算。
+// 用边界配置区分两种口径：涂格 1 格（64 m²）会休眠，深度带覆盖 3 格（192 m²）不休眠。
+func TestSavePaintUsesBandSourceForBudget(t *testing.T) {
+	ctx := context.Background()
+	water := []WaterCell{
+		{GX: 0, GZ: 0, Kind: "river", Depth: 5},
+		{GX: 1, GZ: 0, Kind: "river", Depth: 5},
+		{GX: 2, GZ: 0, Kind: "river", Depth: 5},
+	}
+	// 半径 5 圆热点 ≈78.5 m²；倍率 1：按 64 m² 涂格会超预算，按 192 m² 深度带不会。
+	pointJSON := `"zone_fixed_points":[{"x":4,"z":4,"radius":5}]`
+	oldBase := FishPaint{Loc: "loc", FishKey: "fish", Mode: "area", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: true,
+		Cells: [][3]int{{0, 0, 10}}, DepthBands: [][2]float64{{0, 10}},
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 5, Shape: "round", Active: true, Source: "manual"}}}
+
+	buildReq := func(t *testing.T) FishPaint {
+		var req FishPaint
+		if err := json.Unmarshal([]byte(`{"loc":"loc","fish_key":"fish","mode":"area","weight":10,
+			"zone_enabled":true,"cells":[[0,0,10]],"zone_depth_bands":[[0,10]],`+pointJSON+`}`), &req); err != nil {
+			t.Fatal(err)
+		}
+		if req.ActivitySource != "" {
+			t.Fatalf("请求体不应带 ActivitySource，实得 %q", req.ActivitySource)
+		}
+		return req
+	}
+
+	// band：旧行带口径 → 分母按深度带 3 格 192 m² → 不休眠。
+	bandOld := oldBase
+	bandOld.ActivitySource = "band"
+	dBand := &zoneConfigDeps{paintRows: []FishPaint{bandOld}, water: water, curBoost: 1}
+	reqBand := buildReq(t)
+	sleptBand, _, err := NewService(dBand).SavePaint(ctx, &reqBand, "test")
+	if err != nil {
+		t.Fatalf("band 保存失败: %v", err)
+	}
+	if reqBand.ActivitySource != "band" {
+		t.Fatalf("SavePaint 未从旧行补齐 band，实得 %q", reqBand.ActivitySource)
+	}
+	if len(sleptBand) != 0 {
+		t.Fatalf("band 按深度带 192 m² 不应休眠，实得 %+v", sleptBand)
+	}
+
+	// auto：旧行空口径（等价于 auto）→ 分母按涂格 1 格 64 m² → 休眠，确认原行为未变。
+	dAuto := &zoneConfigDeps{paintRows: []FishPaint{oldBase}, water: water, curBoost: 1}
+	reqAuto := buildReq(t)
+	sleptAuto, _, err := NewService(dAuto).SavePaint(ctx, &reqAuto, "test")
+	if err != nil {
+		t.Fatalf("auto 保存失败: %v", err)
+	}
+	if len(sleptAuto) != 1 {
+		t.Fatalf("auto 按涂格 64 m² 应休眠 1 点，实得 %+v", sleptAuto)
+	}
+}
+
+// TestSetFixedPointsKeepsExplicitOrigin 锁定第 3 轮 P3-1：坐标语义只认 XPresent/ZPresent。
+// 宿主热点在 (0,0) 时，显式提交的 {x:0,z:0} 必须保留为原点，缺 x/z 的输入才回推格心 (4,4)。
+// 入参必须走 json.Unmarshal，否则标志位不会被置上（直接构造结构体无法复现本 bug）。
+func TestSetFixedPointsKeepsExplicitOrigin(t *testing.T) {
+	host := FixedPoint{X: 0, Z: 0, GX: 0, GZ: 0, Radius: 50, Shape: "round", Active: true, Source: "manual"}
+	base := func() *zoneConfigDeps {
+		return &zoneConfigDeps{paintRows: []FishPaint{{Loc: "loc", FishKey: "fish", Mode: "global",
+			Weight: 10, DeepMinM: 8, Enabled: true, ZoneEnabled: true,
+			FixedPoints: []FixedPoint{host}}}}
+	}
+	ctx := context.Background()
+
+	// 显式原点：{"x":0,"z":0} → XPresent/ZPresent=true，坐标原样保留。
+	var explicit []FixedPoint
+	if err := json.Unmarshal([]byte(`[{"gx":0,"gz":0,"x":0,"z":0}]`), &explicit); err != nil {
+		t.Fatal(err)
+	}
+	if !explicit[0].XPresent || !explicit[0].ZPresent {
+		t.Fatalf("json.Unmarshal 未置坐标标志位: %+v", explicit[0])
+	}
+	d := base()
+	got, _, err := NewService(d).SetFixedPoints(ctx, "loc", "fish", explicit, "test")
+	if err != nil {
+		t.Fatalf("显式原点写点失败: %v", err)
+	}
+	if len(got) != 1 || got[0].X != 0 || got[0].Z != 0 {
+		t.Fatalf("显式 (0,0) 被改写，实得 %+v", got)
+	}
+	if len(d.savedFixedPoints) == 0 || len(d.savedFixedPoints[0]) != 1 ||
+		d.savedFixedPoints[0][0].X != 0 || d.savedFixedPoints[0][0].Z != 0 {
+		t.Fatalf("落库的显式原点被改写: %+v", d.savedFixedPoints)
+	}
+
+	// 缺坐标：不带 x/z → 逐轴回推格心 ((0+0.5)*8=4, (0+0.5)*8=4)。
+	var missing []FixedPoint
+	if err := json.Unmarshal([]byte(`[{"gx":0,"gz":0}]`), &missing); err != nil {
+		t.Fatal(err)
+	}
+	if missing[0].XPresent || missing[0].ZPresent {
+		t.Fatalf("无 x/z 时标志位应为 false: %+v", missing[0])
+	}
+	d2 := base()
+	got2, _, err := NewService(d2).SetFixedPoints(ctx, "loc", "fish", missing, "test")
+	if err != nil {
+		t.Fatalf("缺坐标写点失败: %v", err)
+	}
+	if len(got2) != 1 || got2[0].X != 4 || got2[0].Z != 4 {
+		t.Fatalf("缺 x/z 应回推格心 (4,4)，实得 %+v", got2)
 	}
 }
 

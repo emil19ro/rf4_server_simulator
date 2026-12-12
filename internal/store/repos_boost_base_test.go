@@ -189,10 +189,13 @@ func TestRecomputeAutoBoostV2MatchesGoDielCurve(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, curve := range []string{
-		`[0.2,"abc",0.3,0.5]`, // 非数字项：Go 解析失败 → 4
-		`[1e999,0,0,0]`,       // 溢出为 Inf：Go 判定非有限 → 4
-		`[null,1,1,1]`,        // null 项：Go 整体回 4，SQL typeof 非数字也整体回 4
-		`[1.5,0.2,0.3,0]`,     // 合法数字但越界：不夹取，照加为 2
+		`[0.2,"abc",0.3,0.5]`,   // 非数字项：Go 解析失败 → 4
+		`[1e999,0,0,0]`,         // 溢出为 Inf：Go 判定非有限 → 4
+		`[null,1,1,1]`,          // null 项：Go 整体回 4，SQL type 非数字也整体回 4
+		`[1,false,1,1]`,         // 第 3 轮 P3-2：布尔项两侧都回 4（旧 SQL typeof 把 false 当整数会接受）
+		`[true,true,true,true]`, // 全布尔：同上
+		`[1,null,1,1]`,          // null 单项：防回归，与上面 null 行同集合
+		`[1.5,0.2,0.3,0]`,       // 合法数字但越界：不夹取，照加为 2
 		`[1,1,1,1]`,
 	} {
 		if _, err := db.SQL.ExecContext(ctx,

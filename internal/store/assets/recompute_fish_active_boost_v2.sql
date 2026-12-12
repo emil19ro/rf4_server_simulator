@@ -27,7 +27,11 @@ UPDATE fish_active_boost
            ) AS REAL) /
            COALESCE((
                SELECT CASE WHEN COUNT(*) = 4
-                            AND SUM(CASE WHEN typeof(x.value) IN ('integer','real')
+                            -- 判据用 json_each 的 type 列，不能用 typeof(x.value)：
+                            -- SQLite JSON1 把 true/false 物化成整数，typeof 得 'integer'，
+                            -- 会让 SQL 接受布尔而 Go 侧 []*float64 解析失败整体回 4，重启翻面。
+                            -- type 保留 JSON 原始类型，null/true/false/text 全部排除，与 Go 同集合。
+                            AND SUM(CASE WHEN x.type IN ('integer','real')
                                           AND ABS(CAST(x.value AS REAL)) < 1e300
                                          THEN 1 ELSE 0 END) = 4
                             AND SUM(CAST(x.value AS REAL)) > 0

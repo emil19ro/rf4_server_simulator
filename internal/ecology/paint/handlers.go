@@ -209,11 +209,12 @@ func FishZoneEnabledHandler(sv *Service) http.HandlerFunc {
 		}
 		ctx, cancel := handlerCtx(r)
 		defer cancel()
-		if err := sv.SetZoneEnabled(ctx, req.Loc, req.FishKey, req.Enabled, sv.Deps.Actor(r)); err != nil {
+		slept, err := sv.SetZoneEnabled(ctx, req.Loc, req.FishKey, req.Enabled, sv.Deps.Actor(r))
+		if err != nil {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true})
+		writeOK(w, map[string]any{"ok": true, "slept": nonNilSlept(slept)})
 	}
 }
 

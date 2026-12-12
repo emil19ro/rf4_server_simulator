@@ -186,6 +186,26 @@ func (sv *Service) checkBoostFloor(ctx context.Context, loc, fishKey string, p *
 	return nil
 }
 
+// checkBoostFloorOnActivate 用于「启用热点」这类不写倍率、但会让既有倍率生效的入口。
+// 与 checkBoostFloor 共用 hotspotFloorMaxBoost 的封顶判定和文案；区别是这里没有
+// "往下调"场景——target 就是当前倍率，checkBoostFloor 的 target>cur 条件永不成立，
+// 用它等于不设防，关闭态的鱼开一下开关就能把超限倍率激活（第 3 轮 P3-4）。
+func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey string, p *FishPaint) error {
+	if p == nil {
+		return nil
+	}
+	capBoost := sv.hotspotFloorMaxBoost(ctx, loc, p)
+	if capBoost <= 0 {
+		return nil
+	}
+	cur := sv.fallbackBoost(ctx, loc, fishKey)
+	if cur > capBoost+0.005 {
+		return bad("热点倍率上限 " + strconv.FormatFloat(capBoost, 'f', 2, 64) +
+			"：再高会让非热点格权重低于 1，请减少热点格或扩大活动区")
+	}
+	return nil
+}
+
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
 // 不低于 1 的最大倍率。没有有效热点或没有冷格时返回 0（无约束）。
 func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *FishPaint) float64 {
@@ -625,6 +645,19 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
+	// ActivitySource 是 json:"-"，请求体永远带不来；band 口径下若当 auto 算，
+	// 预算会按涂格、封顶会按 zone_cells，而判鱼只看深度带（第 3 轮 P3-3）。
+	// 先用已加载的旧行补齐（零额外查询），旧行也没有时才回落 tunable；不新增 Deps。
+	if p.ActivitySource == "" {
+		if old != nil {
+			p.ActivitySource = old.ActivitySource
+		}
+		if p.ActivitySource == "" {
+			if v, ok, err := sv.Deps.TunableGet(ctx, FishPaintActivitySourceKey); err == nil && ok {
+				p.ActivitySource = v
+			}
+		}
+	}
 	var warnings []SaveWarning
 	// 水纹全图查询一次，供本鱼预算归一与两次同科重算共用（海图 94830 格，避免逐成员重查）。
 	cells, cellsErr := sv.Deps.ListFishWaterCells(ctx, p.Loc)
@@ -836,20 +869,50 @@ func (sv *Service) SaveZoneConfig(ctx context.Context, loc string, items []ZoneC
 }
 
 // SetZoneEnabled 即时打开/关闭一条鱼的活跃区，推 rebuild 后立即生效。
-func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool, actor string) error {
+// 启用分支走与 SavePaint 同一套护栏（第 3 轮 P3-4）：超限倍率直接拒、超预算先休眠，
+// 避免"关着的鱼开一下开关"绕过预算与封顶。关闭分支保持轻量，不做任何计算。
+// 返回本次被休眠的点供前端提示（与 SavePaint 同形状），关闭时恒为 nil。
+func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool, actor string) ([]SleptPoint, error) {
 	loc = strings.TrimSpace(loc)
 	fishKey = strings.TrimSpace(fishKey)
 	if loc == "" || fishKey == "" {
-		return bad("参数错误：缺少水域或鱼种")
+		return nil, bad("参数错误：缺少水域或鱼种")
+	}
+	var slept []SleptPoint
+	var p *FishPaint
+	if enabled {
+		p = sv.findPaint(ctx, loc, fishKey)
+		if p == nil {
+			return nil, bad("该鱼还没有画笔配置")
+		}
+		// 护栏函数都先看 ZoneEnabled，存库里是关闭态会直接短路；
+		// 先用"即将启用"的配置副本算，但封顶被拒时不写 zone_enabled。
+		p.ZoneEnabled = true
+		if err := sv.checkBoostFloorOnActivate(ctx, loc, fishKey, p); err != nil {
+			return nil, err
+		}
+		cells, _ := sv.Deps.ListFishWaterCells(ctx, loc)
+		cur := sv.fallbackBoost(ctx, loc, fishKey)
+		for _, s := range normalizeHotspotDormancy(p, cells, cur) {
+			s.Loc, s.FishKey = loc, fishKey
+			slept = append(slept, s)
+		}
+	}
+	// 先落休眠再开开关（窄写，只写两张 JSON 列）：休眠写失败时开关保持关闭，
+	// 不会出现"开关已开、休眠未落库"的越权态；若开关写失败，最多留下已休眠但未启用，安全。
+	if enabled && len(slept) > 0 {
+		if err := sv.persistHotspotDormancy(ctx, loc, fishKey, actor, p); err != nil {
+			return nil, failed(err)
+		}
 	}
 	if err := sv.Deps.SetFishPaintZoneEnabled(ctx, loc, fishKey, enabled); err != nil {
-		return failed(err)
+		return nil, failed(err)
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_zone_enabled", loc,
-		"fish="+fishKey+" enabled="+strconv.FormatBool(enabled))
+		"fish="+fishKey+" enabled="+strconv.FormatBool(enabled)+" slept="+strconv.Itoa(len(slept)))
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payload))
-	return nil
+	return slept, nil
 }
 
 // SetBoost 即时写一条鱼的热点区聚团强度（fish_active_boost 真源）。
@@ -1055,6 +1118,22 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 	trimFish, trimCells, trimErr := sv.Deps.TrimGlobalHotspotsToWater(ctx, loc, clean, actor)
 	if trimErr != nil {
 		sv.Deps.Warn("裁剪全域鱼水外热点失败", "loc", loc, "err", trimErr)
+	}
+	// 活动区面积是水纹的函数：水域缩小后原本合格的热点会超预算却保持激活。
+	// 对本 loc 有生效几何且热点开着的鱼重算一次（复用上面替换后的 clean，不逐鱼查水纹）。
+	// 只置休眠、不自动唤醒：扩水后已休眠的点保持休眠，需前端手动激活（既定设计）。
+	if paints, err := sv.Deps.ListFishPaint(ctx, loc); err != nil {
+		sv.Deps.Warn("读鱼画笔失败，水域变更后热点预算未重算", "loc", loc, "err", err)
+	} else {
+		for i := range paints {
+			p := &paints[i]
+			if !p.ZoneEnabled || len(p.EffectiveHotspots()) == 0 {
+				continue
+			}
+			if _, err := sv.normalizeFishBudgetFor(ctx, p, actor, clean); err != nil {
+				sv.Deps.Warn("重算热点休眠预算失败", "loc", loc, "fish", p.FishKey, "err", err)
+			}
+		}
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_water_save", loc,
 		"cells="+strconv.Itoa(len(clean))+" trim_fish="+strconv.Itoa(trimFish)+" trim_cells="+strconv.Itoa(trimCells))
@@ -1274,15 +1353,28 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 		if fp.Radius <= 0 {
 			continue
 		}
-		hostQuota[HotspotNearest(p.FixedPoints, fp.X, fp.Z)]++
+		// 与下面写点用同一判据补格心：0 是合法世界坐标，只有标志位缺席才算缺坐标。
+		// 库里旧点缺 x/z 时 XPresent=false，若按 (0,0) 算配额会把名额算给错误宿主。
+		hx, hz := fp.X, fp.Z
+		if !fp.XPresent {
+			hx = (float64(fp.GX) + 0.5) * CellM
+		}
+		if !fp.ZPresent {
+			hz = (float64(fp.GZ) + 0.5) * CellM
+		}
+		hostQuota[HotspotNearest(p.FixedPoints, hx, hz)]++
 	}
 	for _, fp := range points {
 		if fp.GX < -FishCellAbsMax || fp.GX > FishCellAbsMax || fp.GZ < -FishCellAbsMax || fp.GZ > FishCellAbsMax {
 			return nil, nil, bad("固定点坐标超出合理范围（±" + strconv.Itoa(FishCellAbsMax) + "）")
 		}
+		// 坐标语义只看 XPresent/ZPresent：显式写的 (0,0) 必须保留，缺字段才回推格心。
+		// 之前用 wx==0&&wz==0 会把显式原点搬到 (4,4)，还可能命中错误宿主（第 3 轮 P3-1）。
 		wx, wz := fp.X, fp.Z
-		if wx == 0 && wz == 0 {
+		if !fp.XPresent {
 			wx = (float64(fp.GX) + 0.5) * CellM
+		}
+		if !fp.ZPresent {
 			wz = (float64(fp.GZ) + 0.5) * CellM
 		}
 		idx := HotspotNearest(p.FixedPoints, wx, wz)
