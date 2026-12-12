@@ -346,6 +346,11 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 				// Keep incurred wear; the timestamp only bounds later tick billing.
 				st.reelWear.lastLoadAt = now
 				st.reelWear.protectionChangedAt = now
+				// 保护期间不记超载积分：切换时把本尾的账清零并让缓存失效，
+				// 关闭保护不能拿保护期攒的账立刻断件（docs/gameplay.md）。
+				st.reelWear.overloadDamage = 0
+				st.reelWear.overloadFish = ""
+				st.overloadFlagCached = false
 				st.mu.Unlock()
 			}
 		case "stamina":

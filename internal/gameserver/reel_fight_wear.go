@@ -72,6 +72,14 @@ type fightReelWear struct {
 	protectionChangedAt time.Time
 	lastFlushAt         time.Time
 	loadProbe           fightLoadProbe
+	// overloadDamage 是服务端补判的超载积分（超载倍率 × 秒），overloadFish
+	// 记录它属于哪尾鱼；backfillClaim 是补判执行中的在途标记，防止并发帧重复
+	// 断件；backfillDone 标记本尾已由补判断件收尾（迟到的 17/9 是回声）。
+	// 三者都只是进程内状态，和 lastLoadAt 一样不进钓组 JSON 快照。
+	overloadDamage float64
+	overloadFish   string
+	backfillClaim  bool
+	backfillDone   bool
 }
 
 // reset 清空本竿账本（新的一杆）。
@@ -340,6 +348,20 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 	if !cached.valid || cached.ratedKg <= 0 {
 		return
 	}
+	// 总闸关闭时整条补判链路都不参与：不算超载、不读保护开关、账本清零。
+	// 否则管理员在搏鱼中途打开开关，下一条负载帧就会拿关闭期间攒的账立刻断件。
+	gateOn := s.tunableF("server_break_backfill", 0) != 0
+	// 服务端补判的输入：帧内最弱环 × 剩余体力 vs 标定拉力。正常搏鱼
+	// （不过载）恒为 0，不额外查库；门槛也在锁外取好，避免锁顺序问题。
+	over, overloadFloor, protected := 0.0, 0.0, false
+	if gateOn {
+		over = loadOverloadRatio(ctx.Body, s.fishFightPullKgfFor(fish),
+			s.tunableF("server_break_over_cap", backfillOverCap))
+		overloadFloor = s.backfillTriggerFloor()
+		// 满红不爆开启期间不记超载积分：否则关掉保护的下一帧会拿保护期攒的账
+		// 立刻断件，违反「关闭后不补记保护期间的损耗」（docs/gameplay.md）。
+		protected = over > 0 && s.overloadProtectionForLoad(st, uid)
+	}
 	// 受力秒数按真实时长结算：上一条 14/8 到这一条之间隔了多久就记多久，
 	// 只有本竿第一条上报才用兜底节拍（那之前服务端不知道已经过了多久）。
 	now := time.Now()
@@ -374,6 +396,24 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 	cur.SlipWear += slipWear
 	cur.StressSecs += stressSecs
 	cur.lastLoadAt = now
+	if !gateOn {
+		// 总闸关闭的每一帧都清账：中途打开开关不能拿关闭期间攒的积分断件。
+		cur.overloadDamage = 0
+		cur.overloadFish = ""
+	} else {
+		if cur.overloadFish != fish.FishGUID {
+			cur.overloadFish = fish.FishGUID
+			cur.overloadDamage = 0
+		}
+		if protected {
+			// 保护期的每一帧都把账清零：中途开启时不能留下开启前的半笔账。
+			cur.overloadDamage = 0
+		} else if over > 0 {
+			cur.overloadDamage += over * tick
+		}
+	}
+	backfillDue := overloadFloor > 0 && cur.overloadDamage >= overloadFloor &&
+		!cur.backfillClaim && !cur.backfillDone
 	if probeOn {
 		// 只观测不结算：14/8 里哪个载荷是鱼拉力还没有第二份证据，先把每竿的字段
 		// 范围写进损伤日志，攒够凭据再决定要不要用它。
@@ -395,6 +435,10 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 		}
 	}
 	st.mu.Unlock()
+	// 服务端补判：客户端不发 17/9 时由这里收口（specs/changes/server-break-backfill）。
+	if backfillDue {
+		s.tryOverloadBackfill(ctx, st, fish, gear)
+	}
 	// 以 14/8 为心跳做 5 秒节流播报；只读取上报里的耐力比例，不进磨损账。
 	s.maybeReportStamina(ctx, st, now)
 	if hasPrevious {
