@@ -1189,7 +1189,11 @@ func (s *Server) splitMountableChild(ctx context.Context, uid int64, parentGUID,
 	}
 	childGUID := NewItemGUID()
 	// 小药等双数量字段物品的挂载实例不能沿用来源堆的显示数量。
-	setStackCountFields(row.WireClass, childFields, n)
+	if !setStackCountFields(row.WireClass, childFields, n) {
+		s.log.Warn("计件挂载拆分失败：数量字段无效", "item", shortGUID(itemGUID),
+			"class", row.WireClass)
+		return itemGUID, ""
+	}
 	if p := fieldIdxByCS(row.WireClass, csParent); p >= 0 && p < len(childFields) {
 		childFields[p].Hex = parentGUID // parent=竿
 	}

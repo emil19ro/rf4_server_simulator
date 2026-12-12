@@ -212,8 +212,14 @@ func TestBaitConsumptionCastSuppliesAndForeignRig(t *testing.T) {
 	_, dip := baitTestMount(t, s, rod, "dip_op_s", 1, 58)
 	other := baitTestRod(t, s)
 	_, foreign := baitTestMount(t, s, other, "muckworm", 1, 350)
-	if _, err := s.consumeBaitEvent(context.Background(), 1000001, rod, "cast-1", []string{food, pva, feed, dip, foreign}, true); err != nil {
+	change, err := s.consumeBaitEvent(context.Background(), 1000001, rod, "cast-1", []string{food, pva, feed, dip, foreign}, true)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, use := range change.Groundbait {
+		if use.Category == catDip {
+			t.Fatal("小药当前只执行入水消耗，不应写入窝料账本")
+		}
 	}
 	_, replacement := baitTestMount(t, s, rod, "pva_stick", 1, 0)
 	if _, err := s.consumeBaitEvent(t.Context(), 1000001, rod, "cast-1", []string{replacement}, true); err != nil {
