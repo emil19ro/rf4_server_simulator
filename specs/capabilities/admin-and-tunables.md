@@ -13,6 +13,7 @@
 - ✅ 有出厂默认值的开关，缺省值写在 `tunableF(key, 默认值)` 里，库里没有行就用它；
   后台列表只列已落库的 key，看不到的开关不代表没有默认行为（例：`sonar_echo` 缺省为 1，探鱼器回真网格）。
   - ❌ 以为"后台看不见这个开关 = 功能没开" → 玩家侧现象与后台列表不一致，误判成 bug。
+- ✅ 生态编辑器 PR-2 新增两个 tunable：`fish_hotspot_boost_base`（缺省 15，普通鱼倍率基础值，见 `00111`）与 `fish_paint_activity_source`（缺省 `auto`，活动区口径 `auto`/`band`，见 `00113`）；两者均为 `INSERT OR IGNORE` 种子，不覆盖管理员已改值。
 
 ## 2. 后台覆盖优先于内置规则，恢复默认 = 删覆盖
 
@@ -43,6 +44,7 @@
 
 - ✅ 管理接口走 JWT，由 launcher 内嵌的 Control Deck 调用；游戏协议侧不注册任何管理命令。
   - ❌ 把开关、调参、封禁挂到游戏协议里 → 客户端可见即可伪造，等于越权入口。
+- ✅ 生态编辑器 PR-2 新增 5 条路由（4 写 + 1 读，JWT 保护，来自 `paint` mod）：4 写为 `POST /api/fish/paint/boost-base`、`POST /api/fish/paint/rarity`、`POST /api/fish/paint/group`、`POST /api/fish/paint/fixed-points`；1 读为 `GET /api/fish/paint/fixed-points`（只读，不写库也不推送）。旧路由全部保留，前端切换在后续阶段。写入后推 `{"op":"invalidate_fish_paint","loc":...}` 只失效画笔/倍率缓存，不触发活跃区重掷。
 
 ## 5. 钩型配置与静态库边界
 

@@ -117,10 +117,35 @@ func TestPaintModWiring(t *testing.T) {
 		}
 		return resp
 	}
+	// 复审 B2：5 条新路由逐端点验证未授权 401（仓库惯例，见 accounts/cafe_bounties/player_delete/api_test）。
+	for _, tc := range []struct{ method, path string }{
+		{"POST", "/api/fish/paint/boost-base"},
+		{"POST", "/api/fish/paint/rarity"},
+		{"POST", "/api/fish/paint/group"},
+		{"POST", "/api/fish/paint/fixed-points"},
+		{"GET", "/api/fish/paint/fixed-points?loc=test"},
+	} {
+		req, _ := http.NewRequest(tc.method, base+tc.path, strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != 401 {
+			t.Fatalf("未授权 %s %s 应 401，实得 %d %s", tc.method, tc.path, resp.StatusCode, body)
+		}
+	}
 	for _, tc := range []struct{ path, payload string }{
 		{"/api/fish/paint/boost", `{}`},
 		{"/api/fish/water", `{}`},
 		{"/api/fish/water/import", `{}`},
+		// 复审 P2-3：PR-2 新增的写路由必须已注册（空 body → 400 而非 404）。
+		{"/api/fish/paint/boost-base", `{}`},
+		{"/api/fish/paint/rarity", `{}`},
+		{"/api/fish/paint/group", `{}`},
+		{"/api/fish/paint/fixed-points", `{}`},
 	} {
 		resp := authedPost(tc.path, tc.payload)
 		body, _ := io.ReadAll(resp.Body)
@@ -128,6 +153,13 @@ func TestPaintModWiring(t *testing.T) {
 		if resp.StatusCode != 400 || !strings.Contains(string(body), "error") {
 			t.Fatalf("%s: %d %s", tc.path, resp.StatusCode, body)
 		}
+	}
+	// GET fixed-points 是新读路由：带 loc 必须可达（200 空列表或 400，绝不为 404）。
+	respFP := authedGet("/api/fish/paint/fixed-points?loc=test")
+	bodyFP, _ := io.ReadAll(respFP.Body)
+	_ = respFP.Body.Close()
+	if respFP.StatusCode == 404 {
+		t.Fatalf("fixed-points GET 路由未注册: %d %s", respFP.StatusCode, bodyFP)
 	}
 	rImport, _ := http.NewRequest("POST", base+"/api/fish/paint/import", strings.NewReader(`{"loc":"test","bundle":{"format":"wrong","version":1}}`))
 	rImport.Header.Set("Content-Type", "application/json")

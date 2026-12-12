@@ -255,21 +255,28 @@ func TestWebFS(t *testing.T) {
 
 // zoneConfigDeps 只记录 SaveZoneConfig 会用到的调用，其余接口给空实现。
 type zoneConfigDeps struct {
-	configs        []ZoneConfigItem
-	queues         []string
-	audits         []string
-	water          []WaterCell
-	replacedRows   []FishPaint
-	replacedBoosts map[string]FishBoost
-	saveCalls      int
-	clearCalls     int
-	replaceCalls   int
-	waterCalls     int
-	paintCalls     int
-	paintRows      []FishPaint
-	pushErr        error
-	zoneConfigErr  error
-	waterErr       error
+	configs          []ZoneConfigItem
+	queues           []string
+	audits           []string
+	water            []WaterCell
+	replacedRows     []FishPaint
+	replacedBoosts   map[string]FishBoost
+	saveCalls        int
+	clearCalls       int
+	replaceCalls     int
+	waterCalls       int
+	paintCalls       int
+	paintRows        []FishPaint
+	pushErr          error
+	zoneConfigErr    error
+	waterErr         error
+	curBoost         float64 // FishBoostFor 返回的当前倍率；0 时默认 3.75
+	previewBoost     float64 // PreviewFishBoost 返回的目标倍率；由测试设置
+	setBaseCalls     int
+	setRarityCalls   int
+	updateBoostCalls int
+	fixedPointWrites [][]FixedPoint // SetFishPaintFixedPoints 每次写入的点副本
+	savedFixedPoints [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
 }
 
 func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, error) {
@@ -279,10 +286,6 @@ func (d *zoneConfigDeps) ListFishPaint(context.Context, string) ([]FishPaint, er
 func (d *zoneConfigDeps) FishPaintWeightLimit(context.Context, string) int        { return 100 }
 func (d *zoneConfigDeps) FishPaintPresets(context.Context, string) map[string]int { return nil }
 func (d *zoneConfigDeps) FishExists(context.Context, string) (bool, error)        { return true, nil }
-func (d *zoneConfigDeps) SaveFishPaint(context.Context, *FishPaint, string) error {
-	d.saveCalls++
-	return nil
-}
 func (d *zoneConfigDeps) ReplaceFishPaintLoc(_ context.Context, _ string, rows []FishPaint, boosts map[string]FishBoost, _ string) error {
 	d.replaceCalls++
 	d.replacedRows = append([]FishPaint(nil), rows...)
@@ -294,7 +297,13 @@ func (d *zoneConfigDeps) ClearFishPaintLoc(context.Context, string) error {
 	d.clearCalls++
 	return nil
 }
-func (d *zoneConfigDeps) SetFishPaintFixedPoints(context.Context, string, string, []FixedPoint, string) error {
+func (d *zoneConfigDeps) SetFishPaintFixedPoints(_ context.Context, _, _ string, points []FixedPoint, _ string) error {
+	d.fixedPointWrites = append(d.fixedPointWrites, append([]FixedPoint(nil), points...))
+	return nil
+}
+func (d *zoneConfigDeps) SaveFishPaint(_ context.Context, p *FishPaint, _ string) error {
+	d.saveCalls++
+	d.savedFixedPoints = append(d.savedFixedPoints, append([]FixedPoint(nil), p.FixedPoints...))
 	return nil
 }
 func (d *zoneConfigDeps) SetFishPaintSharedPoints(context.Context, string, string, []FixedPoint, string) error {
@@ -354,18 +363,32 @@ func (d *zoneConfigDeps) UpdateFishActiveZoneEdit(context.Context, string, strin
 }
 func (d *zoneConfigDeps) ClearFishActiveZoneManual(context.Context, string) error { return nil }
 func (d *zoneConfigDeps) UpdateFishBoost(context.Context, string, string, float64, string) error {
+	d.updateBoostCalls++
 	return nil
 }
 func (d *zoneConfigDeps) FishBoostFor(context.Context, string, string) (float64, string, bool) {
-	return 3.75, "fish_config_all_20261202_tier6_8_15", true
+	cur := d.curBoost
+	if cur == 0 {
+		cur = 3.75
+	}
+	return cur, "fish_config_all_20261202_tier6_8_15", true
 }
 func (d *zoneConfigDeps) FishBoostBaseFor(context.Context, string, string) float64 { return 15 }
 func (d *zoneConfigDeps) SetFishBoostBase(context.Context, string, string, float64, string) error {
+	d.setBaseCalls++
 	return nil
 }
 func (d *zoneConfigDeps) FishRarityOverrideFor(context.Context, string, string) int64 { return 0 }
 func (d *zoneConfigDeps) SetFishRarityOverride(context.Context, string, string, int64, string) error {
+	d.setRarityCalls++
 	return nil
+}
+func (d *zoneConfigDeps) PreviewFishBoost(_ context.Context, _, _ string, baseOverride float64, rarityOverride int64) float64 {
+	if d.previewBoost > 0 {
+		return d.previewBoost
+	}
+	// 未显式设置时，按传入候选做一个可预期的最低限度模拟（仅供不受封顶约束的用例）。
+	return 3.75
 }
 func (d *zoneConfigDeps) Hotspots(context.Context, string) ([]HotSpotRow, error) { return nil, nil }
 func (d *zoneConfigDeps) TunableGet(context.Context, string) (string, bool, error) {
@@ -500,6 +523,171 @@ func TestSavePaintWaterCellsFailureWarns(t *testing.T) {
 	}
 	if len(warnings) != 1 || warnings[0].Level != "warn" || !strings.Contains(warnings[0].Message, "水纹读取失败") {
 		t.Fatalf("water failure warning: warnings=%+v", warnings)
+	}
+}
+
+// floorDeps 构造一个涂格态封顶场景：area 鱼 10 格权重各 10，3 格热点，
+// hotspotFloorMaxBoost = ClusterMaxBoost(100,30,10) = 3.1。
+// cur=3.75 表示"当前已超限"的历史态，用来验证三入口的降档放行口径。
+func floorDeps(preview float64, cur float64) *zoneConfigDeps {
+	cells := make([][3]int, 0, 10)
+	for i := 0; i < 10; i++ {
+		cells = append(cells, [3]int{i, 0, 10})
+	}
+	p := FishPaint{Loc: "loc", FishKey: "fish", Mode: "area", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: true, Cells: cells,
+		ZoneCells: [][2]int{{0, 0}, {1, 0}, {2, 0}}}
+	return &zoneConfigDeps{paintRows: []FishPaint{p}, previewBoost: preview, curBoost: cur}
+}
+
+// TestSetBoostFloorAllowsDowngrade 锁定复审 P2-2：三倍率入口共用同一冷格下限判定，
+// 且"已超限的配置仍允许往下调"——target 高于封顶但低于当前值时必须放行，否则把鱼锁死。
+// 只测 SetBoost 会漂移：SetBoostBase/SetRarity 曾完全绕过封顶校验。
+func TestSetBoostFloorAllowsDowngrade(t *testing.T) {
+	const cap = 3.1 // ClusterMaxBoost(100,30,10)
+	// cur=3.75（>cap）已超限；target=3.5（>cap 但 <cur）→ 三入口都应放行。
+	const cur, downgrade = 3.75, 3.5
+	if !(downgrade > cap+0.005 && downgrade < cur+0.005) {
+		t.Fatalf("测试数据无效：cap=%v cur=%v downgrade=%v", cap, cur, downgrade)
+	}
+	ctx := context.Background()
+	// SetBoost：target 直接用入参。
+	d1 := floorDeps(0, cur)
+	if err := NewService(d1).SetBoost(ctx, "loc", "fish", downgrade, "test"); err != nil {
+		t.Fatalf("SetBoost 降档应放行，实得 %v", err)
+	}
+	if d1.updateBoostCalls != 1 {
+		t.Fatalf("SetBoost 降档未落库，calls=%d", d1.updateBoostCalls)
+	}
+	// SetBoostBase：target 经 PreviewFishBoost 换算。
+	d2 := floorDeps(downgrade, cur)
+	if err := NewService(d2).SetBoostBase(ctx, "loc", "fish", 50, "test"); err != nil {
+		t.Fatalf("SetBoostBase 降档应放行，实得 %v", err)
+	}
+	if d2.setBaseCalls != 1 {
+		t.Fatalf("SetBoostBase 降档未落库，calls=%d", d2.setBaseCalls)
+	}
+	// SetRarity：同上；SetRarity(0) 方向不定也走同一比较，不硬拦。
+	d3 := floorDeps(downgrade, cur)
+	if err := NewService(d3).SetRarity(ctx, "loc", "fish", 0, "test"); err != nil {
+		t.Fatalf("SetRarity(0) 降档应放行，实得 %v", err)
+	}
+	if d3.setRarityCalls != 1 {
+		t.Fatalf("SetRarity 降档未落库，calls=%d", d3.setRarityCalls)
+	}
+}
+
+// TestSetBoostFloorBlocksUpgrade 是上条的对照：target 同时高于封顶与当前值时，
+// 三入口都必须拦下，确认共用护栏没有把保护力一起放宽。
+func TestSetBoostFloorBlocksUpgrade(t *testing.T) {
+	const cur, upgrade = 3.0, 5.0 // cur 合法（<cap 3.1）；target > cap 且 > cur
+	ctx := context.Background()
+	cases := []struct {
+		name string
+		run  func(*zoneConfigDeps) error
+	}{
+		{"SetBoost", func(d *zoneConfigDeps) error {
+			return NewService(d).SetBoost(ctx, "loc", "fish", upgrade, "test")
+		}},
+		{"SetBoostBase", func(d *zoneConfigDeps) error {
+			return NewService(d).SetBoostBase(ctx, "loc", "fish", 60, "test")
+		}},
+		{"SetRarity", func(d *zoneConfigDeps) error {
+			return NewService(d).SetRarity(ctx, "loc", "fish", 1, "test")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := floorDeps(upgrade, cur)
+			if err := tc.run(d); err == nil {
+				t.Fatal("三入口升档越过封顶应被拦，实得放行")
+			}
+			if d.updateBoostCalls+d.setBaseCalls+d.setRarityCalls != 0 {
+				t.Fatal("被拦时不应落库")
+			}
+		})
+	}
+}
+
+// TestSetFixedPointsServiceWriteAndClear 锁定复审 P2-3：SetFixedPoints 服务层缺口。
+// 写点：落在已有热点半径内被接受，并继承宿主的 radius/shape；
+// 清空：传空数组必须向 store 写入空切片（p.FixedPointsProvided 语义，空数组能真正清掉）。
+func TestSetFixedPointsRejectsOutsidePoint(t *testing.T) {
+	// 无任何宿主热点（半径全 0）时上送任意点：HotspotNearest 返回 -1，
+	// 应被越界分支拒绝，错误文案含「越界点」，且绝不写库。
+	p := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: true,
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 0, Source: "manual"}}}
+	d := &zoneConfigDeps{paintRows: []FishPaint{p}}
+	sv := NewService(d)
+	ctx := context.Background()
+
+	_, _, err := sv.SetFixedPoints(ctx, "loc", "fish", []FixedPoint{{GX: 9, GZ: 9}}, "test")
+	if err == nil || !strings.Contains(err.Error(), "越界点") {
+		t.Fatalf("无宿主越界点应被拒并提示越界点，实得 err=%v", err)
+	}
+	if d.saveCalls != 0 {
+		t.Fatalf("越界点被拒时不应写库，saveCalls=%d", d.saveCalls)
+	}
+
+	// 有宿主但点在半径外：X=40,Z=40 距宿主 (4,4) 36 >20。
+	host := FixedPoint{X: 4, Z: 4, Radius: 20, Shape: "round", Active: true, Source: "manual"}
+	d2 := &zoneConfigDeps{paintRows: []FishPaint{{Loc: "loc", FishKey: "fish", Mode: "global",
+		Weight: 10, DeepMinM: 8, Enabled: true, ZoneEnabled: true,
+		FixedPoints: []FixedPoint{host}}}}
+	sv2 := NewService(d2)
+	_, _, err = sv2.SetFixedPoints(ctx, "loc", "fish", []FixedPoint{{GX: 5, GZ: 5, X: 40, Z: 40}}, "test")
+	if err == nil || !strings.Contains(err.Error(), "越界点") {
+		t.Fatalf("半径外点应被拒并提示越界点，实得 err=%v", err)
+	}
+	if d2.saveCalls != 0 {
+		t.Fatalf("越界点被拒时不应写库，saveCalls=%d", d2.saveCalls)
+	}
+}
+
+func TestSetFixedPointsServiceWriteAndClear(t *testing.T) {
+	// 宿主带休眠/隐藏/站位/来源，验证写点继承这些字段（不只 radius/shape）。
+	host := FixedPoint{X: 4, Z: 4, Radius: 20, Shape: "round", Active: true, Source: "manual",
+		Dormant: true, Hidden: true, PX: 1.5, PZ: 2.5}
+	p := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: true, FixedPoints: []FixedPoint{host}}
+	d := &zoneConfigDeps{paintRows: []FishPaint{p}}
+	sv := NewService(d)
+	ctx := context.Background()
+
+	// 写点落宿主半径内（X=5,Z=4 距中心 1 <20）。
+	accepted, _, err := sv.SetFixedPoints(ctx, "loc", "fish", []FixedPoint{{GX: 0, GZ: 0, X: 5, Z: 4}}, "test")
+	if err != nil {
+		t.Fatalf("写点应成功: %v", err)
+	}
+	if len(accepted) != 1 {
+		t.Fatalf("应接受 1 个点，实得 %d", len(accepted))
+	}
+	if accepted[0].Radius != host.Radius || accepted[0].Shape != host.Shape {
+		t.Fatalf("写点应继承宿主 radius/shape，实得 %+v", accepted[0])
+	}
+	if !accepted[0].Dormant || !accepted[0].Hidden {
+		t.Fatalf("写点应继承宿主 dormant/hidden，实得 %+v", accepted[0])
+	}
+	if accepted[0].PX != host.PX || accepted[0].PZ != host.PZ {
+		t.Fatalf("写点应继承宿主站位 px/pz，实得 %+v", accepted[0])
+	}
+	if accepted[0].Source != host.Source {
+		t.Fatalf("写点应保留宿主 source，实得 %+v", accepted[0])
+	}
+	if len(d.savedFixedPoints) == 0 || len(d.savedFixedPoints[0]) != 1 {
+		t.Fatalf("写点未落库: saved=%+v", d.savedFixedPoints)
+	}
+
+	// 清空：空数组 → SaveFishPaint 保存 0 个点（FixedPointsProvided 标记由服务层置位，
+	// store 的 reconcileInvisibleCols 见到它不再回填旧点，见 repos_paint_fixedpoints_test.go）。
+	_, _, err = sv.SetFixedPoints(ctx, "loc", "fish", []FixedPoint{}, "test")
+	if err != nil {
+		t.Fatalf("清空应成功: %v", err)
+	}
+	last := d.savedFixedPoints[len(d.savedFixedPoints)-1]
+	if len(last) != 0 {
+		t.Fatalf("清空应保存 0 个点，实得 %d", len(last))
 	}
 }
 

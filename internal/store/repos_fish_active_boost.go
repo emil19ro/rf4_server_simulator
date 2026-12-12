@@ -266,6 +266,35 @@ func (d *DB) FishBoostBaseFor(ctx context.Context, loc, fishKey string) float64 
 	return d.fishBoostBaseFor(ctx, loc, fishKey, d.effectiveBoostRarity(ctx, loc, fishKey))
 }
 
+// PreviewFishBoost 只读预览「按候选 base/rarity 写入后」该鱼的最终倍率，不落库。
+// 供服务层倍率写入口做冷格下限校验：先预览目标倍率，再与封顶/当前值比较。
+// 口径必须与 SetFishBoostBase / SetFishActiveBoostRarity 的真实写入完全一致，
+// 否则 preview 判过、store 落库用另一套 base 会让校验失真。
+//
+// 参数语义：
+//   - baseOverride > 0：模拟 SetFishBoostBase(baseOverride)，档位取当前 effectiveBoostRarity；
+//     <= 0：基础值走库内现状（逐鱼显式值优先，否则按档位默认）。
+//   - rarityOverride 为 1/2/4：模拟 SetFishActiveBoostRarity 手动档（base 取库内显式值，
+//     没设过则跟新档位默认）；为 0：模拟取消覆盖、回权重自动档；为 -1：不改档位。
+func (d *DB) PreviewFishBoost(ctx context.Context, loc, fishKey string, baseOverride float64, rarityOverride int64) float64 {
+	rarity := d.effectiveBoostRarity(ctx, loc, fishKey)
+	if rarityOverride == 0 || rarityOverride == 1 || rarityOverride == 2 || rarityOverride == 4 {
+		rarity = rarityOverride
+		if rarityOverride == 0 {
+			if w, ok := d.fishWeightForBoost(ctx, loc, fishKey); ok {
+				rarity = baitfirst.RarityClassForWeight(w)
+			} else {
+				rarity = 4
+			}
+		}
+	}
+	base := d.fishBoostBaseFor(ctx, loc, fishKey, rarity)
+	if baseOverride > 0 && !math.IsNaN(baseOverride) && !math.IsInf(baseOverride, 0) {
+		base = baseOverride
+	}
+	return baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(d.fishDielCurveForBoost(ctx, fishKey)))
+}
+
 // SetFishBoostBase 只改一条鱼的基础值并按该鱼昼夜曲线重算它的倍率。
 // 不写 tunable、不刷其它鱼，罕见/极其罕见档同样可改。
 // actor 为接口一致性保留：fish_active_boost 表没有操作人列，当前不记录调用者。

@@ -154,6 +154,10 @@ func (b *paintBridge) SetFishRarityOverride(ctx context.Context, loc, fishKey st
 	return b.s.db.SetFishActiveBoostRarity(ctx, loc, fishKey, rarity, by)
 }
 
+func (b *paintBridge) PreviewFishBoost(ctx context.Context, loc, fishKey string, baseOverride float64, rarityOverride int64) float64 {
+	return b.s.db.PreviewFishBoost(ctx, loc, fishKey, baseOverride, rarityOverride)
+}
+
 func (b *paintBridge) Hotspots(ctx context.Context, loc string) ([]paint.HotSpotRow, error) {
 	rows, err := b.s.db.SQL.QueryContext(ctx,
 		`SELECT fish_key, spot, SUM(catches) FROM spot_fish WHERE loc=? GROUP BY fish_key, spot ORDER BY fish_key, SUM(catches) DESC, spot`, loc)

@@ -72,6 +72,9 @@ type Deps interface {
 	// 稀有度手动 3 档覆盖：只改标记不改权重，所有按档位取的参数跟随手动档。0=取消覆盖。
 	FishRarityOverrideFor(ctx context.Context, loc, fishKey string) int64
 	SetFishRarityOverride(ctx context.Context, loc, fishKey string, rarity int64, by string) error
+	// PreviewFishBoost 只读预览按候选 base/rarity 写入后的最终倍率（不落库），
+	// 供倍率写入口做冷格下限校验。口径必须与真实写入一致，见 store 侧说明。
+	PreviewFishBoost(ctx context.Context, loc, fishKey string, baseOverride float64, rarityOverride int64) float64
 
 	// 渔获热点预标
 	Hotspots(ctx context.Context, loc string) ([]HotSpotRow, error)
@@ -159,6 +162,28 @@ func (sv *Service) fallbackBoost(ctx context.Context, loc, fishKey string) float
 		return b
 	}
 	return baitfirst.DefaultHotspotBoost(baitfirst.DefaultBoostBase, 4)
+}
+
+// checkBoostFloor 是三个倍率写入口（SetBoost/SetBoostBase/SetRarity）共用的冷格下限护栏。
+// target 是本次写入后的最终倍率（SetBoost 直接用入参，另两个入口用 PreviewFishBoost 换算）。
+// 拦截条件与旧 SetBoost 内联写法逐字一致：cap>0 且 target 高于封顶、同时高于当前值才拦。
+// 后一个条件保留"已超限的历史配置仍允许往下调"的既定口径，避免把用户卡死；配置合法时
+// cur<=cap，target>cap 必然 target>cur，两写法等价，差异只发生在已超限态（放行一档）。
+// hotspotFloorMaxBoost 只认 zone_cells 涂格，新几何下返回 0 即直接放行（护栏归 PR-4 重写）。
+func (sv *Service) checkBoostFloor(ctx context.Context, loc, fishKey string, p *FishPaint, target float64) error {
+	if p == nil {
+		return nil
+	}
+	capBoost := sv.hotspotFloorMaxBoost(ctx, loc, p)
+	if capBoost <= 0 {
+		return nil
+	}
+	cur := sv.fallbackBoost(ctx, loc, fishKey)
+	if target > capBoost+0.005 && target > cur+0.005 {
+		return bad("热点倍率上限 " + strconv.FormatFloat(capBoost, 'f', 2, 64) +
+			"：再高会让非热点格权重低于 1，请减少热点格或扩大活动区")
+	}
+	return nil
 }
 
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
@@ -269,9 +294,10 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 		return nil
 	}
 	hist := BuildDepthHistogram(water)
-	// deep 鱼的活动区按逐鱼 deep_min_m 阈值统计（>8 时若按默认 8 会高估面积、
-	// 少休眠；<8 时反向过度休眠），与 hotspotFloorMaxBoost/validateHotspotWater 同口径。
-	actArea := ActivityArea(p.Mode, hist, p.DepthBands, p.DeepMinM)
+	// 分母必须与判鱼 WeightAt 同源（复审 P2-1）：auto 涂格优先、涂格空回落深度带、
+	// band 只看深度带、deep 用逐鱼 deep_min_m、global 全图水域；否则涂格态区域鱼
+	// actArea=0 会整段跳过预算，热点再大也不休眠。
+	actArea := FishActivityArea(p, hist)
 	if actArea <= 0 {
 		return nil
 	}
@@ -839,15 +865,9 @@ func (sv *Service) SetBoost(ctx context.Context, loc, fishKey string, boost floa
 		return bad("热点倍率需为大于 0 的有限数值")
 	}
 	// 已有生效热点区时拦住会把非热点格拉到 1 以下的倍率；
-	// 历史上已超限的配置仍允许往下调（不把用户卡死）。
-	if p := sv.findPaint(ctx, loc, fishKey); p != nil {
-		if capBoost := sv.hotspotFloorMaxBoost(ctx, loc, p); capBoost > 0 {
-			cur := sv.fallbackBoost(ctx, loc, fishKey)
-			if boost > capBoost+0.005 && boost > cur+0.005 {
-				return bad("热点倍率上限 " + strconv.FormatFloat(capBoost, 'f', 2, 64) +
-					"：再高会让非热点格权重低于 1，请减少热点格或扩大活动区")
-			}
-		}
+	// 历史上已超限的配置仍允许往下调（不把用户卡死）。三入口同一判定，见 checkBoostFloor。
+	if err := sv.checkBoostFloor(ctx, loc, fishKey, sv.findPaint(ctx, loc, fishKey), boost); err != nil {
+		return err
 	}
 	if err := sv.Deps.UpdateFishBoost(ctx, loc, fishKey, boost, actor); err != nil {
 		return failed(err)
@@ -870,6 +890,11 @@ func (sv *Service) SetBoostBase(ctx context.Context, loc, fishKey string, base f
 	if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 		return bad("倍率基础值需为大于 0 的有限数值")
 	}
+	// 与 SetBoost 同一冷格下限护栏：先预览按新 base 写入后的最终倍率（rarity 不变，传 -1）。
+	target := sv.Deps.PreviewFishBoost(ctx, loc, fishKey, base, -1)
+	if err := sv.checkBoostFloor(ctx, loc, fishKey, sv.findPaint(ctx, loc, fishKey), target); err != nil {
+		return err
+	}
 	if err := sv.Deps.SetFishBoostBase(ctx, loc, fishKey, base, actor); err != nil {
 		return failed(err)
 	}
@@ -890,6 +915,12 @@ func (sv *Service) SetRarity(ctx context.Context, loc, fishKey string, rarity in
 	}
 	if rarity != 0 && rarity != 1 && rarity != 2 && rarity != 4 {
 		return bad("稀有度只能是 1/2/4 或 0")
+	}
+	// 与 SetBoost 同一冷格下限护栏：预览按新档位写入后的最终倍率（base 不变，传 0）。
+	// SetRarity(0) 取消覆盖、方向不定，靠 target 与 cur 比较天然处理，不做硬拦。
+	target := sv.Deps.PreviewFishBoost(ctx, loc, fishKey, 0, rarity)
+	if err := sv.checkBoostFloor(ctx, loc, fishKey, sv.findPaint(ctx, loc, fishKey), target); err != nil {
+		return err
 	}
 	if err := sv.Deps.SetFishRarityOverride(ctx, loc, fishKey, rarity, actor); err != nil {
 		return failed(err)

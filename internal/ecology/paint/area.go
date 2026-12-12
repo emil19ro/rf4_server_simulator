@@ -132,8 +132,47 @@ const CellArea = CellM * CellM
 
 // ActivityArea 是活动区面积（平方米）：格子面积 × 合适水深的格子数。
 // 活动区只是抽象参数（水层适配了多少格），不在图上存在实体。
+// 注意本函数只按 mode/深度带算，不含涂格口径；需要跟随判鱼 WeightAt 口径的
+// 场景（如休眠预算分母）请用 FishActivityArea。
 func ActivityArea(mode string, hist DepthHistogram, bands [][2]float64, deepMinM ...float64) float64 {
 	return CellArea * float64(ActivityCells(mode, hist, bands, deepMinM...))
+}
+
+// FishActivityArea 按一条鱼的实际活动区口径算面积（平方米），与判鱼 WeightAt 同源：
+//   - global：全图水域格子；
+//   - deep：水深不低于逐鱼 deep_min_m 的水域格子；
+//   - area + band：只看深度带覆盖的水域格子，涂格视为旧口径残留不参与；
+//   - area + auto：涂格有数据 → 只数涂格中权重>0 的有效格（老库口径，混合态也走涂格）；
+//     涂格空 → 回落深度带；两者都空 → 0。
+//
+// 休眠预算的分母必须走本函数，否则涂格态区域鱼会因深度带为空得到 actArea=0、
+// 整段跳过预算（复审 P2-1）。auto 涂格分支是兼容分支，PR-4 随 WeightAt 的
+// auto 分支一并删除，届时本函数只留深度带/全域/deep 三支。
+func FishActivityArea(p *FishPaint, hist DepthHistogram) float64 {
+	if p == nil {
+		return 0
+	}
+	switch p.Mode {
+	case "area":
+		if p.ActivitySource != ActivitySourceBand && len(p.Cells) > 0 {
+			// auto 涂格优先：活动区就是涂过的格子，按格子数（非权重和）算面积。
+			// 与判鱼 WeightAt 同源：WeightAt 对 cell[2]<=0 返回 0（该格不出鱼），
+			// 这里也必须跳过权重<=0 的格，否则导入/历史脏数据里 0 权重格会
+			// 把分母撑大、少休眠。正常路径 SavePaint 已校验逐格权重>=1，两者等价。
+			n := 0
+			for _, c := range p.Cells {
+				if c[2] > 0 {
+					n++
+				}
+			}
+			return CellArea * float64(n)
+		}
+		return CellArea * float64(hist.CellsInBand(p.DepthBands))
+	case "deep":
+		return ActivityArea("deep", hist, nil, p.DeepMinM)
+	default:
+		return ActivityArea(p.Mode, hist, nil)
+	}
 }
 
 // HotspotArea 是单个热点的实际覆盖面积：Shape="lure" 方块 4r²，其余（含空 Shape）圆 πr²。
