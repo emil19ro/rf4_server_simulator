@@ -69,7 +69,7 @@ Status: done
   - 换鱼后积分清零；已结算渔获不补判且装备零变化（直接打 `tryOverloadBackfill`，因为 `14/8` 入口对 `Resolved` 也会提前返回）。
 - 回滚后变红：把 `server_break_backfill` 置 0 时，全部补判用例变红；其余用例保持绿，用来证明没有牵连现有 `17/9` 与磨损。去掉保护期抑制、把线损换回 `CastM`、把拦截换回 `backfillDone` 不带 `Pending == nil`、把读库失败改回"未保护"、把总闸检查从累积前拿掉（退回只在 `tryOverloadBackfill` 查），对应新用例分别变红（总闸那条实得积分 24.000）。
 
-验证结果：`internal/gameserver/break_backfill_test.go` 共 23 个顶层用例（21 个补判/`17/9` 边界 + 2 个纯算术），全部绿；完整 `go test ./... -count=1` 通过，`go vet ./...`、`go build ./...`、`go run ./tools/doccheck`（issues=0 notes=0）通过。未启动真实游戏、未部署；实机回归仍待做。能力契约 `specs/capabilities/gear-and-line-load.md` 第 3 节（"14/8 负载仍只观测"）与第 7 节仍与本 PR 的新行为相反，留待维护者同步（见下方第四轮评审修复）。
+验证结果：`internal/gameserver/break_backfill_test.go` 共 23 个顶层用例（21 个补判/`17/9` 边界 + 2 个纯算术），全部绿；完整 `go test ./... -count=1` 通过，`go vet ./...`、`go build ./...`、`go run ./tools/doccheck`（issues=0 notes=0）通过。未启动真实游戏、未部署；实机回归仍待做。能力契约与玩法总述已在第五轮同步。
 
 评审修复（PR #729 第一轮）：补判清空 `Pending` 后 `completedCatchPending` 不再成立，迟到的 `17/9` 会拿旧断件 GUID 再扣一次线（实测 1200m → 1188m）。`hDynamicRodBreak` 增加拦截；回归测试改为走真实 handler，并补一条"搏鱼中正常断件仍生效"的反例。
 
@@ -88,6 +88,11 @@ P2 一并处理：`backfillClaim`/`backfillDone` 两段标记消除置位与执�
 1. P1 总闸关闭期间仍累积超载积分：`recordFightReelLoad` 改为在累积前读总闸，关闭时不算超载倍率、不读保护开关，并每帧清零 `overloadDamage`/`overloadFish`；`tryOverloadBackfill` 里的总闸复核保留。管理员在搏鱼中途打开开关，不再拿关闭期间攒的账立刻断件。新增 `TestBackfillGateOffDoesNotBankDamage`（退回旧实现时关闭期间积分实得 24.000）。
 2. P2 源码注释同步：`internal/gameserver/gear_assistant_stamina.go` 的口径说明不再写"这些字段都不进磨损账、不改结算"，改为"不进磨损账、不改 `14/8` 响应形状，但总闸打开时同一帧的剩余体力与最弱环用于服务端补判断件"。
 3. P2 能力契约冲突（按 `CLAUDE.md` 元规则只报告、不自行修改约束文档）：`specs/capabilities/gear-and-line-load.md` 第 3 节仍写"14/8 负载仍只观测，不参与磨损与结算"，第 7 节仍只写"满红不爆只挡断件"，两处都与本 PR 把 `14/8` 接入补判断件相反，需维护者随合并同步；打开灰度前必须同步完。
+
+评审修复（PR #729 第五轮，维护者授权同步约束文档）：
+1. `specs/capabilities/gear-and-line-load.md` 第 3 节改为“14/8 默认只观测，灰度后参与服务端补判断件”，并补充总闸、`CastM` 与满红不爆约束。
+2. 同文件第 7 节明确满红不爆同时挡客户端 `17/9` 与服务端补判，但仍不影响受力磨损和普通结算。
+3. `docs/gameplay.md` 的派鱼总述不再声称装备强度只影响客户端断件；仅同步说明，不改代码与数值。
 
 ## Out of Scope
 
