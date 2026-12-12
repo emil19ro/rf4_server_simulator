@@ -7,7 +7,7 @@ import (
 	"rf4server/internal/proto"
 )
 
-func TestWorkshopRepairsReelBodyWhenAllPartsLookFull(t *testing.T) {
+func TestWorkshopRepairsReelBodyWithoutMechanism(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	ctx := t.Context()
 	const uid = int64(1000001)
@@ -21,7 +21,10 @@ func TestWorkshopRepairsReelBodyWhenAllPartsLookFull(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.SetItemDurability(ctx, reel.GUID, 0); err != nil {
+	// 老档没有可定位的传动装置时，仍须提供轮体修理。
+	fields := snapshotFields(t, reel.FieldsJSON)
+	fields[fieldIdxByCS(reel.WireClass, "oiaplokhcii")].Val = nil
+	if err := db.UpdateItemFields(ctx, reel.GUID, snapshotJSON(t, fields), reel.Qty, 0, reel.Workmanship, reel.RigGUID); err != nil {
 		t.Fatal(err)
 	}
 	row := mustItem(t, db, reel.GUID)

@@ -108,6 +108,17 @@ func reelPartWearFor(category int64, quality float64, counts reelPartCounts, per
 	return clampUnit(points / 100 / reelPartLifeFactor(quality))
 }
 
+// reelMechanism 通过轮子配置槽定位装置，损伤事务内无需另开连接查静态库。
+func reelMechanism(fields []proto.Field) *proto.Value {
+	i := fieldIdxByCS("dgjinoebdop", "oiaplokhcii")
+	if i >= 0 && i < len(fields) {
+		if gear := fields[i].Val; gear != nil && gear.Class == categoryWireClass[reelPartCatGear].Class {
+			return gear
+		}
+	}
+	return nil
+}
+
 // reelChildDurability 读零件子实例的剩余耐久。字段缺失与 FLOAT 的 0 都按满耐久
 // （历史存档没写过该字段），只有 U32 承载的 0 才是真的磨完。
 func reelChildDurability(child *proto.Value) float64 {

@@ -629,9 +629,9 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 			}{{csWorkmanship, it.Workmanship}, {csDurability, it.Durability}} {
 				si := fieldIdxByCS(sub.Class, pair.cs)
 				// 刹车片耐久是零件自己的磨损数据（工坊修复/换件依赖它），
-				// 只在缺失（nil/0）时用母轮耐久初始化，已有值必须保留。
+				// 只在缺失时用母轮耐久初始化，0 表示已经磨穿。
 				if pair.cs == csDurability && si >= 0 && si < len(sub.Fields) {
-					if f := sub.Fields[si]; f.Num != nil && proto.F32FromBits(uint32(*f.Num)) > 0 {
+					if sub.Fields[si].Num != nil {
 						continue
 					}
 				}
@@ -691,13 +691,13 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 			changed = true
 		}
 		// 子件耐久是零件自己的磨损数据（工坊修复/换件依赖它），
-		// 只在缺失（nil/0）时用母物品耐久初始化，已有值必须保留。
+		// 渔轮子件的零耐久表示已磨尽，只有缺失时才用轮体耐久初始化。
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
 			cur := 0.0
 			if f := obj.Fields[si]; f.Num != nil {
 				cur = float64(proto.F32FromBits(uint32(*f.Num)))
 			}
-			if cur <= 0 && setWireFloat(obj.Fields, obj.Class, si, durability) {
+			if cur <= 0 && (class != "dgjinoebdop" || obj.Fields[si].Num == nil) && setWireFloat(obj.Fields, obj.Class, si, durability) {
 				changed = true
 			}
 		}

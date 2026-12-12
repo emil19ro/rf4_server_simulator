@@ -31,7 +31,7 @@ func TestWorkshopRepairOnlySelectedReelPart(t *testing.T) {
 			}
 			before := snapshotFields(t, reel.FieldsJSON)
 			_, def := snapshotPart(t, srv, before, cat)
-			cost := map[int64]int64{reelPartCatGear: 100, reelPartCatWasher: 400, reelPartCatBearing: 250}[cat]
+			cost := map[int64]int64{reelPartCatGear: 595, reelPartCatWasher: 1878, reelPartCatBearing: 750}[cat]
 			c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3, Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(cat), def.ItemID, 0), Log: logging.Discard()}
 			if _, ok := hWorkshopOrder(c); !ok {
 				t.Fatal("选中部件修理失败")
@@ -88,7 +88,7 @@ func TestWorkshopRepairOnlySelectedReelPart(t *testing.T) {
 			for _, other := range []int64{reelPartCatGear, reelPartCatWasher, reelPartCatBearing} {
 				part, _ := snapshotPart(t, srv, after, other)
 				guid := part.Fields[fieldIdxByCS(part.Class, csGUID)].Hex
-				want := map[int64]uint64{reelPartCatGear: 100, reelPartCatWasher: 400, reelPartCatBearing: 250}[other]
+				want := map[int64]uint64{reelPartCatGear: 595, reelPartCatWasher: 1878, reelPartCatBearing: 750}[other]
 				if other == cat {
 					want = 0
 				}
