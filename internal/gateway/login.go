@@ -397,12 +397,12 @@ func remotePeerIP(remoteAddr string) net.IP {
 }
 
 // advertiseHostForRequest 根据来源请求自动适配返回给客户端的 realtime 地址：
-// 若配置里写了明确的非回环内网 IP 则直接使用；否则当请求来自局域网其他机器时，
+// 固定发布地址或配置了非回环内网 IP 时直接使用该地址；否则当请求来自局域网其他机器时，
 // 优先返回本次连接实际命中的本机内网网卡 IP，再退回自动检测到的首选 LAN IP，
 // 本机回环请求仍返回 127.0.0.1（或配置的回环地址）。
 func (s *LoginServer) advertiseHostForRequest(r *http.Request) string {
 	configured := strings.Trim(strings.TrimSpace(s.cfg.AdvertiseHost), "[]")
-	if configured != "" && !strings.EqualFold(configured, "auto") && !isLoopbackHostString(configured) {
+	if configured != "" && !strings.EqualFold(configured, "auto") && (s.cfg.PinAdvertiseHost || !isLoopbackHostString(configured)) {
 		return configured
 	}
 	if r != nil {
