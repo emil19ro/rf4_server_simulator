@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"rf4server/internal/config"
+	"rf4server/internal/ecology/paint"
 	"rf4server/internal/logging"
 )
 
@@ -153,6 +154,18 @@ func TestPaintModWiring(t *testing.T) {
 		if resp.StatusCode != 400 || !strings.Contains(string(body), "error") {
 			t.Fatalf("%s: %d %s", tc.path, resp.StatusCode, body)
 		}
+	}
+	// N2：handler 与服务层同判固定点上限——超长 points 在逐点解析前就 400，不进库。
+	pts := make([]string, 0, paint.MaxHotspots+1)
+	for i := 0; i <= paint.MaxHotspots; i++ {
+		pts = append(pts, `[0,0]`)
+	}
+	respMany := authedPost("/api/fish/paint/fixed-points",
+		`{"loc":"test","fish_key":"fish","points":[`+strings.Join(pts, ",")+`]}`)
+	bodyMany, _ := io.ReadAll(respMany.Body)
+	_ = respMany.Body.Close()
+	if respMany.StatusCode != 400 || !strings.Contains(string(bodyMany), "上限") {
+		t.Fatalf("超上限固定点应 400：%d %s", respMany.StatusCode, bodyMany)
 	}
 	// GET fixed-points 是新读路由：带 loc 必须可达（200 空列表或 400，绝不为 404）。
 	respFP := authedGet("/api/fish/paint/fixed-points?loc=test")

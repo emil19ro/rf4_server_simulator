@@ -7,55 +7,6 @@ import (
 	"sync"
 )
 
-// DepthHistogram 是「水深(米) → 该深度的水域格子数」。
-// 每张图读一次水域遮罩得到直方图，之后算活动区面积只查表求和。
-type DepthHistogram map[int]int
-
-// BuildDepthHistogram 从水域格统计深度直方图（depth<=0 的格子不算水域）。
-// WaterCell.Depth 是整米：0.05~0.7 这类小数浅水带在面积路径不会命中（没有
-// 整米格可落）；判鱼路径走 FishPaint.InDepthBand 的浮点比较，不受此限制。
-func BuildDepthHistogram(cells []WaterCell) DepthHistogram {
-	h := make(DepthHistogram, 16)
-	for _, c := range cells {
-		if c.Depth <= 0 {
-			continue
-		}
-		h[c.Depth]++
-	}
-	return h
-}
-
-// CellsInBand 返回水深落在任一活动带内的格子数；空带 = 0（没有活动区）。
-func (h DepthHistogram) CellsInBand(bands [][2]float64) int {
-	if len(h) == 0 || len(bands) == 0 {
-		return 0
-	}
-	n := 0
-	for d, c := range h {
-		f := float64(d)
-		for _, b := range bands {
-			lo, hi := b[0], b[1]
-			if lo > hi {
-				lo, hi = hi, lo
-			}
-			if f >= lo && f <= hi {
-				n += c
-				break
-			}
-		}
-	}
-	return n
-}
-
-// Total 返回水域总格子数。
-func (h DepthHistogram) Total() int {
-	n := 0
-	for _, c := range h {
-		n += c
-	}
-	return n
-}
-
 // HotspotHit 判断落点是否落在某个热点几何内：
 // 路亚（Shape="lure"）是以点位为中心、r 为半边长的方块；round 和空 Shape
 // 一律按半径 r 的圆处理。空 Shape 不在这里按钓法推断，调用方需先显式解析。
@@ -103,76 +54,69 @@ func ActiveHotspotCount(points []FixedPoint) int {
 	return n
 }
 
-// ActivityCells 返回这条鱼的活动区格子数：
-// 全域鱼 = 全图水域格子；deep 鱼 = 水深不低于 DeepMinM 的水域格子；
-// 区域鱼 = 水深活动带覆盖到的格子数。deepMinM 可选，省略时按 Validate 默认值 8。
-func ActivityCells(mode string, hist DepthHistogram, bands [][2]float64, deepMinM ...float64) int {
-	switch mode {
-	case "area":
-		return hist.CellsInBand(bands)
-	case "deep":
-		minDepth := 8.0
-		if len(deepMinM) > 0 {
-			minDepth = deepMinM[0]
-		}
-		n := 0
-		for d, c := range hist {
-			if float64(d) >= minDepth {
-				n += c
-			}
-		}
-		return n
-	default:
-		return hist.Total()
-	}
-}
-
 // CellArea 是单个基础格的面积（平方米）。
 const CellArea = CellM * CellM
 
-// ActivityArea 是活动区面积（平方米）：格子面积 × 合适水深的格子数。
-// 活动区只是抽象参数（水层适配了多少格），不在图上存在实体。
-// 注意本函数只按 mode/深度带算，不含涂格口径；需要跟随判鱼 WeightAt 口径的
-// 场景（如休眠预算分母）请用 FishActivityArea。
-func ActivityArea(mode string, hist DepthHistogram, bands [][2]float64, deepMinM ...float64) float64 {
-	return CellArea * float64(ActivityCells(mode, hist, bands, deepMinM...))
+// activityCell 是活动区内的一个格子：坐标用于判断热点覆盖，权重用于冷格下限封顶。
+type activityCell struct {
+	GX, GZ int
+	Weight float64
 }
 
-// FishActivityArea 按一条鱼的实际活动区口径算面积（平方米），与判鱼 WeightAt 同源：
+// activityCellsInScope 是活动区口径的**唯一实现**，休眠预算与冷格封顶共用：
 //   - global：全图水域格子；
 //   - deep：水深不低于逐鱼 deep_min_m 的水域格子；
 //   - area + band：只看深度带覆盖的水域格子，涂格视为旧口径残留不参与；
-//   - area + auto：涂格有数据 → 只数涂格中权重>0 的有效格（老库口径，混合态也走涂格）；
-//     涂格空 → 回落深度带；两者都空 → 0。
+//   - area + auto：涂格有数据 → 有效涂格（权重>0）；涂格空 → 回落深度带；两者都空 → 0。
 //
-// 休眠预算的分母必须走本函数，否则涂格态区域鱼会因深度带为空得到 actArea=0、
-// 整段跳过预算（复审 P2-1）。auto 涂格分支是兼容分支，PR-4 随 WeightAt 的
-// auto 分支一并删除，届时本函数只留深度带/全域/deep 三支。
-func FishActivityArea(p *FishPaint, hist DepthHistogram) float64 {
+// A5 陷阱：InDepthBand 空带返回 true。这里必须先判 len(p.DepthBands)>0，
+// 否则 band 下没配带的鱼会把全部水域算作活动区（封顶反向放开、预算反向放宽）。
+// auto 涂格分支是兼容分支，PR-4 随 WeightAt 的 auto 分支一并删除。
+//
+// water 是惰性供给：只有真正走到需要水域的分支才取数。auto+涂格与 band 空带
+// 守卫都在取数前返回，封顶路径不再无条件多查一次全图水纹（复审 N4）。
+func activityCellsInScope(p *FishPaint, water func() []WaterCell) []activityCell {
 	if p == nil {
-		return 0
+		return nil
+	}
+	var out []activityCell
+	addWater := func(inBand func(float64) bool) {
+		for _, c := range water() {
+			d := float64(c.Depth)
+			if d <= 0 || !inBand(d) {
+				continue
+			}
+			out = append(out, activityCell{GX: c.GX, GZ: c.GZ, Weight: float64(p.Weight)})
+		}
 	}
 	switch p.Mode {
 	case "area":
 		if p.ActivitySource != ActivitySourceBand && len(p.Cells) > 0 {
-			// auto 涂格优先：活动区就是涂过的格子，按格子数（非权重和）算面积。
-			// 与判鱼 WeightAt 同源：WeightAt 对 cell[2]<=0 返回 0（该格不出鱼），
-			// 这里也必须跳过权重<=0 的格，否则导入/历史脏数据里 0 权重格会
-			// 把分母撑大、少休眠。正常路径 SavePaint 已校验逐格权重>=1，两者等价。
-			n := 0
 			for _, c := range p.Cells {
-				if c[2] > 0 {
-					n++
+				if c[2] <= 0 {
+					continue
 				}
+				out = append(out, activityCell{GX: c[0], GZ: c[1], Weight: float64(c[2])})
 			}
-			return CellArea * float64(n)
+			return out
 		}
-		return CellArea * float64(hist.CellsInBand(p.DepthBands))
+		if len(p.DepthBands) == 0 {
+			return nil
+		}
+		addWater(func(d float64) bool { return p.InDepthBand(d) })
 	case "deep":
-		return ActivityArea("deep", hist, nil, p.DeepMinM)
+		addWater(func(d float64) bool { return d >= p.DeepMinM })
 	default:
-		return ActivityArea(p.Mode, hist, nil)
+		addWater(func(float64) bool { return true })
 	}
+	return out
+}
+
+// FishActivityArea 返回活动区面积（平方米），口径见 activityCellsInScope。
+// 休眠预算的分母必须走本函数，否则涂格态区域鱼会因深度带为空得到 actArea=0、
+// 整段跳过预算（复审 P2-1）。
+func FishActivityArea(p *FishPaint, water []WaterCell) float64 {
+	return CellArea * float64(len(activityCellsInScope(p, func() []WaterCell { return water })))
 }
 
 // HotspotArea 是单个热点的实际覆盖面积：Shape="lure" 方块 4r²，其余（含空 Shape）圆 πr²。

@@ -164,6 +164,13 @@ func (sv *Service) fallbackBoost(ctx context.Context, loc, fishKey string) float
 	return baitfirst.DefaultHotspotBoost(baitfirst.DefaultBoostBase, 4)
 }
 
+// floorExceeded 是冷格下限封顶的唯一判定：cap<=0 视为无约束；
+// target 同时高于封顶和当前值才拦（已超限的历史配置仍允许往下调）。
+// 启用热点这类"没有下调场景"的入口传 cur=负无穷，使其只判 target>cap。
+func floorExceeded(capBoost, cur, target float64) bool {
+	return capBoost > 0 && target > capBoost+0.005 && target > cur+0.005
+}
+
 // checkBoostFloor 是三个倍率写入口（SetBoost/SetBoostBase/SetRarity）共用的冷格下限护栏。
 // target 是本次写入后的最终倍率（SetBoost 直接用入参，另两个入口用 PreviewFishBoost 换算）。
 // 拦截条件与旧 SetBoost 内联写法逐字一致：cap>0 且 target 高于封顶、同时高于当前值才拦。
@@ -179,7 +186,7 @@ func (sv *Service) checkBoostFloor(ctx context.Context, loc, fishKey string, p *
 		return nil
 	}
 	cur := sv.fallbackBoost(ctx, loc, fishKey)
-	if target > capBoost+0.005 && target > cur+0.005 {
+	if floorExceeded(capBoost, cur, target) {
 		return bad("热点倍率上限 " + strconv.FormatFloat(capBoost, 'f', 2, 64) +
 			"：再高会让非热点格权重低于 1，请减少热点格或扩大活动区")
 	}
@@ -199,7 +206,7 @@ func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey s
 		return nil
 	}
 	cur := sv.fallbackBoost(ctx, loc, fishKey)
-	if cur > capBoost+0.005 {
+	if floorExceeded(capBoost, math.Inf(-1), cur) {
 		return bad("热点倍率上限 " + strconv.FormatFloat(capBoost, 'f', 2, 64) +
 			"：再高会让非热点格权重低于 1，请减少热点格或扩大活动区")
 	}
@@ -208,6 +215,7 @@ func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey s
 
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
 // 不低于 1 的最大倍率。没有有效热点或没有冷格时返回 0（无约束）。
+// 冷/热格统计走 activityCellsInScope，与休眠预算共用同一分母口径（复审 P4-1）。
 func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *FishPaint) float64 {
 	if p == nil || !p.ZoneEnabled || len(p.ZoneCells) == 0 {
 		return 0
@@ -216,37 +224,30 @@ func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *Fish
 	for _, hc := range p.ZoneCells {
 		hot[CellKey(hc[0], hc[1])] = struct{}{}
 	}
+	// 惰性取数：auto+涂格与 band 空带守卫不查水纹；改前每次封顶都多一次全图查询（复审 N4）。
+	scope := activityCellsInScope(p, func() []WaterCell {
+		water, _ := sv.Deps.ListFishWaterCells(ctx, loc)
+		return water
+	})
 	var total, hotSum, minCold float64
-	if p.Mode == "area" && len(p.Cells) > 0 {
-		for _, c := range p.Cells {
-			w := float64(c[2])
-			total += w
-			if _, hit := hot[CellKey(c[0], c[1])]; hit {
-				hotSum += w
-			} else if minCold <= 0 || w < minCold {
-				minCold = w
-			}
+	if len(scope) == 0 {
+		// area 空口径（band 无深度带、auto 双空）直接无约束，不能回落到全部水格；
+		// global/deep 仍沿用历史的水域缺失兜底（名义 span×span）避免老库误拦。
+		if p.Mode == "area" {
+			return 0
 		}
-	} else {
 		w := float64(p.Weight)
-		waterCount, hotCount := 0, 0
-		if cells, err := sv.Deps.ListFishWaterCells(ctx, loc); err == nil {
-			for _, cell := range cells {
-				if cell.Depth <= 0 || (p.Mode == "deep" && float64(cell.Depth) < p.DeepMinM) {
-					continue
-				}
-				waterCount++
-				if _, hit := hot[CellKey(cell.GX, cell.GZ)]; hit {
-					hotCount++
-				}
+		span := sv.ActiveZoneSpan(ctx)
+		minCold, total, hotSum = w, w*float64(span*span), w*float64(len(hot))
+	} else {
+		for _, c := range scope {
+			if _, hit := hot[CellKey(c.GX, c.GZ)]; hit {
+				hotSum += c.Weight
+			} else if minCold <= 0 || c.Weight < minCold {
+				minCold = c.Weight
 			}
+			total += c.Weight
 		}
-		if waterCount == 0 {
-			span := sv.ActiveZoneSpan(ctx)
-			waterCount = span * span
-			hotCount = len(hot)
-		}
-		minCold, total, hotSum = w, w*float64(waterCount), w*float64(hotCount)
 	}
 	if minCold <= 0 || hotSum <= 0 || total <= hotSum {
 		return 0
@@ -313,11 +314,9 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 	if p == nil || !p.ZoneEnabled {
 		return nil
 	}
-	hist := BuildDepthHistogram(water)
-	// 分母必须与判鱼 WeightAt 同源（复审 P2-1）：auto 涂格优先、涂格空回落深度带、
-	// band 只看深度带、deep 用逐鱼 deep_min_m、global 全图水域；否则涂格态区域鱼
-	// actArea=0 会整段跳过预算，热点再大也不休眠。
-	actArea := FishActivityArea(p, hist)
+	// 分母与冷格封顶共用 activityCellsInScope（复审 P4-1）：auto 涂格优先、
+	// 涂格空回落深度带、band 只看深度带、deep 用逐鱼 deep_min_m、global 全图水域。
+	actArea := FishActivityArea(p, water)
 	if actArea <= 0 {
 		return nil
 	}
@@ -358,7 +357,11 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 
 // persistHotspotDormancy 把预算归一化后的自身/临时热点休眠状态写回库。
 // 只写 JSON 列，不动权重、水层、模式、科组等任何逐鱼独立配置。
+// 落库前必须重算 Active：它参与序列化与 FixedPointDedupKey，只改 Dormant 会写出
+// active:true,dormant:true 的自相矛盾行（铁律 §1.2）；启用/水域/科组/删除/同科重算
+// 五条路径都经这里，一处修全覆盖。
 func (sv *Service) persistHotspotDormancy(ctx context.Context, loc, fishKey, actor string, p *FishPaint) error {
+	sv.refreshFixedPoints(p)
 	if err := sv.Deps.SetFishPaintFixedPoints(ctx, loc, fishKey, p.FixedPoints, actor); err != nil {
 		return err
 	}
@@ -731,7 +734,7 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		if p.ZoneEnabled && ActiveHotspotCount(p.EffectiveHotspots()) > 0 {
 			capBoost := sv.hotspotFloorMaxBoost(ctx, p.Loc, p)
 			b := sv.fallbackBoost(ctx, p.Loc, p.FishKey)
-			if capBoost > 0 && b > capBoost+0.005 {
+			if floorExceeded(capBoost, math.Inf(-1), b) {
 				limit := strconv.FormatFloat(capBoost, 'f', 2, 64)
 				return nil, nil, bad("切到「区域」失败：热点面积已超出活动区可承载量（当前倍率 " +
 					strconv.FormatFloat(b, 'f', 2, 64) + "，最多 " + limit + " 倍）。" +
@@ -900,6 +903,9 @@ func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enab
 	}
 	// 先落休眠再开开关（窄写，只写两张 JSON 列）：休眠写失败时开关保持关闭，
 	// 不会出现"开关已开、休眠未落库"的越权态；若开关写失败，最多留下已休眠但未启用，安全。
+	// 跨调用无事务，二选一：反过来先开开关会更糟（超限倍率被激活但休眠没落库）。
+	// 极端失败下允许 active 先于 zone_enabled 为真（库里 active:true / zone_enabled:0，
+	// 即 N1 的反方向瞬时窗口）；这是可接受的降级态，下次保存画笔 refreshFixedPoints 自动纠正。
 	if enabled && len(slept) > 0 {
 		if err := sv.persistHotspotDormancy(ctx, loc, fishKey, actor, p); err != nil {
 			return nil, failed(err)
@@ -1337,6 +1343,9 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	if loc == "" || fishKey == "" {
 		return nil, nil, bad("参数错误：缺少水域或鱼种")
 	}
+	if len(points) > MaxHotspots {
+		return nil, nil, bad("固定点数超过上限 " + strconv.Itoa(MaxHotspots))
+	}
 	p := sv.findPaint(ctx, loc, fishKey)
 	if p == nil {
 		return nil, nil, bad("该鱼还没有画笔配置: " + fishKey)
@@ -1423,6 +1432,9 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 			slept = append(slept, s)
 		}
 	}
+	// 与 persistHotspotDormancy 同理：预算刚把点标成 Dormant，整行保存前必须
+	// 同步 Active，否则这里会绕过窄写 helper 写出 active:true,dormant:true。
+	sv.refreshFixedPoints(p)
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, failed(err)
 	}
@@ -1437,9 +1449,14 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 }
 
 // refreshFixedPoints 保存画笔配置前按「热点开关 + 未休眠 + 半径有效」重算 Active。
+// 自身点与同科临时点都写 JSON 且 Active 参与去重键，两处必须同规则刷新。
 func (sv *Service) refreshFixedPoints(p *FishPaint) {
 	for i := range p.FixedPoints {
 		fp := &p.FixedPoints[i]
+		fp.Active = p.ZoneEnabled && !fp.Dormant && fp.Radius > 0
+	}
+	for i := range p.SharedPoints {
+		fp := &p.SharedPoints[i]
 		fp.Active = p.ZoneEnabled && !fp.Dormant && fp.Radius > 0
 	}
 }

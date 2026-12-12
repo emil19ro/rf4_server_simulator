@@ -29,43 +29,42 @@ func TestDormancyBudgetUsesDeepMinM(t *testing.T) {
 
 // TestFishActivityAreaFollowsWeightAt 锁定复审 P2-1：休眠预算分母必须与判鱼
 // WeightAt 同源——auto 涂格优先、涂格空回落带、band 只看带、deep 用 deep_min_m、
-// global 全图水域。涂格分支按格子数（非权重和）算面积，与 ActivityCells 一致。
+// global 全图水域。涂格分支按有效格数（非权重和）算面积。
 func TestFishActivityAreaFollowsWeightAt(t *testing.T) {
 	cells := []WaterCell{
 		{GX: 0, GZ: 0, Depth: 2}, {GX: 1, GZ: 1, Depth: 4}, {GX: 2, GZ: 2, Depth: 10},
 	}
-	hist := BuildDepthHistogram(cells)
 	// auto + 涂格：只数涂格格子（2 格），不看成份深度带。
 	autoCells := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}, {1, 1, 9}},
 		DepthBands: [][2]float64{{0, 5}}}
-	if got := FishActivityArea(autoCells, hist); math.Abs(got-2*CellArea) > 1e-9 {
+	if got := FishActivityArea(autoCells, cells); math.Abs(got-2*CellArea) > 1e-9 {
 		t.Fatalf("auto 涂格应按 2 格算面积，实得 %v", got)
 	}
 	// auto + 涂格空：回落深度带（水深 2/4 在带内 → 2 格）。
 	autoBand := &FishPaint{Mode: "area", DepthBands: [][2]float64{{0, 5}}}
-	if got := FishActivityArea(autoBand, hist); math.Abs(got-2*CellArea) > 1e-9 {
+	if got := FishActivityArea(autoBand, cells); math.Abs(got-2*CellArea) > 1e-9 {
 		t.Fatalf("auto 回落深度带应 2 格，实得 %v", got)
 	}
 	// band：即使有涂格也只看深度带。
 	band := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}},
 		DepthBands: [][2]float64{{0, 5}}, ActivitySource: ActivitySourceBand}
-	if got := FishActivityArea(band, hist); math.Abs(got-2*CellArea) > 1e-9 {
+	if got := FishActivityArea(band, cells); math.Abs(got-2*CellArea) > 1e-9 {
 		t.Fatalf("band 应忽略涂格按 2 格算，实得 %v", got)
 	}
 	// auto 涂格里权重<=0 的格不算活动区：与 WeightAt 对 cell[2]<=0 返回 0 同源。
 	// 导入/历史脏数据出现 0 权重格时不能把它计入分母，否则少休眠。
 	zeroWeight := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}, {1, 1, 0}, {2, 2, -3}}}
-	if got := FishActivityArea(zeroWeight, hist); math.Abs(got-CellArea) > 1e-9 {
+	if got := FishActivityArea(zeroWeight, cells); math.Abs(got-CellArea) > 1e-9 {
 		t.Fatalf("权重<=0 的格不应计入活动区，应 1 格，实得 %v", got)
 	}
 	// deep：按 deep_min_m=8 → 只有水深 10 的格。
 	deep := &FishPaint{Mode: "deep", DeepMinM: 8}
-	if got := FishActivityArea(deep, hist); math.Abs(got-CellArea) > 1e-9 {
+	if got := FishActivityArea(deep, cells); math.Abs(got-CellArea) > 1e-9 {
 		t.Fatalf("deep 应 1 格，实得 %v", got)
 	}
 	// global：全图 3 格。
 	global := &FishPaint{Mode: "global"}
-	if got := FishActivityArea(global, hist); math.Abs(got-3*CellArea) > 1e-9 {
+	if got := FishActivityArea(global, cells); math.Abs(got-3*CellArea) > 1e-9 {
 		t.Fatalf("global 应 3 格，实得 %v", got)
 	}
 }
@@ -223,39 +222,5 @@ func TestAreaUnionSampleCapFallback(t *testing.T) {
 	analytic := 2*math.Pi*25 - overlap
 	if gotNear := ActiveHotspotArea(near); math.Abs(gotNear-analytic) > 10 {
 		t.Fatalf("精确采样分支被破坏: got %v, want ~%v", gotNear, analytic)
-	}
-}
-
-func TestAreaDepthHistogramAndActivityCells(t *testing.T) {
-	hist := BuildDepthHistogram([]WaterCell{
-		{GX: 0, GZ: 0, Depth: 2},
-		{GX: 1, GZ: 0, Depth: 2},
-		{GX: 2, GZ: 0, Depth: 8},
-		{GX: 3, GZ: 0, Depth: 0}, // 非水域
-	})
-	if got := hist.Total(); got != 3 {
-		t.Fatalf("Total: got %d, want 3", got)
-	}
-	if got := hist.CellsInBand([][2]float64{{1, 3}}); got != 2 {
-		t.Fatalf("CellsInBand: got %d, want 2", got)
-	}
-	// WaterCell.Depth 是整米，小数浅水带在面积路径没有对应格；判鱼路径另走浮点。
-	if got := hist.CellsInBand([][2]float64{{0.05, 0.7}}); got != 0 {
-		t.Fatalf("整米直方图不应命中小数浅水带: got %d", got)
-	}
-	if got := ActivityCells("area", hist, [][2]float64{{1, 3}}); got != 2 {
-		t.Fatalf("area ActivityCells: got %d, want 2", got)
-	}
-	if got := ActivityCells("deep", hist, nil, 5); got != 1 {
-		t.Fatalf("deep 应按 DeepMinM 过滤: got %d, want 1", got)
-	}
-	if got := ActivityCells("deep", hist, nil, 10); got != 0 {
-		t.Fatalf("deep 阈值高于全部水深应为 0: got %d", got)
-	}
-	if got := ActivityCells("global", hist, nil); got != 3 {
-		t.Fatalf("global 应取整图水域: got %d, want 3", got)
-	}
-	if got := ActivityArea("area", hist, [][2]float64{{1, 3}}); math.Abs(got-2*CellArea) > 1e-9 {
-		t.Fatalf("ActivityArea: got %v, want %v", got, 2*CellArea)
 	}
 }

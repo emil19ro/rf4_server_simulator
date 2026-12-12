@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"math"
 	"math/rand"
 	"net/http"
 	"strings"
@@ -277,6 +278,7 @@ type zoneConfigDeps struct {
 	setRarityCalls    int
 	updateBoostCalls  int
 	fixedPointWrites  [][]FixedPoint // SetFishPaintFixedPoints 每次写入的点副本
+	sharedPointWrites [][]FixedPoint // SetFishPaintSharedPoints 每次写入的点副本
 	savedFixedPoints  [][]FixedPoint // SaveFishPaint 每次保存的点副本（SetFixedPoints 走整行 upsert）
 	zoneEnabledWrites int            // SetFishPaintZoneEnabled 调用次数（P3-4 断言被拒时不写）
 	fixedPointErr     error          // SetFishPaintFixedPoints 注入失败：休眠落库失败时开关必须不写
@@ -309,7 +311,8 @@ func (d *zoneConfigDeps) SaveFishPaint(_ context.Context, p *FishPaint, _ string
 	d.savedFixedPoints = append(d.savedFixedPoints, append([]FixedPoint(nil), p.FixedPoints...))
 	return nil
 }
-func (d *zoneConfigDeps) SetFishPaintSharedPoints(context.Context, string, string, []FixedPoint, string) error {
+func (d *zoneConfigDeps) SetFishPaintSharedPoints(_ context.Context, _, _ string, points []FixedPoint, _ string) error {
+	d.sharedPointWrites = append(d.sharedPointWrites, append([]FixedPoint(nil), points...))
 	return nil
 }
 func (d *zoneConfigDeps) SetFishPaintGroup(context.Context, string, string, string, string) error {
@@ -544,6 +547,65 @@ func floorDeps(preview float64, cur float64) *zoneConfigDeps {
 	return &zoneConfigDeps{paintRows: []FishPaint{p}, previewBoost: preview, curBoost: cur}
 }
 
+// TestHotspotFloorMaxBoostFollowsActivitySource 锁定第 4 轮 P4-1：
+// 冷格封顶与休眠预算必须共用 activityCellsInScope——auto 涂格优先、涂格空回落深度带、
+// band 只看深度带；InDepthBand 空带返回 true，band 无带必须直接返回 0（不放宽）。
+func TestHotspotFloorMaxBoostFollowsActivitySource(t *testing.T) {
+	ctx := context.Background()
+	// 前 3 格深度 2、后 7 格深度 5：宽带覆盖 10 格（640 m²），窄带只覆盖 3 格（192 m²）。
+	water := make([]WaterCell, 0, 10)
+	for i := 0; i < 10; i++ {
+		depth := 5
+		if i < 3 {
+			depth = 2
+		}
+		water = append(water, WaterCell{GX: i, GZ: 0, Depth: depth})
+	}
+	painted := make([][3]int, 0, 10)
+	for i := 0; i < 10; i++ {
+		painted = append(painted, [3]int{i, 0, 10})
+	}
+	threeHot := [][2]int{{0, 0}, {1, 0}, {2, 0}}
+	bands := [][2]float64{{0, 10}}
+	narrowBands := [][2]float64{{0, 3}}
+	cases := []struct {
+		name      string
+		source    string
+		cells     [][3]int
+		band      [][2]float64
+		hot       [][2]int
+		want      float64
+		wantArea  float64 // 绝对面积（m²），不再用同一函数的派生值自证
+		wantWater int     // 惰性取数：涂格优先/空带守卫不应查全图水纹（复审 N4）
+	}{
+		{"auto+涂格只看涂格", "", [][3]int{{0, 0, 1}, {1, 0, 199}}, nil, [][2]int{{1, 0}}, 1, 2 * CellArea, 0},
+		{"band+涂格仍按深度带", ActivitySourceBand, painted, bands, threeHot, 3.1, 10 * CellArea, 1},
+		{"auto+涂格空回落深度带", "", nil, bands, threeHot, 3.1, 10 * CellArea, 1},
+		{"band+无深度带空带守卫", ActivitySourceBand, painted, nil, threeHot, 0, 0, 0},
+		{"auto+涂格十格绝对面积", "", painted, nil, threeHot, 3.1, 10 * CellArea, 0},
+		{"band+窄带三格绝对面积", ActivitySourceBand, painted, narrowBands, threeHot, 0, 3 * CellArea, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &FishPaint{Loc: "loc", FishKey: "fish", Mode: "area", Weight: 10,
+				Enabled: true, ZoneEnabled: true, ActivitySource: tc.source,
+				Cells: tc.cells, DepthBands: tc.band, ZoneCells: tc.hot}
+			d := &zoneConfigDeps{water: water}
+			got := NewService(d).hotspotFloorMaxBoost(ctx, "loc", p)
+			if math.Abs(got-tc.want) > 1e-9 {
+				t.Fatalf("封顶倍率: got=%v want=%v", got, tc.want)
+			}
+			// 绝对面积断言：auto 十格 640 m²、band 窄带三格 192 m²，防止两处口径漂移。
+			if area := FishActivityArea(p, water); math.Abs(area-tc.wantArea) > 1e-9 {
+				t.Fatalf("预算面积: got=%v want=%v", area, tc.wantArea)
+			}
+			if d.waterCalls != tc.wantWater {
+				t.Fatalf("水纹查询次数: got=%d want=%d", d.waterCalls, tc.wantWater)
+			}
+		})
+	}
+}
+
 // TestSetBoostFloorAllowsDowngrade 锁定复审 P2-2：三倍率入口共用同一冷格下限判定，
 // 且"已超限的配置仍允许往下调"——target 高于封顶但低于当前值时必须放行，否则把鱼锁死。
 // 只测 SetBoost 会漂移：SetBoostBase/SetRarity 曾完全绕过封顶校验。
@@ -700,6 +762,74 @@ func TestSetFixedPointsServiceWriteAndClear(t *testing.T) {
 // 正常配置启用保持轻量，不产生 slept。
 // TestSaveWaterRecomputesBudgets 锁定审核补充 S-1：改水域后活动区变了，
 // 必须对本 loc 有几何的鱼重算休眠预算；且只置休眠、不自动唤醒（扩水后仍休眠）。
+// TestPersistHotspotDormancyRefreshesActive 锁定审核 N1：改 Dormant/ZoneEnabled 后
+// 落库几何必须先 refreshFixedPoints，否则 active 会与 dormant/zone_enabled 自相矛盾。
+func TestPersistHotspotDormancyRefreshesActive(t *testing.T) {
+	ctx := context.Background()
+	p := &FishPaint{Loc: "loc", FishKey: "fish", ZoneEnabled: true,
+		FixedPoints:  []FixedPoint{{X: 4, Z: 4, Radius: 30, Active: false, Source: "manual"}},
+		SharedPoints: []FixedPoint{{X: 8, Z: 8, Radius: 30, Active: false, Source: "group_shared"}}}
+	d := &zoneConfigDeps{}
+	if err := NewService(d).persistHotspotDormancy(ctx, "loc", "fish", "test", p); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.fixedPointWrites) != 1 || !d.fixedPointWrites[0][0].Active ||
+		len(d.sharedPointWrites) != 1 || !d.sharedPointWrites[0][0].Active {
+		t.Fatalf("开启且未休眠的点应落库 active=true: own=%+v shared=%+v", d.fixedPointWrites, d.sharedPointWrites)
+	}
+	p.FixedPoints[0].Dormant = true
+	p.SharedPoints[0].Dormant = true
+	if err := NewService(d).persistHotspotDormancy(ctx, "loc", "fish", "test", p); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.fixedPointWrites) != 2 || d.fixedPointWrites[1][0].Active ||
+		len(d.sharedPointWrites) != 2 || d.sharedPointWrites[1][0].Active {
+		t.Fatalf("休眠点应落库 active=false: own=%+v shared=%+v", d.fixedPointWrites, d.sharedPointWrites)
+	}
+}
+
+// TestFixedPointsUpperBound 锁定审核 N2：ValidateFixedPoints 与 handler/服务层同判上限，
+// 防止误粘贴/恶意请求把单连接库打满。手工在宿主半径内逐点输入不受影响。
+func TestFixedPointsUpperBound(t *testing.T) {
+	ctx := context.Background()
+	p := FishPaint{}
+	for i := 0; i <= MaxHotspots; i++ {
+		p.FixedPoints = append(p.FixedPoints, FixedPoint{X: 4, Z: 4, Radius: 30})
+	}
+	if err := p.ValidateFixedPoints(); err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("ValidateFixedPoints 应拒超上限，实得 %v", err)
+	}
+	_, _, err := NewService(&zoneConfigDeps{}).SetFixedPoints(ctx, "loc", "fish", p.FixedPoints, "test")
+	if err == nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatalf("服务层应拒超上限，实得 %v", err)
+	}
+}
+
+// TestSetFixedPointsRefreshesActiveAfterBudget 锁定 N1 的整行保存路径：
+// SetFixedPoints 不走窄写 helper，预算休眠后整行 upsert 前也必须重算 Active。
+func TestSetFixedPointsRefreshesActiveAfterBudget(t *testing.T) {
+	ctx := context.Background()
+	host := FishPaint{Loc: "loc", FishKey: "fish", Mode: "global", Weight: 10, DeepMinM: 8,
+		Enabled: true, ZoneEnabled: true,
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 30, Shape: "round", Source: "manual"}}}
+	d := &zoneConfigDeps{paintRows: []FishPaint{host},
+		water: []WaterCell{{GX: 0, GZ: 0, Kind: "river", Depth: 20}}, curBoost: 1}
+	var points []FixedPoint
+	if err := json.Unmarshal([]byte(`[{"gx":0,"gz":0,"x":4,"z":4}]`), &points); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewService(d).SetFixedPoints(ctx, "loc", "fish", points, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.savedFixedPoints) != 1 || len(d.savedFixedPoints[0]) != 1 {
+		t.Fatalf("整行保存未发生: %+v", d.savedFixedPoints)
+	}
+	fp := d.savedFixedPoints[0][0]
+	if !fp.Dormant || fp.Active {
+		t.Fatalf("预算休眠后整行保存应 active=false,dormant=true，实得 %+v", fp)
+	}
+}
+
 func TestSaveWaterRecomputesBudgets(t *testing.T) {
 	ctx := context.Background()
 	twoCells := []WaterCell{
@@ -721,6 +851,9 @@ func TestSaveWaterRecomputesBudgets(t *testing.T) {
 	}
 	if len(d1.fixedPointWrites) != 1 || len(d1.fixedPointWrites[0]) != 1 || !d1.fixedPointWrites[0][0].Dormant {
 		t.Fatalf("水域缩小后应新增休眠并落库，实得 %+v", d1.fixedPointWrites)
+	}
+	if d1.fixedPointWrites[0][0].Active {
+		t.Fatalf("休眠点落库必须 active=false，不能写出 active:true,dormant:true：%+v", d1.fixedPointWrites[0])
 	}
 
 	// 扩水：已休眠的点不会自动唤醒，保持 Dormant=true。
@@ -764,6 +897,9 @@ func TestSetZoneEnabledAppliesBudgetAndFloor(t *testing.T) {
 	}
 	if len(d1.fixedPointWrites) != 1 || len(d1.fixedPointWrites[0]) != 1 || !d1.fixedPointWrites[0][0].Dormant {
 		t.Fatalf("休眠状态未随启用落库: %+v", d1.fixedPointWrites)
+	}
+	if d1.fixedPointWrites[0][0].Active {
+		t.Fatalf("启用后休眠点落库必须 active=false: %+v", d1.fixedPointWrites[0])
 	}
 
 	// 2) 超封顶：涂格态 cap=3.1，当前倍率 3.75 已超限 → 启用被拒，且 zone_enabled 未被写。

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -145,6 +146,12 @@ func FishFixedPointsSaveHandler(sv *Service) http.HandlerFunc {
 		}
 		if err := decode(r, &req); err != nil {
 			writeErr(w, bad("参数错误"))
+			return
+		}
+		// 与服务层/ValidateFixedPoints 同一上限，超长请求在解析逐点前就拒，
+		// 防止误粘贴或恶意请求打满单连接库。
+		if len(req.Points) > MaxHotspots {
+			writeErr(w, bad("固定点数超过上限 "+strconv.Itoa(MaxHotspots)))
 			return
 		}
 		points := make([]FixedPoint, 0, len(req.Points))

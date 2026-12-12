@@ -194,6 +194,9 @@ const (
 
 const (
 	MaxCells = 20000
+	// MaxHotspots 防误粘贴/恶意请求打满单连接库：与格子数上限同族，
+	// 只约束一次写入的固定点数量，不影响人工在宿主半径内逐个输入。
+	MaxHotspots = 2000
 	// PaintWeightCap 是画笔页基础权重输入框与格子权重的统一上限（2026-12-02 拍板）。
 	// 仍保留 AbsMaxWeight 作为结构体反序列化的粗安全网，业务写入以本上限为准。
 	PaintWeightCap = 199
@@ -603,9 +606,12 @@ func (p *FishPaint) DedupSharedPoints(preserve ...map[string]int) {
 	p.SharedPoints = out
 }
 
-// ValidateFixedPoints 校验固定点坐标范围：X/Z 是权威世界坐标（米），GX/GZ 是派生格号。
+// ValidateFixedPoints 校验固定点数量与坐标范围：X/Z 是权威世界坐标（米），GX/GZ 是派生格号。
 // 只查派生物会把 X=1e9 这类脏数据放过，因此两者都要查。
 func (p FishPaint) ValidateFixedPoints() error {
+	if len(p.FixedPoints) > MaxHotspots {
+		return fmt.Errorf("固定点数超过上限 %d", MaxHotspots)
+	}
 	for _, fp := range p.FixedPoints {
 		if fp.X < -FishWorldAbsMaxM || fp.X > FishWorldAbsMaxM ||
 			fp.Z < -FishWorldAbsMaxM || fp.Z > FishWorldAbsMaxM {
@@ -692,7 +698,7 @@ func (p *FishPaint) NormalizePrefDepth() {
 // InDepthBand 判断某个水深（米，浮点）是否在这条鱼的活动带内；无带 = 不限制。
 // 深度带边界是厘米精度的浮点（如 0.05~5.0），必须直接按浮点比较，
 // 不能取整——否则 bream/c_barbel 这类浅水带鱼在浅水处会被误判为带外。
-// 反向区间按 CellsInBand 同口径处理（交换两端），避免历史脏数据整段失效。
+// 反向区间交换两端后比较，避免历史脏数据整段失效；与判鱼 WeightAt 同口径。
 func (p FishPaint) InDepthBand(depthM float64) bool {
 	if len(p.DepthBands) == 0 {
 		return true
