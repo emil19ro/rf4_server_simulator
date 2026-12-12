@@ -142,6 +142,8 @@ export default async function rules(params, scope) {
       hint(cur === 'mixed' ? t('admin.rules.custom_summary') : STYLES.some(([k]) => k === cur) ? t('admin.rules.preset_summary', { preset: STYLES.find(([k]) => k === cur)[1] }) : t('admin.rules.unknown_summary')),
       h3s(t('admin.rules.rule_3')),
       ...RULE_SWITCHES.map(([k, l, d, def]) => form.row({ key: k, label: l, help: d, kind: 'bool', def }, val(k, def))),
+      form.row({ key: 'fish_distribution_period_real_hours', label: t('admin.rules.distribution_period'), help: t('admin.rules.distribution_period_help'),
+        kind: 'float', min: 0.5, max: 168, def: '12' }, val('fish_distribution_period_real_hours', '12')),
     ];
   } else if (SUB === 'grade') {
     blocks = [
