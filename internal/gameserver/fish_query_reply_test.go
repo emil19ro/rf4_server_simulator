@@ -2,6 +2,8 @@ package gameserver
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -65,20 +67,20 @@ func TestFishQueryReplyLimitedAndNoInventedCoordinate(t *testing.T) {
 	}
 }
 
-func TestFishQueryPlayerOffsetUsesHUDScale(t *testing.T) {
+func TestFishQueryPlayerOffsetUsesMapCoordinateScale(t *testing.T) {
 	region := FishQueryRegion{MinX: 80, MinZ: 96, MaxX: 88, MaxZ: 104}
-	// 3/9 是场景相对世界坐标，不除以 5：HUD 70:100 对应上报 350:500。
+	// 3/9 是场景相对世界坐标，不除以 5：地图 70:100 对应上报 350:500。
 	got, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{x: 350, z: 500, ok: true})
-	if !ok || got != "距你约 50 米（HUD 差 X +10.0 / Z 0，直线）" {
+	if !ok || got != "距你约 50 米（地图差 X +10.0 / Z 0，直线）" {
 		t.Fatalf("offset = %q, %v", got, ok)
 	}
 	// 玩家已在格内：最近点就是自己，距离为 0，不给方向。
-	if got, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{x: 420, z: 500, ok: true}); !ok || got != "距你约 0 米（HUD 差 X 0 / Z 0，直线）" {
+	if got, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{x: 420, z: 500, ok: true}); !ok || got != "距你约 0 米（地图差 X 0 / Z 0，直线）" {
 		t.Fatalf("inside offset = %q, %v", got, ok)
 	}
 	// 两个轴都有差：按 hypot 换算，1 显示单位 = 5 世界单位。
-	// HUD 70:90 到区域最近点 80:96，差 +10 / +6，5×hypot(10,6)≈58。
-	if got, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{x: 350, z: 450, ok: true}); !ok || got != "距你约 58 米（HUD 差 X +10.0 / Z +6.0，直线）" {
+	// 地图 70:90 到区域最近点 80:96，差 +10 / +6，5×hypot(10,6)≈58。
+	if got, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{x: 350, z: 450, ok: true}); !ok || got != "距你约 58 米（地图差 X +10.0 / Z +6.0，直线）" {
 		t.Fatalf("diagonal offset = %q, %v", got, ok)
 	}
 	if _, ok := formatFishQueryPlayerOffset(region, fishQueryPlayerRef{}); ok {
@@ -115,10 +117,41 @@ func TestFishQueryReplyOffsetOnlyForSameMapWithPosition(t *testing.T) {
 }
 
 func TestFishQueryHelpStatesReachabilityLimit(t *testing.T) {
-	for _, detail := range []string{"只保证格内有水", "不保证人能走到岸边", "不是路线"} {
+	for _, detail := range []string{"有本图水域数据时", "只保证格内有水", "缺少本图水域数据时未排除陆地", "不保证人能走到岸边", "不是路线"} {
 		if !strings.Contains(fishQueryHelp, detail) {
 			t.Fatalf("帮助缺少可达性说明 %q：%s", detail, fishQueryHelp)
 		}
+	}
+}
+
+func TestFishQueryPlayerPositionRequiresCurrentSessionAndMap(t *testing.T) {
+	s, _ := newRigTestServer(t)
+	sess := newProbeSess(s)
+	sess.ID = 77
+	s.setLevel(sess.Userid, "level_016_yama")
+	st := s.stateFor(sess.Userid)
+
+	body := make([]byte, 17)
+	copy(body, []byte{0x01, 0x35, 0x01, 0x00, 0x00})
+	binary.LittleEndian.PutUint32(body[5:], math.Float32bits(350))
+	binary.LittleEndian.PutUint32(body[9:], math.Float32bits(0))
+	binary.LittleEndian.PutUint32(body[13:], math.Float32bits(500))
+	hPositionReport(&Ctx{Sess: sess, Body: body})
+
+	st.mu.Lock()
+	gotSessionID, gotLevel := st.PosSessionID, st.PosLevel
+	st.mu.Unlock()
+	if gotSessionID != sess.ID || gotLevel != "level_016_yama" {
+		t.Fatalf("位置来源 = session %d / level %q，期望 %d / level_016_yama", gotSessionID, gotLevel, sess.ID)
+	}
+	if got := s.fishQueryPlayerPosition(sess.Userid, sess.ID, "level_016_yama"); !got.ok || got.x != 350 || got.z != 500 {
+		t.Fatalf("本次会话同图位置不可用: %+v", got)
+	}
+	if got := s.fishQueryPlayerPosition(sess.Userid, sess.ID+1, "level_016_yama"); got.ok {
+		t.Fatalf("旧会话位置仍可用: %+v", got)
+	}
+	if got := s.fishQueryPlayerPosition(sess.Userid, sess.ID, "level_015_tunguska"); got.ok {
+		t.Fatalf("跨图位置仍可用: %+v", got)
 	}
 }
 

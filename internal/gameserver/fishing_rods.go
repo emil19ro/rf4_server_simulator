@@ -85,6 +85,7 @@ func (s *Server) fishingStateForRod(uid int64, guid string) *FishState {
 		st.persist.rodGUID, st.GearGuid = guid, guid
 		st.Loc, st.Spot = current.Loc, current.Spot
 		st.PosX, st.PosZ, st.HasPos = current.PosX, current.PosZ, current.HasPos
+		st.PosSessionID, st.PosLevel = current.PosSessionID, current.PosLevel
 		st.BoatUntil, st.BoatBoardAt, st.BoatOffAt = current.BoatUntil, current.BoatBoardAt, current.BoatOffAt
 	}
 	current.mu.Unlock()

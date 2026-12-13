@@ -37,15 +37,19 @@ type FishState struct {
 	// PVAReady 是「本杆入水确实消耗掉一份 PVA 棒（品类 30）」的标记，
 	// 上鱼事件按它判定成就 210。它与 CastTs 一起随钓鱼快照落库，重启后仍
 	// 对应同一杆；新抛投由 resetCast 清零，再由本杆入水扣料重写。
-	PVAReady   bool
-	InWater    bool
-	NeedBite   bool
-	PosX       float64
-	PosZ       float64
-	HasPos     bool
-	CastPosX   float64
-	CastPosZ   float64
-	HasCastPos bool
+	PVAReady bool
+	InWater  bool
+	NeedBite bool
+	PosX     float64
+	PosZ     float64
+	HasPos   bool
+	// PosSessionID / PosLevel 标记 3/9 位置来自哪次会话、哪张地图；仅进程内，
+	// 不进入钓鱼快照，避免重连或换图后把旧坐标当成当前位置。
+	PosSessionID uint64
+	PosLevel     string
+	CastPosX     float64
+	CastPosZ     float64
+	HasCastPos   bool
 	// BoatUntil 是船票租用有效的截止 unix，3/7 验票上船时写入。0 表示本次会话
 	// 还没有上船证据，判鱼对“已上船”条件保持中性。
 	BoatUntil int64

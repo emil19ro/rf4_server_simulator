@@ -112,9 +112,12 @@ func hPositionReport(ctx *Ctx) ([]byte, bool) {
 	if !ok {
 		return nil, false
 	}
+	sessionID := ctx.Sess.ID
+	level := ctx.Sess.Srv.currentLevel(ctx.Sess.Userid)
 	for _, st := range ctx.Sess.Srv.fishingStatesFor(ctx.Sess.Userid) {
 		st.mu.Lock()
 		st.PosX, st.PosZ, st.HasPos = x, z, true
+		st.PosSessionID, st.PosLevel = sessionID, level
 		st.mu.Unlock()
 	}
 	return nil, false
