@@ -36,6 +36,7 @@ func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 const fishQueryHelp = "发送：鱼名 [地图]\n例如：河鲈；河鲈 下通古斯卡河。\n鱼名支持拼音前缀，如“圆腹”或“yuanfu”；多种匹配直接取第一种。\n默认当前地图，按路亚、手杆、底钓分组推荐，每组最多三条方案（区域、鱼饵和钓法）。仅支持已核对坐标的地图；按当前条件估算理论条/小时，不含客户端等待、非实际鱼获。\n查询一般很快；复杂地图请预留约3秒，结果通过个人消息返回。\n\n" +
 	"计算说明：单竿、单饵无窝料，先粗筛区域再配饵，不保证全图最优。区域估算不逐点计算水深、底质和水流。\n" +
 	"水陆说明：有本图数据时做中心与四角五点粗筛，任一点有水即保留；混合格可能含陆地，不保证可达。缺少本图数据时未排除陆地。\n" +
+	"可达说明：区域只保证格内有水，不保证人能走到岸边或抛得到；无路、无桥、不能涉水的地方到不了。回复里的距离是按最近一次位置上报算的直线距离与 HUD 坐标差，不是路线，也不是可达承诺。\n" +
 	"理论速率不含客户端等待、占竿、搏鱼、收鱼、重抛及落水就位保护，不是实际鱼获或未来一小时预测。"
 const fishQueryBudget = 3 * time.Second
 const fishQueryTimeoutReply = "查询超时（计算预算3秒），请稍后重试。"
@@ -93,10 +94,49 @@ func (s *Server) fishQueryReply(ctx context.Context, sess *Session, text string)
 		}
 		return "暂时无法查询，请确认地图和鱼种后重试。"
 	}
-	return formatFishQueryReply(s.speciesZhName(ctx, req.Fish), result)
+	return formatFishQueryReplyWithPlayer(s.speciesZhName(ctx, req.Fish), result, s.fishQueryPlayerPosition(sess.Userid), s.currentLevel(sess.Userid))
 }
 
 func formatFishQueryReply(fishName string, result *FishQueryResponse) string {
+	return formatFishQueryReplyWithPlayer(fishName, result, fishQueryPlayerRef{}, "")
+}
+
+// fishQueryPlayerRef 是回复里可用的玩家位置。3/9 上报的是场景相对世界坐标
+// （已减场景原点、未除以 5），换算与边界见 docs/fish-query-coordinates.md。
+// 位置只在本次会话的进程内状态里，不落库；没有上报过就不给出距离。
+type fishQueryPlayerRef struct {
+	x, z float64
+	ok   bool
+}
+
+// fishQueryPlayerPosition 只读已存在的钓鱼状态，不建状态、不重排咬钩定时器、
+// 不写玩家数据，保持查鱼路径只读。任一竿有本次会话上报的位置即可。
+func (s *Server) fishQueryPlayerPosition(uid int64) fishQueryPlayerRef {
+	s.fishMu.Lock()
+	rods := s.fishStates[uid]
+	states := make([]*FishState, 0, len(rods))
+	for _, st := range rods {
+		if st != nil {
+			states = append(states, st)
+		}
+	}
+	s.fishMu.Unlock()
+	for _, st := range states {
+		// 只读：用内嵌 Mutex 而非 st.mu，避免 fishStateMutex.Unlock 的快照比较
+		// 在查鱼这条只读路径上触发落库。互斥范围与 st.mu 相同。
+		st.mu.Mutex.Lock()
+		x, z, has := st.PosX, st.PosZ, st.HasPos
+		st.mu.Mutex.Unlock()
+		if has && validFishQueryCoordinate(x) && validFishQueryCoordinate(z) {
+			return fishQueryPlayerRef{x: x, z: z, ok: true}
+		}
+	}
+	return fishQueryPlayerRef{}
+}
+
+// formatFishQueryReplyWithPlayer 在区域行后追加玩家相对位置。playerLevel 非空且
+// 与方案地图相同时才输出：3/9 是玩家当前场景的相对坐标，跨图比较没有意义。
+func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, ref fishQueryPlayerRef, playerLevel string) string {
 	fishName = fishQueryName(fishName)
 	if len(result.Plans) == 0 {
 		return fishName + "\n当前地图、当前条件没有可行方案，可指定其他地图。"
@@ -136,6 +176,11 @@ func formatFishQueryReply(fishName string, result *FishQueryResponse) string {
 			lines = append(lines, fmt.Sprintf("%d. %s · %s · 理论 %.2f条/小时", i+1, bait, method, plan.TheoreticalPerHour))
 			if plan.Region != nil {
 				lines = append(lines, "   "+formatFishQueryRegion(*plan.Region))
+				if ref.ok && playerLevel != "" && plan.Map == playerLevel {
+					if offset, ok := formatFishQueryPlayerOffset(*plan.Region, ref); ok {
+						lines = append(lines, "   "+offset)
+					}
+				}
 			} else if plan.X != nil && plan.Z != nil {
 				point := fmt.Sprintf("   世界落点 X %.1f / Z %.1f", *plan.X, *plan.Z)
 				if sonarChartLevel(plan.Map) {
@@ -164,6 +209,39 @@ func formatFishQueryReply(fishName string, result *FishQueryResponse) string {
 	}
 	lines = append(lines, "理论速率不计搏鱼、收鱼时间。")
 	return strings.Join(lines, "\n")
+}
+
+// formatFishQueryPlayerOffset 给出玩家到区域最近点的水平直线距离与 HUD 坐标差。
+// 3/9 上报的是场景相对世界坐标（已减原点、未除以 5），区域边界是同一场景的连续
+// 显示坐标，所以玩家显示坐标 = 上报值 / 5，直线距离 = 5 × hypot(显示坐标差)。
+// 这里只做几何换算，不含地形连通性、岸线或抛距；解释统一放在游戏帮助里。
+func formatFishQueryPlayerOffset(region FishQueryRegion, ref fishQueryPlayerRef) (string, bool) {
+	if !ref.ok || !validFishQueryCoordinate(region.MinX) || !validFishQueryCoordinate(region.MinZ) ||
+		!validFishQueryCoordinate(region.MaxX) || !validFishQueryCoordinate(region.MaxZ) ||
+		region.MaxX < region.MinX || region.MaxZ < region.MinZ {
+		return "", false
+	}
+	px, pz := ref.x/fishQueryWorldUnitsPerMapUnit, ref.z/fishQueryWorldUnitsPerMapUnit
+	if !validFishQueryCoordinate(px) || !validFishQueryCoordinate(pz) {
+		return "", false
+	}
+	// 区域左闭右开，取闭包上的最近点：玩家已在格内时距离为 0。
+	nx := math.Min(math.Max(px, region.MinX), region.MaxX)
+	nz := math.Min(math.Max(pz, region.MinZ), region.MaxZ)
+	dx, dz := nx-px, nz-pz
+	meters := fishQueryWorldUnitsPerMapUnit * math.Hypot(dx, dz)
+	if !validFishQueryCoordinate(meters) {
+		return "", false
+	}
+	return fmt.Sprintf("距你约 %.0f 米（HUD 差 X %s / Z %s，直线）", meters, formatFishQueryDelta(dx), formatFishQueryDelta(dz)), true
+}
+
+func formatFishQueryDelta(v float64) string {
+	rounded := math.Round(v*10) / 10
+	if rounded == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("%+.1f", rounded)
 }
 
 func formatFishQueryRegion(r FishQueryRegion) string {
