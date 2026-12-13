@@ -13,7 +13,7 @@ import (
 
 func TestMailPreviewCatalog(t *testing.T) {
 	srv, db, _ := bundleTestEnv(t, 0)
-	// 无游戏安装的 CI 也检查实际静态库中的各类代表物品。
+	// 这些锚点同时锁定资源名写法；全目录循环由下面的静态库扫描覆盖。
 	want := map[string]string{
 		"feedadds_cookies":         "hvz_sup_009",
 		"mix_cornflour":            "hvz_base_003",
@@ -46,17 +46,22 @@ func TestMailPreviewCatalog(t *testing.T) {
 	}
 	defer rows.Close()
 	var ids []string
+	known := make(map[string]bool)
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			t.Fatal(err)
 		}
-		if previews != nil || want[id] != "" {
-			ids = append(ids, id)
-		}
+		ids = append(ids, id)
+		known[id] = true
 	}
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
+	}
+	for id := range mailPreviewOverrides {
+		if !known[id] {
+			t.Errorf("邮件预览映射包含静态库中不存在的物品: %s", id)
+		}
 	}
 	ctx := context.Background()
 	for _, id := range ids {
@@ -75,7 +80,7 @@ func TestMailPreviewCatalog(t *testing.T) {
 		}
 		fields := wire.Items[0].Fields[1].Val.Items[0].Fields
 		key := fields[3].StrOr()
-		if fields[2].StrOr() != id || fields[6].U32() != 2 || fields[1].U32() == 0 {
+		if fields[2].StrOr() != id || key == "" || fields[6].U32() != 2 || fields[1].U32() == 0 {
 			t.Fatalf("%s 物品标识、数量或类别异常", id)
 		}
 		if expected, ok := want[id]; ok {
