@@ -294,7 +294,7 @@ func TestWorkshopOrderChargesOnlyOrderedPart(t *testing.T) {
 	if !ok {
 		t.Fatal("只下齿轮订单的 21/4 未处理")
 	}
-	if want := int64(595); charged != want {
+	if want := int64(72954); charged != want {
 		t.Fatalf("只修一个内件的扣费=%d，期望该零件报价 %d", charged, want)
 	}
 	conds := map[uint32]float64{}
@@ -359,7 +359,7 @@ func TestWorkshopOrderRodPartRepairChargesOnlyThatPart(t *testing.T) {
 	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	quote := uint64(400) // 导环一口价
+	quote := uint64(420) // 导环一口价
 	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, quote,
 		workshopOrderLine(5, guideDef.ItemID)))
 	if !ok {
@@ -396,7 +396,7 @@ func TestWorkshopOrderRodBlankRepairRestoresBody(t *testing.T) {
 	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	quote := uint64(960) // 竿坯 1200 × 80%
+	quote := uint64(3356) // 竿坯 4195 × 80%
 	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, quote,
 		workshopOrderLine(36, blankDef.ItemID)))
 	if !ok {
@@ -432,7 +432,7 @@ func TestWorkshopOrderFullRodRepairChargesEveryWornPart(t *testing.T) {
 	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(360 + 400 + 1080) // 手柄、导环、竿坯
+	want := int64(503 + 420 + 3775) // 手柄、导环、竿坯
 	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, uint64(want),
 		workshopOrderLine(4, handleID),
 		workshopOrderLine(5, guideDef.ItemID),
@@ -455,7 +455,7 @@ func TestWorkshopOrderFullRodRepairChargesEveryWornPart(t *testing.T) {
 }
 
 // TestWorkshopOrderMultiPartChargesServerPrice 多件订单同样按服务端价结算：
-// 两件修理的服务端价 3.50，客户端确认 2.50，仍扣 3.50。
+// 客户端少报 1 银币，仍按两件的服务端合计扣费。
 func TestWorkshopOrderMultiPartChargesServerPrice(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
@@ -469,10 +469,10 @@ func TestWorkshopOrderMultiPartChargesServerPrice(t *testing.T) {
 	if _, err := db.EnsureProfile(ctx, 1000001); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
+	if err := db.UpdateBalance(ctx, 1000001, 1_000_000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	serverPrice := int64(595 + 750)
+	serverPrice := int64(72954 + 45596)
 	clientQuote := uint64(serverPrice - 100)
 	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(reel.GUID, clientQuote,
 		workshopOrderLine(reelPartCatGear, gearID),
@@ -506,7 +506,7 @@ func TestWorkshopOrderQuoteAboveServerChargesServerPrice(t *testing.T) {
 	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(120)
+	want := int64(168)
 	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, uint64(want*10),
 		workshopOrderLine(4, handleID)))
 	if !ok {

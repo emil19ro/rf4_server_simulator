@@ -434,6 +434,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 	// 损坏态投影：耐久耗尽的装备点亮客户端红框/折断渲染（只动 wire，不落库）。
 	// 必须放在 rebuildRod 之后——竿的 hgaijieklek 会按定义基值重建，之前写入会被抹掉。
 	applyBrokenItemState(class, obj, it.Durability)
+	s.projectLegacyReelBreak(ctx, it, obj.Fields)
 	if isLureRow(it) {
 		if err := s.projectLureHookSlots(ctx, it, obj); err != nil {
 			return nil, err

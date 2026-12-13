@@ -22,7 +22,7 @@ func TestWorkshopPreviewThenConfirm(t *testing.T) {
 	registerEconMarket(d)
 	h := newMailTestSession(t, srv, 71, 1000001)
 	const replacement = "tama_reel_oil"
-	price, _ := srv.partPrice(ctx, replacement, 10)
+	price, _ := testWorkshopRates(t, srv, reel.ItemID).base(replacement, 10)
 	original, _ := snapshotPart(t, srv, snapshotFields(t, reel.FieldsJSON), reelPartCatOil)
 	slotGUID := original.Fields[fieldIdxByCS(original.Class, csGUID)].Hex
 	var preview *proto.Value
@@ -121,7 +121,7 @@ func assertWorkshopPushMatchesResponse(t *testing.T, srv *Server, pushed *proto.
 
 func TestWorkshopTinyWearRepairAndQuote(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
-	reel, partID := seedWornWorkshopReel(t, srv, db, .9995, .2, .5, .35)
+	reel, partID := seedWornWorkshopReel(t, srv, db, .99995, .2, .5, .35)
 	ctx := t.Context()
 	if _, err := db.EnsureProfile(ctx, 1000001); err != nil {
 		t.Fatal(err)
@@ -133,7 +133,7 @@ func TestWorkshopTinyWearRepairAndQuote(t *testing.T) {
 		if part.Cat != uint32(reelPartCatGear) {
 			continue
 		}
-		jobs := srv.partAlternatives(ctx, reel.ItemID, part)
+		jobs := srv.partAlternatives(ctx, reel.ItemID, part, testWorkshopRates(t, srv, reel.ItemID))
 		for _, job := range jobs {
 			if *job.Fields[0].Str == partID && job.Fields[2].Val.Fields[0].U64() != 100 {
 				t.Error("same-model order quote must respect the client's one-silver minimum")

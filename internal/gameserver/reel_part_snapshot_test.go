@@ -183,7 +183,7 @@ func TestReelPartSnapshotWorkshop(t *testing.T) {
 				if err != nil || partDef == nil {
 					t.Fatalf("读取零件定义失败: %v", err)
 				}
-				wantSilver, _ := srv.partPrice(ctx, id, partDef.Category)
+				wantSilver, _ := testWorkshopRates(t, srv, reel.ItemID).base(id, partDef.Category)
 				if balanceBefore.Silver-balanceAfter.Silver != wantSilver {
 					t.Fatalf("工坊扣费=%d，期望服务端价格=%d",
 						balanceBefore.Silver-balanceAfter.Silver, wantSilver)

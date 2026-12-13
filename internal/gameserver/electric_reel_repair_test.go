@@ -14,7 +14,7 @@ func TestWorkshopRepairsReelBodyWithoutMechanism(t *testing.T) {
 	if _, err := db.EnsureProfile(ctx, uid); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateBalance(ctx, uid, 1000, 0, 0); err != nil {
+	if err := db.UpdateBalance(ctx, uid, 2_000_000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	reel, err := srv.CreateItem(ctx, uid, "elcon_5999", "backpack", 1)
@@ -58,22 +58,22 @@ func TestWorkshopRepairsReelBodyWithoutMechanism(t *testing.T) {
 	}
 	bodyQuote := int64(-1)
 	for _, comp := range comps.Items {
-		if comp == nil || comp.Kind != proto.KindObj || comp.FieldCount() < 4 {
+		if comp == nil || comp.Kind != proto.KindObj || comp.FieldCount() < 6 {
 			continue
 		}
 		guidField := comp.Field(0)
 		if guidField.GuidHex() != reel.GUID {
 			continue
 		}
-		price := comp.Field(3).Val
+		price := comp.Fields[5].Val.Items[0].Fields[2].Val
 		if price != nil && price.Kind == proto.KindObj && price.FieldCount() > 0 {
 			quoteField := price.Field(0)
 			bodyQuote = int64(quoteField.U64())
 		}
 		break
 	}
-	if bodyQuote != 500 {
-		t.Fatalf("满磨损本体修理报价应为 500 银，实得 %d", bodyQuote)
+	if bodyQuote != 1081256 {
+		t.Fatalf("满磨损本体修理报价应为 1081256 分，实得 %d", bodyQuote)
 	}
 
 	c := &Ctx{
@@ -92,7 +92,7 @@ func TestWorkshopRepairsReelBodyWithoutMechanism(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if profile.Silver != 500 {
-		t.Fatalf("满磨损本体修理应扣 500 银，余额=%d", profile.Silver)
+	if profile.Silver != 2_000_000-1081256 {
+		t.Fatalf("满磨损本体修理应扣 1081256 分，余额=%d", profile.Silver)
 	}
 }
