@@ -13,10 +13,11 @@
 | f0 | 物品 GUID |
 | f1 | 完好度 f32（位形，观测 0.9991~1.0） |
 | f2 | 固定 **4** |
-| f3 | `oinpmjophkh[]`：**typed_u32arr**（0x07 + 类型名），无磨损时为空 |
+| f3 | `oinpmjophkh[]`：**普通 U32 数组**（0x05），无磨损时为空 |
 
-> 注意：官方确实用 typed_u32arr。我们之前发 "17" 这个类型名导致
-> `kkeibjcmjnl -> oinpmjophkh[]` 强转失败；应发空的 typed 数组或与官方一致的类型名。
+> 客户端 4.0.25034 将该字段强转为 `oinpmjophkh[]`；发送 typed_u32arr（0x07）
+> 会解码成 `kkeibjcmjnl` 并触发 `InvalidCastException`。以
+> `docs/debugging-workflow.md` 的已确认协议事实为准。
 
 ## 21/2 工坊诊断/报价（响应）
 
