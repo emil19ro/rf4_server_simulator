@@ -11,7 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
+
+	"rf4server/internal/store"
 )
 
 //go:embed fishing_bait_rules.txt
@@ -35,15 +36,6 @@ type fishBaitRule struct {
 }
 
 var fishBaitRules = parseFishBaitRules(fishBaitRuleText)
-
-// ruleVariantRune 把异体字归一到规则表使用的写法。客户端中文名与规则表
-// 之间长期存在「鮟鱇 / 𩽾𩾌」这类同物异写，只差一个码位就会让整条鱼
-// 在严格模式下失去规则（表现为该鱼吃什么都被拒）。
-var ruleVariantRune = map[rune]rune{
-	0x9b9f: 0x29f7e, // 鮟 -> 𩽾
-	0x9c47: 0x29f8c, // 鱇 -> 𩾌
-	0x9c79: 0x9c79,  // 鱹 占位（保留自身）
-}
 
 // lookupFishBaitRule 按鱼名找规则：先精确命中，再退一步去掉结尾的「鱼」
 // 再试（客户端「大西洋鲑」vs 规则「大西洋鲑鱼」、数据库「泥鳅鱼」vs
@@ -79,27 +71,7 @@ const baitTailMinFishSamples = 100
 const legalAlternativeShare = 0.05
 
 func ruleName(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch r {
-		case '\ufeff', '(', ')', '（', '）':
-			return -1
-		case '鯡':
-			return '鲱'
-		case '鮭':
-			return '鲑'
-		case '鰻':
-			return '鳗'
-		case '鳌':
-			return '螯'
-		}
-		if v, ok := ruleVariantRune[r]; ok {
-			return v
-		}
-		if unicode.IsSpace(r) {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, s)
+	return store.BaitRuleName(s)
 }
 
 // ruleKey 是 matchKey 的“去排版”版本：连字符、下划线、斜杠、逗号、点号、
@@ -448,8 +420,13 @@ func (s *Server) loadFishNames(ctx context.Context) (map[string]string, bool) {
 	names := map[string]string{}
 	// 先取覆盖，再开游标：连接池可能只有一条连接，游标未关时再查询会互相等待。
 	overrides := s.baitOverrides(ctx)
-	rows, err := s.DB.SQL.QueryContext(ctx, `SELECT fish_key,fish_zh FROM loc_wiki_fish
-		UNION SELECT fish_key,name_zh FROM loc_fish`)
+	// 能命中规则的名字里，优先采用偏好页的图鉴名，避免渔获表的别名覆盖它。
+	rows, err := s.DB.SQL.QueryContext(ctx, `
+		SELECT fish_key, name_zh FROM (
+			SELECT fish_key, name_zh, 0 AS wiki FROM loc_fish
+			UNION ALL
+			SELECT fish_key, fish_zh, 1 FROM loc_wiki_fish
+		) GROUP BY fish_key, name_zh ORDER BY MAX(wiki), name_zh`)
 	if err != nil {
 		return names, false
 	}
@@ -457,6 +434,7 @@ func (s *Server) loadFishNames(ctx context.Context) (map[string]string, bool) {
 	for rows.Next() {
 		var key, name string
 		if rows.Scan(&key, &name) == nil {
+			name = store.NormalizeBaitFishName(name)
 			if _, known := lookupFishBaitRule(name); known {
 				names[key] = name
 				continue
@@ -466,7 +444,7 @@ func (s *Server) loadFishNames(ctx context.Context) (map[string]string, bool) {
 				continue
 			}
 			// 后台新增规则覆盖的鱼种同样参与严格模式判鱼。
-			if _, ok := overrides[ruleName(name)]; ok {
+			if _, ok := overrides[name]; ok {
 				names[key] = name
 			}
 		}

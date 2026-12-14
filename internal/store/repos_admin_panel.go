@@ -615,22 +615,22 @@ func (d *DB) GetAdminFishConfig(ctx context.Context, loc string) (*AdminFishConf
 	}
 	// 鱼饵规则覆盖：钓场页要展示每个鱼种的轮换配置与当前生效组。
 	// 读失败不阻断鱼口编辑（鱼饵规则是附加信息），降级为无轮换。
-	baitOvs := map[string]FishBaitOverride{}
-	if list, berr := d.ListFishBaitOverrides(ctx); berr == nil {
-		for _, o := range list {
-			baitOvs[o.FishZh] = o
-		}
-	}
+	baitOvs, _ := d.FishBaitOverridesByName(ctx)
 	names := map[string]string{}
+	// 同鱼的两张表可能使用不同别名。与鱼饵偏好页一致，优先用非空图鉴名。
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT fish_key, COALESCE(NULLIF(name_zh,''),fish_key) FROM loc_fish WHERE loc=?
-		UNION
-		SELECT fish_key, COALESCE(NULLIF(fish_zh,''),fish_key) FROM loc_wiki_fish WHERE loc=?`, loc, loc)
+		SELECT fish_key, name_zh FROM (
+			SELECT fish_key, name_zh, 0 AS wiki FROM loc_fish WHERE loc=?
+			UNION ALL
+			SELECT fish_key, fish_zh, 1 FROM loc_wiki_fish WHERE loc=?
+		) ORDER BY wiki`, loc, loc)
 	if err == nil {
 		for rows.Next() {
 			var k, n string
 			if rows.Scan(&k, &n) == nil {
-				names[k] = n
+				if name := NormalizeBaitFishName(n); name != "" {
+					names[k] = name
+				}
 			}
 		}
 		_ = rows.Close()

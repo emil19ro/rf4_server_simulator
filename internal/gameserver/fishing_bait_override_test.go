@@ -8,6 +8,115 @@ import (
 	"rf4server/internal/store"
 )
 
+func TestBaitOverrideLegacyCache(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	setBaitRuleSwitch(t, s, "1")
+	if _, err := db.SQL.Exec(`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES
+		('克马羚诺也湖','c.carp','金鲫'),('铜湖','c.carp','金鲫'||char(65279))`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO fish_bait_override(fish_zh,allow_json,enabled,updated_ts) VALUES
+		('金鲫'||char(65279),'["Hunter 1-001"]',1,1),('金鲫','[]',0,2)`); err != nil {
+		t.Fatal(err)
+	}
+	checkLure := func(want bool) {
+		t.Helper()
+		for _, loc := range []string{"克马羚诺也湖", "铜湖"} {
+			got, _ := s.filterFishBaitSet(loc, []string{"rule_lure"}, []string{"c.carp"}, []float64{1}, time.Unix(1_800_000_000, 0))
+			if allowed := len(got) > 0; allowed != want {
+				t.Errorf("%s 金鲫使用拟饵: %v，期望放行=%t", loc, got, want)
+			}
+		}
+	}
+	checkLure(false) // 最新覆盖已停用，按内置规则拒绝拟饵。
+	ov := store.FishBaitOverride{FishZh: " 金鲫\ufeff", Allow: []string{"Hunter 1-001"}, Enabled: true}
+	if err := db.SaveFishBaitOverride(t.Context(), ov, "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.execAdminCmd(&AdminCommand{Op: "reload_bait_rules"})
+	checkLure(true)
+	if _, ok := s.baitOverrides(t.Context())["金鲫"]; !ok {
+		t.Error("缓存中缺少规范键")
+	}
+	if r, _ := s.resolveBaitRule(t.Context(), "金 鲫"); len(r.allow) == 1 && r.allow[0] == "Hunter 1-001" {
+		t.Error("覆盖不应合并含内部空格的别名")
+	}
+	if _, err := db.DeleteFishBaitOverride(t.Context(), "金鲫"); err != nil {
+		t.Fatal(err)
+	}
+	s.execAdminCmd(&AdminCommand{Op: "reload_bait_rules"})
+	checkLure(false)
+}
+
+func TestBaitOverrideWikiName(t *testing.T) {
+	s, db := newStaticRigTestServer(t)
+	ctx := t.Context()
+	setBaitRuleSwitch(t, s, "1")
+	setBaitRuleTunable(t, s, "bait_exact_only", "0")
+	setBaitShareGate(t, s, "0", "0", "0")
+	check := func(stage string, seconds int64, wantWorm bool) {
+		t.Helper()
+		s.execAdminCmd(&AdminCommand{Op: "reload_bait_rules"})
+		names, _ := s.loadFishNames(ctx)
+		rule, rot := s.resolveBaitRule(ctx, names["valyok"])
+		if names["valyok"] != "真柱白鮭" || rot.rotateSec != seconds {
+			t.Errorf("%s: 名称=%q 允许=%v 禁用=%v 间隔=%d", stage, names["valyok"], rule.allow, rule.deny, rot.rotateSec)
+		}
+		for _, loc := range []string{"亚马河", "下通古斯卡河"} {
+			keys, _ := s.filterFishBaitSet(loc, []string{"worm_01"}, []string{"valyok"}, []float64{1}, time.Unix(1_800_000_000, 0))
+			if (len(keys) > 0) != wantWorm {
+				t.Errorf("%s %s: 蚯蚓候选=%v，期望放行=%t", stage, loc, keys, wantWorm)
+			}
+		}
+	}
+	check("内置", 0, true)
+	// 旧库只有渔获表的简体键。默认允许蚯蚓，旧配置明确禁止。
+	if _, err := db.SQL.Exec(`INSERT INTO fish_bait_override(fish_zh,allow_json,deny_json,rotate_sec,enabled,updated_ts)
+		VALUES('真柱白鲑','["红虫"]','["蚯蚓"]',731,1,20)`); err != nil {
+		t.Fatal(err)
+	}
+	check("仅旧键", 731, false)
+	ov := store.FishBaitOverride{FishZh: " 真柱白鮭\ufeff", Allow: []string{"蚯蚓"}, RotateSec: 913, Enabled: true}
+	if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+		t.Fatal(err)
+	}
+	check("图鉴名优先", 913, true)
+	for _, loc := range []string{"亚马河", "下通古斯卡河"} {
+		cfg, err := db.GetAdminFishConfig(ctx, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var name string
+		for _, row := range cfg.Fish {
+			if row.FishKey == "valyok" && row.BaitSource == "override" && row.BaitRotSec == 913 {
+				name = row.NameZh
+			}
+		}
+		if name != "真柱白鮭" {
+			t.Errorf("%s 取到的覆盖名为 %q", loc, name)
+		}
+	}
+	ov.Enabled = false
+	if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+		t.Fatal(err)
+	}
+	check("图鉴名停用", 0, true)
+	if n, err := db.DeleteFishBaitOverride(ctx, "真柱白鮭\ufeff"); err != nil || n != 1 {
+		t.Fatalf("重置图鉴名: n=%d err=%v", n, err)
+	}
+	check("重置后刷新", 0, true)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db = openStaticDBAtPath(t, db.Path)
+	s = NewServer(s.cfg, s.log, nil)
+	s.SetDB(db)
+	check("重开库", 0, true)
+	if rule, rot := s.resolveBaitRule(ctx, "真柱白鲑"); rot.rotateSec != 731 || len(rule.deny) != 1 || rule.deny[0] != "蚯蚓" {
+		t.Errorf("应保留独立的简体键: 禁用=%v 间隔=%d", rule.deny, rot.rotateSec)
+	}
+}
+
 func TestBaitOverrideRoundTripsSeaGuideCondition(t *testing.T) {
 	s, db := newStaticRigTestServer(t)
 	setBaitRuleSwitch(t, s, "1")

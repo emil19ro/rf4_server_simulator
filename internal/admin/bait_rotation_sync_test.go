@@ -2,12 +2,74 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"io/fs"
 	"strings"
 	"testing"
 
 	"rf4server/internal/store"
 )
+
+func TestBaitOverrideAcrossLakes(t *testing.T) {
+	db, call := startAccountTestServer(t)
+	token := adminToken(t, call)
+	for _, q := range []string{
+		`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES
+			('克马羚诺也湖','c.carp','金鲫'),('铜湖','c.carp','金鲫'||char(65279)),('亚马河','valyok','真柱白鮭')`,
+		`INSERT INTO loc_fish(loc,fish_key,name_zh,catches) VALUES('亚马河','valyok','真柱白鲑',1)`,
+		`INSERT INTO fish_bait_override(fish_zh,rotate_sec,groups_json) VALUES('真柱白鲑',731,'[["红虫"],["蚯蚓"]]')`,
+	} {
+		if _, err := db.SQL.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(loc, name, source string, interval int64) {
+		t.Helper()
+		code, body := call("GET", "/api/bait/prefs?loc="+loc, token, "")
+		var prefs struct{ Rows []baitPrefRow }
+		if code != 200 || json.Unmarshal([]byte(body), &prefs) != nil || len(prefs.Rows) != 1 {
+			t.Fatalf("%s 偏好列表: %d %s", loc, code, body)
+		}
+		row := prefs.Rows[0]
+		if row.NameZh != name || row.Source != source || row.RotateSec != interval || row.Rotation.Enabled != (interval > 0) {
+			t.Errorf("%s 偏好: name=%q source=%s interval=%d rotation=%t", loc, row.NameZh, row.Source, row.RotateSec, row.Rotation.Enabled)
+		}
+		code, body = call("GET", "/api/fish/config?loc="+loc, token, "")
+		var cfg store.AdminFishConfig
+		if code != 200 || json.Unmarshal([]byte(body), &cfg) != nil || len(cfg.Fish) != 1 {
+			t.Fatalf("%s 钓场列表: %d %s", loc, code, body)
+		}
+		fish := cfg.Fish[0]
+		if fish.NameZh != name || fish.BaitSource != source || fish.BaitRotSec != interval {
+			t.Errorf("%s 钓场: name=%q source=%s interval=%d", loc, fish.NameZh, fish.BaitSource, fish.BaitRotSec)
+		}
+	}
+	payload := `{"fish_zh":"金鲫","groups":[["红虫"],["蚯蚓"]],"rotate_sec":600,"enabled":true}`
+	if code, body := call("PUT", "/api/bait/rules", token, payload); code != 200 {
+		t.Fatalf("保存失败: %d %s", code, body)
+	}
+	check("克马羚诺也湖", "金鲫", "override", 600)
+	check("铜湖", "金鲫", "override", 600)
+	if code, body := call("POST", "/api/bait/rules/reset", token, `{"fish_zh":" 金鲫\ufeff "}`); code != 200 {
+		t.Fatalf("重置失败: %d %s", code, body)
+	}
+	check("克马羚诺也湖", "金鲫", "default", 0)
+	check("铜湖", "金鲫", "default", 0)
+	// 另一种鱼只有渔获表旧名，重置图鉴名后两处都应显示默认。
+	check("亚马河", "真柱白鮭", "override", 731)
+	if code, body := call("POST", "/api/bait/rules/reset", token, `{"fish_zh":"真柱白鮭\ufeff"}`); code != 200 {
+		t.Fatalf("重置失败: %d %s", code, body)
+	}
+	check("亚马河", "真柱白鮭", "default", 0)
+	for method, path := range map[string]string{"PUT": "/api/bait/rules", "POST": "/api/bait/rules/reset"} {
+		if code, _ := call(method, path, token, `{"fish_zh":" \ufeff\t"}`); code != 400 {
+			t.Errorf("%s 空名返回 %d", path, code)
+		}
+	}
+	if n := countQueue(t, db, "reload_bait_rules"); n != 3 {
+		t.Fatalf("保存和两次重置应刷新三次缓存，实得 %d", n)
+	}
+}
 
 func mustOverride(fishZh string) store.FishBaitOverride {
 	return store.FishBaitOverride{

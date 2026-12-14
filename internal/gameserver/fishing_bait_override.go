@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"time"
+
+	"rf4server/internal/store"
 )
 
 // 轮换参数：当前生效组的饵加权，其余组的饵降权（soft）；strict 时只认当前组。
@@ -74,7 +76,7 @@ func activeBaitGroup(rot baitRotation, now time.Time) []string {
 // resolveBaitRule 取该鱼种当前生效的规则与轮换配置：
 // 有后台覆盖用覆盖，否则回落到编译期内置规则表。
 func (s *Server) resolveBaitRule(ctx context.Context, fishZh string) (fishBaitRule, baitRotation) {
-	key := ruleName(fishZh)
+	key := store.NormalizeBaitFishName(fishZh)
 	if ov, ok := s.baitOverrides(ctx)[key]; ok {
 		return ov.rule, ov.rot
 	}
@@ -103,11 +105,11 @@ func (s *Server) baitOverrides(ctx context.Context) map[string]baitOverrideEntry
 	}
 	m := map[string]baitOverrideEntry{}
 	if s.DB != nil {
-		rows, err := s.DB.ListFishBaitOverrides(ctx)
+		rows, err := s.DB.FishBaitOverridesByName(ctx)
 		if err != nil {
 			s.log.Warn("读取鱼饵规则覆盖失败", "err", err)
 		}
-		for _, o := range rows {
+		for name, o := range rows {
 			if !o.Enabled {
 				continue
 			}
@@ -118,7 +120,7 @@ func (s *Server) baitOverrides(ctx context.Context) map[string]baitOverrideEntry
 				condition:  o.Condition,
 			}
 			rule.deriveConditionFlags()
-			m[ruleName(o.FishZh)] = baitOverrideEntry{
+			m[name] = baitOverrideEntry{
 				rule: rule,
 				rot: baitRotation{
 					groups:    o.Groups,
