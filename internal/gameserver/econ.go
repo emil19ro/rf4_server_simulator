@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
 	"strings"
 	"time"
 
@@ -31,17 +30,22 @@ var valueRates = map[vgKey][2]float64{
 	{"a.sleeper", 1}: {0.7780, 0}, {"a.sleeper", 2}: {1.8710, 0.6190},
 }
 
+// silverRateFor 返回鱼种档位的银币速率：命中 valueRates 用表值，否则达标及以上 0.1，其余 0。
+func silverRateFor(species string, grade int64) float64 {
+	if rate, ok := valueRates[vgKey{species, grade}]; ok {
+		return rate[1]
+	}
+	if grade >= 2 {
+		return 0.1
+	}
+	return 0.0
+}
+
 // catchValue 计算渔获经验和展示用银价。
 // 经验走官服实测表 fishXPRateFor（XP = trunc(c×W)，2026-11 抓包标定，覆盖全部鱼种档位）；
 // 银价仍走 valueRates/缺省 0.1，只用于结算界面和 catch_log，不直接增加余额；银币在鱼市 20/2 卖鱼时入账。
 func catchValue(species string, grade, weightG int64) (xp, silver int64) {
-	rate, ok := valueRates[vgKey{species, grade}]
-	silverRate := 0.0
-	if ok {
-		silverRate = rate[1]
-	} else if grade >= 2 {
-		silverRate = 0.1
-	}
+	silverRate := silverRateFor(species, grade)
 	xpRate := fishXPRateFor(species, grade)
 	w := weightG
 	if w < 1 {
@@ -50,170 +54,6 @@ func catchValue(species string, grade, weightG int64) (xp, silver int64) {
 	xp = int64(math.Max(1, math.Trunc(xpRate*float64(w))))
 	silver = int64(math.Max(0, math.Round(silverRate*float64(w)/silverRateSeedDivisor)))
 	return
-}
-
-// grantXp 增加经验并重算等级，返回新等级、累计经验和提升级数。
-func (s *Server) grantXp(ctx context.Context, uid, xp int64) (int64, int64, int64) {
-	p, err := s.DB.EnsureProfile(ctx, uid)
-	if err != nil {
-		return 1, 0, 0
-	}
-	oldLevel := p.Level
-	newXp := p.XP + xp
-	newLevel := levelForXp(newXp)
-	_, _ = s.DB.SQL.ExecContext(ctx, `UPDATE profile SET xp=?, level=?, updated_ts=? WHERE uid=?`,
-		newXp, newLevel, float64(time.Now().Unix()), uid)
-	_ = s.DB.AddTxn(ctx, uid, "xp", "", "", 0, 0, "fishing")
-	return newLevel, newXp, newLevel - oldLevel
-}
-
-// fishingEnd 14/4 收竿结算。
-func (s *Server) fishingEnd(ctx *Ctx) ([]byte, bool) {
-	if !s.requireDB(ctx) {
-		return nil, false
-	}
-	uid := ctx.Sess.Userid
-	st := s.stateFor(uid)
-	st.mu.Lock()
-	if st.biteTimer != nil {
-		st.biteTimer.Stop()
-	}
-	st.CastActive = false
-	pending := st.Pending
-	hooked := st.Hooked
-	rigType := st.RigType
-	gearGUID := st.GearGuid
-	loc, spot := st.Loc, st.Spot
-	st.mu.Unlock()
-
-	cctx := ctx.Sess.pushCtx()
-	var stats813 *proto.Value
-	var profileTree *proto.Value
-	var skill312 *proto.Value
-	hasFish := pending != nil && hooked
-
-	levelsGained := int64(0)
-	prevLevel := int64(1)
-	if hasFish {
-		s.recordHuntCatch(cctx, uid, loc, spot, pending)
-		// 14/4 只结算经验；银币由鱼市 20/2 卖鱼入账。
-		xp, silver := catchValue(pending.Species, pending.Grade, pending.WeightG)
-		bonusXp := s.tunableF("xp_gain", 1.0)
-		xp = int64(math.Round(float64(xp) * bonusXp))
-		prevBest, _ := s.DB.CatchLogMaxWeight(cctx, uid, pending.Species)
-		newLevel, _, gained := s.grantXp(cctx, uid, xp)
-		levelsGained = gained
-		prevLevel = max64(1, newLevel-1)
-		// 按实际钓组大类增长；概率随当前熟练度反比下降，满熟练度不再增加。
-		skillID, skillGain := s.awardFishingProficiency(cctx, uid, rigType)
-		// catch_log 已在 settleCatchOnce 的 14/4 事务里写下这一尾（source='catch'），
-		// 入护只把同一行抬成 'keep'，放生保持 'catch'——图鉴与统计都认「钓到过」。
-		pending.XP = xp
-		pending.Silver = silver
-		// 对本次钓组组件施加钓获磨损。
-		s.wearRigForCatch(cctx, st.GearGuid)
-		st.mu.Lock()
-		st.LastSkill = skillID
-		st.mu.Unlock()
-
-		stats813 = s.build813(cctx, uid, pending, prevBest, skillGain, levelsGained)
-		profileTree, _ = s.BuildProfile307W(cctx, uid, s.profileClockBase(cctx, uid))
-		skill312 = s.buildSingleSkill312(cctx, uid, skillID)
-	}
-
-	// 801（空竿也回完整 801，f0/f6/f7 = null）
-	f0 := proto.Null()
-	if hasFish {
-		f0 = proto.Args(proto.S("174"), stats813)
-	}
-	f6 := proto.Null()
-	if hasFish && skill312 != nil {
-		f6 = proto.Args(proto.S("121"), skill312)
-	}
-	f7 := proto.Null()
-	if hasFish && profileTree != nil {
-		f7 = profileTree
-	}
-	obj801, err := wiregen.MakeObj("caagocpofin", map[int]*proto.Value{
-		0:  f0,
-		1:  proto.U32(s.castDistanceBitsForRig(cctx, uid, gearGUID, rigType)),
-		2:  proto.U32(f32Const801F2),
-		3:  s.build5003(cctx, uid),
-		4:  proto.Null(),
-		5:  proto.Null(),
-		6:  f6,
-		7:  f7,
-		8:  proto.Null(),
-		9:  proto.Args(proto.S("61")),
-		10: proto.Null(),
-	})
-	if err != nil {
-		return nil, false
-	}
-	body, err := proto.EncodeValue(obj801, ctx.Sess.Table())
-	if err != nil {
-		return nil, false
-	}
-
-	// 结算后主动推送：升级 → 2/6；然后 2/1
-	if hasFish && levelsGained > 0 {
-		ctx.Sess.Push2_6(prevLevel)
-	}
-	if hasFish {
-		ctx.Sess.Push2_1()
-	}
-	return body, true
-}
-
-// build813 搏鱼统计块（813 内嵌 310 + 25）。
-func (s *Server) build813(ctx context.Context, uid int64, f *RolledFish, prevBest int64, skillGain float64, levelsGained int64) *proto.Value {
-	// SPECIES_FIGHT_STATICS 鱼种静态组（未知鱼种按 species_weight 推导）
-	st := s.settleStatics(ctx, f.Species)
-	f0, f1, f2, f3, f5 := float64(st[0]), float64(st[1]), float64(st[2]), float64(st[3]), float64(st[5])
-	f4 := f3 * (0.9 + rand.Float64()*0.2)
-	// 银价（分）= round(silverRate × max(1,w))，用未除数速率
-	_, silverRate := 0.4, 0.0
-	if rate, ok := valueRates[vgKey{f.Species, f.Grade}]; ok {
-		silverRate = rate[1]
-	} else if f.Grade >= 2 {
-		silverRate = 0.1
-	}
-	silverCents := int64(math.Round(silverRate * math.Max(1, float64(f.WeightG))))
-
-	obj310 := wiregen.MustMakeObj("kegeppimjbm", map[int]*proto.Value{
-		0: proto.U64(uint64(f.XP)), // 单鱼经验（不是累计）
-		1: proto.U32(uint32(max64(0, levelsGained))),
-		2: proto.U32(uint32(stLastSkill(s, uid))),
-		3: proto.F32(float32(skillGain)),
-		4: proto.Null(),
-		5: proto.U32(0),
-		6: proto.Args(proto.S("31")),
-	})
-	keep25 := s.buildPending25(f, s.stateFor(uid), s.currentLevel(uid))
-	// ndiejnnioni.f0..f6 是客户端按 U32 克重读取的整数，不能写 proto.F32；
-	// 2000.0f 的位型 1157234688 会在鱼卡尺显示成“1157235 公斤”。
-	return wiregen.MustMakeObj("ndiejnnioni", map[int]*proto.Value{
-		0: proto.U32(uint32(f0)),
-		1: proto.U32(uint32(f1)),
-		2: proto.U32(uint32(f2)),
-		3: proto.U32(uint32(f3)),
-		4: proto.U32(uint32(f4)),
-		5: proto.U32(uint32(f5)),
-		6: proto.U32(uint32(prevBest)),
-		7: proto.U64(uint64(silverCents)),
-		8: obj310,
-		9: keep25,
-	})
-}
-
-func stLastSkill(s *Server, uid int64) int64 {
-	st := s.stateFor(uid)
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.LastSkill == 0 {
-		return 1
-	}
-	return st.LastSkill
 }
 
 // buildSingleSkill312 单大类 312（801.f6 用）。

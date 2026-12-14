@@ -35,7 +35,7 @@ Status: in-progress
 
 - `catchValue`：xpRate 改查 `fishXPRateFor`；取整 Round→**Trunc**（官服语义）。
   银币逻辑（valueRates[1] / 缺省 0.1 / silverRateSeedDivisor）与放流链（pending.XP × release_xp_ratio）不动。
-- `econ.go build813` 读 valueRates 银币速率不变。
+- `econ.go build813` 读 valueRates 银币速率不变（该旧函数已删除，现行 `buildSettle813` 经 `silverRateFor` 读同一张表）。
 
 ### 实测优先原则（用户拍板）
 

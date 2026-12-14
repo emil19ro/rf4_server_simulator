@@ -704,7 +704,3 @@ func (s *Server) castDistanceForRig(ctx context.Context, uid int64, rodGUID stri
 	}
 	return p
 }
-
-func (s *Server) castDistanceBitsForRig(ctx context.Context, uid int64, rodGUID string, rigType int64) uint32 {
-	return proto.F32Bits(float32(s.castDistanceForRig(ctx, uid, rodGUID, rigType).DistanceM))
-}

@@ -9,7 +9,6 @@ import (
 
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
-	"rf4server/internal/proto"
 	"rf4server/internal/store"
 )
 
@@ -40,19 +39,15 @@ func TestFishGradeRulerBoundariesAndWire(t *testing.T) {
 				if got := u32Of(s.buildFish27(f, "", "", 24).Field(2).Num); got != uint32(want) {
 					t.Fatalf("27 grade=%d want=%d", got, want)
 				}
-				for _, obj := range []*proto.Value{
-					s.build813(ctx, 1000001, f, 0, 0, 0),
-					s.buildSettle813(ctx, 1000001, f, &settleXpResult{}),
-				} {
-					for j, threshold := range tc.lines {
-						if got := u32Of(obj.Field(j).Num); got != uint32(threshold) {
-							t.Fatalf("ruler %s line%d=%d want=%d", tc.species, j, got, threshold)
-						}
+				obj := s.buildSettle813(ctx, 1000001, f, &settleXpResult{})
+				for j, threshold := range tc.lines {
+					if got := u32Of(obj.Field(j).Num); got != uint32(threshold) {
+						t.Fatalf("ruler %s line%d=%d want=%d", tc.species, j, got, threshold)
 					}
-					fish := obj.Field(9).Val
-					if u32Of(fish.Field(1).Num) != uint32(weight) || u32Of(fish.Field(3).Num) != uint32(want) {
-						t.Fatalf("settlement fish differs: %+v", fish)
-					}
+				}
+				fish := obj.Field(9).Val
+				if u32Of(fish.Field(1).Num) != uint32(weight) || u32Of(fish.Field(3).Num) != uint32(want) {
+					t.Fatalf("settlement fish differs: %+v", fish)
 				}
 			}
 		}

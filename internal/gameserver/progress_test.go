@@ -279,7 +279,7 @@ func TestPersonalRecordFollowsKeptWeight(t *testing.T) {
 	if got := u32Of(srv.buildSettle813(ctx, uid, heavier, res2).Field(8).Val.Field(1).Num); int64(got) != res2.levelsGained {
 		t.Fatalf("310.f1=%d, want 升级数%d", got, res2.levelsGained)
 	}
-	if got := u32Of(srv.build813(ctx, uid, heavier, 900, 0, 0).Field(8).Val.Field(1).Num); got != 0 {
+	if got := u32Of(srv.buildSettle813(ctx, uid, heavier, &settleXpResult{prevBest: 900}).Field(8).Val.Field(1).Num); got != 0 {
 		t.Fatalf("同重 310.f1=%d, want 0", got)
 	}
 }

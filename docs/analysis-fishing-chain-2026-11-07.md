@@ -94,6 +94,7 @@
 - **位置**：`econ.go:68-201`（`fishingEnd`/`build813`/`grantXp`/`awardFishingProficiency`）vs `progress_ops.go:321`（现行 `fishingEndSettle`）
 - **现象**：旧实现已无任何注册调用（14/4 只走 `fishingEndSettle`），但留着且口径不同（无加成回执、无防重放），极易被误用。`wearRigForCatchPersisted`（`progress_ops.go:92`）同样无人调用。
 - **建议**：删除或显式标注废弃。
+- **进展（2026-12-15）**：`fishingEnd`/`build813`/`grantXp`/`stLastSkill` 与 `econ_market.go` 的 `slotWearKey`/`wearRigForCatch` 已删除；银价查表统一为 `silverRateFor`。
 
 #### M5 其余中等问题（证据链完整，未逐行复核）
 

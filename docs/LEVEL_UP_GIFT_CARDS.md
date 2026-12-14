@@ -171,7 +171,7 @@ if (310.升级数 >= 1) {
 
 | 项 | 状态 | 位置（rf4_go_public） |
 |---|---|---|
-| 310.f1/f5 = 升级数 | ✅ 已发 | `internal/gameserver/econ.go`（build813）、`internal/gameserver/progress_ops.go:254` |
+| 310.f1/f5 = 升级数 | ✅ 已发 | `internal/gameserver/progress_ops.go`（buildSettle813） |
 | "新级别/+N技能点"弹窗 | ✅ 由 310 驱动，已生效 | — |
 | 807 响应 | ⚠️ 恒 `{null,null,307,null,null,null}`（照抄官服普通放流样本） | `internal/gameserver/econ.go`（MakeObj "gnilpafigmn"） |
 | 升级礼物卡片 | ❌ 无 811 条目 → 客户端不显示卡片 | — |

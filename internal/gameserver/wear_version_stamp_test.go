@@ -6,8 +6,8 @@ import (
 )
 
 // 回归（issue #573）：磨损落库必须同时写字段树并推进版本戳 adhajflcpcd。
-// 线上 14/4 磨损走 catch_settlement.prepareCatchWear（已满足该条件）；
-// 本文件覆盖线上前导受力磨损，以及当前休眠的旧钓获磨损路径。
+// 线上 14/4 磨损走 catch_settlement.prepareCatchWear，本文件覆盖线上钓获磨损
+// 与前导受力磨损落库后的版本戳推进。
 //
 // 客户端处理 4/22 时按物品标识找到现有配置，只有配置版本更高才替换
 // （docs/analysis-client-fight-equipment-evidence-2026-12-05.md §4）；
@@ -70,34 +70,39 @@ func mountRigForWearTest(t *testing.T, srv *Server, uid int64, itemIDs ...string
 	return rod.GUID, mounted
 }
 
-// TestCatchWearBumpsItemVersionStamp 钉住钓获磨损写入：耐久下降必须推进版本戳。
-// 注意 wearRigForCatch 当前只被未注册的 fishingEnd 调用（线上 14/4 走
-// catch_settlement.prepareCatchWear），本用例防的是该休眠路径重新接线后回归。
+// TestCatchWearBumpsItemVersionStamp 钉住线上 14/4 钓获磨损写入：耐久下降必须推进版本戳。
 func TestCatchWearBumpsItemVersionStamp(t *testing.T) {
 	srv, _ := newRigTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
 
-	rodGUID, mounted := mountRigForWearTest(t, srv, uid, "c_hook_20748")
-	hookGUID := mounted[0]
+	rodGUID, mounted := mountRigForWearTest(t, srv, uid, "bob_25001")
+	floatGUID := mounted[0]
+	state := srv.stateFor(uid)
+	state.mu.Lock()
+	state.GearGuid = rodGUID
+	state.mu.Unlock()
 
-	before := pushedVersionStamp(t, srv, hookGUID)
-	row, err := srv.DB.GetItemByGUID(ctx, hookGUID)
+	before := pushedVersionStamp(t, srv, floatGUID)
+	row, err := srv.DB.GetItemByGUID(ctx, floatGUID)
 	if err != nil || row == nil {
 		t.Fatal(err)
 	}
 	beforeDurability := row.Durability
 
-	srv.wearRigForCatch(ctx, rodGUID)
+	fish := &RolledFish{FishGUID: newFishGUID(), Species: "perch", Grade: 1, WeightG: 642, LengthM: 0.2}
+	if _, err := srv.settleCatchOnce(ctx, uid, fish, 1); err != nil {
+		t.Fatalf("线上 14/4 结算失败: %v", err)
+	}
 
-	row, err = srv.DB.GetItemByGUID(ctx, hookGUID)
+	row, err = srv.DB.GetItemByGUID(ctx, floatGUID)
 	if err != nil || row == nil {
 		t.Fatal(err)
 	}
 	if row.Durability >= beforeDurability {
 		t.Fatalf("钓获磨损应降低耐久: %.6f -> %.6f", beforeDurability, row.Durability)
 	}
-	if after := pushedVersionStamp(t, srv, hookGUID); after <= before {
+	if after := pushedVersionStamp(t, srv, floatGUID); after <= before {
 		t.Fatalf("磨损后版本戳必须推进，客户端才会替换配置: %d -> %d", before, after)
 	}
 }
