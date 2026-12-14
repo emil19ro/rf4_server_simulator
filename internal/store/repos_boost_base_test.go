@@ -458,7 +458,7 @@ func TestBoostMigrationFromLegacyVersion(t *testing.T) {
 		WHERE name IN ('rarity_override','boost_base','boost_base_manual')`, 3)
 	// 两个 tunable 种子落地且保留管理员已有值（用例这里是空库种子，验默认值）。
 	assertCount(t, db, `SELECT COUNT(*) FROM tunables WHERE key='fish_hotspot_boost_base' AND value='15'`, 1)
-	assertCount(t, db, `SELECT COUNT(*) FROM tunables WHERE key='fish_paint_activity_source' AND value='auto'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM tunables WHERE key='fish_paint_activity_source'`, 0)
 	// 旧倍率行原值不变、默认 0 使旧行口径等价。
 	var boost, rarity, base float64
 	if err := db.SQL.QueryRowContext(ctx,
@@ -504,5 +504,5 @@ func TestBoostMigrationFailureLeavesDBReadable(t *testing.T) {
 			t.Fatalf("去掉触发器后重跑失败: %v", err)
 		}
 	}
-	assertCount(t, db, `SELECT COUNT(*) FROM tunables WHERE key='fish_paint_activity_source' AND value='auto'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM tunables WHERE key='fish_paint_activity_source'`, 0)
 }

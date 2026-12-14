@@ -19,6 +19,9 @@ const craftedLeaderQuarantineContainer = "craft_quarantine"
 // reelFrictionZeroMigrationKey 标记"存量零值制动力"迁移只执行一次。
 const reelFrictionZeroMigrationKey = "migration:reel_friction_zero:v1"
 
+// rodHandleDurabilityMigrationKey 标记"存量手把节耐久归位"迁移只执行一次。
+const rodHandleDurabilityMigrationKey = "migration:rod_handle_durability:v1"
+
 // lureHookSlotsMigrationKey 标记"存量拟饵钩槽数组"迁移只执行一次。
 // v5：转向官方短缩语义后的存量清理——剥离 v3~v7 实验期间写入的垫底
 // 钩（:r 命名空间）与幻影空槽（:e 命名空间）元素，恢复真实占用状态。
@@ -127,6 +130,84 @@ func (s *Server) repairLureHookSlots(ctx context.Context) (int, error) {
 	return fixed, nil
 }
 
+// migrateLegacyRodHandleDurability 把存量竿的手把节（竿树 f1）耐久归位为 1。
+//
+// 旧物化把 f1 写成建竿那一刻的竿本体耐久：那时竿体已经磨损的档，f1 会永远
+// 停在小于 1 的值上，而竿本体之后继续磨损、手把节却再也不会被写。断竿门槛
+// 改按 f1 计算后，这些陈旧值会把门槛永久压低，玩家只能自掏工坊费用修回来。
+// 手把节官服实测不磨损，正确初值就是满耐久，因此一次性归 1；工坊修复本来
+// 也把它置 1，与运行期语义一致。必须靠 KV 标记保证只执行一次，否则玩家
+// 通过工坊修到损坏之后又被复活。
+func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, error) {
+	_, done, err := s.DB.KVGet(ctx, rodHandleDurabilityMigrationKey)
+	if err == nil && done {
+		return 0, nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("读取手把节耐久迁移标记: %w", err)
+	}
+	rows, err := s.DB.SQL.QueryContext(ctx, `SELECT guid FROM item WHERE wire_class=?`, "cnolibojkao")
+	if err != nil {
+		return 0, err
+	}
+	var guids []string
+	for rows.Next() {
+		var guid string
+		if err := rows.Scan(&guid); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		guids = append(guids, guid)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	fixed, skipped := 0, 0
+	for _, guid := range guids {
+		row, rerr := s.DB.GetItemByGUID(ctx, guid)
+		if rerr != nil || row == nil {
+			skipped++
+			continue
+		}
+		fields, ferr := FieldsFromJSON(row.FieldsJSON)
+		if ferr != nil {
+			skipped++
+			continue
+		}
+		idx := fieldIdxByCS(row.WireClass, "ofpkgghjmmf")
+		if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+			skipped++
+			continue
+		}
+		child := fields[idx].Val
+		if child.Kind != proto.KindObj || reelChildDurability(child) >= 1 {
+			continue
+		}
+		if !setReelChildDurability(child, 1) {
+			skipped++
+			continue
+		}
+		bumpCreatedTicks(fields, row.WireClass)
+		fj, jerr := FieldsToJSON(fields)
+		if jerr != nil {
+			skipped++
+			continue
+		}
+		if uerr := s.DB.UpdateItemFields(ctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); uerr != nil {
+			return fixed, uerr
+		}
+		fixed++
+	}
+	if err := s.DB.KVSet(ctx, rodHandleDurabilityMigrationKey, "done"); err != nil {
+		return fixed, fmt.Errorf("写入手把节耐久迁移标记: %w", err)
+	}
+	if skipped > 0 && s.log != nil {
+		// 打出来才能分清「本来就没竿」与「全被跳过」。
+		s.log.Warn("手把节耐久归位跳过了部分竿", "rods_fixed", fixed, "rods_skipped", skipped, "scanned", len(guids))
+	}
+	return fixed, nil
+}
+
 // migrateLegacyZeroDragForce 处理升级前的存量零值摩擦片。
 //
 // 旧实现把 csDragForce=0 当成"未初始化"，每次打滑都从零件定义重算，因此
@@ -228,6 +309,13 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		return fmt.Errorf("物品物理状态修复：拟饵钩槽迁移: %w", err)
 	} else if fixed > 0 {
 		s.log.Info("拟饵钩槽迁移完成", "lures_fixed", fixed)
+	}
+	// 旧物化把竿根 f1 手把节的耐久抄成建竿时的竿本体耐久，磨损过的老档会
+	// 永久带着偏低的断竿门槛。手把节官服不磨损，归 1 才是正确初值。
+	if fixed, err := s.migrateLegacyRodHandleDurability(ctx); err != nil {
+		return fmt.Errorf("物品物理状态修复：手把节耐久迁移: %w", err)
+	} else if fixed > 0 {
+		s.log.Info("手把节耐久归位完成", "rods_fixed", fixed)
 	}
 	// 拟饵 f1 归位与活动钩下标回填由启动迁移 00104 统一处理：
 	// 建 lure_state 从表、从旧 f1 回填下标、f1 改写为物理值 1.0f，

@@ -71,8 +71,7 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 		t.Fatalf("显式空数组应清空自身热点，实得 %v", rows[0].FixedPoints)
 	}
 	// 显式提供空数组同样清空同科临时点（recomputeGroupShared 移出科组时走这条）。
-	// 四列拆标记后，清空 shared 要置 SharedPointsProvided（整行保存由 UnmarshalJSON
-	// 见到 zone_shared_points 键自动置位）。
+	// 四列拆标记后清空 shared 要置 SharedPointsProvided（整行保存由 UnmarshalJSON 置位）。
 	intent := FishPaint{Loc: "lake", FishKey: "carp", Mode: "area", Weight: 20,
 		Color: "#fff", Enabled: true, ZoneEnabled: true,
 		DepthBands: [][2]float64{{0, 10}}, SharedPointsProvided: true}
@@ -85,10 +84,10 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 	}
 }
 
-// TestActivitySourceTunable 锁定 L0 开关：store 读路径按 tunable 给 ActivitySource
-// 赋值；默认（缺种子/auto）为 auto，切到 band 后 WeightAt 走纯深度带口径。
-func TestActivitySourceTunable(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "activity-source.db"))
+// TestClearFixedPointsViaJSONBody 锁定审核 P2-1 真实路径：编辑器 cfgBody 整行保存
+// 走 JSON decode，删空热点后带 zone_fixed_points:[]，store 不得用库内旧点回填。
+func TestClearFixedPointsViaJSONBody(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "clear-fixedpoints-json.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,21 +96,58 @@ func TestActivitySourceTunable(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 30,
-		Color: "#fff", Enabled: true, DepthBands: [][2]float64{{0, 5}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+
+	// 先落一条带两个热点的鱼。
+	seed := FishPaint{Loc: "lake", FishKey: "carp", Mode: "area", Weight: 20,
+		Color: "#fff", Enabled: true, ZoneEnabled: true, DepthBands: [][2]float64{{0, 10}},
+		FixedPointsProvided: true,
+		FixedPoints: []paint.FixedPoint{
+			{X: 100, Z: 100, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+			{X: 200, Z: 200, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+		}}
+	if err := db.SaveFishPaint(ctx, &seed, "test"); err != nil {
 		t.Fatal(err)
 	}
-	rows, _ := db.ListFishPaint(ctx, "lake")
-	if rows[0].ActivitySource != paint.ActivitySourceAuto {
-		t.Fatalf("默认应为 auto，实得 %q", rows[0].ActivitySource)
+
+	// 模拟 cfgBody：显式带 zone_fixed_points:[]，先经 JSON decode。
+	var body FishPaint
+	if err := json.Unmarshal([]byte(`{"loc":"lake","fish_key":"carp","mode":"area","weight":20,
+		"color":"#fff","enabled":true,"zone_enabled":true,"zone_depth_bands":[[0,10]],
+		"zone_fixed_points":[]}`), &body); err != nil {
+		t.Fatal(err)
 	}
-	if err := db.TunableSet(ctx, paint.FishPaintActivitySourceKey, paint.ActivitySourceBand, "test"); err != nil {
+	if !body.FixedPointsProvided {
+		t.Fatal("JSON 带 zone_fixed_points 应置 FixedPointsProvided=true")
+	}
+	if err := db.SaveFishPaint(ctx, &body, "test"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("读回失败: rows=%d err=%v", len(rows), err)
+	}
+	if len(rows[0].FixedPoints) != 0 {
+		t.Fatalf("整行保存带空数组应清空自身热点，实得 %v", rows[0].FixedPoints)
+	}
+
+	// 反向：老前端不带该键的整行保存仍回填旧点（保护数据）。
+	if err := db.SaveFishPaint(ctx, &seed, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var legacy FishPaint
+	if err := json.Unmarshal([]byte(`{"loc":"lake","fish_key":"carp","mode":"area","weight":20,
+		"color":"#fff","enabled":true,"zone_enabled":true,"zone_depth_bands":[[0,10]]}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if legacy.FixedPointsProvided {
+		t.Fatal("不带 zone_fixed_points 应保持 FixedPointsProvided=false")
+	}
+	if err := db.SaveFishPaint(ctx, &legacy, "test"); err != nil {
 		t.Fatal(err)
 	}
 	rows, _ = db.ListFishPaint(ctx, "lake")
-	if rows[0].ActivitySource != paint.ActivitySourceBand {
-		t.Fatalf("切 band 后应为 band，实得 %q", rows[0].ActivitySource)
+	if len(rows[0].FixedPoints) != 2 {
+		t.Fatalf("不带该键应回填库内旧点（2 个），实得 %v", rows[0].FixedPoints)
 	}
 }
 
@@ -187,8 +223,8 @@ func TestReplaceFishPaintLocRespectsProvided(t *testing.T) {
 	}
 }
 
-// TestClearInvisibleColsViaJSONBody 锁定审核 P2-1 的四列系统性口径：
-// 整行保存经 JSON decode 后显式带空数组/0 的四列都能真正清空，不被库内旧值回填。
+// TestClearInvisibleColsViaJSONBody 锁定四列系统性口径：整行保存经 JSON decode
+// 显式带空数组/0 的四列都能真正清空，不被库内旧值回填。
 func TestClearInvisibleColsViaJSONBody(t *testing.T) {
 	db, err := Open(filepath.Join(t.TempDir(), "clear-invisible-cols.db"))
 	if err != nil {
@@ -208,7 +244,6 @@ func TestClearInvisibleColsViaJSONBody(t *testing.T) {
 	if err := db.SaveFishPaint(ctx, &seed, "test"); err != nil {
 		t.Fatal(err)
 	}
-
 	var body FishPaint
 	if err := json.Unmarshal([]byte(`{"loc":"lake","fish_key":"carp","mode":"global","weight":20,"color":"#fff","enabled":true,
 		"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}`), &body); err != nil {

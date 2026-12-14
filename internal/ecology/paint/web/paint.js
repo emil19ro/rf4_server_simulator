@@ -45,16 +45,14 @@ async function coreHooks(scope) {
 const CELL = 8;             // 8 米细格
 // 格坐标绝对护栏（±8192 格 = ±65536 米），与后端 store.FishCellAbsMax 一致。
 // 纸地图原点可为负（如 Kirzah River -500,-500），大图跨度可达 3000 米，
-// 所以不能用 fish_active_zone_span（0..127）当地图边界来过滤热点区域。
+// 地图边界按地图实际尺寸算，不拿固定格数当边界。
 const CELL_ABS_MAX = 8192;
 const SIZE = 2048;
 const PALETTE = ['#ff6b6b', '#ff9f43', '#ffd93d', '#6bcB77', '#4d96ff', '#9b59b6', '#00d2d3', '#f368e0', '#a3e635', '#fd7e14', '#20c997', '#e83e8c'];
 const PALETTE_LABEL = [t('admin.ecology.text_000'), t('admin.ecology.text_001'), t('admin.ecology.text_002'), t('admin.ecology.text_003'), t('admin.ecology.text_004'), t('admin.ecology.text_005'), t('admin.ecology.text_006'), t('admin.ecology.text_007'), t('admin.ecology.text_008'), t('admin.ecology.text_009'), t('admin.ecology.text_010'), t('admin.ecology.text_011')];
-// deep 模式在后端仍受支持（area.go 的 ActivityArea / types.go 的 Validate）；
-// 现网与备份库 deep 行均为 0，但 PR-3 单独合入窗口里老库可能还有 deep 鱼。
-// 保留模式名，让列表不显示 undefined；cfgBody/reload round-trip deep_min_m，
-// 避免「只改权重/热点」就把旧 15m/20m 阈值静默归一成 8。
-const MODE_NAME = { global: t('admin.ecology.text_012'), deep: t('admin.ecology.text_013'), area: t('admin.ecology.text_014') };
+// 模式名仅 global/area：深水模式及其阈值字段已随 PR-4 旧模型删除
+// （Validate 只接受 global/area，00116 迁移把旧深水行归一为 global）。
+const MODE_NAME = { global: t('admin.ecology.text_012'), area: t('admin.ecology.text_014') };
 // 水域标记：kind 仅用于数据分组与保存，渲染不再按 kind 分色；颜色深浅表达的是
 // 编辑器绘制刻度（非真实水深，真源见 cast_water_depth.go，仅 level_001_lake）。
 const WATER = [
@@ -68,8 +66,8 @@ const WATER_COLOR = Object.fromEntries(WATER.map((w) => [w.key, w.color]));
 // 水域只读化开关：false = 水域视图只读展示（无画笔/橡皮/保存/清空，动作栏只留导入导出）。
 // 恢复编辑时改成 true，函数体均保留，无需重写逻辑。
 const WATER_EDIT_ENABLED = false;
-// 水域渲染：蓝的深浅 = 编辑器刻度（当前 1–255），不再按 kind 分色。
-// PR-4 厘米化时必须与 fish_water_mask.depth ×100 迁移同批把 255 改成 25500，禁止写死 /255。
+// 水域渲染：蓝的深浅 = 编辑器米制刻度（1–255，float64 精度到厘米），不再按 kind 分色。
+// 这是编辑器刻度、不是真实水深（真源只有图一毫米网格）；归一分母固定用常量，禁止写死 /255。
 const WATER_DEPTH_MAX = 255;
 // 水域页固定半透明，保留地图底图可见；鱼群页作为叠加层再压低一档。
 // alpha 与深度无关：深度只决定蓝的深浅，避免透明度和颜色两套刻度互相干扰。
@@ -202,7 +200,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     waterEdit: initialView === 'water',
     water: new Map(), waterKind: 'river', waterDepth: 20, waterDirty: false,
     // 与后端下发的名义全域格数同源（paint / water 接口）；水域格只读自服务端。
-    zoneSpan: 128,
     // 本图最深处（米）：深度计的底端刻度，来自 /api/fish/water 的 max_depth。
     mapMaxDepth: 0,
     // 钓法真源：鱼获表的钓组统计（float/bottom/lure/other），热点形状按它定。
@@ -265,9 +262,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   function cfgBody(key, cfg) {
     return { loc, fish_key: key, mode: cfg.mode, weight: cfg.weight, color: cfg.color,
       enabled: true, group: cfg.group || '', zone_enabled: cfg.zoneEnabled !== false,
-      // 旧 deep 行的深水阈值原样回传：后端 Validate 会把缺失/0 归一为 8，
-      // 只改权重或热点时不能顺手把历史 15m/20m 阈值重置掉（PR-3 兼容期）。
-      deep_min_m: cfg.deepMinM || 0,
       // 水深活动带：生态编辑页现在也负责显示/调整，必须原样回传，否则保存会把带子抹掉。
       zone_depth_bands: cfg.depthBands || [],
       // 最爱水层（米，0=未设置）：深度计上那根白色高亮横条拖出来的值。
@@ -1434,7 +1428,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         if (S.water.delete(ck)) changed = true;
       } else {
         const prev = S.water.get(ck);
-        const depth = Math.max(1, Math.min(255, Math.round(S.waterDepth)));
+        // 米制浮点刻度，保留厘米精度（两位小数）；不取整成整数米。
+        const depth = Math.max(1, Math.min(WATER_DEPTH_MAX, Math.round(Number(S.waterDepth) * 100) / 100));
         if (!prev || prev.kind !== kind || prev.depth !== depth || prev.band !== S.waterBand) {
           S.water.set(ck, { kind, depth, band: S.waterBand });
           changed = true;
@@ -1448,7 +1443,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   function freshCfg(key) {
     const preset = fishPresetW.get(key);
     const init = preset ? preset : Math.max(1, Math.round(W_MAX / 2));
-    const cfg = { mode: 'global', persistedMode: 'global', weight: clampW(init), color: autoColor(key), touched: false, persisted: false, group: '', zoneEnabled: false, deepMinM: 8, depthBands: [], prefDepth: 0, hotspots: [], sharedHotspots: [] };
+    const cfg = { mode: 'global', persistedMode: 'global', weight: clampW(init), color: autoColor(key), touched: false, persisted: false, group: '', zoneEnabled: false, depthBands: [], prefDepth: 0, hotspots: [], sharedHotspots: [] };
     // 给地图新增一条鱼：立刻按本图活跃水层 × 本图最深处换算一份水层数据带上。
     // 水层数据按 (地图,鱼) 独立存 cfg，同名鱼换到别的地图会按那张图另算一份，互不覆盖。
     const def = layerDepthDefaults(key);
@@ -2436,8 +2431,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       if (seq !== waterLoadSeq) return;
       S.water.clear();
       for (const c of (d.rows || [])) S.water.set(cellKey(c.gx, c.gz), { kind: c.kind, depth: c.depth, band: Number.isInteger(c.band) ? c.band : -1 });
-      // 下界与后端 ActiveZoneSpan / 判鱼侧 paint.ZoneSide(=3) 一致。
-      if (Number.isFinite(Number(d.span)) && Number(d.span) >= 3) S.zoneSpan = Number(d.span);
       // 深度计底端：用服务端按已落库水域算出的本图最深值，前端不自行推算。
       S.mapMaxDepth = Number(d.max_depth) > 0 ? Number(d.max_depth) : 0;
     } catch (e) { /* 水深未加载：保持 0，尺子显示未加载，不画假刻度 */ }
@@ -3038,7 +3031,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     ]);
     S.boosts = boostData && boostData.rows ? boostData.rows : {};
     S.boostBase = Math.max(1, Number(tunableData && tunableData.fish_hotspot_boost_base) || BOOST_BASE_DEFAULT);
-    if (Number.isFinite(Number(data.span)) && Number(data.span) >= 3) S.zoneSpan = Number(data.span);
     fishPresetW.clear();
     for (const [key, w] of Object.entries(data.presets || {})) fishPresetW.set(key, Number(w));
     S.cfg.clear();
@@ -3063,8 +3055,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         // 编辑都会把全库鱼全量回写——只改几条鱼却批量固化浅水档就是这么来的。
         touched: false, persisted: true,
         group: p.group || '', zoneEnabled, depthBands, prefDepth: Number(p.zone_pref_depth) || 0,
-        // 旧 deep 行的阈值必须进 cfg 并随 cfgBody 原样回传（见 cfgBody 注释）。
-        deepMinM: Number(p.deep_min_m) || 0,
+        // 深水模式及其阈值字段已随 PR-4 旧模型删除（00116 把旧深水行归一为
+        // global），不再从后端读该字段；保留 apiRead/401 草稿保护来自 #751。
         hotspots: Array.isArray(p.zone_fixed_points) ? p.zone_fixed_points.map((f) => readHotspot(f, p.fish_key)) : [],
         // 同科临时热点：按正常热点参与面积/预算/折算，移出同科由后端自动清空。
         sharedHotspots: Array.isArray(p.zone_shared_points) ? p.zone_shared_points.map((f) => readHotspot(f, p.fish_key)) : [] });

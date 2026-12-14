@@ -91,12 +91,3 @@ func DefaultHotspotBoost(base, dielSum float64) float64 {
 	}
 	return math.Round(base/dielSum*100) / 100
 }
-
-// HotspotBoostFor 返回该鱼的热点倍率与稀有度档位（普通档用缺省基础值 15）：
-// 档位基础值 ÷ 昼夜四项和，保留两位小数，作为固定值落库/下发。
-// 需要逐鱼可调基础值时，调用方用 BoostBaseForWeight + DefaultHotspotBoost 自行组装。
-func HotspotBoostFor(weight float64, dielCurve string) (float64, int64) {
-	rarity := RarityClassForWeight(weight)
-	boost := DefaultHotspotBoost(BoostBaseForRarity(rarity, DefaultBoostBase), DielCurveSum(dielCurve))
-	return boost, rarity
-}

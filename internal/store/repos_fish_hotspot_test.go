@@ -4,6 +4,8 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
+
+	"rf4server/internal/ecology/paint"
 )
 
 func TestUpdateFishActiveBoostValueKeepsRarity(t *testing.T) {
@@ -45,7 +47,7 @@ func TestUpdateFishActiveBoostValueKeepsRarity(t *testing.T) {
 	}
 }
 
-func TestTrimGlobalHotspotsToWater(t *testing.T) {
+func TestTrimHotspotsToWaterUsesFixedPoints(t *testing.T) {
 	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "hotspot-trim.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
 	if err != nil {
 		t.Fatal(err)
@@ -55,24 +57,28 @@ func TestTrimGlobalHotspotsToWater(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	// 全域鱼两个热点：一个在水内 (1,2)，一个水外 (9,9)；区域鱼热点不参与裁剪。
-	global := FishPaint{Loc: "trim-loc", FishKey: "globalfish", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8,
-		ZoneEnabled: true, ZoneCells: [][2]int{{1, 2}, {9, 9}}}
-	if err := db.SaveFishPaint(ctx, &global, "test"); err != nil {
+	// 自身热点：一个在水内格心 (12,4)，一个水外格心 (76,76)；同科临时点也有一外一内。
+	gp := FishPaint{Loc: "trim-loc", FishKey: "globalfish", Mode: "global", Weight: 20, Color: "#fff",
+		Enabled: true, ZoneEnabled: true,
+		FixedPoints:  []paint.FixedPoint{{X: 12, Z: 4, Radius: 5}, {X: 76, Z: 76, Radius: 5}},
+		SharedPoints: []paint.FixedPoint{{X: 20, Z: 4, Radius: 5, Source: "group_shared"}, {X: 84, Z: 4, Radius: 5, Source: "group_shared"}}}
+	if err := db.SaveFishPaint(ctx, &gp, "test"); err != nil {
 		t.Fatal(err)
 	}
-	area := FishPaint{Loc: "trim-loc", FishKey: "areafish", Mode: "area", Weight: 20, Color: "#fff", DeepMinM: 8,
-		Cells: [][3]int{{1, 2, 10}, {2, 2, 10}, {3, 3, 10}}, ZoneEnabled: true, ZoneCells: [][2]int{{1, 2}, {3, 3}}}
+	// 区域鱼同样按固定点裁剪，不再有 mode=="area" 早退。
+	area := FishPaint{Loc: "trim-loc", FishKey: "areafish", Mode: "area", Weight: 20, Color: "#fff",
+		Enabled: true, ZoneEnabled: true, DepthBands: [][2]float64{{0, 30}},
+		FixedPoints: []paint.FixedPoint{{X: 12, Z: 4, Radius: 5}, {X: 76, Z: 76, Radius: 5}}}
 	if err := db.SaveFishPaint(ctx, &area, "test"); err != nil {
 		t.Fatal(err)
 	}
-	water := []WaterCell{{GX: 1, GZ: 2, Kind: "river", Depth: 20}}
-	fishes, cells, err := db.TrimGlobalHotspotsToWater(ctx, "trim-loc", water, "test")
+	water := []WaterCell{{GX: 1, GZ: 0, Kind: "river", Depth: 20}, {GX: 2, GZ: 0, Kind: "river", Depth: 20}}
+	fishes, points, err := db.TrimGlobalHotspotsToWater(ctx, "trim-loc", water, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if fishes != 1 || cells != 1 {
-		t.Fatalf("trim result = fish %d cells %d", fishes, cells)
+	if fishes != 2 || points != 3 {
+		t.Fatalf("trim result = fish %d points %d", fishes, points)
 	}
 	rows, err := db.ListFishPaint(ctx, "trim-loc")
 	if err != nil {
@@ -82,34 +88,17 @@ func TestTrimGlobalHotspotsToWater(t *testing.T) {
 	for _, p := range rows {
 		byKey[p.FishKey] = p
 	}
-	if len(byKey["globalfish"].ZoneCells) != 1 || byKey["globalfish"].ZoneCells[0] != [2]int{1, 2} {
-		t.Fatalf("global hotspots not trimmed: %+v", byKey["globalfish"].ZoneCells)
+	if len(byKey["globalfish"].FixedPoints) != 1 || byKey["globalfish"].FixedPoints[0].X != 12 {
+		t.Fatalf("global fixed points not trimmed: %+v", byKey["globalfish"].FixedPoints)
 	}
-	if len(byKey["areafish"].ZoneCells) != 2 {
-		t.Fatalf("area hotspots must be untouched: %+v", byKey["areafish"].ZoneCells)
+	if len(byKey["globalfish"].SharedPoints) != 1 || byKey["globalfish"].SharedPoints[0].X != 20 {
+		t.Fatalf("shared points not trimmed: %+v", byKey["globalfish"].SharedPoints)
+	}
+	if len(byKey["areafish"].FixedPoints) != 1 || byKey["areafish"].FixedPoints[0].X != 12 {
+		t.Fatalf("area fixed points must be trimmed too: %+v", byKey["areafish"].FixedPoints)
 	}
 	// 水域为空 → 全图皆水域，不裁剪。
 	if f, c, err := db.TrimGlobalHotspotsToWater(ctx, "trim-loc", nil, "test"); err != nil || f != 0 || c != 0 {
 		t.Fatalf("empty water should skip trim: %d %d %v", f, c, err)
-	}
-}
-
-func TestTrimDeepHotspotBelowThreshold(t *testing.T) {
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "hotspot-deep-trim.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "deep-loc", FishKey: "deepfish", Mode: "deep", Weight: 20, Color: "#fff",
-		DeepMinM: 15, Enabled: true, ZoneEnabled: true, ZoneCells: [][2]int{{1, 1}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
-	}
-	if fishes, cells, err := db.TrimGlobalHotspotsToWater(ctx, "deep-loc", []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 10}}, "test"); err != nil || fishes != 1 || cells != 1 {
-		t.Fatalf("deep trim = fish %d cells %d err=%v", fishes, cells, err)
 	}
 }

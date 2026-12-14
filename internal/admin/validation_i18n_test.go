@@ -78,13 +78,8 @@ func TestRecordAndActivityErrorSources(t *testing.T) {
 	for _, tc := range []struct{ body, key string }{
 		{`{"uid":1000001,"level":"level_test","changes":[{"fish_key":"test-fish","grade":5}]}`, "admin.record_validation.grade"},
 		{`{"uid":1000001,"level":"level_test","changes":[{"fish_key":"test-fish","grade":1,"weight_g":4294967296}]}`, "admin.record_validation.weight"},
-		{`{"loc":"lake","fish_key":"test-fish","temp_weight":1}`, "admin.ecology.active_snapshot_missing"},
 	} {
-		path := "/api/players/records"
-		if tc.key == "admin.ecology.active_snapshot_missing" {
-			path = "/api/fish/active-zones/update"
-		}
-		code, body := call("POST", path, tc.body)
+		code, body := call("POST", "/api/players/records", tc.body)
 		if code != 400 {
 			t.Fatalf("HTTP %d: %s", code, body)
 		}

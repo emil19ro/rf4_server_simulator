@@ -82,28 +82,8 @@ func (b *paintBridge) FishPaintGroupKeys(ctx context.Context, loc, group, exclud
 	return b.s.db.FishPaintGroupKeys(ctx, loc, group, exclude)
 }
 
-func (b *paintBridge) SetFishPaintZoneConfigs(ctx context.Context, loc string, items []paint.ZoneConfigItem) error {
-	return b.s.db.SetFishPaintZoneConfigs(ctx, loc, items)
-}
-
-func (b *paintBridge) SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys []string, mode string, points [][2]int) error {
-	return b.s.db.SetFishPaintZoneConfigForKeys(ctx, loc, keys, mode, points)
-}
-
 func (b *paintBridge) SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool) error {
 	return b.s.db.SetFishPaintZoneEnabled(ctx, loc, fishKey, enabled)
-}
-
-func (b *paintBridge) GetGlobalZonePoints(ctx context.Context, loc string) (paint.GlobalZonePoints, error) {
-	return b.s.db.GetGlobalZonePoints(ctx, loc)
-}
-
-func (b *paintBridge) SaveGlobalZonePoints(ctx context.Context, g *paint.GlobalZonePoints, by string) error {
-	return b.s.db.SaveGlobalZonePoints(ctx, g, by)
-}
-
-func (b *paintBridge) ClearGlobalZonePoints(ctx context.Context, loc string) error {
-	return b.s.db.ClearGlobalZonePoints(ctx, loc)
 }
 
 func (b *paintBridge) ListFishWaterCells(ctx context.Context, loc string) ([]paint.WaterCell, error) {
@@ -116,18 +96,6 @@ func (b *paintBridge) ReplaceFishWaterCells(ctx context.Context, loc string, cel
 
 func (b *paintBridge) TrimGlobalHotspotsToWater(ctx context.Context, loc string, cells []paint.WaterCell, by string) (int, int, error) {
 	return b.s.db.TrimGlobalHotspotsToWater(ctx, loc, cells, by)
-}
-
-func (b *paintBridge) ListFishActiveZones(ctx context.Context) ([]paint.FishActiveZone, error) {
-	return b.s.db.ListFishActiveZones(ctx)
-}
-
-func (b *paintBridge) UpdateFishActiveZoneEdit(ctx context.Context, loc, fishKey string, tempWeight *float64, cells, centers *[][2]int) error {
-	return b.s.db.UpdateFishActiveZoneEdit(ctx, loc, fishKey, tempWeight, cells, centers)
-}
-
-func (b *paintBridge) ClearFishActiveZoneManual(ctx context.Context, loc string) error {
-	return b.s.db.ClearFishActiveZoneManual(ctx, loc)
 }
 
 func (b *paintBridge) UpdateFishBoost(ctx context.Context, loc, fishKey string, boost float64, source string) error {

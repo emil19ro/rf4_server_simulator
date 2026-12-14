@@ -9,13 +9,12 @@ import (
 	"rf4server/internal/store"
 )
 
-// 鱼群画笔分布（以鱼为中心）：后台给每条鱼在水域里配一种分布模式，
+// 鱼群画笔分布（以鱼为中心）：后台给每条鱼配深度带/全域/深水模式，
 // 判鱼时作为逐鱼权重覆盖层，作用在图区名册之后。没配画笔的鱼完全不受影响。
 //
-// 落点水深 c.spotEnv.DepthM 是服务端按 (loc,spot,x,z) 哈希生成的模拟值
-// （无客户端水深栅格图），deep 模式据此与 deep_min_m 阈值比较。
-// area 模式落点按 8m 细格取该鱼涂色权重；同一格没涂 → 该鱼在此不出。
-// 一鱼多格可各带不同权重（同格后涂覆盖先涂由 store 归一化保证）。
+// PR-4 判鱼链只走 WeightAt：热区一律按固定点+半径生效，活动区按深度带判定。
+// 水层判定深度只认 c.depthCM（厘米，/100 转米）或图一毫米真源 measuredWaterDepthM；
+// c.spotEnv.DepthM 是按 (loc,spot,x,z) 哈希生成的模拟值，不作水层判据。
 
 const (
 	fishPaintCellM    = paint.CellM // 8 米细格（原区域 40m 的 1/5）
@@ -68,8 +67,22 @@ func (s *Server) invalidateFishPaint() {
 // weight 是 1..该图预设上限（loc_fish.catches 最大值，后台 FishPaintWeightLimit 给出），
 // 直接作为相对权重乘子（同一水域各鱼之间按值竞争，越高越多）。上限只取预设的最大值，
 // 不照搬预设权重的分布。
+// fishPaintDepthM 返回画笔层判定用的水深（米）与是否已知。
+// 只认客户端钓深 c.depthCM（厘米 /100 转米）和图一毫米真源 measuredWaterDepthM；
+// spotEnv.DepthM 是坐标哈希模拟值，禁止作水层判据。
+func fishPaintDepthM(c fishRollContext) (float64, bool) {
+	if c.depthCM > 0 {
+		return float64(c.depthCM) / 100, true
+	}
+	if c.measuredWaterDepthM > 0 {
+		return c.measuredWaterDepthM, true
+	}
+	return 0, false
+}
+
 func fishPaintWeightFor(p store.FishPaint, c fishRollContext) float64 {
-	return paint.WeightAt(p, c.x, c.z, c.hasPos, c.spotEnv.Known, c.spotEnv.DepthM)
+	depthM, known := fishPaintDepthM(c)
+	return paint.WeightAt(p, known, depthM)
 }
 
 // applyFishPaint 把画笔分布作为逐鱼权重覆盖层作用到候选上：

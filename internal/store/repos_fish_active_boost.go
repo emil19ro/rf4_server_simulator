@@ -197,7 +197,7 @@ func (d *DB) defaultBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string
 // 后台手改过的行 source 不是 fish_config_all*，必须保持原值。
 func (d *DB) refreshAutoFishActiveBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string, weight float64) error {
 	// 与启动时全量重算、逐鱼重算同一口径：普通档基础值取 tunable/逐鱼 boost_base，
-	// 不再用 HotspotBoostFor 写死缺省 15，否则保存一条鱼会把 administrator 设过的
+	// 不能写死缺省基础值，否则保存一条鱼会把 administrator 设过的
 	// 逐鱼基础值打回 15。全部查询走 tx，避免单连接库上跨连接死锁。
 	boost, rarityClass := d.defaultBoostTx(ctx, tx, loc, fishKey, weight)
 	_, err := tx.ExecContext(ctx, `

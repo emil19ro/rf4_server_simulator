@@ -14,43 +14,26 @@ import (
 	"strings"
 )
 
-// 活动区口径开关（tunable fish_paint_activity_source）：
-//   - auto（默认，PR-1~PR-3 兼容期）：涂格优先、深度带回落，老库行为零变化；
-//   - band：只看深度带，涂格视为旧口径残留；PR-3 末尾回填数据后切过去验证，
-//     PR-4 删掉 auto 分支与旧列后只留 band 语义。
-//
-// 字段不序列化、不落库，只由 store 读 fish_paint 时按 tunable 赋值，供 WeightAt 分支。
-const (
-	ActivitySourceAuto = "auto"
-	ActivitySourceBand = "band"
-
-	// FishPaintActivitySourceKey 是开关对应的 tunable key。
-	FishPaintActivitySourceKey = "fish_paint_activity_source"
-)
+// WaterDepthMaxM 是编辑器水域刻度上限（米制，float64 精度到厘米）。
+// 不是 ×100 厘米刻度，也不是真实水深（真源只有图一毫米网格）。
+const WaterDepthMaxM = 255.0
 
 // FishPaint 是一条鱼在某水域的画笔配置。
-// mode: global 全域 / deep 深水 / area 区域涂色。
-// cells 为 8 米细格的 [][3] 元组：{gx, gz, weight}。
+// mode: global 全域 / deep 深水 / area 深度带区域。
+// PR-4 起活动区只由 DepthBands 表达，热区只由 FixedPoints 几何表达；
+// 活动区与热区只由上述新字段表达。
 type FishPaint struct {
-	Loc         string   `json:"loc"`
-	FishKey     string   `json:"fish_key"`
-	Mode        string   `json:"mode"`
-	Weight      int      `json:"weight"`
-	Color       string   `json:"color"`
-	DeepMinM    float64  `json:"deep_min_m"`
-	Cells       [][3]int `json:"cells,omitempty"`
-	Enabled     bool     `json:"enabled"`
-	UpdatedTs   float64  `json:"updated_ts,omitempty"`
-	UpdatedBy   string   `json:"updated_by,omitempty"`
-	Group       string   `json:"group"`                 // 同组鱼共用涂色格与热点区；空=独立
-	ZoneEnabled bool     `json:"zone_enabled"`          // 每条鱼热点区总开关；关掉后不参与聚团
-	ZoneMode    string   `json:"zone_mode,omitempty"`   // 旧字段，保留兼容，不再参与排布
-	Points      [][2]int `json:"zone_points,omitempty"` // 每条鱼自身的证据点位（纯视觉）
-	// ZoneCells 是手涂热点格 [gx,gz]。区域鱼必须落在自己的活动区内，
-	// 全域鱼落在已涂水域格内；热点不得覆盖整块活动区（见 ValidateHotspot）。
-	ZoneCells [][2]int `json:"zone_cells,omitempty"`
+	Loc         string  `json:"loc"`
+	FishKey     string  `json:"fish_key"`
+	Mode        string  `json:"mode"`
+	Weight      int     `json:"weight"`
+	Color       string  `json:"color"`
+	Enabled     bool    `json:"enabled"`
+	UpdatedTs   float64 `json:"updated_ts,omitempty"`
+	UpdatedBy   string  `json:"updated_by,omitempty"`
+	Group       string  `json:"group"`        // 同组鱼共享临时热点；空=独立
+	ZoneEnabled bool    `json:"zone_enabled"` // 每条鱼热点区总开关；关掉后不参与聚团
 
-	// ===== 以下为本 PR 新增字段：只声明与提供纯计算方法，当前无任何调用方 =====
 	// 四个隐形列不带 omitempty：导出整图时即使为空也必须写出 []/0，让导入侧
 	// UnmarshalJSON 能按「键出现与否」区分「明确清空」与「老包没有这列」。
 	// 老包（v1）无这些键 → Provided=false → 回填旧值保护历史数据；新包有键
@@ -64,15 +47,11 @@ type FishPaint struct {
 	// PrefDepth 是这条鱼在这张图上的最爱水深（米）；0 = 未设置。
 	PrefDepth float64 `json:"zone_pref_depth"`
 
-	// ActivitySource 是当前活动区口径开关，json:"-" 不序列化、不落库，
-	// 由 store 读 fish_paint 时按 tunable fish_paint_activity_source 赋值；
-	// 空串等价于 auto。WeightAt 据此决定走涂格优先回落还是只看深度带。
-	ActivitySource string `json:"-"`
 	// 四个 Provided 标记本次请求是否显式携带了对应字段（即使为空数组/0）。
 	// json:"-" 不序列化。见 FishPaint.UnmarshalJSON：整行保存 decode 时按 key
 	// 出现与否置位；store 的 reconcileInvisibleCols 只回填「未携带」的列，
-	// 显式带空数组/0 就是「清空」意图，不能被库内旧值顶回来。
-	// 老前端不携带这些 key 时保持 false，仍走回填保护历史数据。
+	// 显式空数组/0 就是清空意图，不被库内旧值顶回。老前端不带 key 时保持
+	// false 走回填保护历史数据。一次覆盖四列，避免下一轮冒出深度带回填第四条。
 	FixedPointsProvided  bool `json:"-"`
 	SharedPointsProvided bool `json:"-"`
 	DepthBandsProvided   bool `json:"-"`
@@ -80,10 +59,9 @@ type FishPaint struct {
 }
 
 // UnmarshalJSON 在常规解析之外记录四个「隐形列」是否出现在本请求的 JSON 里。
-// 空数组是合法的「删空所有热点/深度带」意图，不能因为 len==0 被 store 回填；
-// 而老前端整行保存不带这些键时仍要回填保护（见 reconcileInvisibleCols）。
-// 一次覆盖四列，避免修了固定点又冒出「深度带被回填」的第四条。
-// alias 类型避免递归；FixedPoint 自身的 UnmarshalJSON 仍会正常调用。
+// 空数组/0 是合法的清空意图，不能因为 len==0 被 store 回填；老前端不带这些
+// 键时仍要回填保护（见 reconcileInvisibleCols）。alias 类型避免递归；
+// FixedPoint 自身的 UnmarshalJSON 仍会正常调用。
 func (p *FishPaint) UnmarshalJSON(data []byte) error {
 	type plain FishPaint
 	var out plain
@@ -150,67 +128,21 @@ func (fp *FixedPoint) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// GlobalZonePoints 是全域鱼共享的通用点位；与区域鱼专属点位分表存储。
-type GlobalZonePoints struct {
-	Loc       string   `json:"loc"`
-	ZoneMode  string   `json:"zone_mode"`
-	Points    [][2]int `json:"zone_points"`
-	UpdatedTs float64  `json:"updated_ts,omitempty"`
-	UpdatedBy string   `json:"updated_by,omitempty"`
-}
-
 // FishBoost 是随鱼群配置导出的单鱼热点倍率。
 type FishBoost struct {
 	Boost  float64 `json:"boost"`
 	Source string  `json:"source,omitempty"`
 }
 
-// ZoneConfigItem 是活跃区模式/固定点位的即时写入项；只改 fish_paint 的
-// zone_mode 与 zone_points_json 两列，不碰涂色、权重、分组等其它字段。
-// Mode 为空按 area 处理，便于旧调用方继续校验固定点位数量。
-type ZoneConfigItem struct {
-	FishKey    string   `json:"fish_key"`
-	Mode       string   `json:"mode,omitempty"`
-	ZoneMode   string   `json:"zone_mode"`
-	ZonePoints [][2]int `json:"zone_points"`
-}
-
-// FishPaintCell 判鱼侧使用的格子项。
-type FishPaintCell struct {
-	GX, GZ int
-	Weight int
-}
-
 // WaterCell 是画笔页手动标出的一个 8m 水域细格。
-// Kind: river / sea / pond / dead；Depth 0~255 与编辑器 alpha 对应。
+// Kind: river / sea / pond / dead；Depth 是编辑器米制刻度 0~255（float64，精度到厘米），
+// 不是真实水深（真源只有图一毫米网格），也不是 ×100 厘米刻度。
 type WaterCell struct {
-	GX    int    `json:"gx"`
-	GZ    int    `json:"gz"`
-	Kind  string `json:"kind"`
-	Depth int    `json:"depth"`
+	GX    int     `json:"gx"`
+	GZ    int     `json:"gz"`
+	Kind  string  `json:"kind"`
+	Depth float64 `json:"depth"`
 }
-
-// FishActiveZone 是一条鱼在某水域的临时活跃区快照。
-type FishActiveZone struct {
-	Loc        string   `json:"loc"`
-	FishKey    string   `json:"fish_key"`
-	Mode       string   `json:"mode"`
-	TempWeight float64  `json:"temp_weight"`
-	Cells      [][2]int `json:"cells,omitempty"`
-	Epoch      int64    `json:"epoch"`
-	ResetTs    int64    `json:"reset_ts"`
-	UpdatedTs  int64    `json:"updated_ts"`
-	Manual     bool     `json:"manual"`
-	Side       int      `json:"side"`
-	Centers    [][2]int `json:"centers,omitempty"`
-}
-
-// 活跃区模式。
-const (
-	ZoneModeRandom = "random"
-	ZoneModeFixed  = "fixed"
-	ZoneModeMixed  = "mixed"
-)
 
 // 细格与护栏常量。前端 paint.js 的 CELL/CELL_ABS_MAX 与本值同源。
 const (
@@ -219,9 +151,6 @@ const (
 	// FishWorldAbsMaxM 是 FixedPoint.X/Z 的世界坐标上限（米）。
 	// 8192 是格坐标上限（见 FishCellAbsMax），米数必须乘 CellM，不能混用。
 	FishWorldAbsMaxM = float64(FishCellAbsMax) * CellM
-	ZoneCellM        = 8.0
-	ZoneSide         = 3
-	ZoneDays         = int64(3)
 )
 
 const (
@@ -234,18 +163,7 @@ const (
 	// 仍保留 AbsMaxWeight 作为结构体反序列化的粗安全网，业务写入以本上限为准。
 	PaintWeightCap = 199
 	AbsMaxWeight   = 5000
-	FixedMinPoints = 5
 )
-
-// NormalizeZoneMode 把任意输入收敛为三种合法模式之一。
-func NormalizeZoneMode(v string) string {
-	switch strings.TrimSpace(v) {
-	case ZoneModeFixed, ZoneModeMixed:
-		return strings.TrimSpace(v)
-	default:
-		return ZoneModeRandom
-	}
-}
 
 // Validate 校验画笔配置结构，并就地归一化空白值与水深缺省值。
 func (p *FishPaint) Validate() error {
@@ -255,190 +173,29 @@ func (p *FishPaint) Validate() error {
 	if len([]rune(p.Group)) > 32 {
 		return fmt.Errorf("分组名不能超过 32 字")
 	}
-	// zone_mode 是旧字段：生态化后热点区只按手涂格生效，模式不再参与排布；
-	// 保留取值兼容旧数据，但不再校验 random/fixed/mixed，也不再卡点位数。
-	p.ZoneMode = strings.TrimSpace(p.ZoneMode)
-	if p.ZoneMode == "" {
-		p.ZoneMode = ZoneModeRandom
-	}
-	// 证据点位为纯视觉标记，只校验坐标范围，不校验数量。
-	for _, pt := range p.Points {
-		if pt[0] < -FishCellAbsMax || pt[0] > FishCellAbsMax || pt[1] < -FishCellAbsMax || pt[1] > FishCellAbsMax {
-			return fmt.Errorf("证据点位坐标超出合理范围（±%d）", FishCellAbsMax)
-		}
-	}
 	if p.Loc == "" || p.FishKey == "" {
 		return fmt.Errorf("水域和鱼种不能为空")
 	}
 	switch p.Mode {
-	case "global", "deep", "area":
+	case "global", "area":
 	default:
-		return fmt.Errorf("分布模式只能是 global、deep 或 area")
+		return fmt.Errorf("分布模式只能是 global 或 area")
 	}
 	if p.Weight < 1 || p.Weight > AbsMaxWeight {
 		return fmt.Errorf("权重需在 1–%d 之间", AbsMaxWeight)
 	}
-	if p.DeepMinM <= 0 || p.DeepMinM > 500 {
-		p.DeepMinM = 8
-	}
 	if len(p.Color) > 32 {
 		return fmt.Errorf("颜色值过长")
 	}
-	// 区域鱼的活动区有两种来源：老库涂格 / 新库深度带。只要有一种就算配置了活动区。
-	// 兼容分支 PR-4 删除后，这里只保留深度带一种来源。
-	if p.Mode == "area" && len(p.Cells) == 0 && len(p.DepthBands) == 0 {
-		return fmt.Errorf("区域模式至少要涂一个格子或配置水深活动带")
-	}
-	if len(p.Cells) > MaxCells {
-		return fmt.Errorf("格子数超过上限 %d", MaxCells)
-	}
-	for _, c := range p.Cells {
-		if c[2] < 1 || c[2] > AbsMaxWeight {
-			return fmt.Errorf("格子权重需在 1–%d 之间", AbsMaxWeight)
-		}
+	// 区域鱼的活动区只由深度带表达；旧涂格与深水模式字段已删除。
+	if p.Mode == "area" && len(p.DepthBands) == 0 {
+		return fmt.Errorf("区域模式必须配置水深活动带")
 	}
 	// 固定点校验前先归一：现网库有历史脏点（少数点缺 x/z），归一会把它们回推成
 	// 合法世界坐标；不先归一会让「读→存」把历史数据误判为超范围而拒绝保存。
 	// NormalizeFixedPoints 幂等，store 两条写路径已在 Validate 前调用，这里重复无副作用。
 	p.NormalizeFixedPoints()
-	if err := p.ValidateFixedPoints(); err != nil {
-		return err
-	}
-	return p.ValidateHotspot()
-}
-
-// NormalizeCells 把 cells 归一：相同 gx,gz 取最后一条（后涂覆盖），按首次出现顺序稳定输出。
-func (p *FishPaint) NormalizeCells() {
-	last := make(map[[2]int][3]int, len(p.Cells))
-	order := make([][2]int, 0, len(p.Cells))
-	for _, c := range p.Cells {
-		k := [2]int{c[0], c[1]}
-		if _, ok := last[k]; !ok {
-			order = append(order, k)
-		}
-		last[k] = c
-	}
-	out := make([][3]int, 0, len(order))
-	for _, k := range order {
-		if c, ok := last[k]; ok {
-			out = append(out, c)
-		}
-	}
-	p.Cells = out
-}
-
-// NormalizePoints 去重固定点位，保持标注顺序。
-func (p *FishPaint) NormalizePoints() {
-	p.Points = DedupPoints(p.Points)
-}
-
-// NormalizeZoneCells 去重热点格，保持涂色顺序。
-func (p *FishPaint) NormalizeZoneCells() {
-	p.ZoneCells = DedupPoints(p.ZoneCells)
-}
-
-// ValidateHotspot 校验手涂热点：有 Cells 的区域鱼，热点必须全部落在自己的活动区格内，
-// 且不得覆盖整块活动区（至少留 1 格）；只有深度带的区域鱼没有 Cells 可对照，
-// 跳过这两条基于 Cells 的检查；全域鱼/深水鱼的热点格数只受上限约束
-// （水域归属由写入方结合水域标记校验）。空热点视为关闭，合法。
-func (p FishPaint) ValidateHotspot() error {
-	if len(p.ZoneCells) > MaxCells {
-		return fmt.Errorf("热点格数超过上限 %d", MaxCells)
-	}
-	for _, c := range p.ZoneCells {
-		if c[0] < -FishCellAbsMax || c[0] > FishCellAbsMax || c[1] < -FishCellAbsMax || c[1] > FishCellAbsMax {
-			return fmt.Errorf("热点格坐标超出合理范围（±%d）", FishCellAbsMax)
-		}
-	}
-	// 仅深度带的区域鱼没有 Cells 可对照：活动区由水深带表达，跳过下面两条
-	// 基于 Cells 的检查；坐标上限检查对所有鱼仍然生效。
-	if p.Mode == "area" && len(p.ZoneCells) > 0 && len(p.Cells) > 0 {
-		activity := map[[2]int]struct{}{}
-		for _, c := range p.Cells {
-			activity[[2]int{c[0], c[1]}] = struct{}{}
-		}
-		for _, zc := range p.ZoneCells {
-			if _, ok := activity[zc]; !ok {
-				return fmt.Errorf("区域鱼热点必须落在自己的活动区内（%d,%d 不在活动区）", zc[0], zc[1])
-			}
-		}
-		if len(p.ZoneCells) >= len(p.Cells) {
-			return fmt.Errorf("热点不得覆盖整块活动区，至少要留 1 格活动区在热点之外")
-		}
-	}
-	return nil
-}
-
-// CellsJSON / PointsJSON 供落库使用。
-func (p FishPaint) CellsJSON() string {
-	if len(p.Cells) == 0 {
-		return ""
-	}
-	b, _ := json.Marshal(p.Cells)
-	return string(b)
-}
-
-func (p FishPaint) PointsJSON() string {
-	if len(p.Points) == 0 {
-		return ""
-	}
-	b, _ := json.Marshal(p.Points)
-	return string(b)
-}
-
-// ZoneCellsJSON 供落库使用。
-func (p FishPaint) ZoneCellsJSON() string {
-	if len(p.ZoneCells) == 0 {
-		return ""
-	}
-	b, _ := json.Marshal(p.ZoneCells)
-	return string(b)
-}
-
-// Normalize 归一化全域鱼通用点位：模式空白回退 random，点位去重保序。
-func (g *GlobalZonePoints) Normalize() {
-	g.Loc = strings.TrimSpace(g.Loc)
-	g.ZoneMode = NormalizeZoneMode(g.ZoneMode)
-	g.UpdatedBy = strings.TrimSpace(g.UpdatedBy)
-	seen := map[[2]int]struct{}{}
-	out := make([][2]int, 0, len(g.Points))
-	for _, pt := range g.Points {
-		k := [2]int{pt[0], pt[1]}
-		if _, ok := seen[k]; ok {
-			continue
-		}
-		seen[k] = struct{}{}
-		out = append(out, k)
-	}
-	g.Points = out
-}
-
-// Validate 校验全域鱼通用点位；固定/混合的点位数量与区域鱼同一把尺。
-func (g *GlobalZonePoints) Validate() error {
-	g.Normalize()
-	if g.Loc == "" {
-		return fmt.Errorf("水域不能为空")
-	}
-	if g.ZoneMode == ZoneModeFixed && len(g.Points) < FixedMinPoints {
-		return fmt.Errorf("固定模式至少标注 %d 个通用点位", FixedMinPoints)
-	}
-	if g.ZoneMode == ZoneModeMixed && len(g.Points) == 0 {
-		return fmt.Errorf("固定+随机模式至少标注 1 个通用点位")
-	}
-	for _, pt := range g.Points {
-		if pt[0] < -FishCellAbsMax || pt[0] > FishCellAbsMax || pt[1] < -FishCellAbsMax || pt[1] > FishCellAbsMax {
-			return fmt.Errorf("通用点位坐标超出合理范围（±%d）", FishCellAbsMax)
-		}
-	}
-	return nil
-}
-
-func (g GlobalZonePoints) PointsJSON() string {
-	if len(g.Points) == 0 {
-		return ""
-	}
-	b, _ := json.Marshal(g.Points)
-	return string(b)
+	return p.ValidateFixedPoints()
 }
 
 // ===== 以下为本 PR 新增的热点/水深计算方法：纯新增，当前无调用方 =====

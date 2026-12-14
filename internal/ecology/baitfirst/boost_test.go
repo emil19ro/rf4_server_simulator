@@ -73,7 +73,7 @@ func TestDefaultHotspotBoostDielSumFallback(t *testing.T) {
 	}
 }
 
-func TestHotspotBoostFor(t *testing.T) {
+func TestBoostBaseAndDielCurve(t *testing.T) {
 	for _, tc := range []struct {
 		weight float64
 		curve  string
@@ -89,7 +89,8 @@ func TestHotspotBoostFor(t *testing.T) {
 		{7, `[1,0.36,0.09,0.14]`, 5.03, 2},
 		{35, `[1,1,1,1]`, 3.75, 4},
 	} {
-		boost, rarity := HotspotBoostFor(tc.weight, tc.curve)
+		rarity := RarityClassForWeight(tc.weight)
+		boost := DefaultHotspotBoost(BoostBaseForRarity(rarity, DefaultBoostBase), DielCurveSum(tc.curve))
 		t.Logf("手算核对 weight=%v curve=%s dielSum=%v base=%v boost=%v rarity=%d",
 			tc.weight, tc.curve, DielCurveSum(tc.curve), BoostBaseForRarity(rarity, DefaultBoostBase), boost, rarity)
 		if boost != tc.boost || rarity != tc.rarity {

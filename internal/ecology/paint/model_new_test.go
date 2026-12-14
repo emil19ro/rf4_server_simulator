@@ -9,36 +9,6 @@ import (
 
 // 本文件只测本 PR 新增的模型方法；旧 WeightAt/Cells 口径由既有 paint_test.go 覆盖。
 
-// TestFishPaintProvidedFlagsByJSONKey 锁定审核 P2-1 系统性口径：四个「隐形列」
-// 的 Provided 标记只由请求 JSON 是否携带该键决定，显式空数组/0 也算携带；
-// 老前端不带键时保持 false 走回填保护。
-func TestFishPaintProvidedFlagsByJSONKey(t *testing.T) {
-	cases := []struct {
-		name                       string
-		body                       string
-		fixed, shared, bands, pref bool
-	}{
-		{"none", `{"loc":"lake","fish_key":"carp"}`, false, false, false, false},
-		{"all-empty", `{"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}`, true, true, true, true},
-		{"fixed-null", `{"zone_fixed_points":null}`, true, false, false, false},
-		{"bands-only", `{"zone_depth_bands":[[1,20]]}`, false, false, true, false},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			var p FishPaint
-			if err := json.Unmarshal([]byte(c.body), &p); err != nil {
-				t.Fatal(err)
-			}
-			if p.FixedPointsProvided != c.fixed || p.SharedPointsProvided != c.shared ||
-				p.DepthBandsProvided != c.bands || p.PrefDepthProvided != c.pref {
-				t.Fatalf("Provided 标记错误: got %t/%t/%t/%t, want %t/%t/%t/%t",
-					p.FixedPointsProvided, p.SharedPointsProvided, p.DepthBandsProvided, p.PrefDepthProvided,
-					c.fixed, c.shared, c.bands, c.pref)
-			}
-		})
-	}
-}
-
 // TestFishPaintMarshalEmitsInvisibleCols 锁定导出侧前提：四个隐形列不带 omitempty，
 // 空 FishPaint 序列化后也必须写出 []/0 四个键。否则 A 服删空热点导出时该鱼包内无键，
 // B 服导入 decode 后 Provided=false，会被库内旧值顶回（真 bug：两条写入路径口径漂移）。
@@ -80,6 +50,45 @@ func TestFishPaintMarshalEmitsInvisibleCols(t *testing.T) {
 	if !p.FixedPointsProvided || !p.SharedPointsProvided || !p.DepthBandsProvided || !p.PrefDepthProvided {
 		t.Fatalf("导出包 round-trip 后 Provided 未置位: %t/%t/%t/%t",
 			p.FixedPointsProvided, p.SharedPointsProvided, p.DepthBandsProvided, p.PrefDepthProvided)
+	}
+}
+
+// TestFishPaintUnmarshalFixedPointsProvided 锁定审核 P2-1 系统性口径：整行保存 decode 后，
+// 四个隐形列哪个键出现哪个 Provided 就为 true（空数组/0/null 也算显式），store 因此
+// 不再用库内旧值回填；老前端不带键时保持 false 走回填保护。
+func TestFishPaintUnmarshalFixedPointsProvided(t *testing.T) {
+	cases := []struct {
+		name                       string
+		body                       string
+		fixed, shared, bands, pref bool
+	}{
+		{"四列空值=清空", `{"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}`, true, true, true, true},
+		{"固定点有值", `{"zone_fixed_points":[{"x":1,"z":2,"radius":4}]}`, true, false, false, false},
+		{"null 也视为显式提供", `{"zone_fixed_points":null}`, true, false, false, false},
+		{"只带深度带", `{"zone_depth_bands":[[1,20]]}`, false, false, true, false},
+		{"缺字段=老前端回填保护", `{"weight":10}`, false, false, false, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p FishPaint
+			if err := json.Unmarshal([]byte(tc.body), &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.FixedPointsProvided != tc.fixed || p.SharedPointsProvided != tc.shared ||
+				p.DepthBandsProvided != tc.bands || p.PrefDepthProvided != tc.pref {
+				t.Fatalf("Provided 标记: got %t/%t/%t/%t want %t/%t/%t/%t",
+					p.FixedPointsProvided, p.SharedPointsProvided, p.DepthBandsProvided, p.PrefDepthProvided,
+					tc.fixed, tc.shared, tc.bands, tc.pref)
+			}
+		})
+	}
+	// FixedPoint 自身的 UnmarshalJSON（XPresent/ZPresent）在 FishPaint 内仍照常调用。
+	var p FishPaint
+	if err := json.Unmarshal([]byte(`{"zone_fixed_points":[{"x":0,"z":0,"radius":4}]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.FixedPoints) != 1 || !p.FixedPoints[0].XPresent || !p.FixedPoints[0].ZPresent {
+		t.Fatalf("内层 FixedPoint 坐标标记丢失: %+v", p.FixedPoints)
 	}
 }
 
@@ -161,33 +170,28 @@ func TestNewModelEffectiveHotspots(t *testing.T) {
 	}
 }
 
-func TestNewModelWeightAtBands(t *testing.T) {
+func TestNewModelWeightAt(t *testing.T) {
 	base := FishPaint{Enabled: true, Mode: "global", Weight: 40}
-	if got := WeightAtBands(base, false, 0); got != 40 {
+	if got := WeightAt(base, false, 0); got != 40 {
 		t.Fatalf("global: %v", got)
 	}
 	base.Mode = "area"
-	if got := WeightAtBands(base, true, 5); got != 0 {
+	if got := WeightAt(base, true, 5); got != 0 {
 		t.Fatalf("area 无带应不出: %v", got)
 	}
 	base.DepthBands = [][2]float64{{2, 8}}
-	if got := WeightAtBands(base, true, 5); got != 40 {
+	if got := WeightAt(base, true, 5); got != 40 {
 		t.Fatalf("area 带内: %v", got)
 	}
-	if got := WeightAtBands(base, true, 15); got != 0 {
+	if got := WeightAt(base, true, 15); got != 0 {
 		t.Fatalf("area 带外: %v", got)
 	}
-	if got := WeightAtBands(base, false, 15); got != 40 {
+	if got := WeightAt(base, false, 15); got != 40 {
 		t.Fatalf("area 水深未知应放行: %v", got)
 	}
 	base.Enabled = false
-	if got := WeightAtBands(base, true, 5); got != -1 {
+	if got := WeightAt(base, true, 5); got != -1 {
 		t.Fatalf("disabled: %v", got)
-	}
-	// 旧 WeightAt 仍走 Cells 口径，未被本 PR 改动：确认行为保持。
-	legacy := FishPaint{Enabled: true, Mode: "area", Weight: 40, Cells: [][3]int{{3, 4, 17}}}
-	if got := WeightAt(legacy, 3*CellM+1, 4*CellM+1, true, false, 0); got != 17 {
-		t.Fatalf("旧 WeightAt 行为被改动: %v", got)
 	}
 }
 
@@ -229,7 +233,7 @@ func TestNewModelValidateNormalizesLegacyDirtyPoints(t *testing.T) {
 		t.Fatalf("缺坐标应记录为 false: %+v", fp[0])
 	}
 	p := FishPaint{Loc: "lake", FishKey: "salvel_l", Mode: "area", Weight: 40,
-		Enabled: true, Cells: [][3]int{{1, 2, 40}}, FixedPoints: fp}
+		Enabled: true, DepthBands: [][2]float64{{0, 10}}, FixedPoints: fp}
 	if err := p.Validate(); err != nil {
 		t.Fatalf("历史缺点归一后应通过 Validate: %v", err)
 	}
@@ -263,18 +267,5 @@ func TestNewModelInDepthBandReversed(t *testing.T) {
 	p := FishPaint{DepthBands: [][2]float64{{8, 2}}}
 	if !p.InDepthBand(5) || p.InDepthBand(9) {
 		t.Fatalf("反向区间应交换两端后判定: bands=%+v", p.DepthBands)
-	}
-}
-
-func TestNewModelWeightAtBandsDeep(t *testing.T) {
-	p := FishPaint{Enabled: true, Mode: "deep", Weight: 40, DeepMinM: 10}
-	if got := WeightAtBands(p, true, 20); got != 40 {
-		t.Fatalf("deep 深水应出鱼: %v", got)
-	}
-	if got := WeightAtBands(p, true, 5); got != 0 {
-		t.Fatalf("deep 浅水应不出: %v", got)
-	}
-	if got := WeightAtBands(p, false, 20); got != 0 {
-		t.Fatalf("deep 水深未知应与 WeightAt 一致返回 0: %v", got)
 	}
 }

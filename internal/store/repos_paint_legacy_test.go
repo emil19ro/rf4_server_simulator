@@ -6,11 +6,10 @@ import (
 	"math"
 	"path/filepath"
 	"testing"
-
-	"rf4server/internal/ecology/paint"
 )
 
-// 锁定 PR-1~PR-3 期间「老前端看不见的新列」在两条写入路径上都不得丢失。
+// 旧库升级路径：没有深度带/固定点数据的行，整行 upsert 时按空值处理，
+// 有数据的行必须回填，不能把已配置的活动区与热点几何抹掉。
 
 const (
 	legacyFixedPoints = `[{"gx":1,"gz":2,"active":true,"x":12.5,"z":34.5,"radius":5,"shape":"round"}]`
@@ -31,141 +30,104 @@ func openLegacyCompatDB(t *testing.T, name string) (*DB, context.Context) {
 	return db, context.Background()
 }
 
-func seedLegacyInvisibleCols(t *testing.T, db *DB, ctx context.Context) {
+func seedLegacyPaintRow(t *testing.T, db *DB, ctx context.Context) {
 	t.Helper()
-	_, err := db.SQL.ExecContext(ctx, `INSERT INTO fish_paint
-		(loc,fish_key,mode,weight,color,deep_min_m,cells_json,enabled,updated_ts,updated_by,
-		 group_name,zone_mode,zone_points_json,zone_enabled,zone_cells_json,
-		 zone_fixed_points_json,zone_depth_bands_json,zone_pref_depth,zone_shared_points_json)
-		VALUES('lake','bream','area',40,'#fff',8,'',1,0,'test','','random','',1,'',?,?,?,?)`,
+	_, err := db.SQL.ExecContext(ctx,
+		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,
+		        zone_fixed_points_json,zone_depth_bands_json,zone_pref_depth,zone_shared_points_json)
+		 VALUES('lake','bream','area',40,'#fff',1,0,'seed','',1,?,?,?,?)`,
 		legacyFixedPoints, legacyDepthBands, 3.25, legacySharedPoint)
 	if err != nil {
 		t.Fatal(err)
 	}
 }
 
-func assertLegacyInvisibleCols(t *testing.T, db *DB, ctx context.Context, tag string) {
+func assertLegacyColsKept(t *testing.T, p FishPaint) {
 	t.Helper()
-	var fixed, bands, shared string
-	var pref float64
-	err := db.SQL.QueryRowContext(ctx, `SELECT COALESCE(zone_fixed_points_json,''),
-		COALESCE(zone_depth_bands_json,''),COALESCE(zone_shared_points_json,''),zone_pref_depth
-		  FROM fish_paint WHERE loc='lake' AND fish_key='bream'`).Scan(&fixed, &bands, &shared, &pref)
-	if err != nil {
-		t.Fatal(err)
+	if len(p.DepthBands) != 1 || math.Abs(p.DepthBands[0][0]-0.05) > 1e-9 {
+		t.Fatalf("深度带丢失: %+v", p.DepthBands)
 	}
-	// 归一会重算派生 gx/gz、给共享点补 source 标记、整理 JSON 字段顺序，
-	// 因此按几何语义比较，而不是整串相等——只要点的世界坐标/半径还在就不算丢。
-	assertPointCountAndFirst := func(gotJSON, wantJSON, label string) {
-		t.Helper()
-		var got, want []paint.FixedPoint
-		if err := json.Unmarshal([]byte(gotJSON), &got); err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal([]byte(wantJSON), &want); err != nil {
-			t.Fatal(err)
-		}
-		if len(got) != len(want) {
-			t.Errorf("%s: %s 数量: got %d want %d", tag, label, len(got), len(want))
-			return
-		}
-		for i := range want {
-			if math.Abs(got[i].X-want[i].X) > 1e-6 || math.Abs(got[i].Z-want[i].Z) > 1e-6 ||
-				math.Abs(got[i].Radius-want[i].Radius) > 1e-6 {
-				t.Errorf("%s: %s[%d] 几何被改: got %+v want %+v", tag, label, i, got[i], want[i])
-				break
-			}
-		}
+	if len(p.FixedPoints) != 1 || math.Abs(p.FixedPoints[0].X-12.5) > 1e-9 {
+		t.Fatalf("固定点丢失: %+v", p.FixedPoints)
 	}
-	assertPointCountAndFirst(fixed, legacyFixedPoints, "固定点")
-	assertPointCountAndFirst(shared, legacySharedPoint, "同科共享点")
-	// 厘米精度归一会把 5.0 写成 5，按数值比，避免把格式化误判成数据丢失。
-	var gotBands, wantBands [][2]float64
-	if err := json.Unmarshal([]byte(bands), &gotBands); err != nil {
-		t.Fatal(err)
+	if len(p.SharedPoints) != 1 || p.SharedPoints[0].X != 20 {
+		t.Fatalf("同科临时点丢失: %+v", p.SharedPoints)
 	}
-	if err := json.Unmarshal([]byte(legacyDepthBands), &wantBands); err != nil {
-		t.Fatal(err)
-	}
-	if len(gotBands) != len(wantBands) {
-		t.Errorf("%s: 深度带被清: got %s want %s", tag, bands, legacyDepthBands)
-	} else {
-		for i := range wantBands {
-			if gotBands[i] != wantBands[i] {
-				t.Errorf("%s: 深度带被改: got %s want %s", tag, bands, legacyDepthBands)
-				break
-			}
-		}
-	}
-	if pref != 3.25 {
-		t.Errorf("%s: 偏爱水深被清: got %v want 3.25", tag, pref)
+	if math.Abs(p.PrefDepth-3.25) > 1e-9 {
+		t.Fatalf("偏爱水深丢失: %v", p.PrefDepth)
 	}
 }
 
-func TestReplaceFishPaintLocKeepsLegacyInvisibleCols(t *testing.T) {
-	db, ctx := openLegacyCompatDB(t, "replace-legacy-cols.db")
-	seedLegacyInvisibleCols(t, db, ctx)
+func TestSaveFishPaintBackfillsInvisibleCols(t *testing.T) {
+	db, ctx := openLegacyCompatDB(t, "legacy-save.db")
+	seedLegacyPaintRow(t, db, ctx)
+	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 41, Color: "#fff", Enabled: true}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
+	}
+	assertLegacyColsKept(t, rows[0])
+}
 
-	// 老前端导出的整图 JSON：rows 里只有它认识的字段，四列新字段一个都没有。
-	rows := []FishPaint{{
-		Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff",
-		DeepMinM: 8, Enabled: true, Cells: [][3]int{{1, 2, 40}},
-	}}
+func TestReplaceFishPaintLocKeepsInvisibleCols(t *testing.T) {
+	db, ctx := openLegacyCompatDB(t, "legacy-import.db")
+	seedLegacyPaintRow(t, db, ctx)
+	rows := []FishPaint{{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 20, Color: "#fff", Enabled: true}}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, nil, "test"); err != nil {
 		t.Fatal(err)
 	}
-	assertLegacyInvisibleCols(t, db, ctx, "整图导入")
+	got, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("rows=%d err=%v", len(got), err)
+	}
+	assertLegacyColsKept(t, got[0])
 }
 
-func TestSaveFishPaintWritesInvisibleCols(t *testing.T) {
-	// P2-1：单条保存必须能把固定点/共享点/偏爱水深真正写进库（此前 INSERT 只有 16 列）。
-	db, ctx := openLegacyCompatDB(t, "save-invisible-cols.db")
-	fp := paint.FixedPoint{X: 12.5, Z: 34.5, GX: 1, GZ: 4, Radius: 5, Shape: "round", Active: true}
-	shared := paint.FixedPoint{X: 20, Z: 30, GX: 2, GZ: 3, Radius: 4, Shape: "round", Active: true}
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff",
-		DeepMinM: 8, Enabled: true, Cells: [][3]int{{1, 2, 40}},
-		FixedPoints: []paint.FixedPoint{fp}, SharedPoints: []paint.FixedPoint{shared},
-		DepthBands: [][2]float64{{0.05, 5.0}}, PrefDepth: 3.25}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+// TestDropOldPaintColumnsNormalizesDeepMode 锁定 P3 旧库升级防御：
+// 00116 删列后 Validate 只接受 global/area，历史库的 mode='deep' 行必须
+// 在迁移里归一到 global，否则该行永久无法保存。实测现网 deep=0。
+func TestDropOldPaintColumnsNormalizesDeepMode(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 114)
+	if _, err := db.SQL.Exec(`
+		INSERT INTO fish_paint(loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled)
+		VALUES('lake','deepfish','deep',40,'#fff',1,0,'seed','',1)`); err != nil {
 		t.Fatal(err)
 	}
-	assertLegacyInvisibleCols(t, db, ctx, "单条保存新列落库")
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	var mode string
+	if err := db.SQL.QueryRow(`SELECT mode FROM fish_paint WHERE fish_key='deepfish'`).Scan(&mode); err != nil {
+		t.Fatal(err)
+	}
+	if mode != "global" {
+		t.Fatalf("deep 存量行未归一到 global: %s", mode)
+	}
 }
 
-func TestSaveFishPaintMissingInvisibleColsBackfill(t *testing.T) {
-	// P2-1 回填：老前端读到一条带四列数据的鱼，保存时不带这些字段，四列必须原样保留。
-	db, ctx := openLegacyCompatDB(t, "save-backfill-cols.db")
-	seedLegacyInvisibleCols(t, db, ctx)
-
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 41, Color: "#fff",
-		DeepMinM: 8, Enabled: true, Cells: [][3]int{{3, 4, 17}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
+func TestDropOldPaintColumnsMigration(t *testing.T) {
+	db, ctx := openLegacyCompatDB(t, "legacy-columns.db")
+	for _, col := range []string{"cells_json", "zone_cells_json", "zone_mode", "zone_points_json", "deep_min_m"} {
+		var n int
+		if err := db.SQL.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM pragma_table_info('fish_paint') WHERE name=?`, col).Scan(&n); err != nil || n != 0 {
+			t.Fatalf("旧列 %s 未删除: count=%d err=%v", col, n, err)
+		}
 	}
-	assertLegacyInvisibleCols(t, db, ctx, "单条保存缺失回填")
-}
-
-func TestSaveFishPaintLegacyCellKeepsDepthBands(t *testing.T) {
-	db, ctx := openLegacyCompatDB(t, "save-legacy-cell.db")
-	seedLegacyInvisibleCols(t, db, ctx)
-
-	// 老编辑器读到这条鱼后补涂一格：cells 非空，前端不带深度带/固定点/偏爱水深。
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff",
-		DeepMinM: 8, Enabled: true, Cells: [][3]int{{3, 4, 17}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
+	var n int
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='fish_active_zone'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("fish_active_zone 未删除: count=%d err=%v", n, err)
 	}
-	assertLegacyInvisibleCols(t, db, ctx, "老编辑器涂格保存")
-
-	// 判定优先级仍是涂格优先，保留 bands 不能改变读侧口径。
-	rows, err := db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || len(rows[0].Cells) != 1 || len(rows[0].DepthBands) != 1 {
-		t.Fatalf("涂格优先应保留双源: %+v", rows)
-	}
-	if got := paint.WeightAt(rows[0], 3*paint.CellM+1, 4*paint.CellM+1, true, false, 0); got != 17 {
-		t.Fatalf("涂格优先判定被破坏: %v", got)
+	var raw string
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT zone_depth_bands_json FROM fish_paint LIMIT 1`).Scan(&raw); err == nil {
+		var bands [][2]float64
+		if json.Unmarshal([]byte(raw), &bands) != nil {
+			t.Fatalf("深度带 JSON 损坏: %s", raw)
+		}
 	}
 }

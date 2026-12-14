@@ -393,23 +393,15 @@ var ecologyColumnMigrations = map[string][]struct {
 	column string
 	alter  string
 }{
-	"migrations/00091_fish_active_zone_manual.sql": {{
-		table: "fish_active_zone", column: "manual",
-		alter: "ALTER TABLE fish_active_zone ADD COLUMN manual INTEGER NOT NULL DEFAULT 0;",
-	}},
 	"migrations/00092_fish_paint_group.sql": {
 		{table: "fish_paint", column: "group_name",
 			alter: "ALTER TABLE fish_paint ADD COLUMN group_name TEXT NOT NULL DEFAULT '';"},
-		{table: "fish_active_zone", column: "side",
-			alter: "ALTER TABLE fish_active_zone ADD COLUMN side INTEGER NOT NULL DEFAULT 3;"},
 	},
 	"migrations/00093_fish_zone_pins.sql": {
 		{table: "fish_paint", column: "zone_mode",
 			alter: "ALTER TABLE fish_paint ADD COLUMN zone_mode TEXT NOT NULL DEFAULT 'random';"},
 		{table: "fish_paint", column: "zone_points_json",
 			alter: "ALTER TABLE fish_paint ADD COLUMN zone_points_json TEXT NOT NULL DEFAULT '';"},
-		{table: "fish_active_zone", column: "centers_json",
-			alter: "ALTER TABLE fish_active_zone ADD COLUMN centers_json TEXT NOT NULL DEFAULT '';"},
 	},
 	"migrations/00094_fish_zone_enabled.sql": {{
 		table: "fish_paint", column: "zone_enabled",

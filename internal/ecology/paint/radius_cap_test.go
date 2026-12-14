@@ -11,7 +11,7 @@ func TestClampRadiusToMap(t *testing.T) {
 	ctx := context.Background()
 
 	// 大图：半宽 1500，半径 900（旧硬夹 200 会误伤）应原样保留，超限的 1800 夹到 1500。
-	d := &zoneConfigDeps{mapHalfWidthM: 1500}
+	d := &testDeps{mapHalfWidthM: 1500}
 	p := &FishPaint{
 		Loc: "level_011_ladoga_02",
 		FixedPoints: []FixedPoint{
@@ -34,7 +34,7 @@ func TestClampRadiusToMap(t *testing.T) {
 	}
 
 	// 未知地图：ok=false，回落到保守默认档 200。
-	d2 := &zoneConfigDeps{mapHalfWidthM: 0}
+	d2 := &testDeps{mapHalfWidthM: 0}
 	p2 := &FishPaint{Loc: "unknown", FixedPoints: []FixedPoint{{X: 0, Z: 0, Radius: 500}}}
 	NewService(d2).clampRadiusToMap(ctx, p2)
 	if got := p2.FixedPoints[0].Radius; got != defaultHalfWidthM {
@@ -55,9 +55,10 @@ func TestMaxHotspotsTightened(t *testing.T) {
 
 // TestClampRadiusBeforeBudget 锁定审核 P2-3：SetFixedPoints 必须先夹半径再算休眠预算。
 // 旧顺序用超限半径把点判成超额并休眠，夹小半径后不重算 -> 留下错误的 dormant。
+// 由 PR-3（#751）引入，合并时以 PR-4 的 testDeps 为基底补回，避免门禁抓不到的顺序回退。
 func TestClampRadiusBeforeBudget(t *testing.T) {
 	ctx := context.Background()
-	d := &zoneConfigDeps{mapHalfWidthM: 8}
+	d := &testDeps{mapHalfWidthM: 8}
 	// 活动区 200 格 × 64 = 12800 m²：半径 200 的热点(125664 m²×3.75)会超额，
 	// 夹到 8 后(约 201 m²×3.75)远在预算内。
 	d.water = make([]WaterCell, 200)

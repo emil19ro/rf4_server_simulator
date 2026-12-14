@@ -183,7 +183,7 @@ func TestFishActiveBoostUsesPaintWeightFallback(t *testing.T) {
 	s, db := seedBaitRuleTest(t)
 	p := store.FishPaint{
 		Loc: "rules-test", FishKey: "c.roach", Mode: "global",
-		Weight: 4, Color: "#fff", DeepMinM: 8, Enabled: true,
+		Weight: 4, Color: "#fff", Enabled: true,
 	}
 	if err := db.SaveFishPaint(context.Background(), &p, "test"); err != nil {
 		t.Fatal(err)
@@ -223,7 +223,8 @@ func TestSetDBRefreshesAutoBoostAfterEcologyInitialization(t *testing.T) {
 	if err := db.SQL.QueryRow(`SELECT COALESCE(diel_curve,'') FROM fish_ecology WHERE fish_key='a.sleeper'`).Scan(&curve); err != nil {
 		t.Fatal(err)
 	}
-	wantBoost, wantRarity := baitfirst.HotspotBoostFor(weight, curve)
+	wantRarity := baitfirst.RarityClassForWeight(weight)
+	wantBoost := baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(wantRarity, baitfirst.DefaultBoostBase), baitfirst.DielCurveSum(curve))
 	var boost float64
 	var rarity int64
 	if err := db.SQL.QueryRow(
@@ -241,7 +242,7 @@ func TestFishActiveBoostCachePreservesManualValue(t *testing.T) {
 	s, db := seedBaitRuleTest(t)
 	p := store.FishPaint{
 		Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global",
-		Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true,
+		Weight: 50, Color: "#fff", Enabled: true,
 	}
 	if err := db.SaveFishPaint(context.Background(), &p, "test"); err != nil {
 		t.Fatal(err)
@@ -259,7 +260,7 @@ func TestFishActiveBoostCachePreservesManualValue(t *testing.T) {
 	}
 }
 
-func TestDeepHotspotOnlyCountsHabitatWater(t *testing.T) {
+func TestAreaHotspotActivityUsesDepthBands(t *testing.T) {
 	s, db := seedBaitRuleTest(t)
 	ctx := context.Background()
 	cells := []store.WaterCell{{GX: 0, GZ: 0, Kind: "river", Depth: 5}, {GX: 1, GZ: 0, Kind: "river", Depth: 20}}
@@ -269,11 +270,20 @@ func TestDeepHotspotOnlyCountsHabitatWater(t *testing.T) {
 	if err := db.ReplaceFishWaterCells(ctx, "rules-test", cells); err != nil {
 		t.Fatal(err)
 	}
-	p := store.FishPaint{Loc: "rules-test", FishKey: "c.roach", Mode: "deep", Weight: 10, DeepMinM: 15}
-	hot := map[int64]struct{}{paint.CellKey(1, 0): {}}
-	act := s.hotspotActivityOf(ctx, "rules-test", p, hot)
-	if act.total != 10 || act.hot != 10 {
-		t.Fatalf("deep hotspot activity total=%v hot=%v, want only habitat water 10/10", act.total, act.hot)
+	// 区域鱼活动区只看深度带 [15,25]：只有 GX=1 一格入分母；热点几何按固定点半径算。
+	p := store.FishPaint{Loc: "rules-test", FishKey: "c.roach", Mode: "area", Weight: 10,
+		DepthBands:  [][2]float64{{15, 25}},
+		ZoneEnabled: true,
+		FixedPoints: []paint.FixedPoint{{X: 12, Z: 4, Radius: 1, Shape: "round", Active: true}}}
+	act := s.hotspotActivityOf(ctx, "rules-test", p)
+	if math.Abs(act.total-10*paint.CellArea) > 1e-6 {
+		t.Fatalf("活动区权重和应只含一带内格: %v", act.total)
+	}
+	if math.Abs(act.hot-10*math.Pi) > 1e-6 {
+		t.Fatalf("热点权重和应按固定点圆面积: %v", act.hot)
+	}
+	if act.minCold != 10 {
+		t.Fatalf("冷格最低权重应为 10，实得 %v", act.minCold)
 	}
 }
 
@@ -390,19 +400,19 @@ func TestBaitFirstCandidateTableDenomUsesPointFish(t *testing.T) {
 		VALUES('rules-test','c.roach',30,1,'test',0),('rules-test','frog',10,1,'test',0)`); err != nil {
 		t.Fatal(err)
 	}
-	// c.roach global=300 本格在场；frog area 只涂 (99,99)。
+	// c.roach global=300 本格在场；frog area 深度带 [0,1]，本格 5 米带外。
 	roach := store.FishPaint{Loc: "rules-test", FishKey: "c.roach", Mode: "global", Weight: 300, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &roach, "test"); err != nil {
 		t.Fatal(err)
 	}
 	frog := store.FishPaint{Loc: "rules-test", FishKey: "frog", Mode: "area", Weight: 10,
-		Cells: [][3]int{{99, 99, 10}}, Color: "#fff", Enabled: true}
+		DepthBands: [][2]float64{{0, 1}}, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &frog, "test"); err != nil {
 		t.Fatal(err)
 	}
 	c := fishRollContext{
 		loc: "level_900_rules", baits: []string{"rule_worm"}, now: time.Now(),
-		x: 12*paint.CellM + 4, z: 12*paint.CellM + 4, hasPos: true, cache: newFishingRollCache(),
+		x: 12*paint.CellM + 4, z: 12*paint.CellM + 4, hasPos: true, depthCM: 500, cache: newFishingRollCache(),
 	}
 	statLoc := s.cachedResolveStatLoc(ctx, c, c.loc)
 	_, _, _, denom, ok := s.baitFirstCandidateTable(ctx, c, statLoc, neutralFishingSkillBonus())

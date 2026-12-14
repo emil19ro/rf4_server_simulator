@@ -114,7 +114,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = float64(c.Depth), c.Depth > 0
+				depth, depthKnown = c.Depth, c.Depth > 0
 				break
 			}
 		}
@@ -166,7 +166,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 		}
 		p, hasPaint := paints[key]
 		if hasPaint {
-			if pw := paint.WeightAt(p, x, z, true, depthKnown, depth); pw >= 0 {
+			if pw := paint.WeightAt(p, depthKnown, depth); pw >= 0 {
 				baseW = pw
 			}
 		}
@@ -178,7 +178,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 			boost := boostByFish[key]
 			if boost <= 0 {
-				boost = baitDropFloat(tunables["fish_active_zone_boost"], 6)
+				boost = diagnosticBoostFallback(p)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
 				if fishInfoHotspotHit(p, x, z) {

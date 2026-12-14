@@ -27,9 +27,9 @@ const (
 )
 
 // FishBundle 是一张地图的全部鱼群画笔信息。
-// 生态化口径：rows 每行已带 zone_cells（手涂热点格）与 zone_points（每条鱼
-// 自身的视觉证据点位）；global_zone / active_zones 是 v1 老格式的兼容字段，
-// 导出时不再写入，导入时读取但忽略，不再写回任何快照或通用点位。
+// 热区在每行的 zone_fixed_points / zone_shared_points 中，活动区由 zone_depth_bands 表达。
+// v1/v2 老包里的 cells / zone_cells / zone_points / global_zone / active_zones
+// 字段未知，读入时由 encoding/json 直接忽略，不再写回。
 type FishBundle struct {
 	Format     string               `json:"format"`
 	Version    int                  `json:"version"`
@@ -37,9 +37,6 @@ type FishBundle struct {
 	ExportedAt string               `json:"exported_at"`
 	Rows       []FishPaint          `json:"rows"`
 	Boosts     map[string]FishBoost `json:"boosts,omitempty"`
-	// 兼容旧文件：这些字段只用于读入时容忍，不参与导出与写回。
-	GlobalZone  *GlobalZonePoints `json:"global_zone,omitempty"`
-	ActiveZones []FishActiveZone  `json:"active_zones,omitempty"`
 }
 
 // WaterBundle 是一张地图的全部水域标记。
@@ -141,8 +138,7 @@ func (sv *Service) ExportFishBundle(ctx context.Context, loc string) (map[string
 		return nil, err
 	}
 	rows, _ := list["rows"].([]FishPaint)
-	// 生态化后热区/点位都在每行里（zone_cells + zone_points），
-	// 不再导出已废弃的 active_zones 快照与 global_zone 通用点位。
+	// 热区几何和深度带都在每行里，旧格式的 active_zones / global_zone 不再导出。
 	bundle := &FishBundle{
 		Format:     FishBundleFormat,
 		Version:    BundleVersion,
@@ -166,14 +162,13 @@ func (sv *Service) ExportFishBundle(ctx context.Context, loc string) (map[string
 	if err != nil {
 		return nil, err
 	}
-	zoneCells, points := 0, 0
+	hotspots := 0
 	for _, p := range rows {
-		zoneCells += len(p.ZoneCells)
-		points += len(p.Points)
+		hotspots += len(p.EffectiveHotspots())
 	}
 	return map[string]any{
 		"ok": true, "file": name, "path": path,
-		"rows": len(rows), "zone_cells": zoneCells, "evidence_points": points,
+		"rows": len(rows), "hotspots": hotspots,
 	}, nil
 }
 
@@ -232,24 +227,17 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		p := &b.Rows[i]
 		p.Loc = loc
 		p.Enabled = true
-		p.NormalizeCells()
-		p.NormalizePoints()
-		p.NormalizeZoneCells()
+		p.NormalizeFixedPoints()
 		// 半径按目标地图半宽夹取：导入包可能来自更大/更小的图，落库前统一到本图尺度。
 		sv.clampRadiusToMap(ctx, p)
 		if err := p.Validate(); err != nil {
 			return nil, bad("第 " + strconv.Itoa(i+1) + " 条鱼 " + p.FishKey + "：" + err.Error())
 		}
-		if err := sv.validateHotspotWater(ctx, p); err != nil {
-			return nil, err
+		for _, msg := range sv.warnHotspotWater(ctx, p) {
+			_ = sv.Deps.Audit(ctx, actor, "fish_paint_import_warning", loc, p.FishKey+": "+msg)
 		}
 		if p.Weight > limit {
 			return nil, bad(p.FishKey + " 基础权重超过上限 " + strconv.Itoa(limit))
-		}
-		for _, c := range p.Cells {
-			if c[2] > limit {
-				return nil, bad(p.FishKey + " 有格子权重超过上限 " + strconv.Itoa(limit))
-			}
 		}
 		if seen[p.FishKey] {
 			return nil, bad("鱼种重复: " + p.FishKey)
@@ -276,18 +264,15 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 	if err := sv.Deps.ReplaceFishPaintLoc(ctx, loc, b.Rows, b.Boosts, actor); err != nil {
 		return nil, failed(err)
 	}
-	// v1 老文件可能带 global_zone / active_zones：生态化后两者都已废弃，
-	// 读入时容忍但不写回；热点与点位已在每行的 zone_cells / zone_points 里。
-	zoneCells, points := 0, 0
+	hotspots := 0
 	for _, p := range b.Rows {
-		zoneCells += len(p.ZoneCells)
-		points += len(p.Points)
+		hotspots += len(p.EffectiveHotspots())
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_paint_import", loc,
-		fmt.Sprintf("rows=%d zone_cells=%d evidence_points=%d from=%s", len(b.Rows), zoneCells, points, b.Loc))
+		fmt.Sprintf("rows=%d hotspots=%d from=%s", len(b.Rows), hotspots, b.Loc))
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payload))
-	return map[string]any{"ok": true, "rows": len(b.Rows), "zone_cells": zoneCells, "evidence_points": points}, nil
+	return map[string]any{"ok": true, "rows": len(b.Rows), "hotspots": hotspots}, nil
 }
 
 // ImportWaterBundle 用导出的 JSON 整图替换水域标记；校验走 SaveWater 同一套护栏。

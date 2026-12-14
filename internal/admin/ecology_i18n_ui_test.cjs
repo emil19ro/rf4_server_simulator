@@ -201,29 +201,9 @@ test('ecology edits preserve canonical identities and user group names in anothe
   await assertLocalizedUI(page, rawText);
 });
 
-// P1 回归：老 deep 行只改权重时 deep_min_m 必须原样回传，不能被后端归一成 8。
-test('deep mode fish round-trips deep_min_m on a weight-only edit', async t => {
-  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
-  t.after(() => browser.close());
-  const deepRow = { loc, fish_key: fish.fish_key, mode: 'deep', deep_min_m: 20, weight: 20,
-    color: '#ff6b6b', enabled: true, zone_depth_bands: [[1, 20]], zone_pref_depth: 8,
-    zone_fixed_points: [], zone_enabled: false, group: '' };
-  const { page, writes } = await open(browser, 'zh', t, [deepRow]);
-  const text = catalog('zh');
-  await page.locator('.zmap-left .list-item.clickable').filter({ hasText: fish.name_zh }).click();
-  // 列表不能把 deep 模式显示成 undefined（MODE_NAME 保留 deep 键）。
-  const listText = await page.locator('.zmap-left').innerText();
-  assert.ok(listText.includes(text['admin.ecology.text_013']), `列表应显示 ${text['admin.ecology.text_013']}，实际：${listText.slice(0, 200)}`);
-  assert.doesNotMatch(listText, /undefined/);
-  const saved = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/fish/paint' && request.postDataJSON().weight === 25);
-  const weight = page.locator('.zmap-left').getByText(text['admin.ecology.text_199'], { exact: true }).locator('..').getByRole('spinbutton');
-  await weight.fill('25');
-  await weight.press('Tab');
-  const body = (await saved).postDataJSON();
-  assert.equal(body.mode, 'deep');
-  assert.equal(body.deep_min_m, 20, '老 deep 阈值必须原样回传，不能重置成 8');
-  // saved 请求即写出证据；不检查 writes（route handler 记录晚于 waitForRequest 返回）。
-});
+// PR-4 终态：深水模式及阈值字段已随旧涂色模型删除（Validate 只接受
+// global/area，00116 迁移把旧深水行归一为 global），故 #751 的 deep round-trip
+// 用例在本分支不适用；只读 401 草稿保护用例继续保留。
 
 // P2 回归：只读接口 401 不能让 core 清 token 关掉侧页吞掉草稿；
 // 编辑器应保留 DOM、显示过期横幅并提供重新登录按钮。

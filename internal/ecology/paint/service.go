@@ -46,12 +46,7 @@ type Deps interface {
 	FishLayer(ctx context.Context, fishKey string) (min, pref, max float64, ok bool)
 	FishPaintGroupFor(ctx context.Context, loc, fishKey string) string
 	FishPaintGroupKeys(ctx context.Context, loc, group, exclude string) ([]string, error)
-	SetFishPaintZoneConfigs(ctx context.Context, loc string, items []ZoneConfigItem) error
-	SetFishPaintZoneConfigForKeys(ctx context.Context, loc string, keys []string, mode string, points [][2]int) error
 	SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool) error
-	GetGlobalZonePoints(ctx context.Context, loc string) (GlobalZonePoints, error)
-	SaveGlobalZonePoints(ctx context.Context, g *GlobalZonePoints, by string) error
-	ClearGlobalZonePoints(ctx context.Context, loc string) error
 
 	// 水域画笔
 	ListFishWaterCells(ctx context.Context, loc string) ([]WaterCell, error)
@@ -60,9 +55,6 @@ type Deps interface {
 	TrimGlobalHotspotsToWater(ctx context.Context, loc string, cells []WaterCell, by string) (int, int, error)
 
 	// 活跃区
-	ListFishActiveZones(ctx context.Context) ([]FishActiveZone, error)
-	UpdateFishActiveZoneEdit(ctx context.Context, loc, fishKey string, tempWeight *float64, cells, centers *[][2]int) error
-	ClearFishActiveZoneManual(ctx context.Context, loc string) error
 	// 生态化热点区聚团强度（fish_active_boost 真源，保留稀有度分档）
 	UpdateFishBoost(ctx context.Context, loc, fishKey string, boost float64, source string) error
 	FishBoostFor(ctx context.Context, loc, fishKey string) (boost float64, source string, found bool)
@@ -108,17 +100,6 @@ type Service struct{ Deps Deps }
 
 func NewService(d Deps) *Service { return &Service{Deps: d} }
 
-// ActiveZoneSpan 给前端限位用；与判鱼侧同一 tunable，默认 128。
-func (sv *Service) ActiveZoneSpan(ctx context.Context) int {
-	raw, ok, err := sv.Deps.TunableGet(ctx, "fish_active_zone_span")
-	if err == nil && ok {
-		if n, e := strconv.Atoi(raw); e == nil && n >= 4 {
-			return n
-		}
-	}
-	return 128
-}
-
 // ListPaint 返回该水域全部画笔配置与权重上限/预设。
 func (sv *Service) ListPaint(ctx context.Context, loc string) (map[string]any, error) {
 	rows, err := sv.Deps.ListFishPaint(ctx, loc)
@@ -156,7 +137,7 @@ func (sv *Service) ListBoosts(ctx context.Context, loc string) map[string]any {
 }
 
 // fallbackBoost 取该鱼倍率真源；缺失时按全天四项和 4、缺省基础值 DefaultBoostBase=15
-// 算兜底（15÷4=3.75），不再读被替换的旧 tunable fish_active_zone_boost 或写死 12。
+// 算兜底（15÷4=3.75），不读 tunable、不写死 12。
 // 注意兜底用的是编译期常量，不读 tunable fish_hotspot_boost_base：管理员把该 tunable
 // 调离 15 后兜底不会跟随，这是已知差异，只在 fish_active_boost 整行缺失时触发。
 // 倍率真源通常不失败（store 内部有 defaultFishActiveBoost 兜底），这里只防极端缺失。
@@ -180,7 +161,7 @@ func floorExceeded(capBoost, cur, target float64) bool {
 // 拦截条件与旧 SetBoost 内联写法逐字一致：cap>0 且 target 高于封顶、同时高于当前值才拦。
 // 后一个条件保留"已超限的历史配置仍允许往下调"的既定口径，避免把用户卡死；配置合法时
 // cur<=cap，target>cap 必然 target>cur，两写法等价，差异只发生在已超限态（放行一档）。
-// hotspotFloorMaxBoost 只认 zone_cells 涂格，新几何下返回 0 即直接放行（护栏归 PR-4 重写）。
+// hotspotFloorMaxBoost 按固定点几何重算，见该函数说明。
 func (sv *Service) checkBoostFloor(ctx context.Context, loc, fishKey string, p *FishPaint, target float64) error {
 	if p == nil {
 		return nil
@@ -218,45 +199,27 @@ func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey s
 }
 
 // hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
-// 不低于 1 的最大倍率。没有有效热点或没有冷格时返回 0（无约束）。
-// 冷/热格统计走 activityCellsInScope，与休眠预算共用同一分母口径（复审 P4-1）。
+// 不低于 1 的最大倍率。与判鱼 hotspotActivityOf、前端 hotspotFloorInfo 三处同口径：
+// 热点面积走 ActiveHotspotArea（0.5 m 并集采样），活动区走 FishActivityArea，
+// 权重各乘 p.Weight，minCold 也等于 p.Weight（所有格权重相同）。
+// 不用格心命中 HotspotHit 逐格累加——那是离散计数，与判鱼/前端的面积口径分叉，
+// 同一配置会算出两个上限（审核 P2-3）。
+// 没有有效热点、没有冷格或读不到水纹时返回 0（无约束，不做静默夹取）。
 func (sv *Service) hotspotFloorMaxBoost(ctx context.Context, loc string, p *FishPaint) float64 {
-	if p == nil || !p.ZoneEnabled || len(p.ZoneCells) == 0 {
+	if p == nil || !p.ZoneEnabled {
 		return 0
 	}
-	hot := make(map[int64]struct{}, len(p.ZoneCells))
-	for _, hc := range p.ZoneCells {
-		hot[CellKey(hc[0], hc[1])] = struct{}{}
-	}
-	// 惰性取数：auto+涂格与 band 空带守卫不查水纹；改前每次封顶都多一次全图查询（复审 N4）。
-	scope := activityCellsInScope(p, func() []WaterCell {
-		water, _ := sv.Deps.ListFishWaterCells(ctx, loc)
-		return water
-	})
-	var total, hotSum, minCold float64
-	if len(scope) == 0 {
-		// area 空口径（band 无深度带、auto 双空）直接无约束，不能回落到全部水格；
-		// global/deep 仍沿用历史的水域缺失兜底（名义 span×span）避免老库误拦。
-		if p.Mode == "area" {
-			return 0
-		}
-		w := float64(p.Weight)
-		span := sv.ActiveZoneSpan(ctx)
-		minCold, total, hotSum = w, w*float64(span*span), w*float64(len(hot))
-	} else {
-		for _, c := range scope {
-			if _, hit := hot[CellKey(c.GX, c.GZ)]; hit {
-				hotSum += c.Weight
-			} else if minCold <= 0 || c.Weight < minCold {
-				minCold = c.Weight
-			}
-			total += c.Weight
-		}
-	}
-	if minCold <= 0 || hotSum <= 0 || total <= hotSum {
+	hot := ActiveHotspotArea(p.EffectiveHotspots())
+	if hot <= 0 {
 		return 0
 	}
-	return baitfirst.ClusterMaxBoost(total, hotSum, minCold)
+	water, _ := sv.Deps.ListFishWaterCells(ctx, loc)
+	act := FishActivityArea(p, water)
+	if act <= 0 || act <= hot {
+		return 0
+	}
+	w := float64(p.Weight)
+	return baitfirst.ClusterMaxBoost(w*act, w*hot, w)
 }
 
 // findPaint 取该鱼已落库的配置（用于判断热点格是否有新增）。
@@ -318,8 +281,8 @@ func normalizeHotspotDormancy(p *FishPaint, water []WaterCell, boost float64) []
 	if p == nil || !p.ZoneEnabled {
 		return nil
 	}
-	// 分母与冷格封顶共用 activityCellsInScope（复审 P4-1）：auto 涂格优先、
-	// 涂格空回落深度带、band 只看深度带、deep 用逐鱼 deep_min_m、global 全图水域。
+	// 分母与冷格封顶共用 activityCellsInScope（复审 P4-1）：global 全图水域、
+	// area 只看深度带；旧涂格、auto/band 兼容与 deep/DeepMinM 已随旧模型删除。
 	actArea := FishActivityArea(p, water)
 	if actArea <= 0 {
 		return nil
@@ -424,7 +387,7 @@ func (sv *Service) defaultLayerDepthFor(ctx context.Context, loc, fishKey string
 	if err != nil {
 		return nil, 0, false
 	}
-	maxDepth := 0
+	maxDepth := 0.0
 	for _, c := range cells {
 		if c.Depth > maxDepth {
 			maxDepth = c.Depth
@@ -433,7 +396,7 @@ func (sv *Service) defaultLayerDepthFor(ctx context.Context, loc, fishKey string
 	if maxDepth <= 0 {
 		return nil, 0, false
 	}
-	maxD := float64(maxDepth)
+	maxD := maxDepth
 	r2 := func(v float64) float64 { return math.Round(v*100) / 100 }
 	lo := r2(math.Max(0.01, math.Min(maxD, minL*maxD)))
 	hi := r2(math.Max(lo+0.01, math.Min(maxD, maxL*maxD)))
@@ -494,6 +457,9 @@ func (sv *Service) recomputeGroupShared(ctx context.Context, loc, group, actor s
 		me := members[i]
 		me.SharedPoints = shared
 		me.NormalizeSharedPoints()
+		// 共享点来自其他鱼的自身热点，可能仍是旧库里的超限半径。派生写入前
+		// 必须按当前地图半宽重新夹取，否则会绕过 SavePaint/SetFixedPoints 的护栏。
+		sv.clampRadiusToMap(ctx, &me)
 		if err := sv.Deps.SetFishPaintSharedPoints(ctx, loc, me.FishKey, me.SharedPoints, actor); err != nil {
 			sv.Deps.Warn("写同科临时热点失败", "loc", loc, "fish", me.FishKey, "err", err)
 			if warnSink != nil {
@@ -583,54 +549,41 @@ func (sv *Service) SetGroup(ctx context.Context, loc, fishKey, group, actor stri
 	return slept, nil
 }
 
-func sameZoneCells(a, b [][2]int) bool {
-	if len(a) != len(b) {
-		return false
+// warnHotspotWater 检查这条鱼的热点几何是否落在已涂水域内。
+// 热点来自真实鱼实测数据，水深是模拟值，因此这里只返回告警、绝不硬拦写入
+// （§1.2 数据来源口径）。全域/区域鱼同判，不再有 mode=="area" 早退。
+func (sv *Service) warnHotspotWater(ctx context.Context, p *FishPaint) []string {
+	if p == nil {
+		return nil
 	}
-	set := make(map[[2]int]struct{}, len(a))
-	for _, c := range a {
-		set[c] = struct{}{}
-	}
-	for _, c := range b {
-		if _, ok := set[c]; !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// validateHotspotWater 保证全域/深水热点位于已涂水域；区域鱼的热点已经
-// 在 ValidateHotspot 中按自己的活动区格校验。
-func (sv *Service) validateHotspotWater(ctx context.Context, p *FishPaint) error {
-	if p == nil || p.Mode == "area" || len(p.ZoneCells) == 0 {
+	hotspots := p.EffectiveHotspots()
+	if len(hotspots) == 0 {
 		return nil
 	}
 	cells, err := sv.Deps.ListFishWaterCells(ctx, p.Loc)
 	if err != nil {
-		return failed(err)
+		return []string{"水纹读取失败，热点落水检查跳过: " + err.Error()}
 	}
-	valid := make(map[[2]int]struct{}, len(cells))
-	paintedWater := false
-	for _, cell := range cells {
-		if cell.Depth > 0 {
-			paintedWater = true
-		}
-		if cell.Depth > 0 && (p.Mode != "deep" || float64(cell.Depth) >= p.DeepMinM) {
-			valid[[2]int{cell.GX, cell.GZ}] = struct{}{}
+	water := make(map[[2]int]struct{}, len(cells))
+	for _, c := range cells {
+		if c.Depth > 0 {
+			water[[2]int{c.GX, c.GZ}] = struct{}{}
 		}
 	}
-	if !paintedWater {
-		return nil // No painted water means the whole map is treated as water.
+	if len(water) == 0 {
+		return nil // 没有已涂水域时整图按水域处理
 	}
-	if len(valid) == 0 {
-		return bad("深水鱼热点阈值范围内没有已涂水域")
-	}
-	for _, cell := range p.ZoneCells {
-		if _, ok := valid[cell]; !ok {
-			return bad(fmt.Sprintf("全域/深水鱼热点必须在已涂水域内（%d,%d 不在水域）", cell[0], cell[1]))
+	var outside [][2]int
+	for _, hs := range hotspots {
+		g := [2]int{int(math.Floor(hs.X / CellM)), int(math.Floor(hs.Z / CellM))}
+		if _, ok := water[g]; !ok {
+			outside = append(outside, g)
 		}
 	}
-	return nil
+	if len(outside) == 0 {
+		return nil
+	}
+	return []string{"热点中心落在已涂水域之外（不影响保存）: " + formatPoints(outside)}
 }
 
 // SavePaint 保存一条鱼的画笔配置，并按分组规则同步同科鱼的活跃区模式与固定点位。
@@ -651,22 +604,7 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	if !exists {
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
-	// 先按地图半宽夹半径：后续落水检查/预算/封顶都基于半径算面积，必须用夹后口径。
-	sv.clampRadiusToMap(ctx, p)
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
-	// ActivitySource 是 json:"-"，请求体永远带不来；band 口径下若当 auto 算，
-	// 预算会按涂格、封顶会按 zone_cells，而判鱼只看深度带（第 3 轮 P3-3）。
-	// 先用已加载的旧行补齐（零额外查询），旧行也没有时才回落 tunable；不新增 Deps。
-	if p.ActivitySource == "" {
-		if old != nil {
-			p.ActivitySource = old.ActivitySource
-		}
-		if p.ActivitySource == "" {
-			if v, ok, err := sv.Deps.TunableGet(ctx, FishPaintActivitySourceKey); err == nil && ok {
-				p.ActivitySource = v
-			}
-		}
-	}
 	var warnings []SaveWarning
 	// 水纹全图查询一次，供本鱼预算归一与两次同科重算共用（海图 94830 格，避免逐成员重查）。
 	cells, cellsErr := sv.Deps.ListFishWaterCells(ctx, p.Loc)
@@ -676,8 +614,8 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		sv.Deps.Warn("水纹读取失败", "loc", p.Loc, "err", cellsErr)
 	}
 	// 水深活动带 / 偏爱水深：老前端不携带这两个键时，空值按「未配置」继承旧行
-	// （保护历史数据）；整行保存一旦显式带了键（UnmarshalJSON 置 Provided），
-	// 空数组/0 就是「清空」意图，不再被旧值顶回——与 fixed/shared 四列同口径。
+	// （保护历史数据）；整行保存显式带键时（UnmarshalJSON 置 Provided），
+	// 空数组/0 就是清空意图，不再被旧值顶回——与 fixed/shared 四列同口径。
 	needBands := !p.DepthBandsProvided && len(p.DepthBands) == 0
 	needPref := !p.PrefDepthProvided && p.PrefDepth <= 0
 	if needBands || needPref {
@@ -695,23 +633,35 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 			}
 		}
 	}
+	// 同科临时热点不随前端 JSON 上送：科组没变就继承库里的本鱼副本（含本鱼自己的休眠标记）；
+	// 科组变了则先清空，保存后再按新科组重算。继承必须在夹半径和封顶检查之前，
+	// 否则旧共享点会绕过地图半宽上限，也不进入本次冷格封顶计算。
+	if old != nil && strings.TrimSpace(old.Group) == strings.TrimSpace(p.Group) {
+		p.SharedPoints = old.SharedPoints
+	} else {
+		p.SharedPoints = nil
+	}
+	// 后续落水检查/预算/封顶都基于夹后半径，自身点和继承的共享点必须同批处理。
+	sv.clampRadiusToMap(ctx, p)
 	limit := PaintWeightCap
 	if p.Weight < 1 || p.Weight > limit {
 		return nil, nil, bad("基础权重需在 1–" + strconv.Itoa(limit) + " 之间")
 	}
-	for _, c := range p.Cells {
-		if c[2] < 1 || c[2] > limit {
-			return nil, nil, bad("格子权重需在 1–" + strconv.Itoa(limit) + " 之间")
+	for _, msg := range sv.warnHotspotWater(ctx, p) {
+		warnings = append(warnings, saveWarn("warn", "%s", msg))
+	}
+	// 热点几何变化（或从关闭状态启用）时校验最低权重：非热点格不得低于 1。
+	// 之前已经落库的违规配置不因此卡死，用户缩小热点或降倍率仍可保存。
+	// 注意（审核 P1「保存清空旧热点格」）：PR-4 起热点唯一来源是固定点几何，
+	// cells_json / zone_cells_json 已删，本函数按 areaSig(EffectiveHotspots()) 比较
+	// 新旧几何，不再有 NormalizeZoneCells / sameZoneCells 那类「前端没传涂格就把旧格清空」
+	// 的路径；保存一条鱼不会抹掉其它鱼或其它点位的热点。
+	if p.ZoneEnabled && len(p.EffectiveHotspots()) > 0 {
+		oldSig := ""
+		if old != nil {
+			oldSig = areaSig(old.EffectiveHotspots())
 		}
-	}
-	p.NormalizeZoneCells()
-	if err := sv.validateHotspotWater(ctx, p); err != nil {
-		return nil, nil, err
-	}
-	// 涂热点格（或从关闭状态启用）时校验最低权重：非热点格不得低于 1。
-	// 之前已经落库的违规配置不因此卡死，用户擦格或降倍率仍可保存。
-	if p.ZoneEnabled && len(p.ZoneCells) > 0 {
-		if old == nil || !old.ZoneEnabled || !sameZoneCells(old.ZoneCells, p.ZoneCells) {
+		if old == nil || !old.ZoneEnabled || oldSig != areaSig(p.EffectiveHotspots()) {
 			if capBoost := sv.hotspotFloorMaxBoost(ctx, p.Loc, p); capBoost > 0 {
 				if b := sv.fallbackBoost(ctx, p.Loc, p.FishKey); b > capBoost+0.005 {
 					return nil, nil, bad("热点区已达下限：当前倍率 " + strconv.FormatFloat(b, 'f', 2, 64) +
@@ -720,13 +670,6 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 				}
 			}
 		}
-	}
-	// 同科临时热点不随前端 JSON 上送：科组没变就继承库里的本鱼副本（含本鱼自己的休眠标记）；
-	// 科组变了则先清空，保存后再按新科组重算。
-	if old != nil && strings.TrimSpace(old.Group) == strings.TrimSpace(p.Group) {
-		p.SharedPoints = old.SharedPoints
-	} else {
-		p.SharedPoints = nil
 	}
 	// 按「热点面积×倍率 > 活动区面积」自动休眠若干热点，回到预算内并回传提示。
 	// 复用上面那次水纹查询，不再逐成员重查。
@@ -756,8 +699,8 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	if err := sv.Deps.SaveFishPaint(ctx, p, actor); err != nil {
 		return nil, nil, bad(err.Error())
 	}
-	// 自身几何/权重/水层按 (loc,fish_key) 逐鱼独立；同科只同步「临时热点」与兼容期既有的
-	// ZoneConfig/ZoneEnabled 配置，这部分保留不动；临时热点按正常热点参与全部计算。
+	// 自身几何/权重/水层按 (loc,fish_key) 逐鱼独立；同科只同步「临时热点」与
+	// ZoneEnabled 开关；临时热点按正常热点参与全部计算。
 	group := strings.TrimSpace(p.Group)
 	if group == "" {
 		// 本鱼自己的临时热点属于本鱼数据，清不掉就报 error，不静默。
@@ -770,9 +713,6 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		if e != nil {
 			warnings = append(warnings, saveWarn("warn", "读取同科鱼失败，科组开关未同步: %v", e))
 			sv.Deps.Warn("同步同科活跃区配置失败", "loc", p.Loc, "group", group, "err", e)
-		} else if e := sv.Deps.SetFishPaintZoneConfigForKeys(ctx, p.Loc, peers, p.ZoneMode, p.Points); e != nil {
-			warnings = append(warnings, saveWarn("warn", "同科固定点位未同步: %v", e))
-			sv.Deps.Warn("同步同科固定点位失败", "loc", p.Loc, "group", group, "err", e)
 		} else {
 			for _, peer := range peers {
 				if e := sv.Deps.SetFishPaintZoneEnabled(ctx, p.Loc, peer, p.ZoneEnabled); e != nil {
@@ -797,87 +737,6 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		warnings = append(warnings, saveWarn("error", "缓存刷新指令未送达，页面可能显示旧数据: %v", err))
 	}
 	return slept, warnings, nil
-}
-
-// normalizeZonePoints 校验并去重固定点位；与 types.FishPaint.Validate 同一套护栏。
-func normalizeZonePoints(points [][2]int) ([][2]int, error) {
-	seen := make(map[[2]int]struct{}, len(points))
-	out := make([][2]int, 0, len(points))
-	for _, pt := range points {
-		if pt[0] < -FishCellAbsMax || pt[0] > FishCellAbsMax || pt[1] < -FishCellAbsMax || pt[1] > FishCellAbsMax {
-			return nil, fmt.Errorf("固定点位坐标超出合理范围（±%d）", FishCellAbsMax)
-		}
-		if _, dup := seen[pt]; dup {
-			continue
-		}
-		seen[pt] = struct{}{}
-		out = append(out, pt)
-	}
-	if len(out) > 256 {
-		return nil, fmt.Errorf("单条鱼的固定点位最多 256 个")
-	}
-	return out, nil
-}
-
-// SaveZoneConfig 只写活跃区模式与固定点位，供编辑器切换模式/重掷时即时生效，
-// 不要求用户先点整页「保存」。写完后立即推 rebuild，判鱼侧按新配置重掷整图。
-func (sv *Service) SaveZoneConfig(ctx context.Context, loc string, items []ZoneConfigItem, actor string) error {
-	loc = strings.TrimSpace(loc)
-	if loc == "" || len(items) == 0 {
-		return bad("参数错误：缺少水域或鱼种配置")
-	}
-	if len(items) > 512 {
-		return bad("一次最多同步 512 条鱼的活跃区配置")
-	}
-	seen := make(map[string]struct{}, len(items))
-	for i := range items {
-		it := &items[i]
-		it.FishKey = strings.TrimSpace(it.FishKey)
-		if it.FishKey == "" {
-			return bad("鱼种不能为空")
-		}
-		if _, dup := seen[it.FishKey]; dup {
-			return bad("鱼种重复: " + it.FishKey)
-		}
-		seen[it.FishKey] = struct{}{}
-		it.ZoneMode = NormalizeZoneMode(it.ZoneMode)
-		it.Mode = strings.TrimSpace(it.Mode)
-		points, err := normalizeZonePoints(it.ZonePoints)
-		if err != nil {
-			return bad(err.Error())
-		}
-		// Mode 为空按 area 兼容旧调用；全域鱼的固定点位走通用点位表，不在这里校验。
-		isArea := it.Mode == "" || it.Mode == "area"
-		if isArea && it.ZoneMode == ZoneModeFixed && len(points) < FixedMinPoints {
-			return bad("固定模式至少标注 " + strconv.Itoa(FixedMinPoints) + " 个固定点位: " + it.FishKey)
-		}
-		if isArea && it.ZoneMode == ZoneModeMixed && len(points) == 0 {
-			return bad("固定+随机模式至少标注 1 个固定点位: " + it.FishKey)
-		}
-		it.ZonePoints = points
-	}
-	if err := sv.Deps.SetFishPaintZoneConfigs(ctx, loc, items); err != nil {
-		return failed(err)
-	}
-	fixed, mixed, random := 0, 0, 0
-	points := 0
-	for _, it := range items {
-		points += len(it.ZonePoints)
-		switch it.ZoneMode {
-		case ZoneModeFixed:
-			fixed++
-		case ZoneModeMixed:
-			mixed++
-		default:
-			random++
-		}
-	}
-	_ = sv.Deps.Audit(ctx, actor, "fish_zone_config_save", loc,
-		"keys="+strconv.Itoa(len(items))+" fixed="+strconv.Itoa(fixed)+" mixed="+strconv.Itoa(mixed)+
-			" random="+strconv.Itoa(random)+" points="+strconv.Itoa(points))
-	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
-	_ = sv.Deps.QueuePush(ctx, string(payload))
-	return nil
 }
 
 // SetZoneEnabled 即时打开/关闭一条鱼的活跃区，推 rebuild 后立即生效。
@@ -952,8 +811,12 @@ func (sv *Service) SetBoost(ctx context.Context, loc, fishKey string, boost floa
 	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_hotspot_boost", loc,
 		"fish="+fishKey+" boost="+strconv.FormatFloat(boost, 'f', 2, 64))
-	// 只丢倍率缓存，不触发重掷：热点区恒按手涂格生效。
-	_ = sv.Deps.QueuePush(ctx, `{"op":"invalidate_fish_active_zones"}`)
+	// 与 SetBoostBase / SetRarity 同口径：推 invalidate_fish_paint 让 gameserver
+	// 同时清 fishPaintCache 与 fishBoostCache，倍率改动即时生效。
+	// 旧 op invalidate_fish_active_zones 已随旧活跃区重掷链删除，mailbox 落到
+	// default 只打「未知管理指令」，不会清倍率缓存（审核 P2-2）。
+	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
+	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return nil
 }
 
@@ -1022,43 +885,6 @@ func (sv *Service) GetBoostInfo(ctx context.Context, loc, fishKey string) (float
 	return sv.Deps.FishBoostFor(ctx, strings.TrimSpace(loc), strings.TrimSpace(fishKey))
 }
 
-// GetGlobalZoneConfig 返回全域鱼共享的通用点位配置；没有记录时给默认 random/空点。
-func (sv *Service) GetGlobalZoneConfig(ctx context.Context, loc string) (GlobalZonePoints, error) {
-	loc = strings.TrimSpace(loc)
-	if loc == "" {
-		return GlobalZonePoints{}, bad("参数错误：缺少水域")
-	}
-	g, err := sv.Deps.GetGlobalZonePoints(ctx, loc)
-	if err != nil {
-		return GlobalZonePoints{}, failed(err)
-	}
-	g.Loc = loc
-	g.Normalize()
-	return g, nil
-}
-
-// SaveGlobalZoneConfig 只写全域鱼通用点位；写完后推 rebuild，绿色点位立即参与排布。
-func (sv *Service) SaveGlobalZoneConfig(ctx context.Context, g *GlobalZonePoints, actor string) error {
-	if g == nil {
-		return bad("参数错误")
-	}
-	g.Loc = strings.TrimSpace(g.Loc)
-	if g.Loc == "" {
-		return bad("参数错误：缺少水域")
-	}
-	if err := g.Validate(); err != nil {
-		return bad(err.Error())
-	}
-	if err := sv.Deps.SaveGlobalZonePoints(ctx, g, actor); err != nil {
-		return failed(err)
-	}
-	_ = sv.Deps.Audit(ctx, actor, "fish_global_zone_config_save", g.Loc,
-		"zone_mode="+g.ZoneMode+" points="+strconv.Itoa(len(g.Points)))
-	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": g.Loc})
-	_ = sv.Deps.QueuePush(ctx, string(payload))
-	return nil
-}
-
 // DeletePaint / ClearPaint 删除配置后推细粒度缓存失效指令。
 func (sv *Service) DeletePaint(ctx context.Context, loc, fishKey, actor string) error {
 	old := sv.findPaint(ctx, loc, fishKey)
@@ -1081,16 +907,13 @@ func (sv *Service) ClearPaint(ctx context.Context, loc, actor string) error {
 	if err := sv.Deps.ClearFishPaintLoc(ctx, loc); err != nil {
 		return failed(err)
 	}
-	if err := sv.Deps.ClearGlobalZonePoints(ctx, loc); err != nil {
-		sv.Deps.Warn("清空全域通用点位失败", "loc", loc, "err", err)
-	}
 	_ = sv.Deps.Audit(ctx, actor, "fish_paint_clear", loc, "")
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return nil
 }
 
-// ListWater 返回该水域标记、span 与该图最深水深。
+// ListWater 返回该水域标记与该图最深水深。
 // max_depth 取「库里已落库的水域格」的最大值：编辑器深度计的底端刻度就该是这张图
 // 自己的最深处，而不是所有地图共用一个常量，也不能被尚未保存的涂抹带偏。
 func (sv *Service) ListWater(ctx context.Context, loc string) (map[string]any, error) {
@@ -1098,13 +921,13 @@ func (sv *Service) ListWater(ctx context.Context, loc string) (map[string]any, e
 	if err != nil {
 		return nil, failed(err)
 	}
-	maxDepth := 0
+	maxDepth := 0.0
 	for _, c := range rows {
 		if c.Depth > maxDepth {
 			maxDepth = c.Depth
 		}
 	}
-	return map[string]any{"rows": rows, "span": sv.ActiveZoneSpan(ctx), "max_depth": maxDepth}, nil
+	return map[string]any{"rows": rows, "max_depth": maxDepth}, nil
 }
 
 // validWaterKinds 是四种合法水域类型。
@@ -1119,8 +942,8 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 		if c.GX < -FishCellAbsMax || c.GX > FishCellAbsMax || c.GZ < -FishCellAbsMax || c.GZ > FishCellAbsMax {
 			return 0, 0, bad("水域格子坐标超出合理范围（±" + strconv.Itoa(FishCellAbsMax) + "）")
 		}
-		if c.Depth < 0 || c.Depth > 255 {
-			return 0, 0, bad("水深需在 0–255 米之间（对应 alpha 0–255）")
+		if math.IsNaN(c.Depth) || math.IsInf(c.Depth, 0) || c.Depth < 0 || c.Depth > WaterDepthMaxM {
+			return 0, 0, bad("水深需在 0–255 米之间（精度到厘米）")
 		}
 		if !validWaterKinds[c.Kind] {
 			return 0, 0, bad("未知水域类型: " + c.Kind)
@@ -1137,7 +960,7 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 	if err := sv.Deps.ReplaceFishWaterCells(ctx, loc, clean); err != nil {
 		return 0, 0, failed(err)
 	}
-	// 水域更新后同步裁剪全域/深水鱼落在水外的热点格，保证热点不留在水外。
+	// 水域更新后同步裁剪所有鱼落在水外的固定点，保证热点不留在水外。
 	trimFish, trimCells, trimErr := sv.Deps.TrimGlobalHotspotsToWater(ctx, loc, clean, actor)
 	if trimErr != nil {
 		sv.Deps.Warn("裁剪全域鱼水外热点失败", "loc", loc, "err", trimErr)
@@ -1165,21 +988,6 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 	return len(clean), trimCells, nil
 }
 
-// ListActiveZones 返回当前已落库的活跃区快照（可按 loc 过滤）。
-func (sv *Service) ListActiveZones(ctx context.Context, loc string) (map[string]any, error) {
-	rows, err := sv.Deps.ListFishActiveZones(ctx)
-	if err != nil {
-		return nil, failed(err)
-	}
-	out := make([]FishActiveZone, 0, len(rows))
-	for _, z := range rows {
-		if loc == "" || z.Loc == loc {
-			out = append(out, z)
-		}
-	}
-	return map[string]any{"rows": out, "span": sv.ActiveZoneSpan(ctx)}, nil
-}
-
 // ZoneEditRequest 是手动移动单块活跃区/调整倍率的请求体。
 type ZoneEditRequest struct {
 	Loc        string    `json:"loc"`
@@ -1187,112 +995,6 @@ type ZoneEditRequest struct {
 	TempWeight *float64  `json:"temp_weight"`
 	Cells      *[][2]int `json:"cells"`
 	Centers    *[][2]int `json:"centers"`
-}
-
-func validPointList(points [][2]int, label string, max int, out func(string)) bool {
-	if len(points) == 0 || len(points) > max {
-		out(label + "数量需在 1–" + strconv.Itoa(max) + " 之间")
-		return false
-	}
-	seen := make(map[[2]int]struct{}, len(points))
-	for _, c := range points {
-		if c[0] < -FishCellAbsMax || c[0] > FishCellAbsMax || c[1] < -FishCellAbsMax || c[1] > FishCellAbsMax {
-			out(label + "坐标超出合理范围（±" + strconv.Itoa(FishCellAbsMax) + "）")
-			return false
-		}
-		if _, dup := seen[c]; dup {
-			out(label + "重复")
-			return false
-		}
-		seen[c] = struct{}{}
-	}
-	return true
-}
-
-// UpdateActiveZone 只更新 temp_weight/cells_json/centers_json；epoch 与 salt 由 3 天周期独占。
-func (sv *Service) UpdateActiveZone(ctx context.Context, req ZoneEditRequest, actor string) error {
-	if req.Loc == "" || req.FishKey == "" {
-		return bad("参数错误")
-	}
-	if req.TempWeight == nil && req.Cells == nil && req.Centers == nil {
-		return bad("没有需要更新的活跃区字段")
-	}
-	var problem string
-	if req.TempWeight != nil {
-		v := *req.TempWeight
-		if math.IsNaN(v) || math.IsInf(v, 0) || v < 0.1 || v > 100 {
-			return bad("活跃区倍率需在 0.1–100 之间")
-		}
-	}
-	if req.Cells != nil && !validPointList(*req.Cells, "活跃区格子", 256, func(s string) { problem = s }) {
-		return bad(problem)
-	}
-	if req.Centers != nil && !validPointList(*req.Centers, "活跃区中心", 256, func(s string) { problem = s }) {
-		return bad(problem)
-	}
-	if err := sv.Deps.UpdateFishActiveZoneEdit(ctx, req.Loc, req.FishKey, req.TempWeight, req.Cells, req.Centers); err != nil {
-		return bad(err.Error())
-	}
-	// 同科鱼整科同步：不依赖前端逐条提交。
-	group := sv.Deps.FishPaintGroupFor(ctx, req.Loc, req.FishKey)
-	if group != "" {
-		peers, e := sv.Deps.FishPaintGroupKeys(ctx, req.Loc, group, req.FishKey)
-		if e != nil {
-			sv.Deps.Warn("读取同科鱼失败", "loc", req.Loc, "group", group, "err", e)
-		} else if len(peers) > 0 {
-			all, e := sv.Deps.ListFishActiveZones(ctx)
-			if e != nil {
-				sv.Deps.Warn("同步同科活跃区失败", "loc", req.Loc, "err", e)
-			} else {
-				has := map[string]bool{}
-				for _, z := range all {
-					if z.Loc == req.Loc {
-						has[z.FishKey] = true
-					}
-				}
-				for _, peer := range peers {
-					if !has[peer] {
-						continue
-					}
-					if e := sv.Deps.UpdateFishActiveZoneEdit(ctx, req.Loc, peer, req.TempWeight, req.Cells, req.Centers); e != nil {
-						sv.Deps.Warn("同步同科活跃区失败", "loc", req.Loc, "fish", peer, "err", e)
-					}
-				}
-			}
-		}
-	}
-	detail := ""
-	if req.TempWeight != nil {
-		detail += "倍率=" + strconv.FormatFloat(*req.TempWeight, 'f', 2, 64)
-	}
-	if req.Cells != nil {
-		detail += " 手动移动格数=" + strconv.Itoa(len(*req.Cells))
-	}
-	if req.Centers != nil {
-		detail += " 活跃块数=" + strconv.Itoa(len(*req.Centers))
-	}
-	_ = sv.Deps.Audit(ctx, actor, "fish_active_zone_edit", req.Loc, "fish="+req.FishKey+detail)
-	_ = sv.Deps.QueuePush(ctx, `{"op":"invalidate_fish_active_zones"}`)
-	return nil
-}
-
-// ResetActiveZones 递增 salt、清手动标记，下一轮判鱼按新 salt 原子替换整图。
-func (sv *Service) ResetActiveZones(ctx context.Context, loc, actor string) error {
-	var raw string
-	raw, _, _ = sv.Deps.TunableGet(ctx, "fish_active_zone_salt")
-	n, _ := strconv.ParseInt(raw, 10, 64)
-	if err := sv.Deps.TunableSet(ctx, "fish_active_zone_salt", strconv.FormatInt(n+1, 10), actor); err != nil {
-		return failed(err)
-	}
-	_ = sv.Deps.Audit(ctx, actor, "fish_active_zone_reset", loc, strconv.FormatInt(n+1, 10))
-	if err := sv.Deps.ClearFishActiveZoneManual(ctx, loc); err != nil {
-		sv.Deps.Warn("清除活跃区手动标记失败", "loc", loc, "err", err)
-	}
-	payloadBytes, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
-	payload := string(payloadBytes)
-	_ = sv.Deps.QueuePush(ctx, `{"op":"reload_tunables"}`)
-	_ = sv.Deps.QueuePush(ctx, payload)
-	return nil
 }
 
 // ListHotspots 返回渔获热点预标数据。
@@ -1434,16 +1136,14 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	if len(outside) > 0 {
 		return nil, nil, bad("固定点必须落在该鱼某个热点的半径内，越界点: " + formatPoints(outside))
 	}
-	// 显式标记本次提供了固定点字段（哪怕 accepted 为空）：store 的 reconcileInvisibleCols
-	// 见到它不再用库内旧点回填，空数组才能真正清空热点几何。
+	// 显式标记本次提供了固定点字段（哪怕 accepted 为空）：store 见到它不再用
+	// 库内旧点回填，空数组才能真正清空热点几何。
 	p.FixedPoints = accepted
 	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()
-	// 审核 P2-3：先按地图半宽夹半径，再算休眠预算。预算按半径算面积，
-	// 用超限半径会把点误休眠；夹小后不重算就会留下错误的 dormant 状态。
-	// 与 SavePaint 开头顺序一致（见 SavePaint 的 clampRadiusToMap 注释）。
-	sv.clampRadiusToMap(ctx, p)
 	var slept []SleptPoint
+	// 先按地图半宽夹半径：预算与封顶都按半径算面积，必须用夹后口径（与 SavePaint 同序）。
+	sv.clampRadiusToMap(ctx, p)
 	// 一次取全图水纹：本鱼预算归一与同科重算共用，避免成员循环里重复扫描。
 	cells, _ := sv.Deps.ListFishWaterCells(ctx, p.Loc)
 	if len(cells) > 0 {

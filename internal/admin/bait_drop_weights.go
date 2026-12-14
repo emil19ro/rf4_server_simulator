@@ -172,42 +172,11 @@ func (s *Server) ecologyPaintBoosts(ctx context.Context, loc, baseRaw string) ma
 	return out
 }
 
-// hotspotSums 给落点详情/饵排名/鱼获预期共用：算一条鱼的活动区 S、热点 Sh，
-// 以及非热点格里最低基础权重 minCold。minCold 是「折算后不低于 1」的约束入口。
-func hotspotSums(p paint.FishPaint, hot map[int64]struct{}, water []paint.WaterCell, span int) (total, hotSum, minCold float64) {
-	if p.Mode == "area" && len(p.Cells) > 0 {
-		for _, c := range p.Cells {
-			w := float64(c[2])
-			total += w
-			if _, hit := hot[paint.CellKey(c[0], c[1])]; hit {
-				hotSum += w
-			} else if minCold <= 0 || w < minCold {
-				minCold = w
-			}
-		}
-		return total, hotSum, minCold
-	}
-	minCold = float64(p.Weight)
-	painted, count, hotCount := false, 0, 0
-	for _, cell := range water {
-		if cell.Depth <= 0 {
-			continue
-		}
-		painted = true
-		if p.Mode == "deep" && float64(cell.Depth) < p.DeepMinM {
-			continue
-		}
-		count++
-		if _, ok := hot[paint.CellKey(cell.GX, cell.GZ)]; ok {
-			hotCount++
-		}
-	}
-	if !painted {
-		count, hotCount = span*span, len(hot)
-	}
-	total = minCold * float64(count)
-	hotSum = minCold * float64(hotCount)
-	return total, hotSum, minCold
+// diagnosticBoostFallback 与判鱼侧 fishActiveBoostDefault 同口径：
+// 档位基础值（按鱼基础权重取 6/8/15）÷ 全天四项和 4，两位小数收敛。
+func diagnosticBoostFallback(p paint.FishPaint) float64 {
+	return baitfirst.DefaultHotspotBoost(
+		baitfirst.BoostBaseForWeight(float64(p.Weight), baitfirst.DefaultBoostBase), 4)
 }
 
 // baitDropDenom 与判鱼共用一个概率分母口径：权重合计不足下限就按下限算。
@@ -319,7 +288,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = float64(c.Depth), c.Depth > 0
+				depth, depthKnown = c.Depth, c.Depth > 0
 				break
 			}
 		}
@@ -376,7 +345,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		}
 		p, hasPaint := paints[key]
 		if hasPaint {
-			if pw := paint.WeightAt(p, x, z, true, depthKnown, depth); pw >= 0 {
+			if pw := paint.WeightAt(p, depthKnown, depth); pw >= 0 {
 				baseW = pw
 			}
 		}
@@ -389,7 +358,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 			boost := boostByFish[key]
 			if boost <= 0 {
-				boost = baitDropFloat(tunables["fish_active_zone_boost"], 6)
+				boost = diagnosticBoostFallback(p)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
 				// 「热点区」标记只表示当前落点真的命中这条鱼的激活热点，

@@ -2,14 +2,18 @@ package store
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"testing"
+
+	"rf4server/internal/ecology/paint"
 )
 
-// 锁定存储兼容口径：新列可读、涂格优先判定不清深度带、老库读→存零变化。
+// PR-4 存储口径：深度带与固定点几何在两条写路径上都不丢，判鱼/预算同源。
 
-func TestPaintCompatDepthBandsReadBack(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "compat-read.db"))
+func openPaintCompatDB(t *testing.T, name string) (*DB, context.Context) {
+	t.Helper()
+	db, err := Open(filepath.Join(t.TempDir(), name))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -17,12 +21,14 @@ func TestPaintCompatDepthBandsReadBack(t *testing.T) {
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
+	return db, context.Background()
+}
 
-	// 新库 area 鱼：涂格空、深度带有浮点值。
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40,
-		Color: "#fff", DeepMinM: 8, Enabled: true,
-		DepthBands: [][2]float64{{0.05, 5.0}}}
+func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
+	db, ctx := openPaintCompatDB(t, "compat-read.db")
+	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff", Enabled: true,
+		DepthBands:  [][2]float64{{0.05, 5.0}},
+		FixedPoints: []paint.FixedPoint{{X: 12.5, Z: 34.5, Radius: 5, Shape: "round"}}}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -31,118 +37,36 @@ func TestPaintCompatDepthBandsReadBack(t *testing.T) {
 		func() ([]FishPaint, error) { return db.ListAllFishPaint(ctx) },
 	} {
 		rows, err := list()
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("read rows=%d err=%v", len(rows), err)
 		}
-		if len(rows) != 1 || len(rows[0].DepthBands) != 1 || rows[0].DepthBands[0][0] != 0.05 || rows[0].DepthBands[0][1] != 5.0 {
-			t.Fatalf("深度带读回丢失: %+v", rows)
+		if len(rows[0].DepthBands) != 1 || math.Abs(rows[0].DepthBands[0][0]-0.05) > 1e-9 {
+			t.Fatalf("浮点深度带读回失败: %+v", rows[0].DepthBands)
+		}
+		if len(rows[0].FixedPoints) != 1 || rows[0].FixedPoints[0].X != 12.5 {
+			t.Fatalf("固定点几何读回失败: %+v", rows[0].FixedPoints)
 		}
 	}
 }
 
-func TestPaintCompatWriteExclusiveKeepsBandsWhenFrontendOmits(t *testing.T) {
-	// 旧前端保存时只回传空 cells、不带深度带：不能清空库里已有深度带。
-	db, err := Open(filepath.Join(t.TempDir(), "compat-write.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40,
-		Color: "#fff", DeepMinM: 8, Enabled: true,
-		DepthBands: [][2]float64{{0.05, 5.0}}}
+func TestSaveFishPaintKeepsDepthBandsAndFixedPoints(t *testing.T) {
+	db, ctx := openPaintCompatDB(t, "compat-upsert.db")
+	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff", Enabled: true,
+		DepthBands:  [][2]float64{{0.05, 5.0}},
+		FixedPoints: []paint.FixedPoint{{X: 12.5, Z: 34.5, Radius: 5, Shape: "round"}}}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
 		t.Fatal(err)
 	}
-
-	// 模拟旧前端：从库读到 old 后只回传它认识的字段，深度带留空。
-	rows, err := db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
-	}
-	old := rows[0]
-	frontend := FishPaint{Loc: old.Loc, FishKey: old.FishKey, Mode: old.Mode,
-		Weight: 41, Color: old.Color, DeepMinM: old.DeepMinM, Enabled: true}
-	if err := db.SaveFishPaint(ctx, &frontend, "test"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err = db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || len(rows[0].DepthBands) != 1 || rows[0].DepthBands[0][1] != 5.0 {
-		t.Fatalf("旧前端保存清空了深度带: %+v", rows)
-	}
-	if rows[0].Weight != 41 {
-		t.Fatalf("权重未更新: %+v", rows[0])
-	}
-}
-
-func TestPaintCompatLegacyCellKeepsBands(t *testing.T) {
-	// 老编辑器涂一格 → 判定走涂格，但库里深度带必须留到 PR-4 统一清除。
-	db, err := Open(filepath.Join(t.TempDir(), "compat-cell.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40,
-		Color: "#fff", DeepMinM: 8, Enabled: true,
-		DepthBands: [][2]float64{{0.05, 5.0}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
-	}
-	p.Cells = [][3]int{{3, 4, 17}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+	// 老调用方只带基础字段整行保存：未携带的带/几何必须从旧行回填。
+	partial := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 41, Color: "#fff", Enabled: true}
+	if err := db.SaveFishPaint(ctx, &partial, "test"); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows=%d err=%v", len(rows), err)
 	}
-	if len(rows) != 1 || len(rows[0].Cells) != 1 || len(rows[0].DepthBands) != 1 || rows[0].DepthBands[0][1] != 5.0 {
-		t.Fatalf("涂格保存清空了深度带: %+v", rows)
-	}
-}
-
-func TestPaintCompatLegacyReadSaveUnchanged(t *testing.T) {
-	// 老库涂格鱼「读→存」逐格不变，深度带始终为空。
-	db, err := Open(filepath.Join(t.TempDir(), "compat-legacy.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "eel", Mode: "area", Weight: 30,
-		Color: "#fff", DeepMinM: 8, Enabled: true,
-		Cells: [][3]int{{1, 2, 17}, {3, 4, 25}}}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows) != 1 || len(rows[0].Cells) != 2 || len(rows[0].DepthBands) != 0 {
-		t.Fatalf("老库读回异常: %+v", rows)
-	}
-	if err := db.SaveFishPaint(ctx, &rows[0], "test"); err != nil {
-		t.Fatal(err)
-	}
-	rows2, err := db.ListFishPaint(ctx, "lake")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(rows2) != 1 || len(rows2[0].Cells) != 2 || rows2[0].Cells[0][2] != 17 || rows2[0].Cells[1][2] != 25 {
-		t.Fatalf("老库读→存发生变化: %+v", rows2)
+	if rows[0].Weight != 41 || len(rows[0].DepthBands) != 1 || len(rows[0].FixedPoints) != 1 {
+		t.Fatalf("upsert 未保留旧列: %+v", rows[0])
 	}
 }

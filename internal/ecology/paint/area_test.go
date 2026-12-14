@@ -5,109 +5,78 @@ import (
 	"testing"
 )
 
-// TestDormancyBudgetUsesDeepMinM 锁定审核第 2 条：deep 鱼休眠预算必须按逐鱼
-// deep_min_m 统计活动区，否则阈值 >8 时活动区被高估、超额热点不休眠。
-func TestDormancyBudgetUsesDeepMinM(t *testing.T) {
-	cells := []WaterCell{{GX: 0, GZ: 0, Depth: 10}, {GX: 1, GZ: 1, Depth: 16}}
-	hot := FixedPoint{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}
-	// 阈值 15：只有水深 16 的格算活动区（64 m²），热点面积 π·25≈78.5 > 64 → 休眠。
-	deep15 := &FishPaint{Mode: "deep", DeepMinM: 15, ZoneEnabled: true,
-		FixedPoints: []FixedPoint{hot}}
-	if got := normalizeHotspotDormancy(deep15, cells, 1); len(got) != 1 {
-		t.Fatalf("deep_min_m=15 应休眠 1 个超额热点，实得 %d", len(got))
+// TestDormancyBudgetUsesDepthBands 锁定预算分母口径：区域鱼活动区只由深度带
+// 覆盖的水域格决定；带变窄到只剩一格时，超额热点必须休眠。
+func TestDormancyBudgetUsesDepthBands(t *testing.T) {
+	cells := []WaterCell{{GX: 0, GZ: 0, Depth: 2}, {GX: 1, GZ: 1, Depth: 4}, {GX: 2, GZ: 2, Depth: 10}}
+	// 带 [0,5] → 2 格 = 128 m²，热点 π·25≈78.5 → 不休眠。
+	wide := &FishPaint{Mode: "area", ZoneEnabled: true, Weight: 30,
+		DepthBands:  [][2]float64{{0, 5}},
+		FixedPoints: []FixedPoint{{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}}}
+	if got := normalizeHotspotDormancy(wide, cells, 1); len(got) != 0 {
+		t.Fatalf("宽活动带不应休眠，实得 %d", len(got))
 	}
-	if !deep15.FixedPoints[0].Dormant {
-		t.Fatal("deep_min_m=15 超额热点应被置休眠")
+	// 带 [0,3] → 1 格 = 64 m² < 78.5 → 休眠。
+	narrow := &FishPaint{Mode: "area", ZoneEnabled: true, Weight: 30,
+		DepthBands:  [][2]float64{{0, 3}},
+		FixedPoints: []FixedPoint{{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}}}
+	if got := normalizeHotspotDormancy(narrow, cells, 1); len(got) != 1 {
+		t.Fatalf("窄活动带应休眠 1 个超额热点，实得 %d", len(got))
 	}
-	// 同配置阈值 8：两格都算活动区（128 m²），78.5 < 128 → 不休眠。
-	deep8 := &FishPaint{Mode: "deep", DeepMinM: 8, ZoneEnabled: true,
-		FixedPoints: []FixedPoint{hot}}
-	if got := normalizeHotspotDormancy(deep8, cells, 1); len(got) != 0 {
-		t.Fatalf("deep_min_m=8 不应休眠，实得 %d", len(got))
+	if !narrow.FixedPoints[0].Dormant {
+		t.Fatal("超额热点应被置休眠")
 	}
 }
 
-// TestFishActivityAreaFollowsWeightAt 锁定复审 P2-1：休眠预算分母必须与判鱼
-// WeightAt 同源——auto 涂格优先、涂格空回落带、band 只看带、deep 用 deep_min_m、
-// global 全图水域。涂格分支按有效格数（非权重和）算面积。
+// TestFishActivityAreaFollowsWeightAt 锁定预算分母与判鱼同源：
+// area 只看带内水域格，空带返回 0；global 取全图水域格。
 func TestFishActivityAreaFollowsWeightAt(t *testing.T) {
 	cells := []WaterCell{
 		{GX: 0, GZ: 0, Depth: 2}, {GX: 1, GZ: 1, Depth: 4}, {GX: 2, GZ: 2, Depth: 10},
 	}
-	// auto + 涂格：只数涂格格子（2 格），不看成份深度带。
-	autoCells := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}, {1, 1, 9}},
-		DepthBands: [][2]float64{{0, 5}}}
-	if got := FishActivityArea(autoCells, cells); math.Abs(got-2*CellArea) > 1e-9 {
-		t.Fatalf("auto 涂格应按 2 格算面积，实得 %v", got)
-	}
-	// auto + 涂格空：回落深度带（水深 2/4 在带内 → 2 格）。
-	autoBand := &FishPaint{Mode: "area", DepthBands: [][2]float64{{0, 5}}}
-	if got := FishActivityArea(autoBand, cells); math.Abs(got-2*CellArea) > 1e-9 {
-		t.Fatalf("auto 回落深度带应 2 格，实得 %v", got)
-	}
-	// band：即使有涂格也只看深度带。
-	band := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}},
-		DepthBands: [][2]float64{{0, 5}}, ActivitySource: ActivitySourceBand}
+	band := &FishPaint{Mode: "area", DepthBands: [][2]float64{{0, 5}}}
 	if got := FishActivityArea(band, cells); math.Abs(got-2*CellArea) > 1e-9 {
-		t.Fatalf("band 应忽略涂格按 2 格算，实得 %v", got)
+		t.Fatalf("带内 2 格应算 2 格面积，实得 %v", got)
 	}
-	// auto 涂格里权重<=0 的格不算活动区：与 WeightAt 对 cell[2]<=0 返回 0 同源。
-	// 导入/历史脏数据出现 0 权重格时不能把它计入分母，否则少休眠。
-	zeroWeight := &FishPaint{Mode: "area", Cells: [][3]int{{0, 0, 5}, {1, 1, 0}, {2, 2, -3}}}
-	if got := FishActivityArea(zeroWeight, cells); math.Abs(got-CellArea) > 1e-9 {
-		t.Fatalf("权重<=0 的格不应计入活动区，应 1 格，实得 %v", got)
+	// A5 陷阱：空带必须先判 len==0，否则 InDepthBand 空带返回 true 会把全图算进分母。
+	empty := &FishPaint{Mode: "area"}
+	if got := FishActivityArea(empty, cells); got != 0 {
+		t.Fatalf("空带活动区应为 0，实得 %v", got)
 	}
-	// deep：按 deep_min_m=8 → 只有水深 10 的格。
-	deep := &FishPaint{Mode: "deep", DeepMinM: 8}
-	if got := FishActivityArea(deep, cells); math.Abs(got-CellArea) > 1e-9 {
-		t.Fatalf("deep 应 1 格，实得 %v", got)
-	}
-	// global：全图 3 格。
 	global := &FishPaint{Mode: "global"}
 	if got := FishActivityArea(global, cells); math.Abs(got-3*CellArea) > 1e-9 {
 		t.Fatalf("global 应 3 格，实得 %v", got)
 	}
 }
 
-// TestDormancyBudgetAreaPaintedCells 锁定复审 P2-1 的实际后果：涂格态区域鱼
-// （无深度带）过去因 actArea=0 整段跳过预算，热点再大也不休眠；现在按涂格算分母，
-// 超额热点应被休眠。band 口径下同一条鱼涂格不被采纳，分母仍为 0、不休眠。
-func TestDormancyBudgetAreaPaintedCells(t *testing.T) {
-	// 无水域格 → 深度带分母必为 0；涂格 1 格 = 64 m²，热点 π·25≈78.5 > 64 → 休眠。
-	p := &FishPaint{Mode: "area", ZoneEnabled: true,
-		Cells:       [][3]int{{0, 0, 10}},
+// TestDormancyBudgetAreaNoWater 无水域格时区域鱼活动区为 0，预算整段跳过。
+func TestDormancyBudgetAreaNoWater(t *testing.T) {
+	p := &FishPaint{Mode: "area", ZoneEnabled: true, DepthBands: [][2]float64{{0, 5}},
 		FixedPoints: []FixedPoint{{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}}}
-	if got := normalizeHotspotDormancy(p, nil, 1); len(got) != 1 {
-		t.Fatalf("涂格态应休眠 1 个超额热点，实得 %d", len(got))
-	}
-	// band 口径涂格被忽略 → actArea=0 → 不休眠（band 下该鱼实际不出，预算无意义）。
-	b := &FishPaint{Mode: "area", ZoneEnabled: true, ActivitySource: ActivitySourceBand,
-		Cells:       [][3]int{{0, 0, 10}},
-		FixedPoints: []FixedPoint{{X: 1, Z: 1, Radius: 5, Shape: "round", Active: true}}}
-	if got := normalizeHotspotDormancy(b, nil, 1); len(got) != 0 {
-		t.Fatalf("band 涂格不算分母应不休眠，实得 %d", len(got))
+	if got := normalizeHotspotDormancy(p, nil, 1); len(got) != 0 {
+		t.Fatalf("无水域格时不应休眠，实得 %d", len(got))
 	}
 }
 
-// TestWeightAtActivitySourceBand 锁定 L0 开关：band 只看深度带、忽略涂格；
-// 默认（auto）保持涂格优先的兼容行为。
-func TestWeightAtActivitySourceBand(t *testing.T) {
-	p := FishPaint{Enabled: true, Mode: "area", Weight: 40, DeepMinM: 8,
-		Cells:      [][3]int{{0, 0, 17}}, // 涂格权重 17
-		DepthBands: [][2]float64{{0, 5}}, // 深度带在场
+// TestWeightAtDepthBands 深度带口径：带内权重、带外 0、水深未知放行、全域鱼在场。
+func TestWeightAtDepthBands(t *testing.T) {
+	p := FishPaint{Enabled: true, Mode: "area", Weight: 40, DepthBands: [][2]float64{{0, 5}}}
+	if got := WeightAt(p, true, 3); got != 40 {
+		t.Fatalf("带内应返回权重 40，实得 %v", got)
 	}
-	// auto：涂格优先 → 命中涂格权重 17。
-	if got := WeightAt(p, 0.5, 0.5, true, true, 3); got != 17 {
-		t.Fatalf("auto 应走涂格权重 17，实得 %v", got)
+	if got := WeightAt(p, true, 6); got != 0 {
+		t.Fatalf("带外应返回 0，实得 %v", got)
 	}
-	// band：忽略涂格，落点水深 3 在带内 → 权重 40。
-	p.ActivitySource = ActivitySourceBand
-	if got := WeightAt(p, 0.5, 0.5, true, true, 3); got != 40 {
-		t.Fatalf("band 应走深度带权重 40，实得 %v", got)
+	if got := WeightAt(p, false, 0); got != 40 {
+		t.Fatalf("水深未知放行，实得 %v", got)
 	}
-	// band：水深 6 超出深度带 → 不出。
-	if got := WeightAt(p, 0.5, 0.5, true, true, 6); got != 0 {
-		t.Fatalf("band 带外应返回 0，实得 %v", got)
+	p.DepthBands = nil
+	if got := WeightAt(p, false, 0); got != 0 {
+		t.Fatalf("空带应返回 0，实得 %v", got)
+	}
+	global := FishPaint{Enabled: true, Mode: "global", Weight: 12}
+	if got := WeightAt(global, true, 99); got != 12 {
+		t.Fatalf("全域鱼应返回权重，实得 %v", got)
 	}
 }
 

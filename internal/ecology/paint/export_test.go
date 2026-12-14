@@ -23,7 +23,7 @@ func TestBundleFileNameSafe(t *testing.T) {
 }
 
 func TestImportBundleValidation(t *testing.T) {
-	d := &zoneConfigDeps{}
+	d := &testDeps{}
 	sv := NewService(d)
 	ctx := context.Background()
 
@@ -39,12 +39,9 @@ func TestImportBundleValidation(t *testing.T) {
 
 	fish := &FishBundle{
 		Format: FishBundleFormat, Version: BundleVersion, Loc: "来源图",
-		Rows: []FishPaint{{FishKey: "carp", Mode: "global", Weight: 10, Color: "#ff6b6b", DeepMinM: 8,
-			ZoneCells: [][2]int{{3, 4}}, Points: [][2]int{{5, 6}}}},
+		Rows: []FishPaint{{FishKey: "carp", Mode: "global", Weight: 10, Color: "#ff6b6b",
+			FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 5, Shape: "round"}}}},
 		Boosts: map[string]FishBoost{"carp": {Boost: 9, Source: "admin"}},
-		// v1 老格式字段：导入时应容忍但不写回。
-		GlobalZone:  &GlobalZonePoints{ZoneMode: "fixed", Points: [][2]int{{9, 9}}},
-		ActiveZones: []FishActiveZone{{FishKey: "carp", TempWeight: 4}},
 	}
 	out, err := sv.ImportFishBundle(ctx, fish, "琥珀湖", "test")
 	if err != nil {
@@ -53,8 +50,8 @@ func TestImportBundleValidation(t *testing.T) {
 	if out["rows"] != 1 || fish.Rows[0].Loc != "琥珀湖" {
 		t.Fatalf("导入未覆盖到当前地图: %+v / %+v", out, fish.Rows[0])
 	}
-	if out["zone_cells"] != 1 || out["evidence_points"] != 1 {
-		t.Fatalf("手涂热点/证据点位未随导入写回: %+v", out)
+	if out["hotspots"] != 1 {
+		t.Fatalf("固定点热点未随导入写回: %+v", out)
 	}
 	if d.replaceCalls != 1 || d.clearCalls != 0 || d.saveCalls != 0 || len(d.replacedRows) != 1 {
 		t.Fatalf("import must use one atomic replace: replace=%d clear=%d save=%d rows=%d",
@@ -73,20 +70,31 @@ func TestImportBundleValidation(t *testing.T) {
 	}
 }
 
-func TestImportFishBundleRejectsGlobalHotspotOutsideWater(t *testing.T) {
-	d := &zoneConfigDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
+func TestImportFishBundleWarnsHotspotOutsideWater(t *testing.T) {
+	// 热点来自真实鱼实测数据，水深是模拟值：水外热点只告警，不得硬拦导入。
+	d := &testDeps{water: []WaterCell{{GX: 1, GZ: 1, Kind: "river", Depth: 20}}}
 	sv := NewService(d)
 	b := &FishBundle{
 		Format: FishBundleFormat, Version: BundleVersion,
 		Rows: []FishPaint{{
 			FishKey: "carp", Mode: "global", Weight: 10, Color: "#fff",
-			DeepMinM: 8, ZoneEnabled: true, ZoneCells: [][2]int{{9, 9}},
+			ZoneEnabled: true,
+			FixedPoints: []FixedPoint{{X: 76, Z: 76, Radius: 5, Shape: "round"}},
 		}},
 	}
-	if _, err := sv.ImportFishBundle(context.Background(), b, "琥珀湖", "test"); err == nil {
-		t.Fatal("global hotspot outside water must be rejected")
+	if _, err := sv.ImportFishBundle(context.Background(), b, "琥珀湖", "test"); err != nil {
+		t.Fatalf("水外热点不应阻断导入: %v", err)
 	}
-	if d.replaceCalls != 0 {
-		t.Fatalf("invalid import reached atomic replace: %d", d.replaceCalls)
+	if d.replaceCalls != 1 {
+		t.Fatalf("导入应走一次原子替换: %d", d.replaceCalls)
+	}
+	warned := false
+	for _, a := range d.audits {
+		if strings.Contains(a, "import_warning") {
+			warned = true
+		}
+	}
+	if !warned {
+		t.Fatalf("水外热点应记审计告警: %v", d.audits)
 	}
 }

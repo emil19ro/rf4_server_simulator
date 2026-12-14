@@ -126,7 +126,6 @@ test('validation diagnostics translate without translating raw IDs', async t => 
         ['附件 box 无法展开: 内含物物品不存在: 删除', 'admin.mail_validation.expand', { item: 'box', detail: catalog(language)['admin.mail_validation.contents_missing'].replace('{item}', '删除') }],
         ['无效档位', 'admin.record_validation.grade', {}],
         ['保存：重量不在所选档位内，或该鱼种没有此档位', 'admin.record_validation.weight', { item: '保存' }],
-        ['该鱼当前周期没有活跃区快照', 'admin.ecology.active_snapshot_missing', {}],
         [{ error: '本地角色不存在', error_key: 'admin.api.membership_profile_missing' }, 'admin.api.membership_profile_missing', {}],
       ].map(([source, key, vars]) => [source, catalog(language)[key].replace(/\{(\w+)\}/g, (_, name) => vars[name])]);
       samples.push([samples.slice(0, 3).map(([source]) => source), samples.slice(0, 3).map(([, expected]) => expected).join(catalog(language)['admin.common.semicolon'])]);

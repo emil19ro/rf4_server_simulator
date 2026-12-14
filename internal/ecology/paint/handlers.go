@@ -186,28 +186,6 @@ func FishFixedPointsSaveHandler(sv *Service) http.HandlerFunc {
 	}
 }
 
-// FishPaintZoneConfigHandler POST /api/fish/paint/zone-config
-// 编辑器切换「活跃区模式」或手动重掷时调用：只写模式与固定点位，立即重掷。
-func FishPaintZoneConfigHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Loc   string           `json:"loc"`
-			Items []ZoneConfigItem `json:"items"`
-		}
-		if err := decode(r, &req); err != nil {
-			writeErr(w, bad("参数错误"))
-			return
-		}
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		if err := sv.SaveZoneConfig(ctx, req.Loc, req.Items, sv.Deps.Actor(r)); err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, map[string]any{"ok": true})
-	}
-}
-
 // FishZoneEnabledHandler POST /api/fish/paint/zone-enabled
 // 单条鱼活跃区总开关；关闭后该鱼不参与任何活跃区排布。
 func FishZoneEnabledHandler(sv *Service) http.HandlerFunc {
@@ -325,38 +303,6 @@ func FishPaintRarityHandler(sv *Service) http.HandlerFunc {
 	}
 }
 
-// FishGlobalZoneConfigGetHandler GET /api/fish/paint/global-zone-config?loc=
-func FishGlobalZoneConfigGetHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		g, err := sv.GetGlobalZoneConfig(ctx, r.URL.Query().Get("loc"))
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, map[string]any{"config": g})
-	}
-}
-
-// FishGlobalZoneConfigSaveHandler POST /api/fish/paint/global-zone-config
-func FishGlobalZoneConfigSaveHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var g GlobalZonePoints
-		if err := decode(r, &g); err != nil {
-			writeErr(w, bad("参数错误"))
-			return
-		}
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		if err := sv.SaveGlobalZoneConfig(ctx, &g, sv.Deps.Actor(r)); err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, map[string]any{"ok": true})
-	}
-}
-
 // FishPaintDeleteHandler POST /api/fish/paint/delete
 func FishPaintDeleteHandler(sv *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -431,58 +377,6 @@ func FishWaterSaveHandler(sv *Service) http.HandlerFunc {
 			return
 		}
 		writeOK(w, map[string]any{"ok": true, "cells": n, "trim_cells": trimCells})
-	}
-}
-
-// FishActiveZonesHandler GET /api/fish/active-zones?loc=
-func FishActiveZonesHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		out, err := sv.ListActiveZones(ctx, r.URL.Query().Get("loc"))
-		if err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, out)
-	}
-}
-
-// FishActiveZonesUpdateHandler POST /api/fish/active-zones/update
-func FishActiveZonesUpdateHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req ZoneEditRequest
-		if err := decode(r, &req); err != nil {
-			writeErr(w, bad("参数错误"))
-			return
-		}
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		if err := sv.UpdateActiveZone(ctx, req, sv.Deps.Actor(r)); err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, map[string]any{"ok": true})
-	}
-}
-
-// FishActiveZonesResetHandler POST /api/fish/active-zones/reset
-func FishActiveZonesResetHandler(sv *Service) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Loc string `json:"loc"`
-		}
-		if err := decode(r, &req); err != nil || req.Loc == "" {
-			writeErr(w, bad("参数错误"))
-			return
-		}
-		ctx, cancel := handlerCtx(r)
-		defer cancel()
-		if err := sv.ResetActiveZones(ctx, req.Loc, sv.Deps.Actor(r)); err != nil {
-			writeErr(w, err)
-			return
-		}
-		writeOK(w, map[string]any{"ok": true})
 	}
 }
 

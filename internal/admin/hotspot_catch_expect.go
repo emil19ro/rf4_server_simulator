@@ -252,7 +252,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	if waterErr == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = float64(c.Depth), c.Depth > 0
+				depth, depthKnown = c.Depth, c.Depth > 0
 				break
 			}
 		}
@@ -280,7 +280,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 		p, hasPaint := paints[key]
 		if hasPaint {
-			if pw := paint.WeightAt(p, x, z, true, depthKnown, depth); pw >= 0 {
+			if pw := paint.WeightAt(p, depthKnown, depth); pw >= 0 {
 				base = pw
 			}
 		}
@@ -295,7 +295,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 			boost := boostByFish[key]
 			if boost <= 0 {
-				boost = baitDropFloat(tunables["fish_active_zone_boost"], 6)
+				boost = diagnosticBoostFallback(p)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
 				inHot := fishInfoHotspotHit(p, x, z)
@@ -467,7 +467,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		if hotSum > 0 && total > hotSum {
 			configured := boostByFish[fishKey]
 			if configured <= 0 {
-				configured = baitDropFloat(tunables["fish_active_zone_boost"], 6)
+				configured = diagnosticBoostFallback(p)
 			}
 			res.EffectiveBoost = math.Round(math.Min(configured, baitfirst.ClusterMaxBoost(total, hotSum, minCold))*100) / 100
 		}

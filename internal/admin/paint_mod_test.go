@@ -187,32 +187,7 @@ func TestPaintModWiring(t *testing.T) {
 		t.Fatalf("paint import API: %d %s", respImport.StatusCode, bodyImport)
 	}
 
-	// 新接口要由 mod handler 注册；给空 items 应走业务校验返回 400，而不是路由 404。
-	r3, _ := http.NewRequest("POST", base+"/api/fish/paint/zone-config", strings.NewReader(`{"loc":"test","items":[]}`))
-	r3.Header.Set("Content-Type", "application/json")
-	r3.Header.Set("Authorization", "Bearer "+login.Token)
-	resp3, err := client.Do(r3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp3.Body.Close()
-	b3, _ := io.ReadAll(resp3.Body)
-	if resp3.StatusCode != 400 || !strings.Contains(string(b3), "error") {
-		t.Fatalf("zone-config API: %d %s", resp3.StatusCode, string(b3))
-	}
-
-	// 新增的开关/通用点位接口也要由 mod handler 注册。
-	r4, _ := http.NewRequest("GET", base+"/api/fish/paint/global-zone-config?loc=test", nil)
-	r4.Header.Set("Authorization", "Bearer "+login.Token)
-	resp4, err := client.Do(r4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer resp4.Body.Close()
-	if resp4.StatusCode != 200 {
-		b4, _ := io.ReadAll(resp4.Body)
-		t.Fatalf("global-zone-config API: %d %s", resp4.StatusCode, string(b4))
-	}
+	// 热点开关接口由 mod handler 注册；缺字段应走业务校验返回 400，而不是路由 404。
 	r5, _ := http.NewRequest("POST", base+"/api/fish/paint/zone-enabled", strings.NewReader(`{"loc":"test"}`))
 	r5.Header.Set("Content-Type", "application/json")
 	r5.Header.Set("Authorization", "Bearer "+login.Token)

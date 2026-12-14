@@ -20,7 +20,7 @@ func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	old := FishPaint{Loc: "lake", FishKey: "old", Mode: "global", Weight: 10, Color: "#fff", DeepMinM: 8, Enabled: true}
+	old := FishPaint{Loc: "lake", FishKey: "old", Mode: "global", Weight: 10, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &old, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +32,8 @@ func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := []FishPaint{
-		{Loc: "lake", FishKey: "new", Mode: "global", Weight: 20, Color: "#fff", DeepMinM: 8, Enabled: true},
-		{Loc: "lake", FishKey: "bad", Mode: "global", Weight: 30, Color: "#fff", DeepMinM: 8, Enabled: true},
+		{Loc: "lake", FishKey: "new", Mode: "global", Weight: 20, Color: "#fff", Enabled: true},
+		{Loc: "lake", FishKey: "bad", Mode: "global", Weight: 30, Color: "#fff", Enabled: true},
 	}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, nil, "test"); err == nil {
 		t.Fatal("replace should fail")
@@ -59,7 +59,7 @@ func TestReplaceFishPaintLocImportsBoosts(t *testing.T) {
 	ctx := context.Background()
 	rows := []FishPaint{{
 		Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff",
-		DeepMinM: 8, Enabled: true,
+		Enabled: true,
 	}}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, map[string]FishBoost{
 		"carp": {Boost: 9, Source: "admin"},
@@ -82,7 +82,7 @@ func TestDeleteFishPaintRemovesBoost(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	rows := []FishPaint{{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff", DeepMinM: 8, Enabled: true}}
+	rows := []FishPaint{{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff", Enabled: true}}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, map[string]FishBoost{"carp": {Boost: 9, Source: "admin"}}, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -91,125 +91,6 @@ func TestDeleteFishPaintRemovesBoost(t *testing.T) {
 	}
 	if _, found := db.FishActiveBoostFor(ctx, "lake", "carp"); found {
 		t.Fatal("deleted fish kept a stale boost row")
-	}
-}
-
-func TestUpdateFishActiveZoneEditRollsBackOnBoostFailure(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "active-zone-edit.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	if _, err := db.SQL.Exec(`
-		INSERT INTO fish_active_zone(loc,fish_key,mode,temp_weight,cells_json,epoch,reset_ts,updated_ts,manual,side,centers_json)
-		VALUES('lake','carp','area',4,'[[0,0]]',1,0,0,0,3,'[[0,0]]');
-		CREATE TRIGGER reject_boost_write
-		BEFORE INSERT ON fish_active_boost
-		BEGIN SELECT RAISE(ABORT,'boost failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	weight := 9.0
-	if err := db.UpdateFishActiveZoneEdit(ctx, "lake", "carp", &weight, nil, nil); err == nil {
-		t.Fatal("edit should fail")
-	}
-	var tempWeight float64
-	var manual int
-	if err := db.SQL.QueryRowContext(ctx,
-		`SELECT temp_weight,manual FROM fish_active_zone WHERE loc='lake' AND fish_key='carp'`,
-	).Scan(&tempWeight, &manual); err != nil {
-		t.Fatal(err)
-	}
-	if tempWeight != 4 || manual != 0 {
-		t.Fatalf("failed edit leaked partial update: temp_weight=%v manual=%d", tempWeight, manual)
-	}
-}
-
-func TestSetFishPaintZoneConfigForKeysIsAtomic(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "zone-config-atomic.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	for _, key := range []string{"good", "bad"} {
-		p := FishPaint{Loc: "lake", FishKey: key, Mode: "area", Weight: 10, Color: "#fff",
-			DeepMinM: 8, Enabled: true, Cells: [][3]int{{0, 0, 10}}, ZoneMode: "random"}
-		if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := db.SQL.Exec(`
-		CREATE TRIGGER reject_zone_config
-		BEFORE UPDATE ON fish_paint
-		WHEN NEW.fish_key='bad'
-		BEGIN SELECT RAISE(ABORT,'zone config failure'); END`); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetFishPaintZoneConfigForKeys(ctx, "lake", []string{"good", "bad"}, "fixed", [][2]int{{1, 1}}); err == nil {
-		t.Fatal("group config update should fail")
-	}
-	var mode string
-	if err := db.SQL.QueryRowContext(ctx,
-		`SELECT zone_mode FROM fish_paint WHERE loc='lake' AND fish_key='good'`,
-	).Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	if mode != "random" {
-		t.Fatalf("failed group update leaked partial mode: %q", mode)
-	}
-}
-
-func TestSetFishPaintZoneConfigForKeysRejectsMissingFish(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "zone-config-missing.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	if err := db.SetFishPaintZoneConfigForKeys(context.Background(), "lake", []string{"missing"}, "random", nil); err == nil {
-		t.Fatal("missing fish must fail instead of reporting success")
-	}
-}
-
-func TestSetFishPaintZoneConfigsIsAtomicAcrossItems(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "zone-config-items.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	ctx := context.Background()
-	p := FishPaint{Loc: "lake", FishKey: "good", Mode: "area", Weight: 10, Color: "#fff",
-		DeepMinM: 8, Enabled: true, Cells: [][3]int{{0, 0, 10}}, ZoneMode: "random"}
-	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
-		t.Fatal(err)
-	}
-	err = db.SetFishPaintZoneConfigs(ctx, "lake", []FishZoneConfigItem{
-		{FishKey: "good", ZoneMode: "fixed", ZonePoints: [][2]int{{1, 1}}},
-		{FishKey: "missing", ZoneMode: "fixed", ZonePoints: [][2]int{{2, 2}}},
-	})
-	if err == nil {
-		t.Fatal("batch zone config should fail on missing item")
-	}
-	var mode string
-	if err := db.SQL.QueryRowContext(ctx,
-		`SELECT zone_mode FROM fish_paint WHERE loc='lake' AND fish_key='good'`,
-	).Scan(&mode); err != nil {
-		t.Fatal(err)
-	}
-	if mode != "random" {
-		t.Fatalf("batch leaked partial zone mode: %q", mode)
 	}
 }
 
@@ -222,7 +103,6 @@ func TestEcologyColumnMigrationsHandlePartialColumns(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('fish_paint') WHERE name='group_name'`, 1)
-	assertCount(t, db, `SELECT COUNT(*) FROM pragma_table_info('fish_active_zone') WHERE name='side'`, 1)
 }
 
 func TestEcologyZoneEnabledBackfillSurvivesExistingColumn(t *testing.T) {
@@ -278,7 +158,8 @@ func TestFishActiveBoostDefaultsSeeded(t *testing.T) {
 		if err := rows.Scan(&weight, &curve, &boost, &rarity, &source); err != nil {
 			t.Fatal(err)
 		}
-		wantBoost, wantRarity := baitfirst.HotspotBoostFor(weight, curve)
+		wantRarity := baitfirst.RarityClassForWeight(weight)
+		wantBoost := baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(wantRarity, baitfirst.DefaultBoostBase), baitfirst.DielCurveSum(curve))
 		if boost != wantBoost || rarity != wantRarity {
 			t.Fatalf("seed weight=%v curve=%s source=%s boost=%v rarity=%d, want %v/%d",
 				weight, curve, source, boost, rarity, wantBoost, wantRarity)
@@ -312,11 +193,12 @@ func TestSaveFishPaintRefreshesAutoBoostAndKeepsManual(t *testing.T) {
 		fishKey, curve); err != nil {
 		t.Fatal(err)
 	}
-	p := FishPaint{Loc: loc, FishKey: fishKey, Mode: "global", Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true}
+	p := FishPaint{Loc: loc, FishKey: fishKey, Mode: "global", Weight: 50, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
 		t.Fatal(err)
 	}
-	wantBoost, wantRarity := baitfirst.HotspotBoostFor(float64(p.Weight), curve)
+	wantRarity := baitfirst.RarityClassForWeight(float64(p.Weight))
+	wantBoost := baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(wantRarity, baitfirst.DefaultBoostBase), baitfirst.DielCurveSum(curve))
 	var boost float64
 	var rarity int64
 	var source string
@@ -375,7 +257,8 @@ func TestRecomputeAutoFishActiveBoostsAfterEcologyLoad(t *testing.T) {
 	if err := db.RecomputeAutoFishActiveBoosts(ctx); err != nil {
 		t.Fatal(err)
 	}
-	wantBoost, wantRarity := baitfirst.HotspotBoostFor(weight, curve)
+	wantRarity := baitfirst.RarityClassForWeight(weight)
+	wantBoost := baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(wantRarity, baitfirst.DefaultBoostBase), baitfirst.DielCurveSum(curve))
 	var boost float64
 	var rarity int64
 	if err := db.SQL.QueryRowContext(ctx,
@@ -476,7 +359,7 @@ func TestFishActiveBoostFallsBackToCurrentPaintWeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := FishPaint{Loc: "custom-lake", FishKey: "rare", Mode: "global", Weight: 4, Color: "#fff", DeepMinM: 8, Enabled: true}
+	p := FishPaint{Loc: "custom-lake", FishKey: "rare", Mode: "global", Weight: 4, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -496,7 +379,7 @@ func TestFishActiveBoostDefaultTierTracksChangedPaintWeight(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	p := FishPaint{Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global", Weight: 50, Color: "#fff", DeepMinM: 8, Enabled: true}
+	p := FishPaint{Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global", Weight: 50, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
 		t.Fatal(err)
 	}
