@@ -165,11 +165,12 @@ func (s *Server) fishQueryMaps(ctx context.Context, req FishQueryRequest, c fish
 				}
 			}
 			nameMap, _ := s.cachedFishNames(ctx, c)
+			name := nameMap.global[req.Fish]
 			var rule fishBaitRule
 			if s.tunableF("bait_exact_only", 0) > 0 {
-				rule, _ = lookupStrictFishBaitRule(nameMap[req.Fish])
+				rule, _ = lookupStrictFishBaitRule(name)
 			} else {
-				rule, _ = s.resolveBaitRule(ctx, nameMap[req.Fish])
+				rule, _ = s.resolveBaitRule(ctx, nameMap.at(statLoc, req.Fish), name)
 			}
 			for _, number := range rule.chartZones {
 				guidePriority[number] += 1000

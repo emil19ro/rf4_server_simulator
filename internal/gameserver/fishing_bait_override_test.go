@@ -38,7 +38,7 @@ func TestBaitOverrideLegacyCache(t *testing.T) {
 	if _, ok := s.baitOverrides(t.Context())["金鲫"]; !ok {
 		t.Error("缓存中缺少规范键")
 	}
-	if r, _ := s.resolveBaitRule(t.Context(), "金 鲫"); len(r.allow) == 1 && r.allow[0] == "Hunter 1-001" {
+	if r, _ := s.resolveBaitRule(t.Context(), "金 鲫", "金 鲫"); len(r.allow) == 1 && r.allow[0] == "Hunter 1-001" {
 		t.Error("覆盖不应合并含内部空格的别名")
 	}
 	if _, err := db.DeleteFishBaitOverride(t.Context(), "金鲫"); err != nil {
@@ -58,9 +58,10 @@ func TestBaitOverrideWikiName(t *testing.T) {
 		t.Helper()
 		s.execAdminCmd(&AdminCommand{Op: "reload_bait_rules"})
 		names, _ := s.loadFishNames(ctx)
-		rule, rot := s.resolveBaitRule(ctx, names["valyok"])
-		if names["valyok"] != "真柱白鮭" || rot.rotateSec != seconds {
-			t.Errorf("%s: 名称=%q 允许=%v 禁用=%v 间隔=%d", stage, names["valyok"], rule.allow, rule.deny, rot.rotateSec)
+		name := names.global["valyok"]
+		rule, rot := s.resolveBaitRule(ctx, name, name)
+		if name != "真柱白鮭" || rot.rotateSec != seconds {
+			t.Errorf("%s: 名称=%q 允许=%v 禁用=%v 间隔=%d", stage, name, rule.allow, rule.deny, rot.rotateSec)
 		}
 		for _, loc := range []string{"亚马河", "下通古斯卡河"} {
 			keys, _ := s.filterFishBaitSet(loc, []string{"worm_01"}, []string{"valyok"}, []float64{1}, time.Unix(1_800_000_000, 0))
@@ -112,9 +113,208 @@ func TestBaitOverrideWikiName(t *testing.T) {
 	s = NewServer(s.cfg, s.log, nil)
 	s.SetDB(db)
 	check("重开库", 0, true)
-	if rule, rot := s.resolveBaitRule(ctx, "真柱白鲑"); rot.rotateSec != 731 || len(rule.deny) != 1 || rule.deny[0] != "蚯蚓" {
+	if rule, rot := s.resolveBaitRule(ctx, "真柱白鲑", "真柱白鲑"); rot.rotateSec != 731 || len(rule.deny) != 1 || rule.deny[0] != "蚯蚓" {
 		t.Errorf("应保留独立的简体键: 禁用=%v 间隔=%d", rule.deny, rot.rotateSec)
 	}
+}
+
+func TestBaitOverrideLocalWikiNames(t *testing.T) {
+	for _, tc := range []struct {
+		stage       string
+		short, long int64
+	}{
+		{"仅短名", 731, 0},
+		{"仅长名", 0, 913},
+		{"两者共存", 731, 913},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			s, db := newStaticRigTestServer(t)
+			ctx := t.Context()
+			setBaitRuleSwitch(t, s, "1")
+			setBaitRuleTunable(t, s, "bait_exact_only", "0")
+			setBaitRuleTunable(t, s, "bite_gate_enabled", "1")
+			setBaitShareGate(t, s, "0", "0", "0")
+			for _, ov := range []store.FishBaitOverride{
+				{FishZh: "大西洋鲑", Allow: []string{"蚯蚓"}, RotateSec: tc.short, Enabled: true},
+				{FishZh: "泥鳅", Allow: []string{"蚯蚓"}, RotateSec: tc.short, Enabled: true},
+				{FishZh: "大西洋鲑鱼", Deny: []string{"蚯蚓"}, RotateSec: tc.long, Enabled: true},
+				{FishZh: "泥鳅鱼", Deny: []string{"蚯蚓"}, RotateSec: tc.long, Enabled: true},
+			} {
+				if ov.RotateSec > 0 {
+					if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			// QueryFish 先用无 loc 的 base 取名，再复用同一份缓存逐图判鱼。
+			base := fishRollContext{cache: newFishingRollCache(), now: time.Unix(1_800_000_000, 0)}
+			preheated, ok := s.cachedFishNames(ctx, base)
+			if !ok {
+				t.Fatal("预热鱼名失败")
+			}
+			if preheated.global["a_salmon"] != "大西洋鲑鱼" || preheated.global["vjun"] != "泥鳅鱼" {
+				t.Fatalf("预热全局名: %s / %s", preheated.global["a_salmon"], preheated.global["vjun"])
+			}
+			for _, lake := range []struct {
+				scene, loc, key, name string
+				seconds               int64
+			}{
+				{"level_005_volhov", "沃尔霍夫河", "a_salmon", "大西洋鲑", tc.short},
+				{"level_011_ladoga_02", "拉多加湖群岛", "a_salmon", "大西洋鲑鱼", tc.long},
+				{"level_006_ladoga", "拉多加湖", "a_salmon", "大西洋鲑", tc.short},
+				{"level_001_lake", "克马羚诺也湖", "vjun", "泥鳅鱼", tc.long},
+				{"level_009_ahtuba", "阿赫图巴河", "vjun", "泥鳅", tc.short},
+			} {
+				cfg, err := db.GetAdminFishConfig(ctx, lake.loc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var row store.FishConfigRow
+				for _, fish := range cfg.Fish {
+					if fish.FishKey == lake.key {
+						row = fish
+					}
+				}
+				if row.NameZh != lake.name || row.BaitRotSec != lake.seconds || row.BaitEnabled != (lake.seconds > 0) {
+					t.Errorf("%s 钓场页: %q %ds enabled=%t", lake.loc, row.NameZh, row.BaitRotSec, row.BaitEnabled)
+				}
+				for _, cache := range []*fishingRollCache{base.cache, nil} {
+					c := base
+					c.loc, c.baits, c.cache = lake.scene, []string{"worm_01"}, cache
+					loc := s.cachedResolveStatLoc(ctx, c, c.loc)
+					if loc != lake.loc {
+						t.Fatalf("%s 解析为 %q", lake.scene, loc)
+					}
+					keys := []string{lake.key}
+					gate, _ := s.applyBiteGates(ctx, keys, []float64{1}, c, s.biteGateConfig(), loc)
+					bait, _ := s.filterFishBaitSet(loc, c.baits, keys, []float64{1}, c.now, c)
+					names, _ := s.cachedFishNames(ctx, c)
+					name := names.at(loc, lake.key)
+					_, rot := s.resolveBaitRule(ctx, name, names.global[lake.key])
+					// 默认规则下两鱼都过食性门，只有泥鳅接受蚯蚓。
+					wantGate := lake.seconds != 913
+					wantBait := lake.seconds == 731 || (lake.seconds == 0 && lake.key == "vjun")
+					if name != lake.name || rot.rotateSec != lake.seconds || (len(bait) > 0) != wantBait || (len(gate) > 0) != wantGate {
+						t.Errorf("%s 预热=%t 名称=%s 间隔=%d 判鱼=%v 食性=%v，期望 %s %ds 判鱼=%t 食性=%t",
+							loc, cache != nil, name, rot.rotateSec, bait, gate, lake.name, lake.seconds, wantBait, wantGate)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestBaitOverrideCustomWikiReset(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := t.Context()
+	setBaitRuleSwitch(t, s, "1")
+	setBaitRuleTunable(t, s, "bait_exact_only", "0")
+	if _, err := db.SQL.Exec(`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES ('rules-test','custom','测试鱼（甲）')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO loc_fish(loc,fish_key,name_zh,catches) VALUES ('rules-test','custom','测试鱼甲',1)`); err != nil {
+		t.Fatal(err)
+	}
+	save := func(name string, sec int64, enabled bool, bait string) {
+		t.Helper()
+		ov := store.FishBaitOverride{FishZh: name, RotateSec: sec, Enabled: enabled, Allow: []string{bait}}
+		if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(stage string, sec int64, wantLure bool) {
+		t.Helper()
+		s.execAdminCmd(&AdminCommand{Op: "reload_bait_rules"})
+		names, _ := s.loadFishNames(ctx)
+		name := names.at("rules-test", "custom")
+		_, rot := s.resolveBaitRule(ctx, name, names.global["custom"])
+		keys, _ := s.filterFishBaitSet("rules-test", []string{"rule_lure"}, []string{"custom"}, []float64{1}, time.Unix(1_800_000_000, 0))
+		if name != "测试鱼（甲）" || rot.rotateSec != sec || (len(keys) > 0) != wantLure {
+			t.Errorf("%s 名称=%s 间隔=%d 拟饵=%v，期望图鉴名 %ds 拟饵放行=%t", stage, name, rot.rotateSec, keys, sec, wantLure)
+		}
+		if _, old := s.resolveBaitRule(ctx, "测试鱼甲", "测试鱼甲"); old.rotateSec != 731 {
+			t.Errorf("%s 旧名独立配置丢失: %ds", stage, old.rotateSec)
+		}
+		if _, other := s.resolveBaitRule(ctx, "青蛙", "青蛙"); other.rotateSec != 641 {
+			t.Errorf("%s 其他鱼配置丢失: %ds", stage, other.rotateSec)
+		}
+	}
+	save("测试鱼甲", 731, true, "Hunter 1-001")
+	save("青蛙", 641, true, "蚯蚓")
+	check("仅旧名", 731, true)
+	save(" 测试鱼（甲）\ufeff", 913, true, "蚯蚓")
+	check("图鉴优先", 913, false)
+	save("测试鱼（甲）", 913, false, "蚯蚓")
+	check("明确停用", 0, false)
+	if n, err := db.DeleteFishBaitOverride(ctx, "测试鱼（甲）"); err != nil || n != 1 {
+		t.Fatalf("重置图鉴名: n=%d err=%v", n, err)
+	}
+	check("重置后刷新", 0, false)
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var err error
+	db, err = store.Open(db.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	s = NewServer(s.cfg, s.log, nil)
+	s.SetDB(db)
+	check("重开库", 0, false)
+	save("测试鱼（甲）", 827, true, "Hunter 1-001")
+	check("重新保存", 827, true)
+}
+
+func TestBaitOverrideWikiBOMVariants(t *testing.T) {
+	s, db := newStaticRigTestServer(t)
+	setBaitRuleSwitch(t, s, "1")
+	setBaitRuleTunable(t, s, "bait_exact_only", "0")
+	setBaitShareGate(t, s, "0", "0", "0")
+	rows, err := db.SQL.Query(`SELECT a.fish_key, a.fish_zh, MIN(a.loc), MIN(b.loc)
+		FROM loc_wiki_fish a JOIN loc_wiki_fish b
+		ON a.fish_key=b.fish_key AND b.fish_zh=a.fish_zh||char(65279)
+		GROUP BY a.fish_key, a.fish_zh`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	type pair struct{ key, name, clean, bom string }
+	var pairs []pair
+	for rows.Next() {
+		var p pair
+		if err := rows.Scan(&p.key, &p.name, &p.clean, &p.bom); err != nil {
+			t.Fatal(err)
+		}
+		pairs = append(pairs, p)
+	}
+	if err := rows.Err(); err != nil || len(pairs) == 0 {
+		t.Fatalf("读取跨湖 BOM 写法: %d 组 err=%v", len(pairs), err)
+	}
+	for _, p := range pairs {
+		ov := store.FishBaitOverride{
+			FishZh: p.name + "\ufeff", Enabled: true, RotateMode: "strict", RotateSec: 600,
+			Allow: []string{"蚯蚓", "红虫"}, Groups: [][]string{{"蚯蚓"}, {"红虫"}},
+		}
+		if err := db.SaveFishBaitOverride(t.Context(), ov, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := fishRollContext{cache: newFishingRollCache()}
+	for _, p := range pairs {
+		for _, loc := range []string{p.clean, p.bom} {
+			for bucket := range 2 {
+				now := time.Unix(1_800_000_000+int64(bucket)*600, 0)
+				for i, bait := range []string{"worm_01", "bloodworm"} {
+					keys, _ := s.filterFishBaitSet(loc, []string{bait}, []string{p.key}, []float64{1}, now, c)
+					if (len(keys) > 0) != (i == bucket) {
+						t.Errorf("%s %s 第%d组 %s 候选=%v", loc, p.name, bucket, bait, keys)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("跨湖 BOM 写法 %d 组", len(pairs))
 }
 
 func TestBaitOverrideRoundTripsSeaGuideCondition(t *testing.T) {

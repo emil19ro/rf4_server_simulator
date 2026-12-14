@@ -841,11 +841,19 @@ func (s *Server) groundbaitRuleVote(ctx context.Context, c fishRollContext, fish
 	if !namesOK {
 		return nil, false
 	}
-	if name, ok := names[fishKey]; ok {
-		r, _ := lookupFishBaitRule(name)
-		return groundbaitAcceptedFamilies(r), true
+	// 静态名册也含没有规则的鱼，沿用原先的收录判定。
+	name := names.global[fishKey]
+	r, known := lookupFishBaitRule(name)
+	if !known {
+		_, known = lookupStrictFishBaitRule(name)
 	}
-	return nil, false
+	if !known {
+		_, known = s.baitOverrides(ctx)[name]
+	}
+	if !known {
+		return nil, false
+	}
+	return groundbaitAcceptedFamilies(r), true
 }
 
 // cachedGroundbaitFishDiet 取鱼种生态食性向量（含 lure/plankton 这类窝料勾不到

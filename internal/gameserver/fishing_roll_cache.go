@@ -59,7 +59,7 @@ type fishingRollCache struct {
 	companionEvidence    map[string]int64
 	companionEvidenceSet bool
 	baitDefs             map[string]cachedBaitDef
-	fishNames            map[string]string
+	fishNames            baitFishNames
 	fishNamesLoaded      bool
 	fishNamesOK          bool
 	localEvidence        map[localBaitEvidenceKey]map[string]bool
@@ -289,9 +289,9 @@ func (s *Server) cachedBaitDefinition(ctx context.Context, c fishRollContext, id
 	return bait, ok
 }
 
-func (s *Server) cachedFishNames(ctx context.Context, c fishRollContext) (map[string]string, bool) {
+func (s *Server) cachedFishNames(ctx context.Context, c fishRollContext) (baitFishNames, bool) {
 	if s.DB == nil {
-		return map[string]string{}, false
+		return baitFishNames{}, false
 	}
 	cache := rollCache(c)
 	if cache == nil {

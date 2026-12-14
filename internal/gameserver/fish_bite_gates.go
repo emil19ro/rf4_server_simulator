@@ -143,7 +143,7 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 	// 天然饵双票的攻略侧材料：鱼名→规则、companion 档位、本地实证。
 	// 任一读取失败就跳过 G-diet（保持中性），G1/G2 照常。
 	dietReady := baits.defsOK && len(baits.natural) > 0
-	var names map[string]string
+	var names baitFishNames
 	var companion []map[string]int64
 	var local []map[string]bool
 	if dietReady {
@@ -171,7 +171,8 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 			continue
 		}
 		if dietReady {
-			score := s.biteGateDietScore(ctx, key, diet, baits.natural, names, companion, local, c, cfg)
+			rule, _ := s.resolveBaitRule(ctx, names.at(statLoc, key), names.global[key])
+			score := s.biteGateDietScore(key, diet, baits.natural, rule, companion, local, c, cfg)
 			if score <= 0 {
 				continue
 			}
@@ -196,9 +197,8 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 
 // biteGateDietScore 天然饵双票：返回 0（剔除）/ dietFloor（单票）/ 1（双票）。
 // 多饵/多钩取最好的一票；任一饵命中明确禁饵直接剔除（与 strict 通道同语义）。
-func (s *Server) biteGateDietScore(ctx context.Context, key string, diet map[string]float64,
-	baits []ruleBait, names map[string]string, companion []map[string]int64, local []map[string]bool, c fishRollContext, cfg biteGateConfig) float64 {
-	r, _ := s.resolveBaitRule(ctx, names[key])
+func (s *Server) biteGateDietScore(key string, diet map[string]float64,
+	baits []ruleBait, r fishBaitRule, companion []map[string]int64, local []map[string]bool, c fishRollContext, cfg biteGateConfig) float64 {
 	best := 0.0
 	for j, b := range baits {
 		if bottomRigTypes[c.rigType] && len(r.bottomOnly) > 0 && !b.matchesAny(r.bottomOnly) {

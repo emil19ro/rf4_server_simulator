@@ -71,6 +71,68 @@ func TestBaitOverrideAcrossLakes(t *testing.T) {
 	}
 }
 
+func TestBaitOverrideLocalWikiPages(t *testing.T) {
+	db, call := startAccountTestServer(t)
+	token := adminToken(t, call)
+	lakes := []struct{ loc, key, wiki, catch string }{
+		{"沃尔霍夫河", "a_salmon", "大西洋鲑", "大西洋鲑鱼"},
+		{"拉多加湖", "a_salmon", "大西洋鲑", "大西洋鲑鱼"},
+		{"拉多加湖群岛", "a_salmon", "大西洋鲑鱼", "大西洋鲑鱼"},
+		{"克马羚诺也湖", "vjun", "泥鳅鱼", "泥鳅"},
+		{"阿赫图巴河", "vjun", "泥鳅", "泥鳅"},
+	}
+	for _, lake := range lakes {
+		if _, err := db.SQL.Exec(`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh) VALUES(?,?,?)`, lake.loc, lake.key, lake.wiki); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(`INSERT INTO loc_fish(loc,fish_key,name_zh,catches) VALUES(?,?,?,1)`, lake.loc, lake.key, lake.catch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, overrides := range []map[string]int64{
+		{"大西洋鲑": 731, "泥鳅": 731},
+		{"大西洋鲑鱼": 913, "泥鳅鱼": 913},
+		{"大西洋鲑": 731, "泥鳅": 731, "大西洋鲑鱼": 913, "泥鳅鱼": 913},
+	} {
+		if _, err := db.DeleteAllFishBaitOverrides(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		for name, sec := range overrides {
+			ov := baitRuleSaveReq{FishZh: name, RotateSec: sec, Enabled: true}
+			if sec == 731 {
+				ov.Allow = []string{"蚯蚓"}
+			} else {
+				ov.Deny = []string{"蚯蚓"}
+			}
+			payload, err := json.Marshal(ov)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if code, body := call("PUT", "/api/bait/rules", token, string(payload)); code != 200 {
+				t.Fatalf("保存 %s: %d %s", name, code, body)
+			}
+		}
+		for _, lake := range lakes {
+			code, body := call("GET", "/api/bait/prefs?loc="+lake.loc, token, "")
+			var prefs struct{ Rows []baitPrefRow }
+			if code != 200 || json.Unmarshal([]byte(body), &prefs) != nil || len(prefs.Rows) != 1 {
+				t.Fatalf("%s 偏好列表: %d %s", lake.loc, code, body)
+			}
+			code, body = call("GET", "/api/fish/config?loc="+lake.loc, token, "")
+			var cfg store.AdminFishConfig
+			if code != 200 || json.Unmarshal([]byte(body), &cfg) != nil || len(cfg.Fish) != 1 {
+				t.Fatalf("%s 钓场列表: %d %s", lake.loc, code, body)
+			}
+			pref, fish := prefs.Rows[0], cfg.Fish[0]
+			sec := overrides[lake.wiki]
+			if pref.NameZh != lake.wiki || fish.NameZh != lake.wiki || pref.RotateSec != sec || fish.BaitRotSec != sec ||
+				pref.Source != fish.BaitSource || (pref.Source == "override") != (sec > 0) {
+				t.Errorf("%s 期望 %s %ds，偏好 %s %ds，钓场 %s %ds", lake.loc, lake.wiki, sec, pref.NameZh, pref.RotateSec, fish.NameZh, fish.BaitRotSec)
+			}
+		}
+	}
+}
+
 func mustOverride(fishZh string) store.FishBaitOverride {
 	return store.FishBaitOverride{
 		FishZh:     fishZh,

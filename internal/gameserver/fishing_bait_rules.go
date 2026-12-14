@@ -416,40 +416,49 @@ func (s *Server) loadRuleBait(ctx context.Context, id string) (ruleBait, bool) {
 	return b, true
 }
 
-func (s *Server) loadFishNames(ctx context.Context) (map[string]string, bool) {
-	names := map[string]string{}
-	// 先取覆盖，再开游标：连接池可能只有一条连接，游标未关时再查询会互相等待。
-	overrides := s.baitOverrides(ctx)
-	// 能命中规则的名字里，优先采用偏好页的图鉴名，避免渔获表的别名覆盖它。
+// QueryFish 会先在未指定水域时预热，再用同一份名册逐图判鱼。
+type baitFishNames struct {
+	global map[string]string
+	byLoc  map[string]map[string]string
+}
+
+func (n baitFishNames) at(statLoc, key string) string {
+	if name := n.byLoc[statLoc][key]; name != "" {
+		return name
+	}
+	return n.global[key]
+}
+
+func (s *Server) loadFishNames(ctx context.Context) (baitFishNames, bool) {
+	names := baitFishNames{global: map[string]string{}, byLoc: map[string]map[string]string{}}
+	// 与钓场页一样，非空图鉴名覆盖同水域的渔获名。取名与规则是否启用无关，
+	// 否则停用或重置没有内置规则的鱼后，仍可能绕过图鉴名取到旧名覆盖。
 	rows, err := s.DB.SQL.QueryContext(ctx, `
-		SELECT fish_key, name_zh FROM (
-			SELECT fish_key, name_zh, 0 AS wiki FROM loc_fish
+		SELECT loc, fish_key, COALESCE(name_zh, '') FROM (
+			SELECT loc, fish_key, name_zh, 0 AS wiki FROM loc_fish
 			UNION ALL
-			SELECT fish_key, fish_zh, 1 FROM loc_wiki_fish
-		) GROUP BY fish_key, name_zh ORDER BY MAX(wiki), name_zh`)
+			SELECT loc, fish_key, fish_zh, 1 FROM loc_wiki_fish
+		) ORDER BY wiki, name_zh`)
 	if err != nil {
 		return names, false
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key, name string
-		if rows.Scan(&key, &name) == nil {
-			name = store.NormalizeBaitFishName(name)
-			if _, known := lookupFishBaitRule(name); known {
-				names[key] = name
-				continue
-			}
-			if _, known := lookupStrictFishBaitRule(name); known {
-				names[key] = name
-				continue
-			}
-			// 后台新增规则覆盖的鱼种同样参与严格模式判鱼。
-			if _, ok := overrides[name]; ok {
-				names[key] = name
-			}
+		var loc, key, name string
+		if err := rows.Scan(&loc, &key, &name); err != nil {
+			return names, false
 		}
+		name = store.NormalizeBaitFishName(name)
+		if name == "" {
+			continue
+		}
+		if names.byLoc[loc] == nil {
+			names.byLoc[loc] = make(map[string]string)
+		}
+		names.byLoc[loc][key] = name
+		names.global[key] = name
 	}
-	return names, true
+	return names, rows.Err() == nil
 }
 
 func (s *Server) loadLocalBaitEvidence(ctx context.Context, loc, baitID, baitName string) map[string]bool {
@@ -561,7 +570,8 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			continue
 		}
 		if strictExact {
-			r, ok := lookupStrictFishBaitRule(names[key])
+			// 长短名的严格清单和动作条件可能不同，内置规则沿用全局选名。
+			r, ok := lookupStrictFishBaitRule(names.global[key])
 			if !ok || !ruleConditionAllows(r, c) {
 				continue
 			}
@@ -571,7 +581,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			}
 			continue
 		}
-		r, rot := s.resolveBaitRule(ctx, names[key])
+		r, rot := s.resolveBaitRule(ctx, names.at(loc, key), names.global[key])
 		// 轮换：按时间桶取当前组；strict 只认当前组，soft 组外降权但仍可咬。
 		activeGroup := activeBaitGroup(rot, now)
 		strictRotation := activeGroup != nil && rot.mode == "strict"
