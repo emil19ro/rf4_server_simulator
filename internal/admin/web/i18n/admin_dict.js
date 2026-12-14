@@ -81,6 +81,8 @@
     "删除指令已提交，但服务器尚未确认完成；请稍后刷新列表核对，避免重复提交": "Delete command submitted, but the server has not confirmed it yet; refresh the list later to check, and avoid submitting again",
     "（档案已删除）": "(profile deleted)",
     "鱼名不能为空": "Fish name cannot be empty",
+    "区域模式必须配置水深活动带": "Area mode requires a depth activity band",
+    "分布模式只能是 global 或 area": "Distribution mode must be global or area",
     "区域模式至少要涂一个格子或配置水深活动带": "Area mode needs at least one painted cell or a depth activity band",
     "points 每项需为 {gx,gz,x?,z?} 或 [gx,gz]": "Each points entry must be {gx,gz,x?,z?} or [gx,gz]",
     "倍率基础值需为大于 0 的有限数值": "Boost base must be a finite number greater than 0",
