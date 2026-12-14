@@ -169,6 +169,7 @@ func hMailGet(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	out := proto.Args524()
+	var replyIDs []int64
 	for _, g := range deepGUIDs(ctx.Tree) {
 		id := mailGUIDToID(g)
 		if id == 0 {
@@ -176,11 +177,27 @@ func hMailGet(ctx *Ctx) ([]byte, bool) {
 		}
 		if m, err := ctx.Sess.Srv.DB.MailGet(ctx.Sess.pushCtx(), ctx.Sess.Userid, id); err == nil && m != nil {
 			out.Items = append(out.Items, ctx.Sess.Srv.buildMail11062(ctx.Sess.pushCtx(), m))
+			if m.Sender == fishQueryContactUID && m.Read == 0 && m.Kind == 0 && m.ItemsJSON == "" && m.AttachmentSnapshotVersion == 0 {
+				replyIDs = append(replyIDs, m.ID)
+			}
 		}
 	}
 	body, err := proto.EncodeValue(out, ctx.Sess.Table())
 	if err != nil {
 		return nil, false
+	}
+	// 仅在详情编码成功后置读本次返回的查鱼回复。附件仍由领取事务处理。
+	if len(replyIDs) > 0 {
+		ids, err := json.Marshal(replyIDs)
+		if err != nil {
+			return nil, false
+		}
+		if _, err := ctx.Sess.Srv.DB.SQL.ExecContext(ctx.Sess.pushCtx(), `UPDATE mail SET read=1
+			WHERE uid=? AND sender=? AND read=0 AND kind=0
+			AND COALESCE(items_json,'')='' AND COALESCE(attachment_snapshot_version,0)=0
+			AND id IN (SELECT value FROM json_each(?))`, ctx.Sess.Userid, fishQueryContactUID, string(ids)); err != nil {
+			ctx.Log.Warn("19/7 标记查鱼回复已读失败", "err", err)
+		}
 	}
 	return body, true
 }
