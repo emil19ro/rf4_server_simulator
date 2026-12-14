@@ -23,7 +23,7 @@ var reelOilSilver = map[string]int64{
 
 // 未收录单件售价时，按原装整机价值估算（百分比）。这些是模拟器参数。
 var workshopPercent = map[int64]int64{
-	4: 10, 5: 5, 36: 50, // 竿柄、导环、竿坯
+	4: 10, 5: 5, // 竿柄、导环
 	7: 5, 8: 10, 9: 10, 34: 3, 52: 40, // 轴承、线杯、摩擦片、摇柄、齿轮
 	63: 20, 81: 20, gearCatReel: 40, // 电机及缺少传动装置的老轮
 }
@@ -67,7 +67,7 @@ func (s *Server) workshopPrices(ctx context.Context) (*workshopPriceBook, error)
 		SELECT d.item_id,d.category,COALESCE(d.attrs_json,''),
 		       COALESCE(s.silver,p.silver,0),COALESCE(s.gold,p.gold,0)
 		FROM item_def d LEFT JOIN shelf s USING(item_id) LEFT JOIN item_price p USING(item_id)
-		WHERE d.category IN (3,4,5,6,7,8,9,10,34,36,52,63,81)`)
+		WHERE d.category IN (3,4,5,6,7,8,9,10,34,52,63,81)`)
 	if err != nil {
 		return nil, err
 	}

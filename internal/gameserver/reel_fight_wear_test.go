@@ -280,15 +280,35 @@ func TestFightReelWearWithoutReelIsSafe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("造手竿失败: %v", err)
 	}
-	if got := srv.fightReelCache(ctx, uid, handRod.GUID, &RolledFish{FishGUID: "fishx"}); got.valid {
-		t.Fatal("手竿没有渔轮，不应生成磨损账")
+	fish := &RolledFish{FishGUID: "fishx"}
+	cache := srv.fightReelCache(ctx, uid, handRod.GUID, fish)
+	if !cache.valid || cache.reelGUID != "" || cache.dragKg != 0 {
+		t.Fatal("手竿只应记录竿侧受力")
 	}
 	// 空账与空 GUID 都不该写库、不该 panic。
 	srv.settleFightReelWear(ctx, uid, handRod.GUID, "14/4")
 	srv.settleFightReelWear(ctx, uid, "", "14/4")
 	// 没在搏鱼时收到 14/8 也必须安全返回。
 	sess := newProbeSess(srv)
-	srv.recordFightReelLoad(&Ctx{Sess: sess, Main: 14, Sub: 8, Tree: nil, DecodeOK: true, Log: logging.Discard()})
+	load := &Ctx{Sess: sess, Main: 14, Sub: 8, DecodeOK: true, Log: logging.Discard()}
+	srv.recordFightReelLoad(load)
+	st := srv.fishingStateForRequest(load)
+	st.mu.Lock()
+	st.GearGuid, st.Pending, st.CastActive, st.Hooked = handRod.GUID, fish, true, true
+	st.mu.Unlock()
+	srv.recordFightReelLoad(load)
+	row := mustItem(t, srv.DB, handRod.GUID)
+	fs := snapshotFields(t, row.FieldsJSON)
+	if life := reelChildDurability(fs[0].Val); life >= 1 || life <= 0 {
+		t.Fatalf("手竿搏鱼后竿坯耐久=%v", life)
+	}
+	if got := snapshotFloat(fs, row.WireClass, csStrength); got <= 0 || got != snapshotFloat(snapshotFields(t, handRod.FieldsJSON), row.WireClass, csStrength) {
+		t.Fatalf("竿坯磨损不应改变手竿强度: %v", got)
+	}
+	srv.settleFightReelWearState(ctx, st, uid, "14/4")
+	if mustItem(t, srv.DB, handRod.GUID).FieldsJSON != row.FieldsJSON {
+		t.Fatal("已中途落库的手竿磨损被重复结算")
+	}
 }
 
 // TestFightReelLoadTickUsesRealGaps 断受力时长的折算口径：本竿第一条上报按兜底
@@ -492,5 +512,17 @@ func TestFightWearRolloverCarriesAccumulatedWear(t *testing.T) {
 	st.reelWear.markRodBreakLocked()
 	if _, has := rollFightWearLedgerLocked(st, rodGUID); has {
 		t.Fatal("只有断件次数的账不应产生落库账")
+	}
+}
+
+func TestBackfillHandRodBreaksWithoutReel(t *testing.T) {
+	f := newBackfillFixtureWith(t, backfillGear{rod: "tele_10012_tl16"})
+	f.prime()
+	if f.part != "rod" || f.durability(t, f.rod) <= 0 {
+		t.Fatal("未超载时手竿应可用")
+	}
+	f.forceDamage(f.thresh + 1)
+	if f.durability(t, f.rod) != 0 {
+		t.Fatal("无轮手竿过载补判未使整竿损坏")
 	}
 }

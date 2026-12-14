@@ -268,7 +268,11 @@ func runWorkshopOrderViaDispatch(t *testing.T, srv *Server, req *proto.Value) (b
 	if err != nil {
 		t.Fatalf("读余额失败: %v", err)
 	}
-	body, ok := h(&Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Tree: req, DecodeOK: true, Log: logging.Discard()})
+	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Tree: req, DecodeOK: true, Log: logging.Discard()}
+	body, ok := h(c)
+	if ok {
+		advanceWorkshopTest(t, c)
+	}
 	after, err := srv.DB.GetProfile(ctx, uid)
 	if err != nil {
 		t.Fatalf("读余额失败: %v", err)
@@ -373,9 +377,7 @@ func TestWorkshopOrderRodPartRepairChargesOnlyThatPart(t *testing.T) {
 	}
 }
 
-// TestWorkshopOrderRodBlankRepairRestoresBody 订单里真的点了竿坯（本体槽）时，
-// 才按竿坯报价收费，并把整竿本体耐久一并拉满。
-func TestWorkshopOrderRodBlankRepairRestoresBody(t *testing.T) {
+func TestWorkshopRodBlankNotServiceable(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -393,26 +395,65 @@ func TestWorkshopOrderRodBlankRepairRestoresBody(t *testing.T) {
 	if _, err := db.EnsureProfile(ctx, 1000001); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
+	if err := db.UpdateBalance(ctx, 1000001, 100000, 100000, 0); err != nil {
 		t.Fatal(err)
 	}
-	quote := uint64(3356) // 竿坯 4195 × 80%
-	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, quote,
-		workshopOrderLine(36, blankDef.ItemID)))
+	before := mustItem(t, db, rod.GUID)
+	blankGUID := blank.Fields[fieldIdxByCS(blank.Class, csGUID)].Hex
+	for _, part := range srv.repairPartsOf(ctx, before) {
+		if part.Cat == uint32(reelPartCatRodBlank) || part.GUID == blankGUID {
+			t.Fatal("工坊列表不应含竿坯")
+		}
+	}
+	c := &Ctx{Sess: newProbeSess(srv), Tree: proto.Args524(proto.Guid(rod.GUID)), Log: logging.Discard()}
+	body, ok := hWorkshopDiag(c)
 	if !ok {
-		t.Fatal("竿坯订单的 21/4 被拒绝")
+		t.Fatal("21/2 诊断失败")
 	}
-	if charged != int64(quote) {
-		t.Fatalf("竿坯修理扣费=%d，期望与客户端报价 %d 一致", charged, quote)
+	diag, _, err := proto.DecodeValue(body, 0, srv.Table())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if fresh := mustItem(t, db, rod.GUID); fresh.Durability != 1 {
-		t.Fatalf("修好竿坯后本体耐久应为 1，实得 %v", fresh.Durability)
+	for _, part := range diag.Fields[1].Val.Items {
+		if part.Fields[0].Hex == blankGUID {
+			t.Fatal("竿坯不应有报价")
+		}
+	}
+	other, err := srv.CreateItem(ctx, 1000001, "feeder_10126_FD390", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherBlank := snapshotPart(t, srv, snapshotFields(t, other.FieldsJSON), reelPartCatRodBlank)
+	if otherBlank.ItemID == blankDef.ItemID {
+		t.Fatal("测试需要不同的竿坯")
+	}
+	for _, req := range []*proto.Value{
+		workshopOrderRequest(rod.GUID, workshopOrderLine(36, blankDef.ItemID)),
+		workshopOrderRequest(rod.GUID, workshopOrderLine(36, otherBlank.ItemID)),
+		snapshotWorkshopRequestPartPayment(rod.GUID, 36, otherBlank.ItemID, 100, true),
+	} {
+		c.Tree = req
+		if _, ok := hWorkshopPreview(c); ok {
+			t.Fatal("不应预览竿坯订单")
+		}
+		if ok, charged := runWorkshopOrderViaDispatch(t, srv, req); ok || charged != 0 {
+			t.Fatalf("竿坯订单被接受或扣款 %d", charged)
+		}
+	}
+	c.Tree = repairRequestWithSlots("workshop_01", rod.GUID, nil, 0)
+	if _, ok := hWorkshopRepair(false)(c); ok {
+		t.Fatal("旧整件入口不能绕过禁修")
+	}
+	if wallet, err := db.GetProfile(ctx, 1000001); err != nil || wallet.Gold != 100000 || wallet.Silver != 100000 {
+		t.Fatal("拒绝竿坯订单后余额不应变化")
+	}
+	if fresh := mustItem(t, db, rod.GUID); fresh.FieldsJSON != before.FieldsJSON || fresh.Durability != before.Durability {
+		t.Fatal("拒绝订单后竿或竿坯被改写")
 	}
 }
 
-// TestWorkshopOrderFullRodRepairChargesEveryWornPart 真实 21/4：竿的三个零件与本体同时磨损，
-// 整件修理的扣费必须覆盖全部磨损，修完后零件与本体都回满。
-func TestWorkshopOrderFullRodRepairChargesEveryWornPart(t *testing.T) {
+// 混合订单整单拒绝。只选可修件时应按选中项扣费，保留竿坯损耗。
+func TestWorkshopRodMixedBlankOrder(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -432,20 +473,21 @@ func TestWorkshopOrderFullRodRepairChargesEveryWornPart(t *testing.T) {
 	if err := db.UpdateBalance(ctx, 1000001, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	want := int64(503 + 420 + 3775) // 手柄、导环、竿坯
-	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, uint64(want),
-		workshopOrderLine(4, handleID),
-		workshopOrderLine(5, guideDef.ItemID),
-		workshopOrderLine(36, blankDef.ItemID)))
-	if !ok {
-		t.Fatal("竿整件修理的 21/4 未处理")
+	before := mustItem(t, db, rod.GUID)
+	mixed := workshopOrderRequest(rod.GUID, workshopOrderLine(4, handleID), workshopOrderLine(5, guideDef.ItemID), workshopOrderLine(36, blankDef.ItemID))
+	if ok, charged := runWorkshopOrderViaDispatch(t, srv, mixed); ok || charged != 0 || mustItem(t, db, rod.GUID).FieldsJSON != before.FieldsJSON {
+		t.Fatalf("混合订单必须原子拒绝，实际扣费 %d", charged)
 	}
-	if charged != want {
-		t.Fatalf("竿整件修理扣费=%d，期望三个零件磨损合计 %d", charged, want)
+	want := int64(503 + 420) // 手柄和导环
+	ok, charged := runWorkshopOrderViaDispatch(t, srv, workshopOrderRequestQuoted(rod.GUID, uint64(want),
+		workshopOrderLine(4, handleID), workshopOrderLine(5, guideDef.ItemID)))
+	if !ok || charged != want {
+		t.Fatalf("手柄和导环订单 ok=%v，扣费=%d，期望 %d", ok, charged, want)
 	}
 	fresh := mustItem(t, db, rod.GUID)
-	if fresh.Durability != 1 {
-		t.Fatalf("整件修理后本体耐久应为 1，实得 %v", fresh.Durability)
+	blank, _ = snapshotPart(t, srv, snapshotFields(t, fresh.FieldsJSON), reelPartCatRodBlank)
+	if fresh.Durability != before.Durability || math.Abs(reelChildDurability(blank)-0.1) > 1e-6 {
+		t.Fatal("修导环和手柄不应修复竿坯或整竿")
 	}
 	for _, p := range srv.repairPartsOf(ctx, fresh) {
 		if p.Cond != 1 {

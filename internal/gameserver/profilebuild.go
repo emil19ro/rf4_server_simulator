@@ -219,7 +219,7 @@ func (s *Server) bumpCareerCounterOnce(ctx context.Context, uid int64, key, mark
 	return true, nil
 }
 
-// profileClockBase 返回 307 档案状态块 f13.f0（以及欢乐时光 f1）共用的游戏分钟基准。
+// profileClockBase 返回 307 档案状态块 f13.f0、工坊和欢乐时光共用的游戏分钟基准。
 //
 // 只放「累计在线小时 × 1440」，**不能**再叠加当前游戏日内分钟：
 // 客户端统计页把 f0 / 1440 **四舍五入**取整显示天数（2026-12-06 实机判定：
@@ -230,11 +230,14 @@ func (s *Server) bumpCareerCounterOnce(ctx context.Context, uid int64, key, mark
 // 昼夜相位与世界钟都由 2/2 的真实 UTC FILETIME 维护（篝火/船票/钓鱼游同理），
 // 不读 f13.f0，所以这里丢掉日内分钟不会影响任何玩法。
 func (s *Server) profileClockBase(ctx context.Context, uid int64) int64 {
-	hours := int64(0)
 	if s != nil && s.DB != nil {
-		hours = s.DB.PlaySeconds(ctx, uid) / 3600
+		return profileMinutes(s.DB.PlaySeconds(ctx, uid))
 	}
-	return hours * 1440
+	return 0
+}
+
+func profileMinutes(played int64) int64 {
+	return played / 3600 * gameMinutesPerDay
 }
 
 // build745 构造通行证/欢乐时光状态块。
@@ -366,7 +369,7 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 			started = 1
 			// 锚点必须站世界时钟：客户端 W 由 2/2 真实 UTC 校准（2026-12-06 实机：
 			// f13.f0≈700 时 802.f0 用 1.43 亿仍能正常点火，证明世界钟不吃 f13.f0），
-			// 而 wNow 现在是档案时钟（在线小时×1440，只喂统计页天数与欢乐时光）。
+			// 而 wNow 是档案时钟（统计页天数、工坊与欢乐时光）。
 			// 用 wNow 做锚点会让客户端算出差 1.4 亿的负剩余、立即判过期。
 			start = worldTotalGameMin(time.Now()) + 3
 		}
@@ -601,13 +604,17 @@ func (s *Server) BuildShortcutList(ctx context.Context, uid int64) *proto.Value 
 
 // Push2_1 推送当前档案，用于刷新货币与等级。
 func (s *Session) Push2_1() {
-	p, err := s.Srv.BuildProfile307W(s.pushCtx(), s.Userid,
-		s.Srv.profileClockBase(s.pushCtx(), s.Userid))
+	ctx := s.pushCtx()
+	base := s.Srv.profileClockBase(ctx, s.Userid)
+	p, err := s.Srv.BuildProfile307W(ctx, s.Userid, base)
 	if err != nil {
 		s.log.Warn("2/1 构造失败", "err", err)
 		return
 	}
-	s.Push(2, 1, proto.Args524(p))
+	if s.Push(2, 1, proto.Args524(p)) != 0 {
+		s.resetWorkshopClock(base)
+		s.refreshWorkshopTimers(ctx)
+	}
 }
 
 // Push2_6 推送升级后的技能树，外层必须是 args(524)[311]。

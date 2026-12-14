@@ -14,6 +14,8 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"math"
 	"time"
 
@@ -194,7 +196,20 @@ func (s *Server) fightReelCache(ctx context.Context, uid int64, rodGUID string, 
 		return out
 	}
 	reelGUID, err := s.DB.GetItemGUIDByRigSlot(ctx, rodGUID, gearCatReel)
-	if err != nil || reelGUID == "" {
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && reelGUID == "") {
+		// 无轮手竿也有受力磨损与超载补判，但没有泄力打滑。
+		rod, rerr := s.DB.GetItemByGUID(ctx, rodGUID)
+		if rerr != nil || rod == nil || rod.UID != uid || rod.WireClass != "cnolibojkao" || rod.Durability <= 0 {
+			return out
+		}
+		// 装配投影缺行时检查竿树，避免把实际有轮的钓组当作手竿。
+		reelGUID, err = s.storedRigItemGUID(ctx, rod, csReel)
+		if err == nil && (reelGUID == "" || reelGUID == zeroGUID) {
+			leader, _ := s.resolveRigLeaderGUID(ctx, rodGUID)
+			return fightReelWear{valid: true, fishGUID: f.FishGUID, rodGUID: rodGUID, leaderGUID: leader, pullKg: s.fishFightPullKgfFor(f)}
+		}
+	}
+	if err != nil {
 		return out
 	}
 	row, err := s.DB.GetItemByGUID(ctx, reelGUID)
@@ -345,7 +360,7 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 		}
 		cached.protectionChangedAt = changedAt
 	}
-	if !cached.valid || cached.ratedKg <= 0 {
+	if !cached.valid || (cached.reelGUID != "" && cached.ratedKg <= 0) {
 		return
 	}
 	// 总闸关闭时整条补判链路都不参与：不算超载、不读保护开关、账本清零。
@@ -479,11 +494,16 @@ func (s *Server) applyFightReelWear(ctx context.Context, uid int64, w fightReelW
 	if s == nil || s.DB == nil {
 		return false
 	}
+	counts := w.partCounts()
+	if w.valid && w.reelGUID == "" {
+		parts := s.applyRodStressWear(ctx, uid, w.rodGUID, counts)
+		s.applyLeaderStressWear(ctx, uid, &w, counts.StressSecs)
+		return len(parts) > 0 || w.leaderGUID != ""
+	}
 	if !s.resolveFightReelGUID(ctx, &w) {
 		return false
 	}
 	slipWear := clampUnit(w.SlipWear)
-	counts := w.partCounts()
 	if slipWear <= 0 && counts.StressSecs <= 0 {
 		return false
 	}
@@ -592,22 +612,30 @@ func (s *Server) applyRodStressWear(ctx context.Context, uid int64, rodGUID stri
 	if err != nil {
 		return nil
 	}
-	if !s.ensureRodWearChildren(ctx, row, fields) {
+	if row.Durability <= 0 || !s.ensureRodWearChildren(ctx, row, fields) {
 		return nil
 	}
 	parts := s.wearRodPartsInFields(ctx, fields, counts)
 	if len(parts) == 0 {
 		return nil // 没磨到就不写库（子件齐全但速率关到 0 的场合）
 	}
+	// 顶层耐久必须跟着零件下降：钓组页读嵌套子件能看到损耗，而工坊 21/1、
+	// 组件分析页读 item.durability 顶层列。只写 fields_json、把 row.Durability
+	// 原值传回会让这些页面恒显示 0%。口径同渔轮 applyFightReelWear：只降不升。
+	durability := row.Durability
+	if body, ok := s.rodBodyDurabilityInFields(ctx, fields); ok && body < durability {
+		durability = body
+	}
 	bumpCreatedTicks(fields, row.WireClass)
 	fj, err := FieldsToJSON(fields)
 	if err != nil {
 		return nil
 	}
-	if err := s.DB.UpdateItemFields(ctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); err != nil {
+	if err := s.DB.UpdateItemFields(ctx, row.GUID, fj, row.Qty, durability, row.Workmanship, row.RigGUID); err != nil {
 		return nil
 	}
 	row.FieldsJSON = fj
+	row.Durability = durability
 	return parts
 }
 
@@ -730,11 +758,14 @@ func (s *Server) settleFightReelWearState(ctx context.Context, st *FishState, ui
 	}
 	// 空竿账本里可能只有竿 GUID；先在调用方账本上解析出渔轮，
 	// 这样 apply 成功后 push 仍能拿到正确的 reelGUID。
-	if !s.resolveFightReelGUID(ctx, &w) {
+	if !w.valid && !s.resolveFightReelGUID(ctx, &w) {
 		return
 	}
 	if s.applyFightReelWear(ctx, uid, w, event, true) {
-		guids := []string{w.reelGUID}
+		var guids []string
+		if w.reelGUID != "" {
+			guids = append(guids, w.reelGUID)
+		}
 		if w.rodGUID != "" {
 			guids = append(guids, w.rodGUID)
 		}

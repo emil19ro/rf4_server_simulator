@@ -81,7 +81,7 @@ func TestWorkshopRepairsReelBodyWithoutMechanism(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(gearCatReel), reel.ItemID, 0),
 		Log:  logging.Discard(),
 	}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("本体修理订单应成功")
 	}
 	fresh := mustItem(t, db, reel.GUID)

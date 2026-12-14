@@ -154,7 +154,8 @@ func TestReelPartSnapshotWorkshop(t *testing.T) {
 			}
 			_, stock := snapshotPart(t, srv, fields, 52)
 			assertReelSnapshot(t, srv, reel.GUID, stock.ItemID, drag)
-			session, peer := newTunnelProbe(t, srv)
+			h := newMailTestSession(t, srv, 71, uid)
+			session := h.sess
 			var previousRatio float64
 			for _, id := range []string{"rgm_zmn_jet_jsg-r", "rgm_ef_spark10021"} {
 				req := snapshotWorkshopRequest(reel.GUID, id)
@@ -171,7 +172,7 @@ func TestReelPartSnapshotWorkshop(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				body, ok := hWorkshopOrder(c)
+				body, ok := orderAndFinishWorkshop(t, c)
 				if !ok || len(body) == 0 {
 					t.Fatal("workshop failed")
 				}
@@ -197,24 +198,7 @@ func TestReelPartSnapshotWorkshop(t *testing.T) {
 				if snapshotFloat(reply.Fields, reply.Class, csStrength) != snapshotFloat(stored, fresh.WireClass, csStrength) {
 					t.Fatal("response differs from database")
 				}
-				if len(c.afterResponse) != 1 {
-					t.Fatal("missing refresh")
-				}
-				for _, fn := range c.afterResponse {
-					fn()
-				}
-				push := awaitPushEnvelope(t, peer)
-				if push.Main != 4 || push.Sub != 22 {
-					t.Fatalf("wrong push %d/%d", push.Main, push.Sub)
-				}
-				v, _, err := proto.DecodeValue(push.Body, 0, srv.Table())
-				if err != nil {
-					t.Fatal(err)
-				}
-				assertWorkshopPushMatchesResponse(t, srv, v.ArgItem(0), body)
-				if balancePush := awaitPushEnvelope(t, peer); balancePush.Main != 2 || balancePush.Sub != 1 {
-					t.Fatal("missing balance refresh")
-				}
+				checkWorkshopPushes(t, h, body)
 				def, defErr := db.GetItemDefByItemID(ctx, id)
 				if defErr != nil || def == nil {
 					t.Fatalf("gear definition: %v", defErr)
@@ -245,7 +229,7 @@ func TestReelPartSnapshotWorkshop(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := &Ctx{Sess: newProbeSess(srv), Tree: snapshotWorkshopRequest(reel.GUID, "rgm_ef_spark10021"), Log: logging.Discard()}
-			gearRepairBody, gearRepaired := hWorkshopOrder(c)
+			gearRepairBody, gearRepaired := orderAndFinishWorkshop(t, c)
 			if !gearRepaired {
 				t.Fatal("gear repair failed")
 			}
@@ -461,13 +445,16 @@ func TestReelPartSnapshotBatchAndUnrelatedParts(t *testing.T) {
 			}
 			_, stock := snapshotPart(t, srv, fields, 52)
 			assertReelSnapshot(t, srv, reel.GUID, stock.ItemID, drag)
-			session, peer := newTunnelProbe(t, srv)
+			h := newMailTestSession(t, srv, 71, uid)
+			session := h.sess
 			// A gear-only order must preserve both worn and zero-valued washers and other parts.
 			request := snapshotWorkshopRequest(reel.GUID, "rgm_zmn_jet_jsg-r")
 			c := &Ctx{Sess: session, Tree: request, Log: logging.Discard()}
-			if _, ok := hWorkshopOrder(c); !ok {
+			first, ok := orderAndFinishWorkshop(t, c)
+			if !ok {
 				t.Fatal("gear-only order failed")
 			}
+			checkWorkshopPushes(t, h, first)
 			checkProtected()
 			assertReelSnapshot(t, srv, reel.GUID, "rgm_zmn_jet_jsg-r", drag)
 			// The protocol accepts multiple part orders in the same request.
@@ -485,7 +472,7 @@ func TestReelPartSnapshotBatchAndUnrelatedParts(t *testing.T) {
 				t.Fatalf("request decode: %v", err)
 			}
 			c = &Ctx{Sess: session, Main: 21, Sub: 3, Tree: decoded, DecodeOK: true, ExpectResponse: true, Log: logging.Discard()}
-			body, ok := hWorkshopOrder(c)
+			body, ok := orderAndFinishWorkshop(t, c)
 			if !ok || len(body) == 0 {
 				t.Fatal("batch replacement failed")
 			}
@@ -510,22 +497,7 @@ func TestReelPartSnapshotBatchAndUnrelatedParts(t *testing.T) {
 			if replyGear.ItemID != "rgm_ef_spark10021" {
 				t.Fatal("response uses old gear")
 			}
-			if len(c.afterResponse) != 1 {
-				t.Fatal("batch refresh missing")
-			}
-			c.afterResponse[0]()
-			push := awaitPushEnvelope(t, peer)
-			if push.Main != 4 || push.Sub != 22 {
-				t.Fatal("wrong refresh command")
-			}
-			value, _, err := proto.DecodeValue(push.Body, 0, srv.Table())
-			if err != nil {
-				t.Fatal(err)
-			}
-			assertWorkshopPushMatchesResponse(t, srv, value.ArgItem(0), body)
-			if balancePush := awaitPushEnvelope(t, peer); balancePush.Main != 2 || balancePush.Sub != 1 {
-				t.Fatal("missing balance refresh")
-			}
+			checkWorkshopPushes(t, h, body)
 			// Even after building and sending a projected tree, the persistent child state remains untouched.
 			checkProtected()
 		})
@@ -569,7 +541,7 @@ func TestReelZeroDragRootPaths(t *testing.T) {
 				}
 			case "workshop":
 				c := &Ctx{Sess: newProbeSess(srv), Tree: snapshotWorkshopRequest(reel.GUID, "rgm_zmn_jet_jsg-r"), Log: logging.Discard()}
-				if _, ok := hWorkshopOrder(c); !ok {
+				if _, ok := orderAndFinishWorkshop(t, c); !ok {
 					t.Fatal("workshop failed")
 				}
 			}
@@ -740,9 +712,13 @@ func TestReelDegradePersistsRoot(t *testing.T) {
 				unchanged := append([]proto.Field(nil), afterWasher.Fields...)
 				setWireFloat(unchanged, afterWasher.Class, fieldIdxByCS(afterWasher.Class, csDragForce), current)
 				// 磨损还会把摩擦片耐久写成制动力剩余比例的镜像（背包与工坊靠它看损耗%），
-				// 比对时一并还原，确认其余身份字段没被动过。
+				// 并推进子件版本戳（组件页按版本替换配置，见 reel-rod-wear-live-update spec）——
+				// 比对时把这三个已知会变的字段一并还原，确认其余身份字段没被动过。
 				setWireFloat(unchanged, afterWasher.Class, fieldIdxByCS(afterWasher.Class, csDurability),
 					snapshotFloat(washer.Fields, washer.Class, csDurability))
+				if ci := fieldIdxByCS(afterWasher.Class, csCreated); ci >= 0 && ci < len(unchanged) {
+					unchanged[ci].Num = ptrU64(u64Of(washer.Fields[ci].Num))
+				}
 				if snapshotJSON(t, unchanged) != washerBefore {
 					t.Fatal("wear changed washer identity, condition or other fields")
 				}

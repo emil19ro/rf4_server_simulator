@@ -181,7 +181,7 @@ func TestWorkshopPartSwapWritesPerformanceAfterBodyRecalc(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3, Tree: decoded, DecodeOK: true, ExpectResponse: true, Log: logging.Discard()}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("工坊换件失败")
 	}
 

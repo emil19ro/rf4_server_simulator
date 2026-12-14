@@ -109,6 +109,11 @@
   一次性逆向/实测快照，解释 wire f1 作为下沉系数的消费链；结论落到
   specs/changes/lure-retrieve-sink-f1/spec.md。
 
+- [装备损耗显示一致性排查（2026-12-14）](analysis-reel-rod-wear-display-2026-12-14.md)：
+  四份解密抓包 + 实测库定位组件页不随磨损刷新的根因（子件版本戳恒 0），
+  澄清顶层/子件口径与一位小数精度；结论落到
+  specs/changes/reel-rod-wear-live-update/spec.md。
+
 ## 数据与字段
 
 - [装备字段路径清单与社区用法（2026-12-05）](analysis-equipment-fields-2026-12-05/README.md)：按物品类别整理字段路径、社区读法和待核项；不导入数据，不改服务端代码。

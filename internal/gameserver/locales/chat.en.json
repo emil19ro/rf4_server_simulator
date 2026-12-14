@@ -1,4 +1,7 @@
 {
+  "workshop.remaining": "%s is under repair. %d h %d min of game time left. Paused while offline.",
+  "workshop.complete": "Repairs to %s are complete. Return to the workshop to view the results.",
+  "workshop.refunded": "%s changed. The repair was canceled and refunded.",
   "chat.player.level_up": "reached level %d.",
   "gear_assistant.name": "Gear assistant",
   "gear_assistant.overload.label": "[Gear protection]",

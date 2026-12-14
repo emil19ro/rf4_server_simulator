@@ -1,4 +1,7 @@
 {
+  "workshop.remaining": "%s 正在维修，剩余游戏时间 %d 小时 %d 分钟。离线暂停。",
+  "workshop.complete": "%s 已修复。可回到送修的工坊查看维修结果。",
+  "workshop.refunded": "%s 的装备状态已变化，工单已取消并退款。",
   "chat.player.level_up": "达到了 %d 级。",
   "gear_assistant.name": "钓具助手",
   "gear_assistant.overload.label": "【满红不爆】",

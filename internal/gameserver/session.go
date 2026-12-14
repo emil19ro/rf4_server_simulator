@@ -28,7 +28,8 @@ type Session struct {
 	// 由 playMu 保护：保活循环与 Close 可能并发调用 flushPlaytime。
 	playMu        sync.Mutex
 	playFlushedAt time.Time
-	ID            uint64 // 网关分配的会话号
+	workshopClock atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
+	ID            uint64                              // 网关分配的会话号
 	Token         string
 	Userid        int64
 	Srv           *Server
@@ -276,6 +277,7 @@ func (s *Session) startKeepalive() {
 				pushKeepalive(s)
 				s.updateDrinkBonuses(time.Now())
 				s.advanceGroundbaitClock()
+				s.tickWorkshop(time.Now())
 				// 钓鱼游在线计时：每拍扣减，到期回收 place_access 后推档案，
 				// 客户端 f23 徽章随之消失（目的地重新上锁）。
 				if s.consumeTripTimes(time.Now()) {
@@ -308,11 +310,10 @@ func (s *Session) startKeepalive() {
 // flushPlaytime 把「上次落库到现在」的在线秒数累加进 kv 的 play_seconds。
 // 每约 30 秒调一次、会话关闭时再调一次，进程被杀最多丢半分钟。
 //
-// 这个累计值只服务档案侧展示（统计页「游戏中 N 天」与 24/20 排行榜），
-// 不参与任何玩法门槛；离线期间不增长。
-func (s *Session) flushPlaytime(now time.Time) {
+// 工坊以同一累计值计算工期，离线期间不增长。
+func (s *Session) flushPlaytime(now time.Time) error {
 	if s == nil || s.Srv == nil || s.Srv.DB == nil || s.Userid == 0 {
-		return
+		return nil
 	}
 	s.playMu.Lock()
 	defer s.playMu.Unlock()
@@ -324,16 +325,19 @@ func (s *Session) flushPlaytime(now time.Time) {
 	}
 	secs := int64(now.Sub(s.playFlushedAt) / time.Second)
 	if secs < 1 {
-		return
+		return nil
 	}
 	next := s.playFlushedAt.Add(time.Duration(secs) * time.Second)
-	if err := s.Srv.DB.AddPlaySecondsKV(s.Srv.dbCtx(), s.Userid, secs); err != nil && s.log != nil {
-		s.log.Warn("在线时长累计失败", "err", err)
-		return
+	if err := s.Srv.DB.AddPlaySecondsKV(s.Srv.dbCtx(), s.Userid, secs); err != nil {
+		if s.log != nil {
+			s.log.Warn("在线时长累计失败", "err", err)
+		}
+		return err
 	}
 	// 写成功后才推进水位。数据库短暂失败时保留这段时长，下一次 flush 会把
 	// 它和后续区间一起补写，不能因为一次写入失败把玩家在线时间永久吞掉。
 	s.playFlushedAt = next
+	return nil
 }
 
 // Close 仅关闭主服侧会话状态（幂等），不主动向网关下发断开指令。

@@ -229,6 +229,10 @@ func TestFishBaitNoCandidateTimerAndHotReload(t *testing.T) {
 
 func TestSwordfishRollRespectsSeaGuideLocation(t *testing.T) {
 	s, db := newStaticRigTestServer(t)
+	// 隔离 00117 内置 fish_paint：本用例只验证 fish_weight_override 下的剑鱼筛选。
+	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
+		t.Fatal(err)
+	}
 	setBaitRuleSwitch(t, s, "1")
 	// 复现岸边实钓时的全图名册：只启用剑鱼，地点和拟饵须继续筛选。
 	if _, err := db.SQL.Exec(`INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)

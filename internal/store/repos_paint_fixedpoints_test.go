@@ -21,6 +21,10 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
+	// 隔离 00117 内置数据：本用例只验证自己写入的行（ListAllFishPaint 是全表读）。
+	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
+		t.Fatal(err)
+	}
 	ctx := context.Background()
 
 	// 一条 area 鱼，带两个自身热点（有真实 x/z/radius）。

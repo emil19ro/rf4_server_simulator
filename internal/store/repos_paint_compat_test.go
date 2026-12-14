@@ -26,6 +26,10 @@ func openPaintCompatDB(t *testing.T, name string) (*DB, context.Context) {
 
 func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
 	db, ctx := openPaintCompatDB(t, "compat-read.db")
+	// 隔离 00117 内置数据：本用例只验证自己写入的行（ListAllFishPaint 是全表读）。
+	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
+		t.Fatal(err)
+	}
 	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff", Enabled: true,
 		DepthBands:  [][2]float64{{0.05, 5.0}},
 		FixedPoints: []paint.FixedPoint{{X: 12.5, Z: 34.5, Radius: 5, Shape: "round"}}}

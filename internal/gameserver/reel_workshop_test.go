@@ -101,7 +101,7 @@ func TestWorkshopOrderRefreshesDragVersionAndPerformance(t *testing.T) {
 	sess := newProbeSess(srv)
 	hctx := &Ctx{Sess: sess, Main: 21, Sub: 3, Tree: req, DecodeOK: true,
 		ExpectResponse: true, Log: logging.Discard()}
-	body, ok := hWorkshopOrder(hctx)
+	body, ok := orderAndFinishWorkshop(t, hctx)
 	if !ok || len(body) == 0 {
 		t.Fatal("21/3 更换摩擦片未返回更新物品")
 	}
@@ -185,7 +185,7 @@ func TestReelWorkshopStatsSurviveRelogTreeBuild(t *testing.T) {
 	sess := newProbeSess(srv)
 	hctx := &Ctx{Sess: sess, Main: 21, Sub: 3, Tree: req, DecodeOK: true,
 		ExpectResponse: true, Log: logging.Discard()}
-	if body, ok := hWorkshopOrder(hctx); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, hctx); !ok || len(body) == 0 {
 		t.Fatal("21/3 更换摩擦片和齿轮失败")
 	}
 

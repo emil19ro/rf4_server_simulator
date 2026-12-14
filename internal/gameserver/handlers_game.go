@@ -32,8 +32,8 @@ func hProfile(ctx *Ctx) ([]byte, bool) {
 	ctx.Sess.Srv.ensureDeckLaminatePoints(ctx.Sess.pushCtx(), ctx.Sess.Userid)
 	// 稀有鱼 / 超级稀有鱼鱼种数里程碑：覆盖离线期间跨档与历史存档，幂等。
 	pushRarityMilestoneItems(ctx.Sess, ctx.Sess.Srv.ensureRarityMilestones(ctx.Sess.pushCtx(), ctx.Sess.Userid))
-	p, err := ctx.Sess.Srv.BuildProfile307W(ctx.Sess.pushCtx(), ctx.Sess.Userid,
-		ctx.Sess.Srv.profileClockBase(ctx.Sess.pushCtx(), ctx.Sess.Userid))
+	base := ctx.Sess.Srv.profileClockBase(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	p, err := ctx.Sess.Srv.BuildProfile307W(ctx.Sess.pushCtx(), ctx.Sess.Userid, base)
 	if err != nil {
 		ctx.Log.Warn("3/1 构造失败", "err", err)
 		return nil, false
@@ -42,6 +42,7 @@ func hProfile(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
+	ctx.Sess.resetWorkshopClock(base)
 	// 水域奖杯补发：覆盖「离线期间集齐」与「本补丁上线前就已经集齐」的水域。
 	// 幂等，已发过的水域只查一次 kv 标记就跳过。
 	ctx.Sess.pushWaterwayTrophies(ctx.Sess.Srv.ensureWaterwayTrophies(ctx.Sess.pushCtx(), ctx.Sess.Userid))

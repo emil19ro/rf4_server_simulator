@@ -338,10 +338,12 @@ func (s *Server) buildTravelBodyAt(sess *Session, key string, nowUnix int64) ([]
 		proto.Field{Op: "VAL", Val: nullVal()},
 		proto.Field{Op: "VAL", Val: nullVal()},
 	)
-	prof, err := s.BuildProfile307W(ctx, sess.Userid, s.profileClockBase(ctx, sess.Userid))
+	base := s.profileClockBase(ctx, sess.Userid)
+	prof, err := s.BuildProfile307W(ctx, sess.Userid, base)
 	if err != nil {
 		return nil, fmt.Errorf("profile 307: %w", err)
 	}
+	sess.resetWorkshopClock(base)
 	vl := &proto.Value{Kind: proto.KindValList, Items: []*proto.Value{
 		dobVal, snap, prof, nullVal(),
 	}}

@@ -43,20 +43,11 @@ func registerMissingEconHandlers(d *Dispatch) {
 	d.Register(21, 5, hWorkshopRedeem)
 	d.Register(22, 5, hStoreBoats)
 	d.RegisterResponseContract(21, 5, ResponseContractRule{
-		Kind: proto.KindArgs, ArgCode: "145",
+		Kind: proto.KindArgs, ArgCode: "145", ArgItemTypeIDs: []uint32{506},
 	})
 	d.RegisterResponseContract(22, 5, ResponseContractRule{
 		Kind: proto.KindArgs, ArgCode: "149", ArgItemTypeIDs: []uint32{560},
 	})
-}
-
-// hWorkshopRedeem 处理 21/5 工坊兑换；当前无可兑换内容，返回空 args(145)。
-func hWorkshopRedeem(ctx *Ctx) ([]byte, bool) {
-	body, err := proto.EncodeValue(proto.Args(proto.S("145")), ctx.Sess.Table())
-	if err != nil {
-		return nil, false
-	}
-	return body, true
 }
 
 // hStoreBoats 处理 22/5 船只商店；返回 args(149) 中的船只条目，f1/f3 保持数据表位型。

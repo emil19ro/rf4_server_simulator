@@ -437,11 +437,11 @@ func TestWorkshopRepairIgnoresRequestStoreName(t *testing.T) {
 	if err := db.UpdateBalance(ctx0, uid, 100000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	guids, err := db.ItemGUIDsByContainers(ctx0, uid, []string{"backpack", "rig"})
-	if err != nil || len(guids) == 0 {
-		t.Skipf("测试角色可修物品不足: n=%d err=%v", len(guids), err)
+	reel, err := srv.CreateItem(ctx0, uid, "spin_5354", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	guid := guids[0]
+	guid := reel.GUID
 	// 玩家停在出生图（×1.00），扣费只取决于物品的真实零件数。
 	var want int64
 	for _, store := range []string{"workshop_viiveri", "workshop_02", "workshop_01", "no_such_store"} {
@@ -556,12 +556,11 @@ func TestRepairFlow(t *testing.T) {
 	}
 	sess := newProbeSess(srv)
 
-	// 造一件磨损物品（可用背包任一竿类实例）
-	guids, _ := db.ItemGUIDsByContainers(ctx, 1000001, []string{"backpack", "rig"})
-	if len(guids) == 0 {
-		t.Skip("无背包物品")
+	reel, err := srv.CreateItem(ctx, 1000001, "spin_5354", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
 	}
-	guid := guids[0]
+	guid := reel.GUID
 	if err := db.SetItemDurability(ctx, guid, 0.5); err != nil {
 		t.Fatal(err)
 	}

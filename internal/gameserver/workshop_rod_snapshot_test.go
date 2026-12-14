@@ -26,7 +26,7 @@ func TestWorkshopRodReplacementSurvivesSnapshot(t *testing.T) {
 	}
 	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3,
 		Tree: snapshotWorkshopRequestPart(rod.GUID, 4, "hand_kgf_sage_pick", 0), Log: logging.Discard()}
-	body, ok := hWorkshopOrder(c)
+	body, ok := orderAndFinishWorkshop(t, c)
 	if !ok {
 		t.Fatal("换手柄失败")
 	}

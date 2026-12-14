@@ -9,84 +9,85 @@ import (
 	"rf4server/internal/wiregen"
 )
 
-// TestKeepnet25RarityField 25.f4 物种稀有度取自静态表 species_rarity，
-// 结算卡 tag5 与图鉴按它渲染紫/粉标（jmpghlofkoc：0 普通 1 稀有 2 超稀有）。
-// 25.f24 的稀有位（bapnijnooje bit0）供鱼市/鱼护物品卡画紫色稀有标。
+// 用字面量锁定现有编码：f4 区分三档，f24 的 0x1 由两档稀有鱼共用。
 func TestKeepnet25RarityField(t *testing.T) {
 	s, db := newProgressSrv(t)
 	if _, err := db.SQL.Exec(`INSERT INTO species_rarity(fish_key, rarity) VALUES('asp',2),('perch',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.rarityOf25("asp"); got != 2 {
-		t.Fatalf("rarityOf25(asp)=%d want 2", got)
+	for _, tc := range []struct {
+		name, species   string
+		grade           int64
+		wantF4, wantF24 uint32
+	}{
+		{"普通", "unknown_fish", 1, 0, 0x0},
+		{"稀有", "perch", 2, 1, 0x1},
+		{"超稀有", "asp", 3, 2, 0x1},
+		{"蓝冠未命名", "asp", 4, 2, 0x400000 | 0x1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry := &store.KeepnetEntry{EchoGUID: "22222222222222222222222222222222", Species: tc.species, WeightG: 1200, LengthM: 0.55, Cat: tc.grade}
+			tree := buildKeepnet25(entry, "", s.rarityOf25(entry.Species), "")
+			checkKeepnetRarityWire(t, tree, tc.wantF4, tc.wantF24)
+		})
 	}
-	if got := s.rarityOf25("perch"); got != 1 {
-		t.Fatalf("rarityOf25(perch)=%d want 1", got)
-	}
-	if got := s.rarityOf25("unknown_fish"); got != 0 {
-		t.Fatalf("rarityOf25(unknown)=%d want 0（缺条目视为普通）", got)
-	}
+}
 
-	e := &store.KeepnetEntry{EchoGUID: "22222222222222222222222222222222", Species: "asp", WeightG: 1200, LengthM: 0.55, Cat: 3, KeepLevel: "level_002_kirzah_river"}
-	tree := buildKeepnet25(e, "", s.rarityOf25(e.Species), "")
-	if got := u32Of(tree.Field(4).Num); got != 2 {
-		t.Fatalf("25.f4=%d want 2", got)
+func TestKeepnetItemTreeRarityOverride(t *testing.T) {
+	srv, _ := newEconomyTxTestServer(t)
+	const uid int64 = 7358
+	ctx := context.Background()
+	// 显式写入旧快照。除 bit0 外，0x4、0x8、0x10 等位都应原样保留。
+	for i, tc := range []struct {
+		name            string
+		rarity          int
+		oldF4, oldF24   uint64
+		wantF4, wantF24 uint32
+	}{
+		{"稀有补位", 1, 0, 0x4, 1, 0x5},
+		{"超稀有补位", 2, 1, 0x1c, 2, 0x1d},
+		{"缺条目清旧位", 0, 2, 0x1d, 0, 0x1c},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			entry, original := seedImportedKeepnetFish(t, srv, uid, 9+i, true)
+			fields, err := FieldsFromJSON(original)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fields[4].Num = ptrU64(tc.oldF4)
+			fields[24].Num = ptrU64(tc.oldF24)
+			snapshot, err := FieldsToJSON(fields)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := srv.DB.UpdateItemFields(ctx, entry.EchoGUID, snapshot, 1, 1, 1, ""); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := srv.DB.SQL.Exec(`DELETE FROM species_rarity WHERE fish_key='asp'`); err != nil {
+				t.Fatal(err)
+			}
+			if tc.rarity != 0 {
+				if _, err := srv.DB.SQL.Exec(`INSERT INTO species_rarity(fish_key, rarity) VALUES('asp',?)`, tc.rarity); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tree := srv.keepnetItemTree(ctx, entry, entry.KeepLevel)
+			checkKeepnetRarityWire(t, tree, tc.wantF4, tc.wantF24)
+		})
 	}
-	if got := u32Of(tree.Field(24).Num); got&1 != 1 {
-		t.Fatalf("25.f24=%#x 缺稀有位（bit0）", got)
-	}
+}
 
-	// 普通鱼种不能带稀有位，否则鱼市/鱼护的物品卡会给普通鱼挂紫标。
-	plain := &store.KeepnetEntry{EchoGUID: "33333333333333333333333333333333", Species: "unknown_fish", WeightG: 300, LengthM: 0.3, Cat: 1}
-	plainTree := buildKeepnet25(plain, "", s.rarityOf25(plain.Species), "")
-	if got := u32Of(plainTree.Field(24).Num); got&1 != 0 {
-		t.Fatalf("普通鱼 25.f24=%#x 不应带稀有位", got)
-	}
-
-	// 蓝冠未命名可命名位（1<<22）与稀有位必须共存，不能互相覆盖。
-	blue := &store.KeepnetEntry{EchoGUID: "44444444444444444444444444444444", Species: "asp", WeightG: 2400, LengthM: 0.7, Cat: 4}
-	blueTree := buildKeepnet25(blue, "", s.rarityOf25(blue.Species), "")
-	if got := u32Of(blueTree.Field(24).Num); got&1 != 1 || got&(1<<22) == 0 {
-		t.Fatalf("蓝冠稀有鱼 25.f24=%#x 需同时带稀有位与可命名位", got)
-	}
-
-	// wire 往返：f4 必须按 BYTE 落在字节流正确槽位（客户端 plphdfehkjl 顺序读取）。
+func checkKeepnetRarityWire(t *testing.T, tree *proto.Value, wantF4, wantF24 uint32) {
+	t.Helper()
 	body, err := proto.EncodeValue(tree, wiregen.Table())
 	if err != nil {
 		t.Fatal(err)
 	}
-	decoded, _, err := proto.DecodeValue(body, 0, wiregen.Table())
-	if err != nil {
-		t.Fatal(err)
+	decoded := decodeKeepnetBody(t, body)
+	if f := decoded.Field(4); f.Op != "BYTE" || f.U32() != wantF4 {
+		t.Errorf("25.f4=%s/%d want BYTE/%d", f.Op, f.U32(), wantF4)
 	}
-	f4 := decoded.Field(4)
-	if f4.Op != "BYTE" || u32Of(f4.Num) != 2 {
-		t.Fatalf("往返后 25.f4 op=%s num=%v want BYTE/2", f4.Op, f4.Num)
-	}
-}
-
-// TestKeepnetItemTreeRarityOverride 快照路径的 f4 与 f24 稀有位以静态表为准——
-// 导入快照可能缺失或带旧值，不能原样透传。
-func TestKeepnetItemTreeRarityOverride(t *testing.T) {
-	srv, _ := newEconomyTxTestServer(t)
-	const uid int64 = 7358
-	entry, _ := seedImportedKeepnetFish(t, srv, uid, 9, true)
-	if _, err := srv.DB.SQL.Exec(`INSERT INTO species_rarity(fish_key, rarity) VALUES('asp',2)`); err != nil {
-		t.Fatal(err)
-	}
-	tree := srv.keepnetItemTree(context.Background(), entry, entry.KeepLevel)
-	if got := u32Of(tree.Field(4).Num); got != 2 {
-		t.Fatalf("快照路径 25.f4=%d want 2（静态表覆盖）", got)
-	}
-	if got := u32Of(tree.Field(24).Num); got&1 != 1 {
-		t.Fatalf("快照路径 25.f24=%#x 缺稀有位（静态表覆盖）", got)
-	}
-	// 静态表改回普通后，快照里的旧稀有位必须被清掉。
-	if _, err := srv.DB.SQL.Exec(`DELETE FROM species_rarity WHERE fish_key='asp'`); err != nil {
-		t.Fatal(err)
-	}
-	tree = srv.keepnetItemTree(context.Background(), entry, entry.KeepLevel)
-	if got := u32Of(tree.Field(24).Num); got&1 != 0 {
-		t.Fatalf("普通鱼快照路径 25.f24=%#x 不应保留稀有位", got)
+	if f := decoded.Field(24); f.Op != "U32" || f.U32() != wantF24 {
+		t.Errorf("25.f24=%s/%#x want U32/%#x", f.Op, f.U32(), wantF24)
 	}
 }

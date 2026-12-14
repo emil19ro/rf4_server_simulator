@@ -33,7 +33,7 @@ func TestWorkshopRepairOnlySelectedReelPart(t *testing.T) {
 			_, def := snapshotPart(t, srv, before, cat)
 			cost := map[int64]int64{reelPartCatGear: 72954, reelPartCatWasher: 72954, reelPartCatBearing: 45596}[cat]
 			c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3, Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(cat), def.ItemID, 0), Log: logging.Discard()}
-			if _, ok := hWorkshopOrder(c); !ok {
+			if _, ok := orderAndFinishWorkshop(t, c); !ok {
 				t.Fatal("选中部件修理失败")
 			}
 			fresh := mustItem(t, db, reel.GUID)
@@ -65,7 +65,7 @@ func TestWorkshopRepairOnlySelectedReelPart(t *testing.T) {
 				t.Fatalf("扣费=%d，期望 %d", 1_000_000-p.Silver, cost)
 			}
 			// 再提交已修好的部件，不能修复或收费覆盖剩余磨损。
-			if _, ok := hWorkshopOrder(c); !ok {
+			if _, ok := orderAndFinishWorkshop(t, c); !ok {
 				t.Fatal("重复修理应返回当前装备")
 			}
 			again := mustItem(t, db, reel.GUID)

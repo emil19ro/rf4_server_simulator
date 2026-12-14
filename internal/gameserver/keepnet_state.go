@@ -1,7 +1,6 @@
 package gameserver
 
-// 25.f24（bapnijnooje）物品状态位。鱼护格与鱼市卖鱼列表这类物品卡按「稀有」位
-// 渲染紫色稀有标；结算卡与图鉴的紫/粉分级另走 25.f4（jmpghlofkoc）。
+// 25.f24（bapnijnooje）沿用同一位标记两档稀有鱼，具体等级由 25.f4 区分。
 const (
 	keepnetStateRare     uint32 = 1 << 0  // 1=复古/稀有
 	keepnetStateNameable uint32 = 1 << 22 // 蓝冠未命名可命名位

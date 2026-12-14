@@ -1088,15 +1088,24 @@ func (d *DB) PlaySeconds(ctx context.Context, uid int64) int64 {
 	if d == nil || uid == 0 {
 		return 0
 	}
+	n, _ := d.PlaySecondsChecked(ctx, uid)
+	return n
+}
+
+// PlaySecondsChecked 用于工坊计时，不能把读库失败当作从零开始。
+func (d *DB) PlaySecondsChecked(ctx context.Context, uid int64) (int64, error) {
 	v, ok, err := d.KVGet(ctx, playSecondsKey(uid))
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
 	if err != nil || !ok {
-		return 0
+		return 0, err
 	}
 	n, perr := strconv.ParseInt(v, 10, 64)
 	if perr != nil || n < 0 {
-		return 0
+		return 0, fmt.Errorf("无效的累计在线时长: uid=%d", uid)
 	}
-	return n
+	return n, nil
 }
 
 // QueuePush 管理指令入队（admin 进程投递）。

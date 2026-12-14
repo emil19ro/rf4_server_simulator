@@ -95,7 +95,7 @@ func TestWorkshopSameModelPartRepairKeepsRodBody(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(rod.GUID, 4, partID, 0),
 		Log:  logging.Discard(),
 	}
-	body, ok := hWorkshopOrder(c)
+	body, ok := orderAndFinishWorkshop(t, c)
 	if !ok || len(body) == 0 {
 		t.Fatal("同型号竿柄修理失败")
 	}
@@ -128,7 +128,7 @@ func TestWorkshopOrderLowClientQuoteChargesServerPrice(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(rod.GUID, 4, partID, 1),
 		Log:  logging.Discard(),
 	}
-	if _, ok := hWorkshopOrder(c); !ok {
+	if _, ok := orderAndFinishWorkshop(t, c); !ok {
 		t.Fatal("低报价不应拒绝订单")
 	}
 	profile, err := db.GetProfile(ctx, uid)
@@ -149,7 +149,7 @@ func TestWorkshopOrderLowClientQuoteChargesServerPrice(t *testing.T) {
 	}
 }
 
-func TestWorkshopOrderRollsBackWalletWhenItemWriteFails(t *testing.T) {
+func TestWorkshopOrderRollsBackWalletWhenQueueWriteFails(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	rod, partID := seedWornWorkshopRod(t, srv, db, .8, .5)
 	ctx := t.Context()
@@ -160,18 +160,9 @@ func TestWorkshopOrderRollsBackWalletWhenItemWriteFails(t *testing.T) {
 	if err := db.UpdateBalance(ctx, uid, 1000, 0, 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SQL.ExecContext(ctx, fmt.Sprintf(
-		`CREATE TRIGGER fail_workshop_item BEFORE UPDATE OF fields_json ON item
-		 FOR EACH ROW WHEN OLD.guid='%s'
-		 BEGIN SELECT RAISE(ABORT,'注入工坊物品写库失败'); END`, rod.GUID)); err != nil {
-		t.Fatalf("注入失败: %v", err)
-	}
-	t.Cleanup(func() {
-		_, _ = db.SQL.Exec(`DROP TRIGGER IF EXISTS fail_workshop_item`)
-	})
-	if _, err := db.SQL.ExecContext(ctx,
-		`UPDATE item SET fields_json=fields_json WHERE guid=?`, rod.GUID); err == nil {
-		t.Fatal("注入未生效：物品字段写库没有失败")
+	if _, err := db.SQL.ExecContext(ctx, `CREATE TRIGGER fail_workshop_queue BEFORE INSERT ON kv
+   WHEN NEW.k GLOB 'workshop:*' BEGIN SELECT RAISE(ABORT,'工单写入失败'); END`); err != nil {
+		t.Fatal(err)
 	}
 
 	c := &Ctx{
@@ -180,14 +171,14 @@ func TestWorkshopOrderRollsBackWalletWhenItemWriteFails(t *testing.T) {
 		Log:  logging.Discard(),
 	}
 	if _, ok := hWorkshopOrder(c); ok {
-		t.Fatal("物品写库失败时工坊订单不应成功")
+		t.Fatal("工单写库失败时工坊订单不应成功")
 	}
 	profile, err := db.GetProfile(ctx, uid)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if profile.Silver != 1000 {
-		t.Fatalf("物品写库失败后余额必须回滚为 1000，实得 %d", profile.Silver)
+		t.Fatalf("工单写库失败后余额必须回滚为 1000，实得 %d", profile.Silver)
 	}
 	var txnCount int
 	if err := db.SQL.QueryRowContext(ctx,
@@ -195,11 +186,11 @@ func TestWorkshopOrderRollsBackWalletWhenItemWriteFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	if txnCount != 0 {
-		t.Fatalf("物品写库失败后流水必须回滚，实得 %d 条", txnCount)
+		t.Fatalf("工单写库失败后流水必须回滚，实得 %d 条", txnCount)
 	}
 	fresh := mustItem(t, db, rod.GUID)
 	if fresh.Durability != .5 {
-		t.Fatalf("物品写库失败后本体耐久应保持 0.5，实得 %v", fresh.Durability)
+		t.Fatalf("工单写库失败后本体耐久应保持 0.5，实得 %v", fresh.Durability)
 	}
 }
 
@@ -254,7 +245,7 @@ func TestWorkshopReelRepairFullPartLeavesOtherWearUnchanged(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(reelPartCatGear), gearID, 0),
 		Log:  logging.Discard(),
 	}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("满耐久齿轮应返回当前装备")
 	}
 	profile, err := db.GetProfile(ctx, uid)
@@ -341,7 +332,7 @@ func TestWorkshopReelRepairChargesSelectedWear(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(reelPartCatGear), gearID, 0),
 		Log:  logging.Discard(),
 	}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("所选部件修理订单失败")
 	}
 	profile, err := db.GetProfile(ctx, uid)
@@ -387,6 +378,12 @@ func TestWorkshopWornReelDirectReplaceSequence(t *testing.T) {
 		}
 		if got := tree.Fields[fieldIdxByCS(tree.Class, csGUID)].Hex; got != reel.GUID {
 			t.Fatalf("步骤 %d 渔轮 GUID 改变", i)
+		}
+		if sub == 4 {
+			if mustItem(t, db, reel.GUID).FieldsJSON != reel.FieldsJSON {
+				t.Fatal("付款后尚未经过工期，装备不应改变")
+			}
+			advanceWorkshopTest(t, c)
 		}
 		fresh := mustItem(t, db, reel.GUID)
 		if fresh.Durability >= 1 {
@@ -487,7 +484,7 @@ func TestWorkshopDiagReelRepairQuoteMatchesSelectedPart(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(reelPartCatGear), gearID, uint64(quote)),
 		Log:  logging.Discard(),
 	}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("客户端按 21/2 所选部件报价提交同型号修理应成功")
 	}
 	profile, err := db.GetProfile(ctx, uid)
@@ -531,7 +528,7 @@ func TestWorkshopReelRepairAcceptsAggregatedClientQuote(t *testing.T) {
 		3: proto.U64(uint64(quote)),
 	}))
 	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3, Tree: req, Log: logging.Discard()}
-	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+	if body, ok := orderAndFinishWorkshop(t, c); !ok || len(body) == 0 {
 		t.Fatal("客户端多选累加后的所选部件报价应被接受")
 	}
 	profile, err := db.GetProfile(ctx, uid)
@@ -574,7 +571,7 @@ func TestWorkshopReelRepairLowQuoteChargesServerPrice(t *testing.T) {
 		Tree: snapshotWorkshopRequestPart(reel.GUID, uint32(reelPartCatGear), gearID, 1),
 		Log:  logging.Discard(),
 	}
-	if _, ok := hWorkshopOrder(c); !ok {
+	if _, ok := orderAndFinishWorkshop(t, c); !ok {
 		t.Fatal("低报价不应拒绝订单")
 	}
 	profile, err := db.GetProfile(ctx, uid)

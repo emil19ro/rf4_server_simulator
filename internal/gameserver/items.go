@@ -435,6 +435,9 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 	// 必须放在 rebuildRod 之后——竿的 hgaijieklek 会按定义基值重建，之前写入会被抹掉。
 	applyBrokenItemState(class, obj, it.Durability)
 	s.projectLegacyReelBreak(ctx, it, obj.Fields)
+	if err := s.projectActiveWorkshop(ctx, it, obj); err != nil {
+		return nil, err
+	}
 	if isLureRow(it) {
 		if err := s.projectLureHookSlots(ctx, it, obj); err != nil {
 			return nil, err
