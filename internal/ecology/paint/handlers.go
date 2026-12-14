@@ -57,6 +57,13 @@ func nonNilWarnings(v []SaveWarning) []SaveWarning {
 	return v
 }
 
+func nonNilFixedPoints(v []FixedPoint) []FixedPoint {
+	if v == nil {
+		return []FixedPoint{}
+	}
+	return v
+}
+
 func decode(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	return dec.Decode(v)
@@ -175,7 +182,7 @@ func FishFixedPointsSaveHandler(sv *Service) http.HandlerFunc {
 			writeErr(w, err)
 			return
 		}
-		writeOK(w, map[string]any{"ok": true, "points": saved, "slept": nonNilSlept(slept)})
+		writeOK(w, map[string]any{"ok": true, "points": nonNilFixedPoints(saved), "slept": nonNilSlept(slept)})
 	}
 }
 

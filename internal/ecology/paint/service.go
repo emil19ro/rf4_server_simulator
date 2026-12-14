@@ -79,6 +79,10 @@ type Deps interface {
 	// 渔获热点预标
 	Hotspots(ctx context.Context, loc string) ([]HotSpotRow, error)
 
+	// MapHalfWidthM 返回该水域地图半宽（米），给固定点半径做上限。
+	// paint 不依赖 fishmaps：由原生侧注入。ok=false（未知地图）时用调用方默认档。
+	MapHalfWidthM(ctx context.Context, loc string) (halfWidthM float64, ok bool)
+
 	// 共享设施
 	TunableGet(ctx context.Context, key string) (string, bool, error)
 	TunableSet(ctx context.Context, key, value, by string) error
@@ -647,6 +651,8 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	if !exists {
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
+	// 先按地图半宽夹半径：后续落水检查/预算/封顶都基于半径算面积，必须用夹后口径。
+	sv.clampRadiusToMap(ctx, p)
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
 	// ActivitySource 是 json:"-"，请求体永远带不来；band 口径下若当 auto 算，
 	// 预算会按涂格、封顶会按 zone_cells，而判鱼只看深度带（第 3 轮 P3-3）。
@@ -669,17 +675,20 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		warnings = append(warnings, saveWarn("warn", "水纹读取失败，热点休眠预算未执行: %v", cellsErr))
 		sv.Deps.Warn("水纹读取失败", "loc", p.Loc, "err", cellsErr)
 	}
-	// 水深活动带：老配置空值不能当成「清空」把它抹掉；新增鱼按本图活跃水层换算补一份。
-	// 由此偏爱水深传 0 会被库内旧值顶回，当前无法显式清零，只允许正数覆盖。
-	if len(p.DepthBands) == 0 || p.PrefDepth <= 0 {
+	// 水深活动带 / 偏爱水深：老前端不携带这两个键时，空值按「未配置」继承旧行
+	// （保护历史数据）；整行保存一旦显式带了键（UnmarshalJSON 置 Provided），
+	// 空数组/0 就是「清空」意图，不再被旧值顶回——与 fixed/shared 四列同口径。
+	needBands := !p.DepthBandsProvided && len(p.DepthBands) == 0
+	needPref := !p.PrefDepthProvided && p.PrefDepth <= 0
+	if needBands || needPref {
 		if old != nil {
-			if len(p.DepthBands) == 0 {
+			if needBands {
 				p.DepthBands = old.DepthBands
 			}
-			if p.PrefDepth <= 0 {
+			if needPref {
 				p.PrefDepth = old.PrefDepth
 			}
-		} else if len(p.DepthBands) == 0 && p.PrefDepth <= 0 {
+		} else if needBands && needPref {
 			if bands, pref, ok := sv.defaultLayerDepthFor(ctx, p.Loc, p.FishKey); ok {
 				p.DepthBands = bands
 				p.PrefDepth = pref
@@ -1081,13 +1090,21 @@ func (sv *Service) ClearPaint(ctx context.Context, loc, actor string) error {
 	return nil
 }
 
-// ListWater 返回该水域标记与 span。
+// ListWater 返回该水域标记、span 与该图最深水深。
+// max_depth 取「库里已落库的水域格」的最大值：编辑器深度计的底端刻度就该是这张图
+// 自己的最深处，而不是所有地图共用一个常量，也不能被尚未保存的涂抹带偏。
 func (sv *Service) ListWater(ctx context.Context, loc string) (map[string]any, error) {
 	rows, err := sv.Deps.ListFishWaterCells(ctx, loc)
 	if err != nil {
 		return nil, failed(err)
 	}
-	return map[string]any{"rows": rows, "span": sv.ActiveZoneSpan(ctx)}, nil
+	maxDepth := 0
+	for _, c := range rows {
+		if c.Depth > maxDepth {
+			maxDepth = c.Depth
+		}
+	}
+	return map[string]any{"rows": rows, "span": sv.ActiveZoneSpan(ctx), "max_depth": maxDepth}, nil
 }
 
 // validWaterKinds 是四种合法水域类型。
@@ -1422,6 +1439,10 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	p.FixedPoints = accepted
 	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()
+	// 审核 P2-3：先按地图半宽夹半径，再算休眠预算。预算按半径算面积，
+	// 用超限半径会把点误休眠；夹小后不重算就会留下错误的 dormant 状态。
+	// 与 SavePaint 开头顺序一致（见 SavePaint 的 clampRadiusToMap 注释）。
+	sv.clampRadiusToMap(ctx, p)
 	var slept []SleptPoint
 	// 一次取全图水纹：本鱼预算归一与同科重算共用，避免成员循环里重复扫描。
 	cells, _ := sv.Deps.ListFishWaterCells(ctx, p.Loc)
@@ -1446,6 +1467,31 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payload))
 	return p.FixedPoints, slept, nil
+}
+
+// defaultHalfWidthM 是未知地图（Deps 拿不到半宽）时的保守半径上限。
+// 与历史固定上限一致，避免无地图数据时放开到危险尺度。
+const defaultHalfWidthM = 200.0
+
+// clampRadiusToMap 按地图半宽把固定点（自身 + 同科临时点）半径夹到上限。
+// paint 不 import fishmaps：半宽经 Deps.MapHalfWidthM 注入；拿不到时用 defaultHalfWidthM。
+// 只约束半径这一个几何量，不影响热点数量或采样上限（地图可扩展、热点可增长）。
+// 必须在写库前调用：store 读侧 normalize 没有 loc 上下文，只做非负与精度归一。
+func (sv *Service) clampRadiusToMap(ctx context.Context, p *FishPaint) {
+	capM := defaultHalfWidthM
+	if v, ok := sv.Deps.MapHalfWidthM(ctx, p.Loc); ok && v > 0 {
+		capM = v
+	}
+	for i := range p.FixedPoints {
+		if p.FixedPoints[i].Radius > capM {
+			p.FixedPoints[i].Radius = capM
+		}
+	}
+	for i := range p.SharedPoints {
+		if p.SharedPoints[i].Radius > capM {
+			p.SharedPoints[i].Radius = capM
+		}
+	}
 }
 
 // refreshFixedPoints 保存画笔配置前按「热点开关 + 未休眠 + 半径有效」重算 Active。

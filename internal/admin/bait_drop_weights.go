@@ -26,15 +26,22 @@ import (
 const baitDropTierBlocked = 3
 
 type baitDropWeightRow struct {
-	FishKey    string  `json:"fish_key"`
-	FishName   string  `json:"fish_name"`
-	Tier       int     `json:"tier"`
-	TierName   string  `json:"tier_name"`
-	Weight     float64 `json:"weight"`
-	BaseWeight float64 `json:"base_weight"`
-	Share      float64 `json:"share"`
-	Active     bool    `json:"active"`
-	Reason     string  `json:"reason"`
+	FishKey  string `json:"fish_key"`
+	FishName string `json:"fish_name"`
+	Tier     int    `json:"tier"`
+	TierName string `json:"tier_name"`
+	// 三档权重（口径见上方注释）：
+	//   基础权重 = 纸面权重，任意因子都不含；
+	//   热点权重 = 基础权重 × 热点倍率；
+	//   真实权重 = 热点权重 × 昼夜/环境 × 食性强度（本行真正用于抽鱼的值）。
+	BaseWeight    float64 `json:"base_weight"`
+	HotspotWeight float64 `json:"hotspot_weight"`
+	RealWeight    float64 `json:"real_weight"`
+	// Weight 保留为真实权重的别名，旧调用方无需改。
+	Weight float64 `json:"weight"`
+	Share  float64 `json:"share"`
+	Active bool    `json:"active"`
+	Reason string  `json:"reason"`
 }
 
 type baitDropEvidence struct {
@@ -84,10 +91,57 @@ func baitDropClamp(v, lo, hi float64) float64 {
 	return v
 }
 
-func (s *Server) ecologyPaintBoosts(ctx context.Context, loc string) map[string]float64 {
+// fishInfoDropPoint 是三个鱼情诊断接口共用的落点换算：编辑器把鼠标点击的真实
+// 世界坐标（米）作为 wx/wz 传来时，直接用它算热点命中，与判鱼 c.x/c.z 同口径；
+// 老调用方没传或传了非法值时才回退格中心。gx/gz 仍用于水纹深度查询（水深按格存）。
+func fishInfoDropPoint(r *http.Request, gx, gz int) (x, z float64, exact bool) {
+	wx, e1 := strconv.ParseFloat(strings.TrimSpace(r.URL.Query().Get("wx")), 64)
+	wz, e2 := strconv.ParseFloat(strings.TrimSpace(r.URL.Query().Get("wz")), 64)
+	limit := float64(paint.FishCellAbsMax+1) * paint.CellM
+	if e1 == nil && e2 == nil && !math.IsNaN(wx) && !math.IsNaN(wz) &&
+		!math.IsInf(wx, 0) && !math.IsInf(wz, 0) && math.Abs(wx) <= limit && math.Abs(wz) <= limit {
+		return wx, wz, true
+	}
+	return (float64(gx) + 0.5) * paint.CellM, (float64(gz) + 0.5) * paint.CellM, false
+}
+
+func fishInfoPointSource(exact bool) string {
+	if exact {
+		return "drop_point"
+	}
+	return "cell_center"
+}
+
+// fishInfoHotspotBudget 用当前 paint 包的新几何算一条鱼的热点预算三元组：
+// 活动区权重和 S、激活热点权重和 Sh、非热点格最低权重 minCold。
+// 单位与判鱼 hotspotActivityFor 一致：面积（m²）× 基础权重。
+func fishInfoHotspotBudget(p paint.FishPaint, water []paint.WaterCell) (total, hotSum, minCold float64) {
+	w := float64(p.Weight)
+	return w * paint.FishActivityArea(&p, water), w * paint.ActiveHotspotArea(p.EffectiveHotspots()), w
+}
+
+// fishInfoHotspotHit 判断真实落点是否命中该鱼任一激活热点（圆/方块按半径判），
+// 含同科临时点，口径与判鱼 hotspotHitXY 一致。
+func fishInfoHotspotHit(p paint.FishPaint, wx, wz float64) bool {
+	for _, fp := range p.EffectiveHotspots() {
+		if paint.HotspotHit(fp, wx, wz) {
+			return true
+		}
+	}
+	return false
+}
+
+func fishInfoActiveHotspotCount(p paint.FishPaint) int {
+	return paint.ActiveHotspotCount(p.EffectiveHotspots())
+}
+
+func (s *Server) ecologyPaintBoosts(ctx context.Context, loc, baseRaw string) map[string]float64 {
 	out := map[string]float64{}
+	// 默认倍率 = 该鱼稀有度档位基础值（极其罕见 6 / 罕见 8 / 普通 tunable 默认 15）
+	// ÷ 昼夜四项和；手改行读库里的值。baseRaw 非法/非正由 BoostBaseForRarity 回落到 15。
+	base := baitDropFloat(baseRaw, baitfirst.DefaultBoostBase)
 	rows, err := s.db.SQL.QueryContext(ctx, `
-		SELECT p.fish_key, COALESCE(b.boost,0), p.weight, COALESCE(e.diel_curve,'')
+		SELECT p.fish_key,p.weight,COALESCE(b.boost,0),COALESCE(b.source,''),COALESCE(e.diel_curve,''),COALESCE(b.rarity_override,0)
 		  FROM fish_paint p
 		  LEFT JOIN fish_active_boost b ON b.loc=p.loc AND b.fish_key=p.fish_key
 		  LEFT JOIN fish_ecology e ON e.fish_key=p.fish_key
@@ -97,15 +151,19 @@ func (s *Server) ecologyPaintBoosts(ctx context.Context, loc string) map[string]
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key string
-		var boost, weight float64
-		var dielCurve string
-		if rows.Scan(&key, &boost, &weight, &dielCurve) != nil {
+		var key, source, curve string
+		var weight, stored float64
+		var override int64
+		if rows.Scan(&key, &weight, &stored, &source, &curve, &override) != nil {
 			continue
 		}
-		// 库里有固定值就直接用；缺行时才按同一公式现算兜底。
-		if boost <= 0 {
-			boost, _ = baitfirst.HotspotBoostFor(weight, dielCurve)
+		var boost float64
+		if override > 0 {
+			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(override, base), baitfirst.DielCurveSum(curve))
+		} else if source == "" || strings.HasPrefix(source, "fish_config_all") {
+			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForWeight(weight, base), baitfirst.DielCurveSum(curve))
+		} else {
+			boost = stored
 		}
 		if boost > 0 {
 			out[key] = boost
@@ -281,72 +339,83 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 
-	// 聚团强度真源按 (水域,鱼种) 稀有度分档。
-	boostByFish := s.ecologyPaintBoosts(ctx, loc)
-	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
+	// 聚团强度真源按 (水域,鱼种) 读；默认行按全局基础值÷昼夜四项和。
+	boostByFish := s.ecologyPaintBoosts(ctx, loc, tunables["fish_hotspot_boost_base"])
+	// 水纹整表只查一次：落点水深与热点预算共用同一份结果。
 	water, _ := s.db.ListFishWaterCells(ctx, loc)
 
 	// 生态化权重链（与判鱼 bait_first_roll.go 同序）：
-	//   点位底权重（roster/override/paint）→ 手涂热点零和聚团 → 环境咬钩意愿。
+	//   点位基础权重（roster/override/paint）→ 激活热点（固定点几何）零和聚团 → 环境咬钩意愿。
 	// suppress / inhibit / 污染池已废弃。
-	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
+	x, z, exactPoint := fishInfoDropPoint(r, gx, gz)
 	// denomBase 为本格在场鱼基础权重之和（手涂后、热点前），与判鱼共用同一求和函数。
+	dielOf := func(key string) float64 {
+		if !ecologyOn {
+			return 1
+		}
+		row := ecology[key]
+		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
+	}
 	denomKeys := make([]string, 0, len(roster))
 	denomWts := make([]float64, 0, len(roster))
-	envBase := make(map[string]float64, len(roster))
+	// 三档权重口径：baseW 纸面；hotW = baseW × 热点因子；realW = hotW × 昼夜。
+	baseWeights := make(map[string]float64, len(roster))
+	hotWeights := make(map[string]float64, len(roster))
+	realWeights := make(map[string]float64, len(roster))
 	hotspotFactor := map[string]float64{}
 	hotspotActive := map[string]bool{}
-	ck := paint.CellKey(gx, gz)
 	for _, r := range roster {
 		key := r.FishKey
-		base := r.Catches
+		baseW := r.Catches
 		if ov, ok := overrides[key]; ok {
 			if ov.Enabled && ov.Weight > 0 {
-				base = ov.Weight
+				baseW = ov.Weight
 			} else {
-				base = 0
+				baseW = 0
 			}
 		}
 		p, hasPaint := paints[key]
 		if hasPaint {
 			if pw := paint.WeightAt(p, x, z, true, depthKnown, depth); pw >= 0 {
-				base = pw
+				baseW = pw
 			}
 		}
-		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
+		if baseW <= 0 || math.IsNaN(baseW) || math.IsInf(baseW, 0) {
 			continue
 		}
-		// 分母基准在热点折算前收集，随后与判鱼共用同一函数直接求和。
-		denomKeys = append(denomKeys, key)
-		denomWts = append(denomWts, base)
 
-		// 热点零和折算：热区内格 ×hotFactor，其余 ×coldFactor，总量守恒。
-		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
-			hotCells := map[int64]struct{}{}
-			for _, hc := range p.ZoneCells {
-				hotCells[paint.CellKey(hc[0], hc[1])] = struct{}{}
-			}
-			total, hotSum, minCold := hotspotSums(p, hotCells, water, span)
+		// 热点零和折算：口径与判鱼一致——面积预算 + 落点是否在激活固定点内。
+		if zoneOn && hasPaint && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
+			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 			boost := boostByFish[key]
 			if boost <= 0 {
-				boost = baitDropFloat(tunables["fish_active_zone_boost"], 12)
+				boost = baitDropFloat(tunables["fish_active_zone_boost"], 6)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
-				if _, inHot := hotCells[ck]; inHot {
+				// 「热点区」标记只表示当前落点真的命中这条鱼的激活热点，
+				// 不能拿「这条鱼配了热点」冒充——否则点地图上任何位置都全鱼带标记。
+				inHot := fishInfoHotspotHit(p, x, z)
+				if inHot {
 					hotspotFactor[key] = hf
 				} else {
 					hotspotFactor[key] = cf
 				}
-				hotspotActive[key] = true
+				hotspotActive[key] = inHot
 			}
 		}
-
-		eco := ecology[key]
-		if ecologyOn && eco.enabled {
-			base *= gameserver.ExportedFishDielWeight(key, hour, eco.dielCurve, eco.dielMask)
+		// 分母收在场鱼的基准权重（热点前），与判鱼 baitFirstPointDenominator 同源；
+		// 热点零和只进分子 realW，p>1 由抽鱼链 clamp 兜底，不靠放大分母压占比例。
+		denomKeys = append(denomKeys, key)
+		denomWts = append(denomWts, baseW)
+		hotW := baseW
+		if f, ok := hotspotFactor[key]; ok {
+			hotW = baseW * f
 		}
-		if base > 0 && !math.IsNaN(base) && !math.IsInf(base, 0) {
-			envBase[key] = base
+		realW := hotW * dielOf(key)
+		baseWeights[key] = baseW
+		hotWeights[key] = hotW
+		if realW > 0 && !math.IsNaN(realW) && !math.IsInf(realW, 0) {
+			realWeights[key] = realW
 		}
 	}
 	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
@@ -440,31 +509,30 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rows := make([]baitDropWeightRow, 0, len(roster))
-	presentWeight := 0.0 // 点位上所有会出现的鱼的权重和（含不吃这款饵的鱼）
+	presentWeight := 0.0 // 点位上所有会出现的鱼的真实权重合计（含不吃这款饵的鱼）
 	for _, r := range roster {
 		key := r.FishKey
-		// ① 环境最终权重已在上面算好；再叠手涂热点零和因子。
-		base, exists := envBase[key]
+		// 真实权重已在上面算好（热点 × 昼夜）；这里只再叠食性强度。
+		realW, exists := realWeights[key]
 		if !exists {
 			continue
 		}
 		eco := ecology[key]
-
 		active := hotspotActive[key]
-		if active {
-			base *= hotspotFactor[key]
-		}
-		if base <= 0 {
+		baseW := baseWeights[key]
+		hotW := hotWeights[key]
+		if realW <= 0 {
 			continue
 		}
 		// 分母取样在食性判定之前：鱼都在场，不吃饵的鱼也要撑大分母。
-		presentWeight += base
+		presentWeight += realW
 
 		// 未选饵的点位鱼情：直接给真实权重，不做食性过滤。
 		if baitID == "" {
 			rows = append(rows, baitDropWeightRow{
 				FishKey: key, FishName: names[key], Tier: 4, TierName: "在场鱼",
-				Weight: base, BaseWeight: base, Active: active, Reason: "本格在场鱼（未选饵）",
+				BaseWeight: baseW, HotspotWeight: hotW, RealWeight: realW, Weight: realW,
+				Active: active, Reason: "本格在场鱼（未选饵）",
 			})
 			continue
 		}
@@ -474,7 +542,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		for _, cand := range candidates {
 			tier, strength, reason := baitDropEvaluate(
 				names[key], cand, evidence[key], official[key], eco.dietJSON, carnivore)
-			effective := base
+			effective := realW
 			if tier == baitDropTierBlocked || strength <= 0 {
 				effective = 0
 			} else {
@@ -487,7 +555,8 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		}
 		rows = append(rows, baitDropWeightRow{
 			FishKey: key, FishName: names[key], Tier: bestTier, TierName: baitDropTierName(bestTier),
-			Weight: bestWeight, BaseWeight: base, Active: active, Reason: bestReason,
+			BaseWeight: baseW, HotspotWeight: hotW, RealWeight: bestWeight, Weight: bestWeight,
+			Active: active, Reason: bestReason,
 		})
 	}
 
@@ -516,7 +585,8 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, map[string]any{
-		"loc": loc, "gx": gx, "gz": gz, "bait": baitID, "bait_name": baitName,
+		"loc": loc, "gx": gx, "gz": gz, "wx": x, "wz": z, "point_source": fishInfoPointSource(exactPoint),
+		"bait": baitID, "bait_name": baitName,
 		"hour": hour, "zone_on": zoneOn,
 		"denom_floor": denomFloor, "denom": denom, "denom_base": denomBase,
 		"present_weight": presentWeight, "total_weight": totalWeight,

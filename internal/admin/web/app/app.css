@@ -333,17 +333,83 @@ details.advanced>summary small{font-weight:400;color:var(--muted)}
 .zmap-viewbar button{display:flex;gap:6px;align-items:center;padding:7px 13px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface-3);color:var(--text-2);font-weight:600;font-size:12px;cursor:pointer;transition:.15s}
 .zmap-viewbar button:hover{border-color:var(--accent);color:var(--text)}
 .zmap-viewbar button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
-.zmap-canvas{position:relative;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#071019}
-.zmap-stage{position:relative;width:100%;aspect-ratio:1/1;max-height:calc(100vh - 330px);min-height:360px;overflow:hidden;touch-action:none;cursor:crosshair;user-select:none}
+.zmap-canvas{position:relative;display:flex;flex-direction:column;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#071019;height:calc(100vh - 290px);min-height:520px}
+.zmap-body{display:flex;flex:1 1 auto;min-height:0;overflow:auto}
+.zmap-stage{position:relative;flex:1 1 auto;min-width:320px;width:auto;height:auto;max-height:none;aspect-ratio:auto;overflow:hidden;touch-action:none;cursor:crosshair;user-select:none}
 .zmap-inner{position:absolute;left:0;top:0;width:2048px;height:2048px;transform-origin:0 0}
 .zmap-inner>img,.zmap-inner>canvas{position:absolute;left:0;top:0;width:2048px;height:2048px;pointer-events:none}
 /* 画布左右对称浮层：左侧工具+画笔大小，右侧保存等操作；中间地图和详情面板不被占用。 */
-.zmap-left{position:absolute;left:10px;top:10px;z-index:3;display:flex;flex-direction:column;gap:8px;max-height:calc(100% - 60px);overflow-y:auto;scrollbar-width:thin}
-.zmap-tools{position:relative;z-index:2;display:flex;flex-direction:column;gap:2px;padding:4px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
+.zmap-left{position:relative;flex:0 0 auto;display:flex;flex-direction:row;align-items:stretch;gap:8px;padding:8px 8px 8px 8px;min-height:0}
+/* 工具栏横排：图标一排 + 坐标读数，不再竖着占一大块空白 */
+.zmap-toolfloat{position:absolute;left:8px;top:8px;z-index:5;display:flex;flex-direction:row;align-items:flex-start;flex-wrap:wrap;gap:8px}
+/* 映射坐标：指针在地图上移动时实时显示 HUD 坐标（×5 世界米） */
+.zmap-coord{display:inline-flex;align-items:center;justify-content:flex-start;height:34px;width:124px;padding:0 10px;border-radius:8px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);box-shadow:0 6px 20px #0008;color:#c8d2dd;font:600 12px/1 ui-monospace,Consolas,monospace;white-space:nowrap;font-variant-numeric:tabular-nums}
+.zmap-coord b{color:var(--accent);font-weight:700}
+/* 热点编辑面板：跟工具栏同一层，输入栏排在按钮下面 */
+.zmap-editbox{padding:8px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008;max-width:340px;display:flex;flex-direction:column;gap:5px}
+.zmap-editrow{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.zmap-editpending{border-top:1px solid var(--line);padding-top:5px;max-height:120px;overflow-y:auto}
+.zmap-editbox .btn{justify-content:center}
+.zmap-editbox .input{height:28px;font-size:11.5px;padding:0 6px}
+/* 形状切换（路亚 / 非路亚）选中态 */
+.zmap-editbox .btn.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.zmap-fishslot{flex:0 0 236px;width:236px;display:flex;flex-direction:column;min-height:0}
+/* 鱼种栏 + 下方热点列表：同一个窄列里上下排 */
+.zmap-fishcol{flex:0 0 236px;width:236px;display:flex;flex-direction:column;min-height:0;gap:6px}
+.zmap-fishcol>.zmap-fishslot{flex:0 1 auto;width:auto;min-height:0}
+.zmap-hotlist{flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;border-top:1px solid var(--line);padding:0 6px 4px}
+.zmap-hotlist:empty{display:none}
+.zmap-hotlist details.advanced{margin-top:0}
+.zmap-hotlist details.advanced>summary{padding:8px 0 4px}
+.zmap-sidecol{flex:0 0 268px;width:268px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+/* 窄屏（笔记本 1366 左右）：三列一起收窄，保证主视图至少 420px 可用 */
+@media(max-width:1500px){
+  .zmap-fishslot{flex:0 0 200px;width:200px}
+  .zmap-sidecol{flex:0 0 236px;width:236px}
+}
+/* 深度计：窄条，左竖 load 条 + 中间标尺数字 + 右侧横条真实水深 */
+.zmap-gauge{position:relative;flex:0 0 auto;align-self:stretch;width:88px;z-index:6;user-select:none;touch-action:none;background:rgba(6,14,24,.86);border:1px solid #2a3a4e;border-radius:8px;display:flex;flex-direction:column}
+/* 深度计顶端两个重置按钮：平铺、竖排、不压标尺 */
+.zmap-gauge-top{flex:0 0 auto;display:flex;flex-direction:column;gap:4px;padding:6px 6px 0;border-bottom:1px solid #2a3a4e}
+.zmap-gauge-reset{width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+/* 标尺区：track/vals/ticks/help 相对它绝对定位，撑满按钮行以下的高度 */
+.zmap-gauge-scale{position:relative;flex:1 1 auto;min-height:120px}
+/* 竖条分三档等高：浅水 0–15% / 中层 15–50% / 深水 50–100%，浅水那一段底色更亮 */
+.zmap-gauge-track{position:absolute;left:6px;top:8px;bottom:8px;width:14px;border-radius:7px;cursor:ns-resize;
+  background:linear-gradient(180deg,#2b5c86 0%,#22496b 33.3%,#16324e 33.4%,#122a42 66.6%,#0a1725 66.7%,#08121d 100%)}
+.zmap-gauge-track::before,.zmap-gauge-track::after{content:'';position:absolute;left:0;right:0;height:1px;background:rgba(220,231,243,.55)}
+.zmap-gauge-track::before{top:33.33%}
+.zmap-gauge-track::after{top:66.66%}
+.zmap-gauge-band{position:absolute;left:1px;right:1px;border-radius:6px;background:rgba(95,208,255,.55)}
+/* 三根横条：上界/下界（鱼色）+ 最爱水层（白色更粗，带暗边保证浅色地图上也看得见） */
+.zmap-gauge-bar{position:absolute;left:0;width:45px;height:3px;margin-top:-1px;border-radius:2px;pointer-events:none}
+.zmap-gauge-bar.lo{background:#5fd0ff;box-shadow:0 0 6px rgba(95,208,255,.8)}
+.zmap-gauge-bar.hi{background:#ffcc5f;box-shadow:0 0 6px rgba(255,204,95,.8)}
+.zmap-gauge-bar.pref{height:4px;margin-top:-2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 0 7px rgba(255,255,255,.85)}
+/* 横条右端的真实水深（两位小数），只给当前鱼；最爱水层的读数另加暗影 */
+.zmap-gauge-vals{position:absolute;left:47px;right:2px;top:8px;bottom:8px;pointer-events:none}
+.zmap-gauge-val{position:absolute;right:0;margin-top:-7px;text-align:right;font:600 9.5px/14px system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none}
+.zmap-gauge-val.pref{text-shadow:0 0 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.7)}
+.zmap-gauge-ticks{position:absolute;left:22px;right:42px;top:8px;bottom:8px;pointer-events:none}
+.zmap-gauge-tick{position:absolute;left:0;right:0;height:0;border-top:1px solid rgba(220,231,243,.18)}
+.zmap-gauge-tick i{position:absolute;left:0;top:-1px;width:4px;height:1px;background:rgba(220,231,243,.5)}
+.zmap-gauge-tick span{position:absolute;left:6px;top:-5px;font:9px/1 system-ui,sans-serif;color:#9fb3c8;font-variant-numeric:tabular-nums}
+.zmap-gauge-tick.edge{border-top-color:rgba(220,231,243,.5)}
+.zmap-gauge-tick.edge i{width:8px;background:rgba(220,231,243,.85)}
+.zmap-gauge-tick.edge span{color:#dce7f3;font-weight:600}
+.zmap-gauge-help{position:absolute;right:1px;top:1px;z-index:2}
+.zmap-gauge-help>summary{list-style:none;width:15px;height:15px;border-radius:50%;background:var(--note-bg);color:var(--note-fg);font:600 10px/15px system-ui,sans-serif;text-align:center;cursor:pointer}
+.zmap-gauge-help>summary::-webkit-details-marker{display:none}
+.zmap-gauge-help>summary:hover{background:var(--note-bg-hover)}
+/* 展开是浮层：盖在地图上，不把主视图任何元素挤走 */
+.zmap-gauge-pop{position:absolute;left:calc(100% + 6px);top:-2px;width:250px;padding:8px 10px;border-radius:8px;background:#0d1b29;border:1px solid #2a3a4e;color:#dce7f3;font:11.5px/1.55 system-ui,sans-serif;box-shadow:0 10px 28px #000a;z-index:9}
+.zmap-tools{position:relative;z-index:2;display:flex;flex-direction:row;align-items:center;gap:2px;padding:4px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
 .zmap-tools button{width:36px;height:36px;border:0;border-radius:7px;background:none;color:var(--text-2);display:grid;place-items:center}
 .zmap-tools button:hover{background:var(--surface-4);color:var(--text)}
 .zmap-tools button.on{background:var(--accent);color:var(--accent-ink)}
-.zmap-tools hr{border:0;border-top:1px solid var(--line-strong);margin:3px 4px}
+.zmap-tools hr{border:0;border-left:1px solid var(--line-strong);align-self:stretch;margin:4px 3px}
+/* 横排后笔刷尺寸也改成躺平的：一行 4 列，避免又竖成长条 */
+.zmap-toolfloat .zmap-brush-grid{grid-template-columns:repeat(4,1fr)}
 .zmap-brush{flex:none;padding:7px 6px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008}
 .zmap-brush-label{font-size:11px;color:var(--muted);text-align:center;margin-bottom:5px}
 .zmap-brush-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:3px}
@@ -400,8 +466,7 @@ details.advanced>summary small{font-weight:400;color:var(--muted)}
    掉到底部），又把全站按钮刷成墨黑实底（画笔尺寸的深色按钮/边框看不见）。
    这里用专用类 + #view 提高特异性，只影响生态编辑器，不改官方主题文件。
    ========================================================================== */
-.zmap.eco-zmap{grid-template-columns:minmax(0,1fr) 360px!important;gap:14px!important;align-items:start!important}
-@media(min-width:1360px){.zmap.eco-zmap{grid-template-columns:minmax(0,1fr) 400px!important}}
+.zmap.eco-zmap{grid-template-columns:minmax(0,1fr)!important;gap:0!important;align-items:start!important}
 .zmap.eco-zmap .zmap-side{position:sticky!important;top:20px!important;max-height:max(440px,calc(100vh - 280px))!important}
 .zmap.eco-zmap .zside-edit{max-height:max(440px,calc(100vh - 280px))!important}
 @media(max-width:760px){
@@ -417,3 +482,115 @@ details.advanced>summary small{font-weight:400;color:var(--muted)}
   background:#19212c!important;color:#c8d2dd!important;font-size:11px!important}
 #view .zmap-brush-grid button:hover{background:#222c38!important;color:#e7ecf2!important}
 #view .zmap-brush-grid button.on{background:#4cb3d4!important;border-color:#4cb3d4!important;color:#06131a!important}
+
+/* PR-3 restored: new ecology editor classes (appended, not replacing existing styles) */
+/* 说明收纳块：编辑器内所有说明文本统一折叠，summary 用统一底色。 */
+.zmap-note {margin:6px 0 0;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);overflow:hidden}
+.zmap-note>summary {list-style:none;cursor:pointer;padding:6px 10px;font-size:12px;font-weight:600;color:var(--note-fg);background:var(--note-bg)}
+.zmap-note>summary::-webkit-details-marker {display:none}
+.zmap-note>summary:hover {background:var(--note-bg-hover)}
+.zmap-note>summary::before {content:"▸ ";font-size:11px}
+.zmap-note[open]>summary::before {content:"▾ "}
+.zmap-note-body {padding:8px 10px}
+.zmap-note-body .help {margin:0}
+/* 鱼情浮框：四边/四角拖拽改尺寸，细手柄避开标题栏按钮。 */
+.zmap-resize-handle {position:absolute;z-index:2;touch-action:none}
+.zmap-resize-handle[data-dir="n"] {top:0;left:64px;right:64px;height:7px;cursor:ns-resize}
+.zmap-resize-handle[data-dir="s"] {bottom:0;left:64px;right:64px;height:7px;cursor:ns-resize}
+.zmap-resize-handle[data-dir="w"] {left:0;top:48px;bottom:12px;width:7px;cursor:ew-resize}
+.zmap-resize-handle[data-dir="e"] {right:0;top:48px;bottom:12px;width:7px;cursor:ew-resize}
+.zmap-resize-handle[data-dir="nw"] {left:0;top:0;width:10px;height:10px;cursor:nwse-resize}
+.zmap-resize-handle[data-dir="ne"] {right:0;top:0;width:10px;height:10px;cursor:nesw-resize}
+.zmap-resize-handle[data-dir="sw"] {left:0;bottom:0;width:10px;height:10px;cursor:nesw-resize}
+.zmap-resize-handle[data-dir="se"] {right:0;bottom:0;width:10px;height:10px;cursor:nwse-resize}
+.zmap-body {display:flex;flex:1 1 auto;min-height:0;overflow:auto}
+/* 工具栏横排：图标一排 + 坐标读数，不再竖着占一大块空白 */
+.zmap-toolfloat {position:absolute;left:8px;top:8px;z-index:5;display:flex;flex-direction:row;align-items:flex-start;flex-wrap:wrap;gap:8px}
+/* 映射坐标：指针在地图上移动时实时显示 HUD 坐标（×5 世界米） */
+.zmap-coord {display:inline-flex;align-items:center;justify-content:flex-start;height:34px;width:124px;padding:0 10px;border-radius:8px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);box-shadow:0 6px 20px #0008;color:#c8d2dd;font:600 12px/1 ui-monospace,Consolas,monospace;white-space:nowrap;font-variant-numeric:tabular-nums}
+.zmap-coord b {color:var(--accent);font-weight:700}
+/* 热点编辑面板：跟工具栏同一层，输入栏排在按钮下面 */
+.zmap-editbox {padding:8px;background:rgba(14,19,26,.94);border:1px solid var(--line-strong);border-radius:10px;box-shadow:0 6px 20px #0008;max-width:340px;display:flex;flex-direction:column;gap:5px}
+.zmap-editrow {display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.zmap-editpending {border-top:1px solid var(--line);padding-top:5px;max-height:120px;overflow-y:auto}
+.zmap-editbox .btn {justify-content:center}
+.zmap-editbox .input {height:28px;font-size:11.5px;padding:0 6px}
+/* 形状切换（路亚 / 非路亚）选中态 */
+.zmap-editbox .btn.on {background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.zmap-fishslot {flex:0 0 236px;width:236px;display:flex;flex-direction:column;min-height:0}
+/* 鱼种栏 + 下方热点列表：同一个窄列里上下排 */
+.zmap-fishcol {flex:0 0 236px;width:236px;display:flex;flex-direction:column;min-height:0;gap:6px}
+.zmap-fishcol>.zmap-fishslot {flex:0 1 auto;width:auto;min-height:0}
+.zmap-hotlist {flex:1 1 auto;min-height:0;max-height:none;overflow-y:auto;border-top:1px solid var(--line);padding:0 6px 4px}
+.zmap-hotlist:empty {display:none}
+.zmap-hotlist details.advanced {margin-top:0}
+.zmap-hotlist details.advanced>summary {padding:8px 0 4px}
+.zmap-sidecol {flex:0 0 268px;width:268px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+/* 深度计：窄条，左竖 load 条 + 中间标尺数字 + 右侧横条真实水深 */
+.zmap-gauge {position:relative;flex:0 0 auto;align-self:stretch;width:88px;z-index:6;user-select:none;touch-action:none;background:rgba(6,14,24,.86);border:1px solid #2a3a4e;border-radius:8px;display:flex;flex-direction:column}
+/* 深度计顶端两个重置按钮：平铺、竖排、不压标尺 */
+.zmap-gauge-top {flex:0 0 auto;display:flex;flex-direction:column;gap:4px;padding:6px 6px 0;border-bottom:1px solid #2a3a4e}
+.zmap-gauge-reset {width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:11px}
+/* 标尺区：track/vals/ticks/help 相对它绝对定位，撑满按钮行以下的高度 */
+.zmap-gauge-scale {position:relative;flex:1 1 auto;min-height:120px}
+/* 竖条分三档等高：浅水 0–15% / 中层 15–50% / 深水 50–100%，浅水那一段底色更亮 */
+.zmap-gauge-track {position:absolute;left:6px;top:8px;bottom:8px;width:14px;border-radius:7px;cursor:ns-resize;
+  background:linear-gradient(180deg,#2b5c86 0%,#22496b 33.3%,#16324e 33.4%,#122a42 66.6%,#0a1725 66.7%,#08121d 100%)}
+.zmap-gauge-track::before,.zmap-gauge-track::after {content:'';position:absolute;left:0;right:0;height:1px;background:rgba(220,231,243,.55)}
+.zmap-gauge-track::before {top:33.33%}
+.zmap-gauge-track::after {top:66.66%}
+.zmap-gauge-band {position:absolute;left:1px;right:1px;border-radius:6px;background:rgba(95,208,255,.55)}
+/* 三根横条：上界/下界（鱼色）+ 最爱水层（白色更粗，带暗边保证浅色地图上也看得见） */
+.zmap-gauge-bar {position:absolute;left:0;width:45px;height:3px;margin-top:-1px;border-radius:2px;pointer-events:none}
+.zmap-gauge-bar.lo {background:#5fd0ff;box-shadow:0 0 6px rgba(95,208,255,.8)}
+.zmap-gauge-bar.hi {background:#ffcc5f;box-shadow:0 0 6px rgba(255,204,95,.8)}
+.zmap-gauge-bar.pref {height:4px;margin-top:-2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.55),0 0 7px rgba(255,255,255,.85)}
+/* 横条右端的真实水深（两位小数），只给当前鱼；最爱水层的读数另加暗影 */
+.zmap-gauge-vals {position:absolute;left:47px;right:2px;top:8px;bottom:8px;pointer-events:none}
+.zmap-gauge-val {position:absolute;right:0;margin-top:-7px;text-align:right;font:600 9.5px/14px system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none}
+.zmap-gauge-val.pref {text-shadow:0 0 3px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.7)}
+.zmap-gauge-ticks {position:absolute;left:22px;right:42px;top:8px;bottom:8px;pointer-events:none}
+.zmap-gauge-tick {position:absolute;left:0;right:0;height:0;border-top:1px solid rgba(220,231,243,.18)}
+.zmap-gauge-tick i {position:absolute;left:0;top:-1px;width:4px;height:1px;background:rgba(220,231,243,.5)}
+.zmap-gauge-tick span {position:absolute;left:6px;top:-5px;font:9px/1 system-ui,sans-serif;color:#9fb3c8;font-variant-numeric:tabular-nums}
+.zmap-gauge-tick.edge {border-top-color:rgba(220,231,243,.5)}
+.zmap-gauge-tick.edge i {width:8px;background:rgba(220,231,243,.85)}
+.zmap-gauge-tick.edge span {color:#dce7f3;font-weight:600}
+.zmap-gauge-help {position:absolute;right:1px;top:1px;z-index:2}
+.zmap-gauge-help>summary {list-style:none;width:15px;height:15px;border-radius:50%;background:var(--note-bg);color:var(--note-fg);font:600 10px/15px system-ui,sans-serif;text-align:center;cursor:pointer}
+.zmap-gauge-help>summary::-webkit-details-marker {display:none}
+.zmap-gauge-help>summary:hover {background:var(--note-bg-hover)}
+/* 展开是浮层：盖在地图上，不把主视图任何元素挤走 */
+.zmap-gauge-pop {position:absolute;left:calc(100% + 6px);top:-2px;width:250px;padding:8px 10px;border-radius:8px;background:#0d1b29;border:1px solid #2a3a4e;color:#dce7f3;font:11.5px/1.55 system-ui,sans-serif;box-shadow:0 10px 28px #000a;z-index:9}
+/* 横排后笔刷尺寸也改成躺平的：一行 4 列，避免又竖成长条 */
+.zmap-toolfloat .zmap-brush-grid {grid-template-columns:repeat(4,1fr)}
+/* 生态编辑器右栏：卡片撑满整列高度，鱼种页签内的证据点位列表随之拉满，不留大块空白 */
+.zmap.eco-zmap .zmap-sidecol>.card.zmap-side {flex:1 1 auto!important;min-height:0}
+.zmap.eco-zmap .zside-body.zside-fish{flex-direction:column!important}
+.zmap.eco-zmap .zside-body.zside-fish>.zmap-hotlist {flex:1 1 auto!important;min-height:0}
+/* 权重区输入框收紧到 22px、数字框宽 54px，两三位数字不需要大框 */
+.zmap.eco-zmap .zmap-fishcol .input,.zmap.eco-zmap .zmap-fishcol .select {height:22px;font-size:11px;padding:0 4px}
+.zmap.eco-zmap .zmap-fishcol .input.num {width:54px;flex:none}
+.zmap.eco-zmap .zmap-fishcol .list-item {padding-top:3px!important;padding-bottom:3px!important}
+/* PR-3 restored: class hooks used by the new editor with inline/layout defaults. */
+.zmap-float{position:fixed;z-index:9999}
+.zmap-gauge-info{font:10px/1.35 system-ui,sans-serif;color:var(--text-2)}
+.zmap-right-tabs{display:flex;gap:4px;align-items:center}
+/* 地图右上角统一信息浮框：水域格数/水深、鱼群查询信息、映射坐标共用一处。
+   深底浅字保证深浅主题下都可读；right 贴地图右边缘，pointer-events 不挡选格。 */
+.zmap-info-float{position:absolute;right:10px;top:10px;z-index:5;display:flex;flex-direction:column;align-items:flex-end;gap:3px;
+  max-width:min(460px,calc(100% - 20px));padding:7px 10px;border:1px solid rgba(120,142,166,.7);border-radius:9px;
+  background:rgba(14,19,26,.94);box-shadow:0 6px 20px #0008;color:#e7ecf2;text-align:right;
+  font:600 12px/1.45 system-ui,sans-serif;text-shadow:0 1px 2px #000a;pointer-events:none}
+.zmap-info-float .grow{flex:none;min-width:0;max-width:100%;overflow-wrap:anywhere}
+.zmap-info-float .zmap-coord{height:auto;width:auto;padding:0;border:0;background:none;box-shadow:none;justify-content:flex-end;
+  color:#bcd3e6;font:500 11.5px/1.35 ui-monospace,Consolas,monospace}
+/* 会话失效横幅：明确告诉用户是登录态问题，不是这张图没有生态数据。 */
+.zmap-session-expired{position:absolute;left:50%;top:58px;transform:translateX(-50%);z-index:8;
+  display:flex;gap:10px;align-items:center;max-width:min(620px,calc(100% - 32px));
+  padding:11px 18px;border:1px solid #d45757;border-radius:10px;background:rgba(58,14,14,.95);
+  color:#fff;font:13px/1.5 system-ui,sans-serif;box-shadow:0 10px 30px #0009;pointer-events:none}
+.zmap-session-expired[hidden]{display:none}
+.zmap-session-expired b{flex:none;color:#ffd0d0;font-size:14px}
+.zmap-login-required{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;font:13px/1.6 system-ui,sans-serif}
+.zmap-login-required b{color:#b42318}

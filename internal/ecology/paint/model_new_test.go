@@ -3,10 +3,85 @@ package paint
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"testing"
 )
 
 // 本文件只测本 PR 新增的模型方法；旧 WeightAt/Cells 口径由既有 paint_test.go 覆盖。
+
+// TestFishPaintProvidedFlagsByJSONKey 锁定审核 P2-1 系统性口径：四个「隐形列」
+// 的 Provided 标记只由请求 JSON 是否携带该键决定，显式空数组/0 也算携带；
+// 老前端不带键时保持 false 走回填保护。
+func TestFishPaintProvidedFlagsByJSONKey(t *testing.T) {
+	cases := []struct {
+		name                       string
+		body                       string
+		fixed, shared, bands, pref bool
+	}{
+		{"none", `{"loc":"lake","fish_key":"carp"}`, false, false, false, false},
+		{"all-empty", `{"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}`, true, true, true, true},
+		{"fixed-null", `{"zone_fixed_points":null}`, true, false, false, false},
+		{"bands-only", `{"zone_depth_bands":[[1,20]]}`, false, false, true, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var p FishPaint
+			if err := json.Unmarshal([]byte(c.body), &p); err != nil {
+				t.Fatal(err)
+			}
+			if p.FixedPointsProvided != c.fixed || p.SharedPointsProvided != c.shared ||
+				p.DepthBandsProvided != c.bands || p.PrefDepthProvided != c.pref {
+				t.Fatalf("Provided 标记错误: got %t/%t/%t/%t, want %t/%t/%t/%t",
+					p.FixedPointsProvided, p.SharedPointsProvided, p.DepthBandsProvided, p.PrefDepthProvided,
+					c.fixed, c.shared, c.bands, c.pref)
+			}
+		})
+	}
+}
+
+// TestFishPaintMarshalEmitsInvisibleCols 锁定导出侧前提：四个隐形列不带 omitempty，
+// 空 FishPaint 序列化后也必须写出 []/0 四个键。否则 A 服删空热点导出时该鱼包内无键，
+// B 服导入 decode 后 Provided=false，会被库内旧值顶回（真 bug：两条写入路径口径漂移）。
+func TestFishPaintMarshalEmitsInvisibleCols(t *testing.T) {
+	// 用显式空切片模拟「删空四列」的真实导出行。零值 nil 切片会 marshal 成 null，
+	// 无法表达「显式写空数组」的语义，也不能证明 omitempty 回归会被抓住。
+	b, err := json.Marshal(FishPaint{
+		Loc: "x", FishKey: "y", Mode: "global",
+		FixedPoints: []FixedPoint{}, SharedPoints: []FixedPoint{}, DepthBands: [][2]float64{},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	// 键存在 + 值为 []/0 同时锁定：有人把 omitempty 加回去时键消失会红，
+	// 有人改成 null 时值断言会红——两条回归路径都挡住。
+	for _, want := range []string{
+		`"zone_fixed_points":[]`, `"zone_shared_points":[]`,
+		`"zone_depth_bands":[]`, `"zone_pref_depth":0`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Fatalf("导出必须显式写 %s: %s", want, b)
+		}
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(b, &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"zone_fixed_points", "zone_shared_points", "zone_depth_bands", "zone_pref_depth"} {
+		if _, ok := fields[key]; !ok {
+			t.Fatalf("导出包缺键 %q（omitempty 不得用于四列）: %s", key, b)
+		}
+	}
+	// round-trip：导出的空包 decode 后四列 Provided 必须全 true，导入侧才不回填。
+	var p FishPaint
+	if err := json.Unmarshal(b, &p); err != nil {
+		t.Fatal(err)
+	}
+	if !p.FixedPointsProvided || !p.SharedPointsProvided || !p.DepthBandsProvided || !p.PrefDepthProvided {
+		t.Fatalf("导出包 round-trip 后 Provided 未置位: %t/%t/%t/%t",
+			p.FixedPointsProvided, p.SharedPointsProvided, p.DepthBandsProvided, p.PrefDepthProvided)
+	}
+}
 
 func TestNewModelFixedPointZeroCoordKept(t *testing.T) {
 	// 显式写 0 是合法世界坐标，不能被当成「缺坐标」回推格中心。

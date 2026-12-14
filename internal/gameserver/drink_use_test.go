@@ -27,7 +27,7 @@ func newDrinkUseTestServer(t *testing.T, paths ...string) *Server {
 		t.Fatal(err)
 	}
 	for i, itemID := range []string{"tungus_vodka", "rd_red_vine", "ff_wheat_flour",
-		"carrot", "ab_tea_can", "big_coffee", "food_cacao"} {
+		"carrot", "ab_tea_can", "big_coffee", "food_cacao", "ff_ins_noodles"} {
 		if _, err := db.SQL.Exec(`INSERT INTO item_def(numeric_id,item_id,category,attrs_json)
 			VALUES(?,?,26,'{"ljnnpokapig":1}') ON CONFLICT(numeric_id) DO NOTHING`, 900000+i, itemID); err != nil {
 			t.Fatal(err)
@@ -438,7 +438,7 @@ func TestConsumableRestoreClassification(t *testing.T) {
 		"big_coffee": "coffee", "thermos_coffee": "coffee", "brand_coffe": "coffee",
 		"ab_tea_can": "tea", "thermos_tea": "tea",
 		"food_cacao": "cocoa", "thermos_cacao": "cocoa",
-		"carrot": "food", "apples": "food", "cake_rf4": "food", "cf_squid": "food",
+		"carrot": "food", "apples": "food", "cake_rf4": "food", "cf_squid": "food", "ff_ins_noodles": "food",
 		// 瓶装无酒精成品饮料：软饮口径（饱食度），不能两头落空
 		//（酒表与消耗品表都不收录 → 4/8 落通用 handler 不扣不恢复）。
 		"lb_bottle_lim": "food", "lim_ny25_bottle": "food",
@@ -449,6 +449,7 @@ func TestConsumableRestoreClassification(t *testing.T) {
 		}
 	}
 	for _, item := range []string{"ff_wheat_flour", "ff_sugar", "ff_ins_coffe", "ff_black_tea",
+		"ff_pasta", "box_ff_ins_noodles_10", "box_ff_ins_noodles_20", "box_ff_ins_noodles_50",
 		"kvas_bottle", "tungus_vodka", "barrel_honey", "unknown_item"} {
 		if _, ok := consumableRestoreForItem(item); ok {
 			t.Fatalf("%s 不应进消耗品恢复白名单", item)
@@ -488,6 +489,62 @@ func TestConsumableUseRestoresCondition(t *testing.T) {
 	}
 	if len(ctx.afterResponse) != 2 {
 		t.Fatalf("食品使用后应补推 2/2: pushes=%d", len(ctx.afterResponse))
+	}
+}
+
+func TestInstantNoodlesUseAndReplay(t *testing.T) {
+	t.Parallel()
+	s := newDrinkUseTestServer(t)
+	setConditionForUse(t, s, store.PlayerCondition{Primary: 0.50, Secondary: 0.30, Comfort: 0.10})
+	noodles := drinkUseTestItem(t, s, "ff_ins_noodles", 3, 0)
+	checkState := func() {
+		t.Helper()
+		row, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(row.Secondary-0.55) > 1e-9 {
+			t.Errorf("方便面应按食品默认值恢复饱食度 0.30+0.25，实得 %v", row.Secondary)
+		}
+		drinkUseTestQty(t, s, noodles.GUID, 2, 0)
+	}
+	ctx := drinkUseTestCtx(t, s, 55, noodles.GUID, 0)
+	body, handled := hItemUse(ctx)
+	if !handled || len(body) == 0 {
+		t.Fatal("4/8 使用方便面应返回背包更新")
+	}
+	checkState()
+	retry := drinkUseTestCtx(t, s, ctx.CallID, noodles.GUID, 0)
+	if replay, handled := hItemUse(retry); !handled || !bytes.Equal(body, replay) || len(retry.afterResponse) != 0 {
+		t.Fatal("重放应返回原回执且不重复推送")
+	}
+	checkState()
+}
+
+func TestInstantNoodlesFullOrDisabled(t *testing.T) {
+	t.Parallel()
+	s := newDrinkUseTestServer(t)
+	noodles := drinkUseTestItem(t, s, "ff_ins_noodles", 2, 0)
+	setSatiety(t, s, 1)
+	ctx := drinkUseTestCtx(t, s, 56, noodles.GUID, 0)
+	body, handled := hItemUse(ctx)
+	if _, _, _, failure := ctx.replyCapture.snapshot(); !handled || body != nil || !failure {
+		t.Fatal("饱食度已满时应拒绝食用方便面")
+	}
+	drinkUseTestQty(t, s, noodles.GUID, 2, 0)
+
+	if err := s.DB.TunableSet(t.Context(), "player_condition_enabled", "0", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.execAdminCmd(&AdminCommand{Op: "reload_tunables"})
+	setSatiety(t, s, 0.30)
+	if body, handled := hItemUse(drinkUseTestCtx(t, s, 57, noodles.GUID, 0)); !handled || len(body) == 0 {
+		t.Fatal("状态功能关闭时应返回通用物品快照")
+	}
+	drinkUseTestQty(t, s, noodles.GUID, 2, 0)
+	row, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
+	if err != nil || row.Secondary != 0.30 {
+		t.Fatalf("状态功能关闭时饱食度应保持 0.30: row=%+v err=%v", row, err)
 	}
 }
 

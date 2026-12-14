@@ -95,8 +95,18 @@ type hotspotCatchSegment struct {
 	SharePct float64 `json:"share_pct"`
 }
 
+// hotspotDielPhase 是鱼种昼夜习性的一个阶段系数，供鱼情弹框顶部展示。
+type hotspotDielPhase struct {
+	Label  string  `json:"label"`  // 阶段名（晨/昏/夜/日）
+	Factor float64 `json:"factor"` // 该阶段生效系数，与判鱼 fishDielWeight 同源
+	Active bool    `json:"active"` // 是否为当前游戏时段
+}
+
 type hotspotCatchExpectResponse struct {
 	OK             bool                `json:"ok"`
+	WX             float64             `json:"wx"`
+	WZ             float64             `json:"wz"`
+	PointSource    string              `json:"point_source"`
 	View           string              `json:"view"` // fish=鱼种视角（目标是鱼）；bait=鱼饵视角（目标是饵）
 	FishKey        string              `json:"fish_key"`
 	FishName       string              `json:"fish_name"`
@@ -108,14 +118,22 @@ type hotspotCatchExpectResponse struct {
 	MeanWaitSec    float64             `json:"mean_wait_sec"`
 	CycleSec       float64             `json:"cycle_sec"`
 	ZoneCells      int                 `json:"zone_cells"`
+	HotspotCount   int                 `json:"hotspot_count"`
 	EffectiveBoost float64             `json:"effective_boost"`
 	Cell           [2]int              `json:"cell"`
 	CellInHotspot  bool                `json:"cell_in_hotspot"`
 	CellFactor     float64             `json:"cell_factor"` // 目标鱼在本格的零和因子：热点 hf / 非热点 cf / 无热点 1
+	Diel           []hotspotDielPhase  `json:"diel"`        // 目标鱼昼夜习性四阶段（鱼种视角才有）
 	Day            hotspotCatchSegment `json:"day"`
 	Night          hotspotCatchSegment `json:"night"`
 	All            hotspotCatchSegment `json:"all"`
 	Note           string              `json:"note"`
+}
+
+// activeHotspotCount 返回这条鱼处于激活状态的热点个数（休眠点不算）。
+// 临时热点在本鱼身上按正常热点计：热点个数也包含同科共享过来的生效点。
+func activeHotspotCount(p paint.FishPaint) int {
+	return fishInfoActiveHotspotCount(p)
 }
 
 type hotspotExpectVerdict struct {
@@ -222,17 +240,16 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 		rows.Close()
 	}
-	boostByFish := s.ecologyPaintBoosts(ctx, loc)
-	span := int(baitDropClamp(baitDropFloat(tunables["fish_active_zone_span"], 128), 4, 512))
-	water, _ := s.db.ListFishWaterCells(ctx, loc)
+	boostByFish := s.ecologyPaintBoosts(ctx, loc, tunables["fish_hotspot_boost_base"])
+	// 水纹整表只查一次：热点预算与查询格水深共用同一份结果。
+	water, waterErr := s.db.ListFishWaterCells(ctx, loc)
 
 	// 逐格独立计算：查询格就是目标格，不再挪到「最近的热点格」。
 	// 该格是否命中某鱼的热点/活动区直接决定底权重与零和因子，点不同格结果不同。
 	cell := [2]int{gx, gz}
-	x, z := (float64(gx)+0.5)*paint.CellM, (float64(gz)+0.5)*paint.CellM
-	ck := paint.CellKey(gx, gz)
+	x, z, exactPoint := fishInfoDropPoint(r, gx, gz)
 	depth, depthKnown := 0.0, false
-	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
+	if waterErr == nil {
 		for _, c := range water {
 			if c.GX == gx && c.GZ == gz {
 				depth, depthKnown = float64(c.Depth), c.Depth > 0
@@ -274,18 +291,14 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		denomKeys = append(denomKeys, key)
 		denomWts = append(denomWts, base)
 		factor := 1.0
-		if zoneOn && hasPaint && p.ZoneEnabled && len(p.ZoneCells) > 0 {
-			hotCells := map[int64]struct{}{}
-			for _, hc := range p.ZoneCells {
-				hotCells[paint.CellKey(hc[0], hc[1])] = struct{}{}
-			}
-			total, hotSum, minCold := hotspotSums(p, hotCells, water, span)
+		if zoneOn && hasPaint && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
+			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 			boost := boostByFish[key]
 			if boost <= 0 {
-				boost = baitDropFloat(tunables["fish_active_zone_boost"], 12)
+				boost = baitDropFloat(tunables["fish_active_zone_boost"], 6)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
-				_, inHot := hotCells[ck]
+				inHot := fishInfoHotspotHit(p, x, z)
 				if inHot {
 					factor = hf
 					hotspotFishCount++
@@ -293,7 +306,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 					factor = cf
 				}
 				if key == fishKey {
-					zoneCells = len(p.ZoneCells)
+					zoneCells = activeHotspotCount(p)
 					cellInHotspot, cellFactor = inHot, factor
 				}
 			}
@@ -437,28 +450,57 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	cycle := meanWait + hotspotExpectHandlingSec
 
 	res := &hotspotCatchExpectResponse{
-		OK: true, View: view, FishKey: fishKey, FishName: fishName, Bait: chosen.ItemID, BaitName: baitName,
+		OK: true, WX: x, WZ: z, PointSource: fishInfoPointSource(exactPoint),
+		View: view, FishKey: fishKey, FishName: fishName, Bait: chosen.ItemID, BaitName: baitName,
 		BaitTier: bestTier, Method: method, Rods: rods,
 		MeanWaitSec: math.Round(meanWait*100) / 100, CycleSec: math.Round(cycle*100) / 100,
-		Cell: cell, ZoneCells: zoneCells, Note: note,
+		Cell: cell, ZoneCells: zoneCells, HotspotCount: zoneCells, Note: note,
 		CellInHotspot: cellInHotspot, CellFactor: math.Round(cellFactor*100) / 100,
 	}
 	if view == "bait" {
 		res.ZoneCells = hotspotFishCount // 鱼饵视角：本格命中几条鱼的热点区
+		res.HotspotCount = hotspotFishCount
 		res.CellInHotspot = hotspotFishCount > 0
 	}
 	if p, ok := paints[fishKey]; ok && view == "fish" {
-		hotKeys := map[int64]struct{}{}
-		for _, hc := range p.ZoneCells {
-			hotKeys[paint.CellKey(hc[0], hc[1])] = struct{}{}
-		}
-		total, hotSum, minCold := hotspotSums(p, hotKeys, water, span)
+		total, hotSum, minCold := fishInfoHotspotBudget(p, water)
 		if hotSum > 0 && total > hotSum {
 			configured := boostByFish[fishKey]
 			if configured <= 0 {
-				configured = baitDropFloat(tunables["fish_active_zone_boost"], 12)
+				configured = baitDropFloat(tunables["fish_active_zone_boost"], 6)
 			}
 			res.EffectiveBoost = math.Round(math.Min(configured, baitfirst.ClusterMaxBoost(total, hotSum, minCold))*100) / 100
+		}
+	}
+
+	// 鱼种视角：把目标鱼的昼夜习性四阶段系数带给前端展示。系数直接取判鱼链同一个
+	// ExportedFishDielWeight（带曲线 clamp、低活跃硬上限、夜行鱼昼段上限），不是另造一套。
+	// 阶段顺序按用户口径排成 晨/昏/夜/日；bit 映射见 fishActivityForHour：1=晨 3=昏 0=夜 2=昼。
+	if view == "fish" {
+		eco := ecology[fishKey]
+		curHour := gameserver.ExportedWorldHour(time.Now().Unix())
+		curBit := 0 // 夜 20–05
+		switch {
+		case curHour >= 5 && curHour < 9:
+			curBit = 1 // 晨
+		case curHour >= 9 && curHour < 16:
+			curBit = 2 // 昼
+		case curHour >= 16 && curHour < 20:
+			curBit = 3 // 昏
+		}
+		phases := []struct {
+			label string
+			bit   int
+			hour  int64
+		}{
+			{"晨", 1, 7}, {"昏", 3, 18}, {"夜", 0, 22}, {"日", 2, 12},
+		}
+		for _, ph := range phases {
+			res.Diel = append(res.Diel, hotspotDielPhase{
+				Label:  ph.label,
+				Factor: math.Round(gameserver.ExportedFishDielWeight(fishKey, ph.hour, eco.dielCurve, eco.dielMask)*100) / 100,
+				Active: ph.bit == curBit,
+			})
 		}
 	}
 

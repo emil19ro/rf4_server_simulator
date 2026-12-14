@@ -199,8 +199,10 @@ func (g *fishQueryRegions) shortlist(ctx context.Context, fish string, weights m
 	ranked = ranked[:min(len(ranked), fishQueryCoarseRegionLimit)]
 	areas := make([]string, len(ranked))
 	bounds := make([]FishQueryRegion, len(ranked))
+	cells := make([][2]float64, len(ranked))
 	for i, row := range ranked {
 		areas[i], bounds[i] = g.areas[row.index], g.bounds[row.index]
+		cells[i] = g.cells[row.index]
 	}
 	for key, factors := range g.factors {
 		selected := make([]float64, len(ranked))
@@ -209,7 +211,7 @@ func (g *fishQueryRegions) shortlist(ctx context.Context, fish string, weights m
 		}
 		g.factors[key] = selected
 	}
-	g.areas, g.bounds = areas, bounds
+	g.areas, g.bounds, g.cells = areas, bounds, cells
 	return nil
 }
 

@@ -235,6 +235,8 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		p.NormalizeCells()
 		p.NormalizePoints()
 		p.NormalizeZoneCells()
+		// 半径按目标地图半宽夹取：导入包可能来自更大/更小的图，落库前统一到本图尺度。
+		sv.clampRadiusToMap(ctx, p)
 		if err := p.Validate(); err != nil {
 			return nil, bad("第 " + strconv.Itoa(i+1) + " 条鱼 " + p.FishKey + "：" + err.Error())
 		}

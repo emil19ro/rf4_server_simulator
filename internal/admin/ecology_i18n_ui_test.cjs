@@ -13,10 +13,10 @@ const settings = { bite_probability: 1, bite_delay_fixed: 0, bite_delay_scale: 1
 const baitName = '原始饵名', groupName = '玩家原始分组';
 const rawText = [fish.name_zh, baitName, groupName];
 
-async function open(browser, language, t) {
+async function open(browser, language, t, paintRows, unauthorizedRead) {
   const context = await browser.newContext({ viewport: { width: 1600, height: 1100 }, reducedMotion: 'reduce' });
   t.after(() => context.close());
-  const page = await context.newPage(), writes = [], errors = [], queries = [], unexpected = [];
+  const page = await context.newPage(), writes = [], errors = [], queries = [], pointQueries = [], unexpected = [];
   page.setDefaultTimeout(7000);
   page.on('pageerror', e => errors.push(e.message));
   t.after(() => { assert.deepEqual(errors, []); assert.deepEqual(unexpected, []); });
@@ -33,21 +33,32 @@ async function open(browser, language, t) {
     if (name.startsWith('/icons/')) return route.fulfill({ status: 404, body: '' });
     if (request.method() === 'POST' && ['/api/fish/paint', '/api/fish/water'].includes(name)) {
       writes.push({ path: name, body: request.postDataJSON() });
-      return route.fulfill({ json: { ok: true, cells: 1 } });
+      return route.fulfill({ json: { ok: true, cells: 0, slept: [], warnings: [], points: [] } });
     }
     if (name === '/api/fixture-error') return route.fulfill({ status: 400, json: { error: '热点倍率上限 4.25：再高会让非热点格权重低于 1，请减少热点格或扩大活动区' } });
-    if (name.startsWith('/api/fish/') && url.searchParams.has('loc')) queries.push(url.searchParams.get('loc'));
+    if (unauthorizedRead && name === unauthorizedRead) return route.fulfill({ status: 401, json: { error_key: 'admin.api.session_expired' } });
+    if (name.startsWith('/api/fish/') && url.searchParams.has('loc')) {
+      queries.push(url.searchParams.get('loc'));
+      if (['/api/fish/bait-drop-weights', '/api/fish/fish-bait-ranks', '/api/fish/hotspot-catch-expect'].includes(name)) {
+        pointQueries.push({ name, wx: url.searchParams.get('wx'), wz: url.searchParams.get('wz'),
+          gx: url.searchParams.get('gx'), gz: url.searchParams.get('gz') });
+      }
+    }
     const data = {
       '/api/me': { username: 'fixture-admin' }, '/api/dashboard': {}, '/api/tunables': {},
       '/api/fish/areas': [{ loc, fish_count: 1, map_kind: 'grid', calibration, texture: 'maps/fixture.svg' }],
       '/api/fish/config': { area: loc, fish: [fish], setting: settings },
-      '/api/fish/paint': { rows: [{ loc, fish_key: fish.fish_key, mode: 'area', weight: 20, color: '#ff6b6b', cells: [[0, 0, 20], [1, 0, 20], [2, 0, 20]], zone_cells: [[0, 0]], zone_points: [[1, 0]], zone_enabled: true, group: groupName }] },
-      '/api/fish/paint/boosts': { rows: {} }, '/api/fish/water': { rows: [] },
+      '/api/fish/paint': { rows: paintRows || [{ loc, fish_key: fish.fish_key, mode: 'area', weight: 20, color: '#ff6b6b', zone_depth_bands: [[1, 20]], zone_pref_depth: 8, zone_fixed_points: [{ x: 20, z: 20, gx: 0, gz: 0, radius: 8, shape: 'round', active: true }], zone_enabled: true, group: groupName }] },
+      '/api/fish/paint/boosts': { rows: {} },
+      // 鱼情查询会拒绝非水域格；测试点击地图中心，覆盖整张图避免落点漂移导致浮框打不开。
+      '/api/fish/water': { rows: Array.from({ length: 80 * 80 }, (_, i) => ({ gx: i % 80, gz: Math.floor(i / 80), kind: 'pond', depth: 137 })) },
+      '/api/fish/hotspots': { rows: [] }, '/api/bait/prefs': { rows: [] },
+      '/api/fish/paint/group': { ok: true }, '/api/fish/paint/rarity': { ok: true },
       '/api/fish/paint/boost': { boost: 1, source: 'manual' },
       '/api/bait/categories': { categories: [{ key: 27, label: '饵料', label_key: 'admin.catalog.bait', count: 1, children: [{ sub: 1, label: '蠕虫', label_key: 'admin.bait_type.1', count: 1 }] }] },
       '/api/bait/items': { rows: [{ item_id: 'fixture_bait', name_zh: baitName, category: 27, category_name: '饵料', sub: 1, sub_label: '蠕虫' }] },
       '/api/fish/fish-bait-ranks': { fish_name: fish.name_zh, rows: [{ item_id: 'fixture_bait', name_zh: baitName, category_name: '饵料', sub_label: '蠕虫', tier: 0, evidence_tier: 1, official_pct: 50, strength: 1, diet_strength: 0.8, diet_label: '蠕虫', reason: '规则允许', weight: 20, share: 100 }], total: 1, denom: 20, present_weight: 20, point_weight: 20 },
-      '/api/fish/hotspot-catch-expect': { ok: true, cell: [1, 1], fish_key: fish.fish_key, fish_name: fish.name_zh, bait: 'fixture_bait', bait_name: baitName, cell_in_hotspot: false, method: '浮钓/底钓', rods: 3, cycle_sec: 30, day: { hours: 12, target: 3, share_pct: 50 }, night: { hours: 12, target: 2, share_pct: 50 }, all: { target: 5, total: 10, share_pct: 50 }, note: '这条鱼没有好饵，按现有最适口饵估算。' },
+      '/api/fish/hotspot-catch-expect': { ok: true, cell: [1, 1], fish_key: fish.fish_key, fish_name: fish.name_zh, bait: 'fixture_bait', bait_name: baitName, cell_in_hotspot: false, method: '浮钓/底钓', rods: 1, diel: [], day: { hours: 12, target: 3, share_pct: 50 }, night: { hours: 12, target: 2, share_pct: 50 }, note: '这条鱼没有好饵，按现有最适口饵估算。' },
     };
     if (name in data) return route.fulfill({ json: data[name] });
     if (name.startsWith('/api/')) unexpected.push(`${request.method()} ${name}`);
@@ -56,7 +67,7 @@ async function open(browser, language, t) {
   await page.goto(`http://ecology.test/#waters/${encodeURIComponent(loc)}/eco`);
   await page.locator('.eco-zmap').waitFor();
   await page.waitForFunction(() => document.querySelector('.zmap-stage img')?.naturalWidth > 0);
-  return { page, writes, queries };
+  return { page, writes, queries, pointQueries };
 }
 
 async function clickMap(page) {
@@ -70,7 +81,7 @@ test('ecology views and diagnostics translate every locale while retaining exter
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());
   for (const language of languages) await t.test(language, async st => {
-    const { page, writes, queries } = await open(browser, language, st);
+    const { page, writes, queries, pointQueries } = await open(browser, language, st);
     const text = catalog(language);
     await assertLocalizedUI(page, rawText);
     await page.locator('button.map-pick').click();
@@ -80,15 +91,70 @@ test('ecology views and diagnostics translate every locale while retaining exter
     await assertLocalizedUI(page, rawText);
     await page.keyboard.press('Escape');
 
-    await page.locator('.zmap-side .list-item.clickable').filter({ hasText: fish.name_zh }).click();
-    for (const key of ['admin.ecology.text_044', 'admin.shop.waters_4', 'admin.ecology.text_042']) {
+    await page.locator('.zmap-left .list-item.clickable').filter({ hasText: fish.name_zh }).click();
+    for (const key of ['admin.ecology.text_248', 'admin.ecology.text_242']) {
       await page.locator('.zmap-viewbar').getByRole('button', { name: text[key], exact: true }).click();
       await assertLocalizedUI(page, rawText);
     }
+    // 水域只读：画笔/保存不出现，工具栏不留 null 文本，读数只取服务端 depth=137。
+    assert.equal(await page.locator('.zmap-brush').isVisible(), false);
+    assert.equal(await page.locator('.zmap-actions').count(), 0);
+    assert.equal(await page.locator('.zmap-viewbar').getByRole('button', { name: text['admin.bait.save_5'], exact: true }).isVisible(), false);
+    assert.equal(await page.locator('.zmap-tools').getByText('null', { exact: true }).count(), 0);
+    const waterStage = page.locator('.zmap-stage');
+    await waterStage.scrollIntoViewIfNeeded();
+    const waterBox = await waterStage.boundingBox();
+    await page.mouse.move(waterBox.x + waterBox.width / 2, waterBox.y + waterBox.height / 2);
+    assert.match(await page.locator('.zmap-info-float').innerText(), /137/);
+    assert.doesNotMatch(await page.locator('.zmap-info-float').innerText(), /20\s*m/i);
+    assert.match(await page.locator('.zmap-left').innerText(), /137/);
+    await page.locator('.zmap-viewbar').getByRole('button', { name: text['admin.ecology.text_248'], exact: true }).click();
     await page.locator('.zmap-tools').getByRole('button', { name: text['admin.shop.t1032'], exact: true }).click();
     await clickMap(page);
     await page.locator('.zmap-float').getByText(baitName, { exact: false }).first().waitFor();
     await assertLocalizedUI(page, rawText);
+    // 回归：鱼情三个接口必须带真实落点 wx/wz，不能再拿格中心当热点命中点。
+    assert.ok(pointQueries.length >= 2, `应有鱼情诊断请求（权重/鱼获预期），实际 ${pointQueries.length}`);
+    for (const q of pointQueries) {
+      assert.ok(Number.isFinite(Number(q.wx)) && Number.isFinite(Number(q.wz)), `${q.name} 必须传真实落点 wx/wz`);
+      const centerX = (Number(q.gx) + 0.5) * 8, centerZ = (Number(q.gz) + 0.5) * 8;
+      assert.ok(Math.abs(Number(q.wx) - centerX) > 0.01 || Math.abs(Number(q.wz) - centerZ) > 0.01,
+        `${q.name} 落点不应退化成格中心 (${centerX},${centerZ})`);
+    }
+    assert.ok(/\([\d.]+, [\d.]+\)/.test(await page.locator('.zmap-float').innerText()), '浮框应显示真实落饵点坐标');
+    // 回归：一昼夜鱼获块必须在长列表上方完整可见，不能被 flex 压成一条缝后被 overflow 裁掉。
+    const expectFold = await page.evaluate((label) => {
+      const box = document.querySelector('.zmap-float');
+      const d = [...box.querySelectorAll('details.zmap-note')].find((x) => (x.querySelector('summary')?.textContent || '').includes(label));
+      if (!d) return null;
+      const br = box.getBoundingClientRect(), dr = d.getBoundingClientRect();
+      const body = d.querySelector('.zmap-note-body');
+      return { open: d.open, index: [...box.children].indexOf(d), h: dr.height,
+        bodyH: body ? body.getBoundingClientRect().height : 0,
+        top: dr.top, bottom: dr.bottom, boxTop: br.top, boxBottom: br.bottom };
+    }, text['admin.ecology.text_112']);
+    assert.ok(expectFold, '一昼夜鱼获块应存在');
+    assert.equal(expectFold.open, true, '一昼夜鱼获块应默认展开');
+    assert.equal(expectFold.index, 3, '一昼夜鱼获块应固定在列表上方');
+    assert.ok(expectFold.h >= expectFold.bodyH - 1, `鱼获块高度 ${expectFold.h} 应容纳正文 ${expectFold.bodyH}`);
+    assert.ok(expectFold.top >= expectFold.boxTop - 1 && expectFold.bottom <= expectFold.boxBottom + 1,
+      `鱼获块 ${expectFold.top}-${expectFold.bottom} 应落在浮框 ${expectFold.boxTop}-${expectFold.boxBottom} 内`);
+    // 列表收纳按钮与四角尺寸拖动。
+    const floatBox = page.locator('.zmap-float');
+    const beforeResize = await floatBox.boundingBox();
+    await floatBox.getByRole('button', { name: text['admin.ecology.text_321'], exact: true }).click();
+    assert.equal(await floatBox.locator('.list-item').count(), 0, '收纳后不应再列鱼/饵条目');
+    await floatBox.getByRole('button', { name: text['admin.ecology.text_322'], exact: true }).click();
+    assert.ok(await floatBox.locator('.list-item').count() > 0, '展开后应恢复条目');
+    // 浮框默认贴右边缘，se 向右会被视口宽度截断；用 sw 角向左下拖才能验证双向放大。
+    const corner = await floatBox.locator('.zmap-resize-handle[data-dir="sw"]').boundingBox();
+    await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(corner.x - 60, corner.y + 40, { steps: 5 });
+    await page.mouse.up();
+    const afterResize = await floatBox.boundingBox();
+    assert.ok(afterResize.width > beforeResize.width + 20 && afterResize.height > beforeResize.height + 20,
+      `右下角拖动应放大浮框：${JSON.stringify(beforeResize)} → ${JSON.stringify(afterResize)}`);
     await page.locator('.zmap-float').getByRole('button', { name: text['admin.ecology.text_094'], exact: true }).click();
     await page.locator('.zmap-right-tabs').getByRole('tab', { name: text['admin.ecology.text_270'], exact: true }).click();
     await page.locator('.zmap-side').getByText(baitName, { exact: true }).waitFor();
@@ -106,11 +172,11 @@ test('ecology views and diagnostics translate every locale while retaining exter
 test('ecology edits preserve canonical identities and user group names in another locale', async t => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());
-  const { page } = await open(browser, 'ru', t);
+  const { page, writes } = await open(browser, 'ru', t);
   const text = catalog('ru');
-  await page.locator('.zmap-side .list-item.clickable').filter({ hasText: fish.name_zh }).click();
+  await page.locator('.zmap-left .list-item.clickable').filter({ hasText: fish.name_zh }).click();
   const saved = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/fish/paint' && request.postDataJSON().weight === 25);
-  const weight = page.locator('.zmap-side').getByText(text['admin.ecology.text_199'], { exact: true }).locator('..').getByRole('spinbutton');
+  const weight = page.locator('.zmap-left').getByText(text['admin.ecology.text_199'], { exact: true }).locator('..').getByRole('spinbutton');
   await weight.fill('25');
   await weight.press('Tab');
   const body = (await saved).postDataJSON();
@@ -118,18 +184,58 @@ test('ecology edits preserve canonical identities and user group names in anothe
   assert.equal(body.fish_key, fish.fish_key);
   assert.equal(body.group, groupName);
   assert.equal(body.mode, 'area');
-  assert.deepEqual(body.cells, [[0, 0, 25], [1, 0, 25], [2, 0, 25]]);
-  assert.deepEqual(body.zone_cells, [[0, 0]]);
+  assert.equal('cells' in body, false);
+  assert.equal('zone_cells' in body, false);
+  assert.equal(body.zone_pref_depth, 8);
+  assert.deepEqual(body.zone_depth_bands, [[1, 20]]);
+  assert.equal(body.zone_fixed_points.length, 1);
+  assert.equal(body.zone_fixed_points[0].x, 20);
+  assert.equal(body.zone_fixed_points[0].radius, 8);
 
-  await page.locator('.zmap-viewbar').getByRole('button', { name: text['admin.shop.waters_4'], exact: true }).click();
-  await page.locator('.zmap-brush').getByRole('button', { name: text['admin.ecology.text_040'], exact: true }).click();
+  await page.locator('.zmap-viewbar').getByRole('button', { name: text['admin.ecology.text_242'], exact: true }).click();
+  assert.equal(await page.locator('.zmap-brush').isVisible(), false);
+  assert.equal(await page.locator('.zmap-actions').count(), 0);
+  assert.equal(await page.locator('.zmap-tools').getByText('null', { exact: true }).count(), 0);
   await clickMap(page);
-  const waterSaved = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/fish/water');
-  await page.locator('.zmap-actions').getByRole('button', { name: text['admin.ecology.text_240'], exact: true }).click();
-  const water = (await waterSaved).postDataJSON();
-  assert.equal(water.loc, loc);
-  assert.equal(water.cells.length, 1);
-  assert.equal(water.cells[0].kind, 'river');
-  assert.equal(water.cells[0].depth, 20);
+  assert.equal(writes.filter((w) => w.path === '/api/fish/water').length, 0);
   await assertLocalizedUI(page, rawText);
+});
+
+// P1 回归：老 deep 行只改权重时 deep_min_m 必须原样回传，不能被后端归一成 8。
+test('deep mode fish round-trips deep_min_m on a weight-only edit', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const deepRow = { loc, fish_key: fish.fish_key, mode: 'deep', deep_min_m: 20, weight: 20,
+    color: '#ff6b6b', enabled: true, zone_depth_bands: [[1, 20]], zone_pref_depth: 8,
+    zone_fixed_points: [], zone_enabled: false, group: '' };
+  const { page, writes } = await open(browser, 'zh', t, [deepRow]);
+  const text = catalog('zh');
+  await page.locator('.zmap-left .list-item.clickable').filter({ hasText: fish.name_zh }).click();
+  // 列表不能把 deep 模式显示成 undefined（MODE_NAME 保留 deep 键）。
+  const listText = await page.locator('.zmap-left').innerText();
+  assert.ok(listText.includes(text['admin.ecology.text_013']), `列表应显示 ${text['admin.ecology.text_013']}，实际：${listText.slice(0, 200)}`);
+  assert.doesNotMatch(listText, /undefined/);
+  const saved = page.waitForRequest(request => request.method() === 'POST' && new URL(request.url()).pathname === '/api/fish/paint' && request.postDataJSON().weight === 25);
+  const weight = page.locator('.zmap-left').getByText(text['admin.ecology.text_199'], { exact: true }).locator('..').getByRole('spinbutton');
+  await weight.fill('25');
+  await weight.press('Tab');
+  const body = (await saved).postDataJSON();
+  assert.equal(body.mode, 'deep');
+  assert.equal(body.deep_min_m, 20, '老 deep 阈值必须原样回传，不能重置成 8');
+  // saved 请求即写出证据；不检查 writes（route handler 记录晚于 waitForRequest 返回）。
+});
+
+// P2 回归：只读接口 401 不能让 core 清 token 关掉侧页吞掉草稿；
+// 编辑器应保留 DOM、显示过期横幅并提供重新登录按钮。
+test('read-only 401 keeps the editor side page and shows re-login', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page } = await open(browser, 'zh', t, undefined, '/api/fish/paint/boosts');
+  // 编辑器整页保留（core 没清 token / 没强制跳登录页）。
+  assert.equal(await page.locator('.eco-zmap').count(), 1, '编辑器 DOM 不应被 401 拆掉');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rf4_admin_token')), 'fixture-token', 'token 不应被只读 401 清掉');
+  // 过期横幅可见，并带重新登录按钮。
+  await page.locator('.zmap-session-expired').waitFor({ state: 'visible' });
+  assert.match(await page.locator('.zmap-session-expired').innerText(), /登录|sign|Вход/i);
+  assert.equal(await page.locator('.zmap-session-expired button').count(), 1, '横幅应提供重新登录入口');
 });

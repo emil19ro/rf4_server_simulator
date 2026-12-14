@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"rf4server/internal/ecology/paint"
+	"rf4server/internal/fishmaps"
 )
 
 // paintBridge 是原生服务端与 rf4server/internal/ecology/paint 的唯一接口实现。
@@ -186,6 +187,25 @@ func (b *paintBridge) Hotspots(ctx context.Context, loc string) ([]paint.HotSpot
 		out = append(out, paint.HotSpotRow{FishKey: key, Spots: byFish[key]})
 	}
 	return out, nil
+}
+
+// MapHalfWidthM 给 paint 写入链注入地图半宽（米）作固定点半径上限。
+// paint 包不 import fishmaps，这里做唯一桥接：写入链传来的 loc 是中文水域名
+// （loc_alias.loc），必须先 ResolveLevelKeyByName 换成 level key 再查 Scenes。
+// 内陆图用 Scenes[level].Size/2（level_001_lake=300、level_011_ladoga_02=1500），
+// 海图不在 Scenes 特判 2695；解析失败或未知地图 ok=false，paint 侧回落保守默认档。
+func (b *paintBridge) MapHalfWidthM(ctx context.Context, loc string) (float64, bool) {
+	level := b.s.db.ResolveLevelKeyByName(ctx, loc)
+	if level == "" {
+		return 0, false
+	}
+	if level == "level_012_north_sea" {
+		return 2695, true
+	}
+	if sc, ok := fishmaps.Scenes[level]; ok && sc.Size > 0 {
+		return sc.Size / 2, true
+	}
+	return 0, false
 }
 
 func (b *paintBridge) TunableGet(ctx context.Context, key string) (string, bool, error) {

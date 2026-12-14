@@ -101,13 +101,28 @@ export function setToken(t) {
 export function onAuth(fn) { authListeners.push(fn); }
 export function webURL(p) { return BASE + p; }
 
-export async function api(path, { preserveSession = false, ...opt } = {}) {
+// 默认请求超时：后台个别只读接口（如鱼饵视角鱼获预期）要遍历整张饵目录，
+// 慢时可达数秒；服务异常时 fetch 可能一直 pending，导致上层 loading 永不结束。
+// 统一在这里兜底超时，超时按普通请求失败抛出，让调用方的 finally 能收尾。
+const API_TIMEOUT_MS = 30000;
+export async function api(path, { preserveSession = false, timeoutMs = API_TIMEOUT_MS, ...opt } = {}) {
   const requestToken = token;
   const editingSide = sidePages.at(-1);
-  const r = await fetch(BASE + path, {
-    ...opt,
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opt.headers || {}) },
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let r;
+  try {
+    r = await fetch(BASE + path, {
+      ...opt,
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, ...(opt.headers || {}) },
+    });
+  } catch (e) {
+    if (e && e.name === 'AbortError') throw new Error(t('admin.shell.request_timeout', { v0: Math.round(timeoutMs / 1000) }));
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
   const text = await r.text();
   let data = {};
   try { data = text ? JSON.parse(text) : {}; } catch (e) { data = { raw: text }; }

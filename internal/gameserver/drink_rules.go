@@ -144,7 +144,7 @@ func consumableRestoreForItem(itemID string) (string, bool) {
 		"boiled_egg", "food_egg", "farm_milk", "ff_pack_milk", "ff_pack_kefir",
 		"food_sweetmilk", "farm_cheese", "ff_proc_cheese",
 		"baked_potato", "bowl_potato", "fried_potato", "fish_potato",
-		"buckwheat_porridge", "borshch", "fish_soup_nal", "fish_soup_red", "fish_soup_tr",
+		"ff_ins_noodles", "buckwheat_porridge", "borshch", "fish_soup_nal", "fish_soup_red", "fish_soup_tr",
 		"rye_bread_r", "loaf_01", "kalach", "bublik", "r_pie", "pancakes",
 		"christmas_pancakes", "pelmeni", "sandwich_cafe", "salmon_steak", "pot_roast",
 		"beef", "pork", "lard", "hm_lard", "cutlet_p", "pike_cutlets", "shashlyk_p",

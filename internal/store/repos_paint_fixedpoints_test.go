@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
@@ -70,9 +71,11 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 		t.Fatalf("显式空数组应清空自身热点，实得 %v", rows[0].FixedPoints)
 	}
 	// 显式提供空数组同样清空同科临时点（recomputeGroupShared 移出科组时走这条）。
+	// 四列拆标记后，清空 shared 要置 SharedPointsProvided（整行保存由 UnmarshalJSON
+	// 见到 zone_shared_points 键自动置位）。
 	intent := FishPaint{Loc: "lake", FishKey: "carp", Mode: "area", Weight: 20,
 		Color: "#fff", Enabled: true, ZoneEnabled: true,
-		DepthBands: [][2]float64{{0, 10}}, FixedPointsProvided: true}
+		DepthBands: [][2]float64{{0, 10}}, SharedPointsProvided: true}
 	if err := db.SaveFishPaint(ctx, &intent, "test"); err != nil {
 		t.Fatal(err)
 	}
@@ -109,5 +112,118 @@ func TestActivitySourceTunable(t *testing.T) {
 	rows, _ = db.ListFishPaint(ctx, "lake")
 	if rows[0].ActivitySource != paint.ActivitySourceBand {
 		t.Fatalf("切 band 后应为 band，实得 %q", rows[0].ActivitySource)
+	}
+}
+
+// TestReplaceFishPaintLocRespectsProvided 锁定整图导入口径与单条保存一致：
+// A 服删空四列→导出包（显式 []/0）→导入 B 服（有旧值）必须清空，不被 B 服旧值顶回；
+// 老包（无四列键，Provided=false）仍回填保护历史数据。修前 ReplaceFishPaintLoc
+// 只比字符串 fixed=="[]"，空包被回填，两条写入路径规则漂移。
+func TestReplaceFishPaintLocRespectsProvided(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "replace-provided.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	// B 服旧行：一条鱼有 5 个自身热点 + 深度带 + 偏爱水深。
+	old := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20,
+		Color: "#fff", Enabled: true,
+		FixedPointsProvided: true, SharedPointsProvided: true, DepthBandsProvided: true, PrefDepthProvided: true,
+		FixedPoints: []paint.FixedPoint{
+			{X: 100, Z: 100, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+			{X: 110, Z: 110, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+			{X: 120, Z: 120, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+			{X: 130, Z: 130, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+			{X: 140, Z: 140, Radius: 8, Shape: "round", Active: true, Source: "manual"},
+		},
+		SharedPoints: []paint.FixedPoint{{X: 200, Z: 200, Radius: 8, Shape: "round", Active: true, Source: "group_shared"}},
+		DepthBands:   [][2]float64{{0, 10}}, PrefDepth: 8}
+	if err := db.SaveFishPaint(ctx, &old, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 导入包走真实 JSON decode：新导出包四列显式写 []/0 → Provided 全 true。
+	var rows []FishPaint
+	if err := json.Unmarshal([]byte(`[{"loc":"lake","fish_key":"carp","mode":"global","weight":20,"color":"#fff","enabled":true,
+		"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}]`), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("读回失败: rows=%d err=%v", len(got), err)
+	}
+	if len(got[0].FixedPoints) != 0 || len(got[0].SharedPoints) != 0 || len(got[0].DepthBands) != 0 || got[0].PrefDepth != 0 {
+		t.Fatalf("新包显式清空应生效，不被 B 服旧值顶回: fixed=%d shared=%d bands=%d pref=%v",
+			len(got[0].FixedPoints), len(got[0].SharedPoints), len(got[0].DepthBands), got[0].PrefDepth)
+	}
+
+	// 老包场景：无四列键 → Provided=false → 回填旧值，保护历史数据。
+	old2 := old
+	if err := db.SaveFishPaint(ctx, &old2, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var legacy []FishPaint
+	if err := json.Unmarshal([]byte(`[{"loc":"lake","fish_key":"carp","mode":"global","weight":20,"color":"#fff","enabled":true}]`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.ReplaceFishPaintLoc(ctx, "lake", legacy, nil, "test"); err != nil {
+		t.Fatal(err)
+	}
+	got, err = db.ListFishPaint(ctx, "lake")
+	if err != nil || len(got) != 1 {
+		t.Fatalf("老包读回失败: rows=%d err=%v", len(got), err)
+	}
+	if len(got[0].FixedPoints) != 5 || len(got[0].DepthBands) != 1 || got[0].PrefDepth != 8 {
+		t.Fatalf("老包无键应回填旧值: fixed=%d bands=%d pref=%v",
+			len(got[0].FixedPoints), len(got[0].DepthBands), got[0].PrefDepth)
+	}
+}
+
+// TestClearInvisibleColsViaJSONBody 锁定审核 P2-1 的四列系统性口径：
+// 整行保存经 JSON decode 后显式带空数组/0 的四列都能真正清空，不被库内旧值回填。
+func TestClearInvisibleColsViaJSONBody(t *testing.T) {
+	db, err := Open(filepath.Join(t.TempDir(), "clear-invisible-cols.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.SQL.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	seed := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20,
+		Color: "#fff", Enabled: true,
+		FixedPointsProvided: true, SharedPointsProvided: true, DepthBandsProvided: true, PrefDepthProvided: true,
+		FixedPoints:  []paint.FixedPoint{{X: 100, Z: 100, Radius: 8, Shape: "round", Active: true, Source: "manual"}},
+		SharedPoints: []paint.FixedPoint{{X: 200, Z: 200, Radius: 8, Shape: "round", Active: true, Source: "group_shared"}},
+		DepthBands:   [][2]float64{{0, 10}}, PrefDepth: 8}
+	if err := db.SaveFishPaint(ctx, &seed, "test"); err != nil {
+		t.Fatal(err)
+	}
+
+	var body FishPaint
+	if err := json.Unmarshal([]byte(`{"loc":"lake","fish_key":"carp","mode":"global","weight":20,"color":"#fff","enabled":true,
+		"zone_fixed_points":[],"zone_shared_points":[],"zone_depth_bands":[],"zone_pref_depth":0}`), &body); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveFishPaint(ctx, &body, "test"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("读回失败: rows=%d err=%v", len(rows), err)
+	}
+	got := rows[0]
+	if len(got.FixedPoints) != 0 || len(got.SharedPoints) != 0 || len(got.DepthBands) != 0 || got.PrefDepth != 0 {
+		t.Fatalf("四列显式清空应生效: fixed=%v shared=%v bands=%v pref=%v",
+			got.FixedPoints, got.SharedPoints, got.DepthBands, got.PrefDepth)
 	}
 }

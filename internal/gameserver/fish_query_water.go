@@ -124,13 +124,16 @@ func (g *fishQueryRegions) filterWater(grid *fishQueryWaterGrid) error {
 	}
 	areas := make([]string, 0, len(g.areas))
 	bounds := make([]FishQueryRegion, 0, len(g.bounds))
+	cells := make([][2]float64, 0, len(g.cells))
 	for i, sample := range grid.Samples {
 		if sample != 0 {
 			areas = append(areas, g.areas[i])
 			bounds = append(bounds, g.bounds[i])
+			cells = append(cells, g.cells[i])
 		}
 	}
-	g.areas, g.bounds, g.scanned = areas, bounds, len(areas)
+	g.areas, g.bounds, g.cells = areas, bounds, cells
+	g.scanned = len(areas)
 	g.waterFiltered = true
 	return nil
 }

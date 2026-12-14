@@ -7,7 +7,77 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"rf4server/internal/store"
 )
+
+func TestFishQueryZoneScoresAfterSelection(t *testing.T) {
+	at := time.Unix(1794096000, 0)
+	exclusive := func(x, z int64, fish string) store.FishZone {
+		return store.FishZone{Kind: "grid_rect", Mode: "exclusive", Enabled: true,
+			GX0: x, GZ0: z, GX1: x, GZ1: z,
+			Fish: []store.FishZoneFish{{FishKey: fish, Weight: 1, Enabled: true}}}
+	}
+	weights := map[string]float64{"target": 1, "other": 1}
+	t.Run("water", func(t *testing.T) {
+		zones := []store.FishZone{exclusive(0, 1, "other"), exclusive(1, 0, "target")}
+		g, err := newFishQueryRegions("test", fishQueryRegionScene{Size: 80}, at, true, zones)
+		if err != nil {
+			t.Fatal(err)
+		}
+		grid := waterGridForTest(g)
+		grid.Samples[1], grid.Samples[2] = 1, 1
+		want := g.bounds[2]
+		if err := g.filterWater(grid); err != nil {
+			t.Fatal(err)
+		}
+		factors, err := g.distributionFactors(t.Context(), "target", .5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("wet cells %v: target factors %v", g.areas, factors)
+		if len(factors) != 2 || factors[0] != 0 || factors[1] <= 0 {
+			t.Errorf("only the second wet cell allows target, got %v", factors)
+		}
+		if err := g.shortlist(t.Context(), "target", weights); err != nil {
+			t.Fatal(err)
+		}
+		if len(g.bounds) != 1 || g.bounds[0] != want {
+			t.Fatalf("shortlist=%v want [%v]", g.bounds, want)
+		}
+	})
+	t.Run("shortlist", func(t *testing.T) {
+		// The last cell wins outright. The first forbids the target and drops out.
+		zones := []store.FishZone{exclusive(0, 0, "other"), exclusive(5, 5, "target")}
+		g, err := newFishQueryRegions("test", fishQueryRegionScene{Size: 240}, at, true, zones)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := g.bounds[len(g.bounds)-1]
+		if err := g.shortlist(t.Context(), "target", weights); err != nil {
+			t.Fatal(err)
+		}
+		if g.scanned != 36 || len(g.areas) != fishQueryCoarseRegionLimit || g.bounds[0] != want {
+			t.Fatalf("unexpected coarse shortlist: %v", g.bounds)
+		}
+		// Reuse the coarse factors, then cross the 5% threshold for the target alone.
+		for _, other := range []float64{1, 99} {
+			q := &fishQueryCapture{fish: "target", biteProbability: .5, acceptance: 1, gradeShare: 1,
+				regionalWeights: []fishQueryRegionalWeight{{"target", 1, 1}, {"other", other, 1}}}
+			r, err := g.best(t.Context(), q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("weights 1:%g: region=%v chance=%g", other, r, q.chance)
+			if r == nil || *r != want || q.chance != .5 {
+				t.Errorf("weights 1:%g: got %v chance=%g, want %v chance=0.5", other, r, q.chance, want)
+			}
+		}
+		if len(g.cells) != len(g.areas) {
+			t.Errorf("retained %d cells for %d areas", len(g.cells), len(g.areas))
+		}
+	})
+}
 
 func TestFishQueryCoarseRegionScoreAndEmpty(t *testing.T) {
 	g, err := newFishQueryRegions("test", fishQueryRegionScene{Size: 80}, time.Time{}, true, nil)
@@ -23,8 +93,8 @@ func TestFishQueryCoarseRegionScoreAndEmpty(t *testing.T) {
 	if !slices.Equal(g.areas, want) || g.scanned != 4 {
 		t.Fatalf("coarse rank=%v scanned=%d", g.areas, g.scanned)
 	}
-	if err := g.shortlist(t.Context(), "target", map[string]float64{"target": 0, "other": 1}); err != nil || len(g.areas) != 0 {
-		t.Fatalf("zero-weight target retained regions: %v %v", g.areas, err)
+	if err := g.shortlist(t.Context(), "target", map[string]float64{"target": 0, "other": 1}); err != nil || len(g.areas) != 0 || len(g.cells) != 0 {
+		t.Fatalf("zero-weight target retained areas=%v cells=%v err=%v", g.areas, g.cells, err)
 	}
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
