@@ -33,7 +33,7 @@ Status: done
 
 - 模块：`internal/gameserver`。新增 `player_condition_energy.go`（事务内扣减与 tunable），
   接入点 `baitdig.go`（`tryBaitDig`，覆盖铲子/长柄勺/新年铲等多工具分支）与
-  `craft_ops.go`（`digBaitWithShovel`，9/3 单 GUID 铲子路径）。
+  `craft_ops.go`（`digBaitWithShovel`，9/3 单 GUID 铲子路径；该路径已随旧挖饵链路删除）。
 - 为什么不复用 `spendEnergy`：它走独立的读→推进→写回，不在调用方事务里。
   挖饵必须"扣精力"与"饵入包"同生共死，因此新增 `spendEnergyTx(ctx, tx, uid, p, amount)`，
   在调用方已有的 `beginEconomyTx` 事务内完成：`EnsurePlayerConditionTx` 读 →

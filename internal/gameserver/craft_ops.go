@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"math/rand"
 	"strings"
 	"time"
 
@@ -1375,53 +1374,6 @@ func (s *Server) effectiveCategory(ctx context.Context, itemID string) (int64, b
 
 // ---- 9/3 分解/采集 ----
 
-// shovelBaitDrop 是铲子可挖出的自然诱饵。
-// 每次挖出 1-3 种，每种 1-5 个；同类诱饵并入已有背包堆。
-type shovelBaitDrop struct {
-	ItemID string
-	Name   string
-}
-
-type shovelBaitLoot struct {
-	shovelBaitDrop
-	Qty int
-}
-
-var shovelBaitDrops = []shovelBaitDrop{
-	{ItemID: "worm_01", Name: "蚯蚓"},
-	{ItemID: "vypolzok_01", Name: "地龙"},
-	{ItemID: "maggot", Name: "蛆虫"},
-	{ItemID: "maggot_caster", Name: "蛆虫蛹"},
-	{ItemID: "bloodworm", Name: "红虫"},
-	{ItemID: "waterbug", Name: "龙虱甲虫"},
-}
-
-func isShovelItemID(itemID string) bool {
-	return itemID == "tool_shovel" || itemID == "shovel_ny25" || itemID == "tool_scoop"
-}
-
-const baitCatchSkillCat = 4
-
-// rollShovelBaitLoot 抽取 1-3 种不重复诱饵，每种数量 1-5。
-func rollShovelBaitLoot(rng *rand.Rand) []shovelBaitLoot {
-	if rng == nil || len(shovelBaitDrops) == 0 {
-		return nil
-	}
-	nTypes := 1 + rng.Intn(3)
-	if nTypes > len(shovelBaitDrops) {
-		nTypes = len(shovelBaitDrops)
-	}
-	order := rng.Perm(len(shovelBaitDrops))[:nTypes]
-	out := make([]shovelBaitLoot, 0, len(order))
-	for _, idx := range order {
-		out = append(out, shovelBaitLoot{
-			shovelBaitDrop: shovelBaitDrops[idx],
-			Qty:            1 + rng.Intn(5),
-		})
-	}
-	return out
-}
-
 // hCraftMine2 处理 9/3：铲子触发挖饵，其它物品保持原有分解行为。
 func hCraftMine2(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
@@ -1438,12 +1390,6 @@ func hCraftMine2(ctx *Ctx) ([]byte, bool) {
 		return nil, false // 没有 GUID 时交给兜底链
 	}
 	cctx := ctx.Sess.pushCtx()
-	if len(guids) == 1 {
-		if row, err := srv.DB.GetItemByGUID(cctx, guids[0]); err == nil && row != nil &&
-			row.UID == ctx.Sess.Userid && isShovelItemID(row.ItemID) {
-			return srv.digBaitWithShovel(ctx, row)
-		}
-	}
 	tx, err := beginEconomyTx(cctx, srv.DB)
 	if err != nil {
 		ctx.Log.Warn("9/3 开启事务失败", "err", err)
@@ -1466,112 +1412,6 @@ func hCraftMine2(ctx *Ctx) ([]byte, bool) {
 	}
 	ctx.Log.Info("9/3 分解", "count", n)
 	return srv.replyCraftResult(ctx, n > 0, nil, nil, nil)
-}
-
-// digBaitWithShovel 完成一次铲子挖饵：铲子保留，诱饵入背包并随 803.f1 返回。
-func (s *Server) digBaitWithShovel(ctx *Ctx, shovel *store.Item) ([]byte, bool) {
-	cctx := ctx.Sess.pushCtx()
-	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
-	loot := rollShovelBaitLoot(rng)
-	if len(loot) == 0 {
-		return s.replyCraftResult(ctx, false, nil, nil, nil)
-	}
-
-	prepared := make([]*store.Item, 0, len(loot))
-	for _, item := range loot {
-		it, err := s.prepareNewItemWithCount(cctx, ctx.Sess.Userid, item.ItemID, "backpack", int64(item.Qty), "")
-		if err != nil {
-			ctx.Log.Warn("9/3 挖饵构造失败", "item", item.ItemID, "err", err)
-			return s.replyCraftResult(ctx, false, nil, nil, nil)
-		}
-		prepared = append(prepared, it)
-	}
-
-	// 体力参数必须在开经济事务之前取好（tunableF 首次装载有 2 秒查询超时）。
-	condParams := s.conditionParamsForUID(cctx, ctx.Sess.Userid)
-	condCost := s.baitDigEnergyCost()
-	condEnv := s.conditionEnvForUID(ctx.Sess.Userid)
-
-	tx, err := beginEconomyTx(cctx, s.DB)
-	if err != nil {
-		ctx.Log.Warn("9/3 挖饵开启事务失败", "err", err)
-		return s.replyCraftResult(ctx, false, nil, nil, nil)
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	// 与饵入包同事务：体力不足直接回滚，不会出现"给了饵没扣体力"。
-	spent, err := spendEnergyTx(cctx, tx, ctx.Sess.Userid, condParams, condEnv, condCost)
-	if err != nil {
-		if errors.Is(err, errEnergyNotEnough) {
-			ctx.Log.Info("9/3 铲子挖饵被拒：精力不足", "shovel", shortGUID(shovel.GUID),
-				"cost", condCost, "enabled", condParams.Enabled)
-		} else {
-			ctx.Log.Warn("9/3 挖饵精力结算失败", "err", err)
-		}
-		return s.replyCraftResult(ctx, false, nil, nil, nil)
-	}
-
-	granted := make([]*store.Item, 0, len(prepared))
-	parts := make([]string, 0, len(loot))
-	for i, it := range prepared {
-		row, _, err := grantPreparedItemTx(cctx, tx, it, true)
-		if err != nil {
-			ctx.Log.Warn("9/3 挖饵入包失败", "item", it.ItemID, "err", err)
-			return s.replyCraftResult(ctx, false, nil, nil, nil)
-		}
-		granted = append(granted, row)
-		parts = append(parts, fmt.Sprintf("%sx%d", loot[i].ItemID, loot[i].Qty))
-	}
-	if err := addTxnTx(cctx, tx, ctx.Sess.Userid, "dig_bait", shovel.ItemID, shovel.GUID, 0, 0,
-		"shovel "+strings.Join(parts, ",")); err != nil {
-		ctx.Log.Warn("9/3 挖饵流水写入失败", "err", err)
-		return s.replyCraftResult(ctx, false, nil, nil, nil)
-	}
-	if err := tx.Commit(); err != nil {
-		ctx.Log.Warn("9/3 挖饵提交失败", "err", err)
-		return s.replyCraftResult(ctx, false, nil, nil, nil)
-	}
-
-	produced := make([]*proto.Value, 0, len(granted))
-	for _, row := range granted {
-		tree, err := s.ItemToTree(cctx, row)
-		if err != nil {
-			ctx.Log.Warn("9/3 挖饵响应构造失败", "item", row.ItemID, "err", err)
-			return s.replyCraftResult(ctx, true, nil, nil, nil)
-		}
-		produced = append(produced, tree)
-	}
-	skillGain := s.awardSkillProficiency(cctx, ctx.Sess.Userid, baitCatchSkillCat)
-	progress := wiregen.MustMakeObj("kegeppimjbm", map[int]*proto.Value{
-		0: proto.U64(0),
-		1: proto.U32(0),
-		2: proto.U32(baitCatchSkillCat),
-		3: proto.F32(float32(skillGain)),
-		4: proto.Null(),
-		5: proto.U32(0),
-		6: proto.Args(proto.S("31")),
-	})
-	skillTree := s.buildSingleSkill312(cctx, ctx.Sess.Userid, baitCatchSkillCat)
-	ctx.Log.Info("9/3 铲子挖饵", "shovel", shortGUID(shovel.GUID), "types", len(loot),
-		"items", strings.Join(parts, ","), "skill_gain", skillGain, "energy_spent", spent)
-	if spent > 0 {
-		// 体力条不在 9/3 应答里，扣完立刻补推一条 2/2。
-		ctx.AfterResponse(func() { pushKeepalive(ctx.Sess) })
-	}
-	return s.replyCraftResultWithSkill(ctx, true, produced, produced, nil, progress, skillTree)
-}
-
-// removeItems 删除当前玩家的若干物品并清理关联记录，返回删除件数。
-func (s *Server) removeItems(ctx context.Context, uid int64, guids []string) int64 {
-	n := int64(0)
-	for _, g := range guids {
-		deleted, err := s.DB.DeleteItemOfUID(ctx, uid, g)
-		if err == nil && deleted {
-			n++
-		}
-		_ = s.DB.DeleteItemRefs(ctx, g)
-	}
-	return n
 }
 
 // mountedFish 标本挂鱼结果：嵌进板子树的鱼对象 + 被消耗的鱼护条目。
