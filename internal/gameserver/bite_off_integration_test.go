@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"math"
@@ -293,6 +294,37 @@ func TestBiteOffEscapeUsesOwnReasonCode(t *testing.T) {
 	t.Parallel()
 	if got, ok := escapeReasons["牙齿咬断钓组"]; !ok || got.kind != 10 {
 		t.Fatalf("bite-off reason code=%d ok=%v, want 10", got.kind, ok)
+	}
+}
+
+// #763：服务端断组后，客户端必须在收到播报前结束这根竿上的搏鱼。
+func TestBiteOffHandlerDismissesFightingFish(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		withLeader bool
+	}{
+		{"leader", true},
+		{"main_line", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newBiteOffFixtureWithLeader(t, tc.withLeader)
+			sess, peer := newTunnelProbe(t, f.srv)
+			f.srv.randFloat = fixedRolls(0)
+			biteOffTestTunables(f.srv, 100, 0, 1)
+
+			hFishingLoad(biteOffFrame(sess, 0.90))
+			env := awaitPushEnvelope(t, peer)
+			if env.Main != 14 || env.Sub != 15 {
+				t.Fatalf("咬断后应先推送 14/15 鱼离场，实得 %d/%d", env.Main, env.Sub)
+			}
+			want, err := proto.EncodeValue(proto.Args524(proto.Guid(f.rod), proto.Guid(f.fish.FishGUID)), f.srv.Table())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(env.Body, want) {
+				t.Fatalf("离场推送与断组的竿、鱼不符: got %x want %x", env.Body, want)
+			}
+		})
 	}
 }
 
