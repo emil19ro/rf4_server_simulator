@@ -800,6 +800,7 @@ func resetLureRuntimeLocked(st *FishState) {
 	st.LureLayer = 0 // 0=未知：无运动证据时判鱼走 runtime DiveDepth 兜底
 	st.LureDive = 0
 	st.LureDepthCM = 0
+	st.CatchDepthCM = 0
 	st.LureType = ""
 	st.LurePulseCount = 0
 	st.LurePulseAt = time.Time{}

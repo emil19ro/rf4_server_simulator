@@ -69,6 +69,7 @@ type FishState struct {
 	LureLayer      float64 // 0=水面，1=水底；路亚实时水层
 	LureDive       float64 // 仅进程内：当前拟饵名义泳层（loadLureAttributes 的 DiveDepth），0=未知；钳制运动推导值并作抛竿种子
 	LureDepthCM    int64   // 14/7 f1 实测绝对饵深（cm），0=未知；每帧覆盖，新一杆清零
+	CatchDepthCM   int64   // 本杆海钓渔获深度，独立于路亚运动位回退，供咬钩快照使用
 	LureType       string  // 仅进程内：当前拟饵类型名（loadLureAttributes 的 Type，如 jerkbait/pilker），pace 复合分用；随 14/1 播种，换饵不刷新（与 PaceScore 同口径）
 	LureStateAt    time.Time
 	LureLayerAt    time.Time
@@ -257,6 +258,9 @@ func (st *FishState) effectiveBaitDepthCMLocked(now time.Time) int64 {
 func marineCatchDepthCMLocked(st *FishState, fallbackCM int64) int64 {
 	if st == nil || !marineRigType(st.RigType) {
 		return fallbackCM
+	}
+	if st.CatchDepthCM > 0 {
+		return st.CatchDepthCM
 	}
 	if st.LureDepthCM > 0 {
 		return st.LureDepthCM

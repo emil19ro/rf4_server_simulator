@@ -324,3 +324,49 @@ func TestMarineCatchDepthSnapshotUsesMeasuredDepth(t *testing.T) {
 		})
 	}
 }
+
+func TestMarineQualificationStepDepth(t *testing.T) {
+	for _, rig := range []int64{50, 58} {
+		t.Run(strconv.Itoa(int(rig)), func(t *testing.T) {
+			srv, db := newDetachTestServer(t)
+			if err := db.Migrate(); err != nil {
+				t.Fatal(err)
+			}
+			sess := newProbeSess(srv)
+			st := srv.stateFor(sess.Userid)
+			st.RigType, st.DepthCM = rig, 300
+			step := func(anim uint32, y, water float32, want int64) {
+				t.Helper()
+				fields := make([]proto.Field, 11)
+				for i := range fields {
+					fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
+				}
+				fields[1].Num = ptrU64(uint64(math.Float32bits(y)))
+				fields[5].Num = ptrU64(uint64(anim))
+				fields[10].Num = ptrU64(uint64(math.Float32bits(water)))
+				hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7, Tree: proto.Args524(proto.Obj("lobemkloehp", 0, fields...)), DecodeOK: true, Log: logging.Discard()})
+				st.mu.Lock()
+				defer st.mu.Unlock()
+				if got := marineCatchDepthCMLocked(st, 300); got != want {
+					t.Errorf("anim=%x y=%v water=%v: got %d cm, want %d", anim, y, water, got, want)
+				}
+			}
+			missing := float32(math.NaN())
+			step(marineMidwaterBit, missing, 215, 300)
+			step(marineBottomStillBit, missing, 120, 12000)
+			step(marineMidwaterBit, -119.99, 215, 11999)
+			step(marineBottomStillBit, missing, 150, 15000)
+			step(0x1000, missing, 215, 300)
+			step(marineBottomStillBit, missing, 999, 300)
+			step(marineMidwaterBit, -150, 215, 15000)
+			step(marineDiveMask, missing, 215, 15000)
+			step(marineMidwaterBit, -999, 215, 15000)
+			step(marineMidwaterBit, 1, 215, 300)
+			step(marineBottomMoveBit, missing, 215, 21500)
+			st.mu.Lock()
+			resetLureRuntimeLocked(st)
+			st.mu.Unlock()
+			step(marineMidwaterBit, missing, 215, 300)
+		})
+	}
+}

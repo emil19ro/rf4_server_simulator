@@ -1374,6 +1374,19 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 					st.LureDepthCM = 0
 				}
 			}
+			if marineRigType(st.RigType) {
+				// 路亚水层回退运动位时，渔获仍保留本杆最近的有效深度。
+				// 缺少钩体坐标且明确在底部静止或移动时，才用钩位水深补足。
+				switch {
+				case hasDepthY && !lureDepthAnomalous(depthY, waterDepthM):
+					st.CatchDepthCM = st.LureDepthCM
+				case anim&marineSurfaceMask != 0:
+					st.CatchDepthCM, st.LureDepthCM = 0, 0
+				case !hasDepthY && anim&(marineBottomStillBit|marineBottomMoveBit) != 0 &&
+					lureWaterDepthValid(waterDepthM) && waterDepthM <= lureDepthMaxM:
+					st.CatchDepthCM = int64(math.Round(waterDepthM * 100))
+				}
+			}
 			// 入水证据见 rigAnimInWater：基础位族之外，浮钓接受顺流 0x40 与
 			// 下沉 0x80000；岸上抛竿不会出现这些位。
 			enterWater := false
