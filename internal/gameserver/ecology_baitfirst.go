@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"math/rand"
 	"time"
@@ -54,17 +53,12 @@ func (s *Server) baitFirstLureRerollSec() float64 {
 // 生态化后分母应取真实候选份额和，默认关闭下限；开关打开时才启用，
 // 供需要「鱼少区域鱼口下降」体验的服自行开启。
 func (s *Server) baitFirstDenomFloor() float64 {
-	if s.tunableF("bait_first_denom_floor_enabled", 0) != 1 {
-		return 0
+	enabled := s.tunableF("bait_first_denom_floor_enabled", 0) == 1
+	raw := 0.0
+	if enabled {
+		raw = s.tunableF("bait_first_denom_floor", 124)
 	}
-	raw := s.tunableF("bait_first_denom_floor", 124)
-	if math.IsNaN(raw) || math.IsInf(raw, 0) || raw < 1 {
-		return 124
-	}
-	if raw > 100000 {
-		return 100000
-	}
-	return raw
+	return baitfirst.ResolveDenomFloor(enabled, raw)
 }
 
 // loadBaitFirstEvidence 一次性加载 companion 的每鱼每饵证据；静态数据，常驻只读。
@@ -129,34 +123,22 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
 		}
 		found = true
 	}
-	if found {
-		return best
-	}
-	// ② 官服渔获占比兜底：>=5% 好饵、>=1% 中饵；占比缓存未命中返回 -1。
-	pct := s.rf4BaitShare(ctx, fishKey, baitID)
-	if pct < 0 {
-		s.rf4ShareMu.RLock()
-		for bait, v := range s.rf4ShareCache[fishKey] {
-			if canonicalBaitID(bait) == want && v > pct {
-				pct = v
+	pct := -1.0
+	if !found {
+		// ② 官服渔获占比兜底：>=5% 好饵、>=1% 中饵；占比缓存未命中返回 -1。
+		pct = s.rf4BaitShare(ctx, fishKey, baitID)
+		if pct < 0 {
+			s.rf4ShareMu.RLock()
+			for bait, v := range s.rf4ShareCache[fishKey] {
+				if canonicalBaitID(bait) == want && v > pct {
+					pct = v
+				}
 			}
+			s.rf4ShareMu.RUnlock()
 		}
-		s.rf4ShareMu.RUnlock()
 	}
-	switch {
-	case pct >= 5:
-		return baitfirst.TierGood
-	case pct >= 1:
-		return baitfirst.TierMid
-	}
-	// ③ 完全没有证据但规则判会吃的纯拟饵鱼，好/中各半，不进差饵组。
-	if pct < 0 && c.lureBait && s.lureOnlyFish(fishKey) {
-		if rand.Float64() < 0.5 {
-			return baitfirst.TierGood
-		}
-		return baitfirst.TierMid
-	}
-	return baitfirst.TierBad
+	lureOnly := !found && pct < 0 && c.lureBait && s.lureOnlyFish(fishKey)
+	return baitfirst.ClassifyTier(found, best, pct, pct >= 0, c.lureBait, lureOnly, rand.Float64)
 }
 
 func (s *Server) baitFirstTierForBaits(fishKey string, baits []string, c fishRollContext) int {
@@ -179,20 +161,7 @@ func baitFirstChance(activity, happyBonus float64) float64 {
 // lureOnlyFish 判断该鱼食性是否几乎只有拟饵（只吃拟饵的鱼无证据时随机好/中）。
 func (s *Server) lureOnlyFish(fishKey string) bool {
 	p := s.fishEcology(s.dbCtx(), fishKey)
-	if p.DietJSON == "" {
-		return false
-	}
-	var diet map[string]float64
-	if json.Unmarshal([]byte(p.DietJSON), &diet) != nil {
-		return false
-	}
-	lure, other := diet["lure"], 0.0
-	for k, v := range diet {
-		if k != "lure" && v > other {
-			other = v
-		}
-	}
-	return lure >= 0.6 && other < 0.1
+	return baitfirst.IsLureOnlyDiet(p.DietJSON)
 }
 
 // baitFirstDielWeight 返回当前时刻该鱼的昼夜活跃度；生态关闭时中性。

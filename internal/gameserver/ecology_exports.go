@@ -67,14 +67,21 @@ func ExportedBaitDietKeys(category, sub int64) []string {
 
 // ExportedEvidenceTierToBaitTier 用 companion 证据等级直接分档。
 func ExportedEvidenceTierToBaitTier(evTier int) int {
-	switch {
-	case evTier >= 3:
-		return baitfirst.TierGood
-	case evTier == 2:
-		return baitfirst.TierMid
-	default:
-		return baitfirst.TierBad
+	return baitfirst.EvidenceTierToBaitTier(evTier)
+}
+
+// ExportedPlantBoilieBait 让后台用饵目录的分类复用判鱼侧食性过滤。
+func ExportedPlantBoilieBait(category, sub int64) bool {
+	return plantBoilieBait(ruleBait{category: category, baitType: sub})
+}
+
+// ExportedTunableFloat 按 tunableF 加载缓存时的规则解析后台读取的原始值。
+func ExportedTunableFloat(raw string, def float64) float64 {
+	var f float64
+	if jsonFloat(raw, &f) != nil {
+		return def
 	}
+	return f
 }
 
 // ExportedCanonicalBaitID / ExportedCarnivoreByDiet 让后台与判鱼共用同一口径。

@@ -424,3 +424,69 @@ func TestBaitFirstCandidateTableDenomUsesPointFish(t *testing.T) {
 		t.Fatalf("denom=%v, want 300 (本格在场鱼基准和)，不应含本格不出的 frog 10", denom)
 	}
 }
+
+func TestBaitFirstTierBoundaries(t *testing.T) {
+	_, db := seedBaitRuleTest(t)
+	s := &Server{DB: db}
+	for _, q := range []string{
+		`INSERT INTO fish_ecology(fish_key,diet_json,enabled) VALUES
+        ('pred','{"plant":0,"lure":0.6,"worm":0.09}',1),('mix','{"lure":0.6,"worm":0.1}',1)`,
+		`INSERT INTO item_def(numeric_id,item_id,category,attrs_json) VALUES
+        (999809,'craft_bait_dough_garlic',27,'{"fopbhlmkcpe":8}')`,
+		`INSERT INTO companion_bait_fish(fish_key,bait_id,tier,evidence) VALUES
+        ('pred','dough_garlic',3,1),('pred','rule_worm',1,1),
+        ('mix','dough_garlic',2,1),('mix','craft_bait_dough_garlic',3,2)`,
+	} {
+		if _, err := db.SQL.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.lureOnlyFish("pred") || s.lureOnlyFish("mix") {
+		t.Fatal("unexpected lure-only diet")
+	}
+	s.rf4ShareLoaded, s.rf4ShareAt = true, time.Now()
+	s.rf4ShareCache = map[string]map[string]float64{
+		"pred": {"rule_worm": 6, "low": .5, "zero": 0, "one": 1, "five": 5, "dough_honey": 1, "craft_bait_med_testo": 8, "porridge_corn": 5},
+	}
+	for _, tc := range []struct {
+		fish, bait string
+		lure       bool
+		want       int
+	}{
+		{"pred", "rule_worm", false, baitfirst.TierBad},
+		{"pred", "dough_garlic", false, baitfirst.TierBad},
+		{"mix", "dough_garlic", false, baitfirst.TierGood},
+		{"pred", "low", true, baitfirst.TierBad},
+		{"pred", "zero", true, baitfirst.TierBad},
+		{"pred", "one", true, baitfirst.TierMid},
+		{"pred", "five", true, baitfirst.TierGood},
+		{"pred", "dough_honey", false, baitfirst.TierMid},
+		{"pred", "craft_bait_kukuruz_kasha", false, baitfirst.TierGood},
+		{"pred", "unknown", false, baitfirst.TierBad},
+		{"mix", "unknown", true, baitfirst.TierBad},
+	} {
+		if got := s.baitFirstTier(tc.fish, tc.bait, fishRollContext{lureBait: tc.lure}); got != tc.want {
+			t.Errorf("%s/%s: got %d, want %d", tc.fish, tc.bait, got, tc.want)
+		}
+	}
+	if got := s.baitFirstTier("pred", "rule_lure", fishRollContext{lureBait: true}); got != baitfirst.TierGood && got != baitfirst.TierMid {
+		t.Fatalf("unknown lure tier=%d", got)
+	}
+}
+
+func TestBaitFirstDenomFloor(t *testing.T) {
+	s, _ := seedBaitRuleTest(t)
+	for _, tc := range []struct {
+		enabled, raw string
+		want         float64
+	}{
+		{"0", "80", 0}, {" 1.0 ", "80", 80}, {"1", "0.5", 124}, {"1", "-1", 124},
+		{"1", "NaN", 124}, {"1", "1", 1}, {"1", "100000.1", 100000},
+	} {
+		setBaitRuleTunable(t, s, "bait_first_denom_floor_enabled", tc.enabled)
+		setBaitRuleTunable(t, s, "bait_first_denom_floor", tc.raw)
+		if got := s.baitFirstDenomFloor(); got != tc.want {
+			t.Errorf("enabled=%q raw=%q: got %g, want %g", tc.enabled, tc.raw, got, tc.want)
+		}
+	}
+}

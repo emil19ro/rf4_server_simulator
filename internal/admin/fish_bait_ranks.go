@@ -100,14 +100,13 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	// 习性饵强度真源：fish_ecology.diet_json，与「鱼饵偏好」页展示的按类数值一致。
 	diet := map[string]float64{}
 	_ = json.Unmarshal([]byte(eco.dietJSON), &diet)
-	evidence, official, _ := s.loadBaitEvidence(ctx)
-
 	allBaits, _ := s.loadBaitCatalog(ctx)
+	data := s.loadBaitEvidence(ctx, point, allBaits)[fishKey]
 	carnivore := gameserver.ExportedCarnivoreByDiet(eco.dietJSON)
 	rows := make([]fishBaitRankRow, 0, 256)
 	denom := baitDropDenom(denomBase, point.denomFloor)
 	for _, cand := range allBaits {
-		tier, strength, reason := baitDropEvaluate(fishName, cand, evidence[fishKey], official[fishKey], eco.dietJSON, carnivore)
+		tier, strength, reason := baitDropEvaluate(fishName, cand.ItemID, cand, data, eco.dietJSON, carnivore)
 		if tier == baitDropTierBlocked || strength <= 0 {
 			continue
 		}
@@ -134,8 +133,8 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 			SubLabel: cand.SubLabel, CategoryName: baitCategoryLabel(cand.Category),
 			Tier: tier, TierName: baitDropTierName(tier), Strength: strength,
 			DietKey: dietKey, DietLabel: fishBaitDietLabels[dietKey], DietStrength: dietStrength,
-			EvidenceTier: evidenceTier(evidence[fishKey], canonical),
-			OfficialPct:  official[fishKey][canonical], Reason: reason,
+			EvidenceTier: evidenceTier(data.evidence, canonical),
+			OfficialPct:  data.official[canonical], Reason: reason,
 			BaseWeight: targetBaseW, HotspotWeight: targetHotW, RealWeight: weight, Weight: weight,
 			Share: share, ShareInFish: shareInFish,
 		})

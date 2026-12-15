@@ -34,7 +34,7 @@
     "point_source": "cell_center",
     "present_weight": 20.55,
     "rows": [
-      {"fish_key":"spot","fish_name":"测试热点鱼","tier":0,"tier_name":"好饵组","base_weight":20,"hotspot_weight":14.6,"real_weight":7.3,"weight":7.3,"share":9.125,"active":false,"reason":"官服上鱼占比高"},
+      {"fish_key":"spot","fish_name":"测试热点鱼","tier":2,"tier_name":"差饵组","base_weight":20,"hotspot_weight":14.6,"real_weight":7.3,"weight":7.3,"share":9.125,"active":false,"reason":"官服上鱼占比高"},
       {"fish_key":"extra","fish_name":"测试覆盖鱼","tier":2,"tier_name":"差饵组","base_weight":7,"hotspot_weight":7,"real_weight":0.525,"weight":0.525,"share":0.6562500000000001,"active":false,"reason":"规则未允许，仅保底"},
       {"fish_key":"plain","fish_name":"测试全域鱼","tier":3,"tier_name":"不吃组","base_weight":8,"hotspot_weight":8,"real_weight":0,"weight":0,"share":0,"active":false,"reason":""}
     ],
@@ -101,8 +101,8 @@
     "point_weight": 7.3,
     "present_weight": 20.55,
     "rows": [
-      {"item_id":"craft_bait_dough_garlic","name_zh":"蒜味面团","category":27,"sub":8,"sub_label":"Pop-up 浮水饵","category_name":"饵料","tier":0,"tier_name":"好饵组","strength":1,"diet_key":"","diet_label":"","diet_strength":0,"evidence_tier":0,"official_pct":50,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":14.6,"real_weight":7.3,"weight":7.3,"share":9.125,"share_in_fish":100},
       {"item_id":"worm","name_zh":"蚯蚓","category":27,"sub":6,"sub_label":"蚯蚓类","category_name":"饵料","tier":1,"tier_name":"中饵组","strength":1,"diet_key":"worm","diet_label":"蠕虫","diet_strength":0.9,"evidence_tier":2,"official_pct":25,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":14.6,"real_weight":7.3,"weight":7.3,"share":9.125,"share_in_fish":100},
+      {"item_id":"craft_bait_dough_garlic","name_zh":"蒜味面团","category":27,"sub":8,"sub_label":"Pop-up 浮水饵","category_name":"饵料","tier":2,"tier_name":"差饵组","strength":1,"diet_key":"","diet_label":"","diet_strength":0,"evidence_tier":0,"official_pct":50,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":14.6,"real_weight":7.3,"weight":7.3,"share":9.125,"share_in_fish":100},
       {"item_id":"lure","name_zh":"测试拟饵","category":17,"sub":1,"sub_label":"旋转亮片","category_name":"拟饵","tier":2,"tier_name":"差饵组","strength":0.1,"diet_key":"lure","diet_label":"拟饵","diet_strength":0.1,"evidence_tier":0,"official_pct":0,"reason":"规则未允许，仅保底","base_weight":20,"hotspot_weight":14.6,"real_weight":0.73,"weight":0.73,"share":0.9125,"share_in_fish":10}
     ],
     "total": 3,
@@ -126,8 +126,8 @@
     "point_weight": 40,
     "present_weight": 53.25,
     "rows": [
-      {"item_id":"craft_bait_dough_garlic","name_zh":"蒜味面团","category":27,"sub":8,"sub_label":"Pop-up 浮水饵","category_name":"饵料","tier":0,"tier_name":"好饵组","strength":1,"diet_key":"","diet_label":"","diet_strength":0,"evidence_tier":0,"official_pct":50,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":80,"real_weight":40,"weight":40,"share":50,"share_in_fish":100},
       {"item_id":"worm","name_zh":"蚯蚓","category":27,"sub":6,"sub_label":"蚯蚓类","category_name":"饵料","tier":1,"tier_name":"中饵组","strength":1,"diet_key":"worm","diet_label":"蠕虫","diet_strength":0.9,"evidence_tier":2,"official_pct":25,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":80,"real_weight":40,"weight":40,"share":50,"share_in_fish":100},
+      {"item_id":"craft_bait_dough_garlic","name_zh":"蒜味面团","category":27,"sub":8,"sub_label":"Pop-up 浮水饵","category_name":"饵料","tier":2,"tier_name":"差饵组","strength":1,"diet_key":"","diet_label":"","diet_strength":0,"evidence_tier":0,"official_pct":50,"reason":"官服上鱼占比高","base_weight":20,"hotspot_weight":80,"real_weight":40,"weight":40,"share":50,"share_in_fish":100},
       {"item_id":"lure","name_zh":"测试拟饵","category":17,"sub":1,"sub_label":"旋转亮片","category_name":"拟饵","tier":2,"tier_name":"差饵组","strength":0.1,"diet_key":"lure","diet_label":"拟饵","diet_strength":0.1,"evidence_tier":0,"official_pct":0,"reason":"规则未允许，仅保底","base_weight":20,"hotspot_weight":80,"real_weight":4,"weight":4,"share":5,"share_in_fish":10}
     ],
     "total": 3,
@@ -144,13 +144,13 @@
     "view": "fish",
     "fish_key": "spot",
     "fish_name": "测试热点鱼",
-    "bait": "craft_bait_dough_garlic",
-    "bait_name": "蒜味面团",
-    "bait_tier": 0,
+    "bait": "worm",
+    "bait_name": "蚯蚓",
+    "bait_tier": 1,
     "method": "浮钓/底钓",
     "rods": 3,
-    "mean_wait_sec": 33,
-    "cycle_sec": 51,
+    "mean_wait_sec": 35,
+    "cycle_sec": 53,
     "zone_cells": 1,
     "hotspot_count": 1,
     "effective_boost": 4,
@@ -163,10 +163,10 @@
       {"label":"夜","factor":0.5,"active":"$夜"},
       {"label":"日","factor":0.5,"active":"$日"}
     ],
-    "day": {"hours":13,"target":57.4,"total":57.4,"share_pct":100},
-    "night": {"hours":11,"target":48.5,"total":48.6,"share_pct":99.8},
-    "all": {"hours":24,"target":105.9,"total":106,"share_pct":99.9},
-    "note": "等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。"
+    "day": {"hours":13,"target":26.5,"total":31.1,"share_pct":85.2},
+    "night": {"hours":11,"target":22.4,"total":26.3,"share_pct":85.2},
+    "all": {"hours":24,"target":48.9,"total":57.4,"share_pct":85.2},
+    "note": "等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。这条鱼没有好饵，按现有最适口饵估算。"
   },
   "fish_cold": {
     "ok": true,
@@ -176,13 +176,13 @@
     "view": "fish",
     "fish_key": "spot",
     "fish_name": "测试热点鱼",
-    "bait": "craft_bait_dough_garlic",
-    "bait_name": "蒜味面团",
-    "bait_tier": 0,
+    "bait": "worm",
+    "bait_name": "蚯蚓",
+    "bait_tier": 1,
     "method": "浮钓/底钓",
     "rods": 3,
-    "mean_wait_sec": 33,
-    "cycle_sec": 51,
+    "mean_wait_sec": 35,
+    "cycle_sec": 53,
     "zone_cells": 1,
     "hotspot_count": 1,
     "effective_boost": 4,
@@ -195,10 +195,10 @@
       {"label":"夜","factor":0.5,"active":"$夜"},
       {"label":"日","factor":0.5,"active":"$日"}
     ],
-    "day": {"hours":13,"target":10.5,"total":10.5,"share_pct":100},
-    "night": {"hours":11,"target":8.9,"total":8.9,"share_pct":100},
-    "all": {"hours":24,"target":19.3,"total":19.5,"share_pct":99},
-    "note": "等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。"
+    "day": {"hours":13,"target":4.8,"total":9.5,"share_pct":50.5},
+    "night": {"hours":11,"target":4.1,"total":8,"share_pct":51.3},
+    "all": {"hours":24,"target":8.9,"total":17.5,"share_pct":50.9},
+    "note": "等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。这条鱼没有好饵，按现有最适口饵估算。"
   },
   "bait_hot": {
     "ok": true,
@@ -210,11 +210,11 @@
     "fish_name": "",
     "bait": "lure",
     "bait_name": "测试拟饵",
-    "bait_tier": 0,
+    "bait_tier": 1,
     "method": "路亚",
     "rods": 1,
-    "mean_wait_sec": 3.75,
-    "cycle_sec": 21.75,
+    "mean_wait_sec": 35,
+    "cycle_sec": 53,
     "zone_cells": 1,
     "hotspot_count": 1,
     "effective_boost": 0,
@@ -222,9 +222,9 @@
     "cell_in_hotspot": true,
     "cell_factor": 1,
     "diel": null,
-    "day": {"hours":13,"target":1.1,"total":47,"share_pct":2.3},
-    "night": {"hours":11,"target":0.9,"total":39.8,"share_pct":2.3},
-    "all": {"hours":24,"target":2.1,"total":86.8,"share_pct":2.4},
+    "day": {"hours":13,"target":0.4,"total":12.5,"share_pct":3.2},
+    "night": {"hours":11,"target":0.3,"total":10.5,"share_pct":2.9},
+    "all": {"hours":24,"target":0.8,"total":23,"share_pct":3.5},
     "note": "占比 = 这款饵钓获 ÷ 本格满配钓获（每条鱼各用自己最适口饵）。等待与判定按每条鱼对目标饵的适口档分别计算，顶部 s/轮 仅为目标档示例。"
   }
 }

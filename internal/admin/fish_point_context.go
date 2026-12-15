@@ -77,10 +77,9 @@ type fishPointContext struct {
 func (s *Server) loadFishPointContext(ctx context.Context, q fishPointQuery) *fishPointContext {
 	loc := q.loc
 	tunables, _ := s.db.TunableList(ctx)
-	denomFloor := 0.0
-	if strings.TrimSpace(tunables["bait_first_denom_floor_enabled"]) == "1" {
-		denomFloor = baitDropClamp(baitDropFloat(tunables["bait_first_denom_floor"], 124), 1, 100000)
-	}
+	enabled := gameserver.ExportedTunableFloat(tunables["bait_first_denom_floor_enabled"], 0) == 1
+	raw := gameserver.ExportedTunableFloat(tunables["bait_first_denom_floor"], 124)
+	denomFloor := baitfirst.ResolveDenomFloor(enabled, raw)
 	zoneOn := strings.TrimSpace(tunables["fish_active_zone_enabled"]) == "1"
 	ecologyOn := strings.TrimSpace(tunables["fish_ecology_enabled"]) == "1"
 	forecast := q.endpoint == pointCatchExpect
@@ -235,47 +234,86 @@ func (pt *fishPointContext) realWeight(row fishPointWeight, hour int64) float64 
 	return w
 }
 
-func (s *Server) loadBaitEvidence(ctx context.Context) (evidence map[string][]baitDropEvidence, official map[string]map[string]float64, totals map[string]float64) {
-	// companion 证据与官服渔获占比共同决定好/中/差档，顺序与 baitFirstTier 一致。
-	evidence = map[string][]baitDropEvidence{}
+// baitDropData 保留展示和规则打分所用的原始口径，分档单独按主服样本门槛查询。
+type baitDropData struct {
+	evidence          []baitDropEvidence
+	official          map[string]float64
+	byID, byCanonical map[string]float64
+	plantBoilie       map[string]bool
+}
+
+func (s *Server) loadBaitEvidence(ctx context.Context, point *fishPointContext, catalog []baitCatalogEntry) map[string]baitDropData {
+	plant := map[string]bool{}
+	for _, b := range catalog {
+		if gameserver.ExportedPlantBoilieBait(b.Category, b.Sub) {
+			plant[b.ItemID] = true
+		}
+	}
+	data := map[string]baitDropData{}
+	// 即使鱼没有任何记录，也要按标准定义判定肉食鱼的别名饵。
+	for key := range point.ecology {
+		data[key] = baitDropData{plantBoilie: plant}
+	}
 	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,bait_id,tier,evidence FROM companion_bait_fish`); e == nil {
 		for rows.Next() {
 			var fish, bait string
 			var tier, ev int
 			if rows.Scan(&fish, &bait, &tier, &ev) == nil {
-				evidence[fish] = append(evidence[fish], baitDropEvidence{bait: bait, tier: tier, ev: ev})
+				d := data[fish]
+				d.evidence = append(d.evidence, baitDropEvidence{bait: bait, tier: tier, ev: ev})
+				data[fish] = d
 			}
 		}
 		rows.Close()
 	}
-	official = map[string]map[string]float64{}
 	if rows, e := s.db.SQL.QueryContext(ctx,
 		`SELECT fish_key,bait_id,COUNT(*) FROM rf4records_catch WHERE fish_key<>'' AND bait_id<>'' GROUP BY fish_key,bait_id`); e == nil {
 		for rows.Next() {
 			var fish, bait string
 			var n float64
 			if rows.Scan(&fish, &bait, &n) == nil {
-				if official[fish] == nil {
-					official[fish] = map[string]float64{}
+				d := data[fish]
+				if d.official == nil {
+					d.official = map[string]float64{}
+					d.byID = map[string]float64{}
+					data[fish] = d
 				}
-				official[fish][gameserver.ExportedCanonicalBaitID(bait)] = n
+				d.official[gameserver.ExportedCanonicalBaitID(bait)] = n
+				d.byID[bait] = n
 			}
 		}
 		rows.Close()
 	}
-	// 占比分母用该鱼全部有效纪录，避免只按返回行归一化。
-	totals = map[string]float64{}
-	for fish, byBait := range official {
+	minCount := max(1, int(gameserver.ExportedTunableFloat(point.tunables["bait_share_min_count"], 5)))
+	for fish, d := range data {
+		if len(d.byID) == 0 {
+			continue
+		}
+		// official_pct、判食性和同档排序继续使用原有 canonical 归一化结果。
 		total := 0.0
-		for _, n := range byBait {
+		for _, n := range d.official {
 			total += n
 		}
-		if total > 0 {
-			for bait := range byBait {
-				byBait[bait] = byBait[bait] / total * 100
-			}
+		for bait, n := range d.official {
+			d.official[bait] = n / total * 100
 		}
-		totals[fish] = total
+		// 与 loadRf4Share 一致，所有已映射的原始 ID 都计入分母，仅过滤分子样本。
+		total = 0
+		for _, n := range d.byID {
+			total += n
+		}
+		d.byCanonical = map[string]float64{}
+		for bait, n := range d.byID {
+			if n < float64(minCount) {
+				delete(d.byID, bait)
+				continue
+			}
+			pct := 100 * n / total
+			d.byID[bait] = pct
+			id := gameserver.ExportedCanonicalBaitID(bait)
+			d.byCanonical[id] = max(d.byCanonical[id], pct)
+		}
+		data[fish] = d
 	}
-	return evidence, official, totals
+	return data
 }

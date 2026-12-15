@@ -147,13 +147,13 @@ type hotspotExpectCandidate struct {
 
 // hotspotBestBait 给一条鱼挑最适口饵：档位最好优先，同档按官服占比+证据等级+食性强度。
 // 分档口径与 bait-drop-weights / fish-bait-ranks 一致，供目标饵与「满配」分母共用。
-func hotspotBestBait(fishName, dietJSON string, allBaits []baitCatalogEntry, ev []baitDropEvidence, pct map[string]float64) (baitCatalogEntry, int) {
+func hotspotBestBait(fishName, dietJSON string, allBaits []baitCatalogEntry, data baitDropData) (baitCatalogEntry, int) {
 	carnivore := gameserver.ExportedCarnivoreByDiet(dietJSON)
 	chosen := baitCatalogEntry{}
 	bestScore := math.Inf(-1)
 	bestTier := baitDropTierBlocked + 1
 	for _, cand := range allBaits {
-		tier, strength, _ := baitDropEvaluate(fishName, cand, ev, pct, dietJSON, carnivore)
+		tier, strength, _ := baitDropEvaluate(fishName, cand.ItemID, cand, data, dietJSON, carnivore)
 		if tier == baitDropTierBlocked || strength <= 0 {
 			continue
 		}
@@ -164,7 +164,7 @@ func hotspotBestBait(fishName, dietJSON string, allBaits []baitCatalogEntry, ev 
 			continue
 		}
 		canonical := gameserver.ExportedCanonicalBaitID(cand.ItemID)
-		score := pct[canonical] + float64(evidenceTier(ev, canonical))*5 + strength
+		score := data.official[canonical] + float64(evidenceTier(data.evidence, canonical))*5 + strength
 		if score > bestScore {
 			bestScore, chosen = score, cand
 		}
@@ -211,13 +211,12 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		}
 	}
 
-	evidence, official, _ := s.loadBaitEvidence(ctx)
-
 	fishName := names[fishKey]
 	if fishName == "" {
 		fishName = fishKey
 	}
 	allBaits, _ := s.loadBaitCatalog(ctx)
+	data := s.loadBaitEvidence(ctx, point, allBaits)
 	note := ""
 	chosen := baitCatalogEntry{}
 	bestTier := baitDropTierBlocked + 1
@@ -225,11 +224,12 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		// 鱼种视角：自动给这条鱼挑最适口饵（好饵优先，其次官服占比/证据/强度）。
 		eco := ecology[fishKey]
 		chosen, bestTier = hotspotBestBait(fishName, eco.dietJSON,
-			allBaits, evidence[fishKey], official[fishKey])
+			allBaits, data[fishKey])
 		if chosen.ItemID == "" {
 			httpError(w, 422, "这条鱼没有可用的吃饵，无法估算鱼获")
 			return
 		}
+		baitID = chosen.ItemID
 		if bestTier != baitfirst.TierGood {
 			note = "这条鱼没有好饵，按现有最适口饵估算。"
 		}
@@ -245,7 +245,6 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		if chosen.ItemID == "" {
 			chosen = baitCatalogEntry{ItemID: baitID}
 		}
-		bestTier = baitfirst.TierGood
 	}
 	baitName := chosen.NameZh
 	if baitName == "" {
@@ -260,7 +259,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		if name == "" {
 			name = key
 		}
-		tier, strength, _ := baitDropEvaluate(name, chosen, evidence[key], official[key], ecology[key].dietJSON,
+		tier, strength, _ := baitDropEvaluate(name, baitID, chosen, data[key], ecology[key].dietJSON,
 			gameserver.ExportedCarnivoreByDiet(ecology[key].dietJSON))
 		verdicts[key] = hotspotExpectVerdict{tier: tier, strength: strength}
 	}
@@ -275,11 +274,11 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				name = key
 			}
 			ecoRow := ecology[key]
-			best, _ := hotspotBestBait(name, ecoRow.dietJSON, allBaits, evidence[key], official[key])
+			best, _ := hotspotBestBait(name, ecoRow.dietJSON, allBaits, data[key])
 			if best.ItemID == "" {
 				continue
 			}
-			tier, strength, _ := baitDropEvaluate(name, best, evidence[key], official[key], ecoRow.dietJSON,
+			tier, strength, _ := baitDropEvaluate(name, best.ItemID, best, data[key], ecoRow.dietJSON,
 				gameserver.ExportedCarnivoreByDiet(ecoRow.dietJSON))
 			if tier != baitDropTierBlocked && strength > 0 {
 				verdictsFull[key] = hotspotExpectVerdict{tier: tier, strength: strength}
@@ -312,7 +311,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	res := &hotspotCatchExpectResponse{
 		OK: true, WX: x, WZ: z, PointSource: fishInfoPointSource(exactPoint),
 		View: view, FishKey: fishKey, FishName: fishName, Bait: chosen.ItemID, BaitName: baitName,
-		BaitTier: bestTier, Method: method, Rods: rods,
+		BaitTier: displayTier, Method: method, Rods: rods,
 		MeanWaitSec: math.Round(meanWait*100) / 100, CycleSec: math.Round(cycle*100) / 100,
 		Cell: cell, ZoneCells: zoneCells, HotspotCount: zoneCells, Note: note,
 		CellInHotspot: cellInHotspot, CellFactor: math.Round(cellFactor*100) / 100,

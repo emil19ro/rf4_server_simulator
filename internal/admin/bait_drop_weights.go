@@ -2,7 +2,6 @@ package admin
 
 import (
 	"context"
-	"encoding/json"
 	"math"
 	"net/http"
 	"sort"
@@ -187,23 +186,9 @@ func baitDropDenom(totalWeight, floor float64) float64 {
 	return totalWeight
 }
 
-func baitDropLureOnly(dietJSON string) bool {
-	var diet map[string]float64
-	if json.Unmarshal([]byte(dietJSON), &diet) != nil {
-		return false
-	}
-	lure, other := diet["lure"], 0.0
-	for k, v := range diet {
-		if k != "lure" && v > other {
-			other = v
-		}
-	}
-	return lure >= 0.6 && other < 0.1
-}
-
 // baitDropEvaluate 对「一条鱼 × 一款饵」给出档位、偏好强度与中文理由。
 // 规则判定与档位排序都复用判鱼侧导出函数，避免预览和实际发鱼两套口径。
-func baitDropEvaluate(fishName string, cand baitCatalogEntry, ev []baitDropEvidence, pct map[string]float64, dietJSON string, carnivore bool) (int, float64, string) {
+func baitDropEvaluate(fishName, baitID string, cand baitCatalogEntry, data baitDropData, dietJSON string, carnivore bool) (int, float64, string) {
 	canonical := gameserver.ExportedCanonicalBaitID(cand.ItemID)
 	lureType, baitType := int64(0), int64(0)
 	if cand.Category == 17 {
@@ -217,13 +202,13 @@ func baitDropEvaluate(fishName string, cand baitCatalogEntry, ev []baitDropEvide
 	}
 	verdict, strength, reason := gameserver.ExportedBaitVerdict(
 		fishName, cand.ItemID, baitName, cand.Category, lureType, baitType,
-		pct[canonical], evidenceTier(ev, canonical), carnivore)
+		data.official[canonical], evidenceTier(data.evidence, canonical), carnivore)
 	tier := baitfirst.TierBad
 	switch verdict {
 	case "blocked":
 		tier = baitDropTierBlocked
 	case "bite", "fallback":
-		tier = previewTier(fishName, cand.ItemID, ev, pct, canonical, cand.Category == 17 && baitDropLureOnly(dietJSON))
+		tier = previewTier(baitID, canonical, data, dietJSON, cand.Category == 17, carnivore)
 	}
 	return tier, strength, reason
 }
@@ -250,9 +235,8 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	}
 	x, z, exactPoint := fishInfoDropPoint(r, gx, gz)
 	weights, denomBase := point.computeWeights(x, z)
-	evidence, official, _ := s.loadBaitEvidence(ctx)
-
 	allBaits, _ := s.loadBaitCatalog(ctx)
+	data := s.loadBaitEvidence(ctx, point, allBaits)
 	candidates := make([]baitCatalogEntry, 0, 1)
 	baitName := baitID
 	if baitID == "" {
@@ -324,8 +308,12 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		bestTier, bestWeight, bestReason := baitDropTierBlocked, 0.0, ""
 		carnivore := gameserver.ExportedCarnivoreByDiet(eco.dietJSON)
 		for _, cand := range candidates {
+			id := baitID
+			if id == "__series__" {
+				id = cand.ItemID
+			}
 			tier, strength, reason := baitDropEvaluate(
-				point.names[key], cand, evidence[key], official[key], eco.dietJSON, carnivore)
+				point.names[key], id, cand, data[key], eco.dietJSON, carnivore)
 			effective := realW
 			if tier == baitDropTierBlocked || strength <= 0 {
 				effective = 0
@@ -388,35 +376,26 @@ func evidenceTier(ev []baitDropEvidence, canonical string) int {
 	return 0
 }
 
-// previewTier 与判鱼 baitFirstTier 同源：companion 证据等级直接决定档位，
-// 无证据时用官服占比兜底。不再按「全表排名前 3」分档——现网每鱼数百款证据饵
-// 会让好饵/中饵两档实际消失。
-func previewTier(fishKey, baitID string, ev []baitDropEvidence, pct map[string]float64, canonical string, lureOnly bool) int {
+// previewTier 保留请求中的原始 ID，目录可能只收录它的别名。
+func previewTier(baitID, canonical string, data baitDropData, dietJSON string, lureBait, carnivore bool) int {
+	// 主服的 baitDefinitionID 与 canonicalBaitID 使用同一映射。候选及所有
+	// 匹配证据都查同一条定义，故一次检查即可排除肉食鱼的植物饵/煮饵证据。
+	if carnivore && data.plantBoilie[canonical] {
+		return baitfirst.TierBad
+	}
 	best, found := baitfirst.TierBad, false
-	for _, e := range ev {
-		if gameserver.ExportedCanonicalBaitID(e.bait) != canonical {
-			continue
+	for _, e := range data.evidence {
+		if gameserver.ExportedCanonicalBaitID(e.bait) == canonical {
+			best = min(best, baitfirst.EvidenceTierToBaitTier(e.tier))
+			found = true
 		}
-		tier := gameserver.ExportedEvidenceTierToBaitTier(e.tier)
-		if !found || tier < best {
-			best = tier
-		}
-		found = true
 	}
-	if found {
-		return best
+	// rf4BaitShare 先按原 ID 命中，再取同 canonical 的最大占比。
+	// 两表均缺失等价于主服的 -1；命中即已知，包括 0 和不足 1% 的值。
+	pct, known := data.byID[baitID]
+	if !known {
+		pct, known = data.byCanonical[canonical]
 	}
-	for bait, p := range pct {
-		if gameserver.ExportedCanonicalBaitID(bait) != canonical || p <= 0 {
-			continue
-		}
-		if p >= 5 {
-			return baitfirst.TierGood
-		}
-		return baitfirst.TierMid
-	}
-	if lureOnly {
-		return baitfirst.TierGood
-	}
-	return baitfirst.TierBad
+	lureOnly := !found && !known && lureBait && baitfirst.IsLureOnlyDiet(dietJSON)
+	return baitfirst.ClassifyTier(found, best, pct, known, lureBait, lureOnly, nil)
 }
