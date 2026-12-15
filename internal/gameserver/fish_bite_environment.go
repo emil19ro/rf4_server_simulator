@@ -100,7 +100,7 @@ func (s *Server) prepareFishRollRuntime(ctx context.Context, c *fishRollContext,
 			// 只在真源命中时覆盖：真源 miss 时 measured 保持 0（未知），
 			// spotEnv.DepthM 必须保留 fishSpotEnvironmentFor 的哈希模拟值。
 			// 旧写法无条件赋值会把 Known=true 的模拟水深清零成 0，
-			// 下游鱼猎/声呐/画笔深度门拿到「已知但水深为 0」的假值。
+			// 下游鱼猎/声呐/鱼群深度门拿到「已知但水深为 0」的假值。
 			if v, ok := localCastWaterDepthM(c.runtime.levelKey, c.x, c.z); ok {
 				c.measuredWaterDepthM = v
 				c.spotEnv.DepthM = v

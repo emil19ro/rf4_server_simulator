@@ -1218,13 +1218,13 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 	case "reload_fish_paint":
 		s.invalidateFishPaint()
 		s.invalidateFishActiveBoosts()
-		s.log.Info("管理指令：鱼群画笔分布已刷新")
+		s.log.Info("管理指令：鱼群设置分布已刷新")
 	case "invalidate_fish_paint":
 		// 热点/倍率/科组编辑后只失效缓存；热点直读 fish_paint 即时生效。
 		// 旧活跃区重掷链（rebuild/invalidate_fish_active_zones）已随旧涂色模型删除。
 		s.invalidateFishPaint()
 		s.invalidateFishActiveBoosts()
-		s.log.Info("管理指令：鱼群画笔缓存已失效", "水域", cmd.Loc)
+		s.log.Info("管理指令：鱼群设置缓存已失效", "水域", cmd.Loc)
 	case "fish_tv_test":
 		// 鱼汛通道探测：向指定玩家（0=全部在线会话）推送一条测试消息。
 		var targets []*Session

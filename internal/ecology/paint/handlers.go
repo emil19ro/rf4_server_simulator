@@ -11,7 +11,7 @@ import (
 )
 
 // 本文件给出全部 HTTP handler。原生侧只需 auth(paint.XxxHandler(svc)) 注册路由，
-// 不需要再写任何画笔相关业务逻辑。
+// 不需要再写任何鱼群设置相关业务逻辑。
 
 func handlerCtx(r *http.Request) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(r.Context(), 5*time.Second)
@@ -211,7 +211,7 @@ func FishZoneEnabledHandler(sv *Service) http.HandlerFunc {
 }
 
 // FishPaintBoostsHandler GET /api/fish/paint/boosts?loc=
-// 一次性返回本水域所有鱼的倍率与来源，画笔页用它即时校验涂热点上限。
+// 一次性返回本水域所有鱼的倍率与来源，生态编辑器用它即时校验涂热点上限。
 func FishPaintBoostsHandler(sv *Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := handlerCtx(r)

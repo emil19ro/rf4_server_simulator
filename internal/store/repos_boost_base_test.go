@@ -319,7 +319,7 @@ func TestDielCurveNullMatchesGo(t *testing.T) {
 	}
 }
 
-// TestSaveFishPaintKeepsPerFishBoostBase 锁定审核第 4 条的配套：保存一条鱼的画笔
+// TestSaveFishPaintKeepsPerFishBoostBase 锁定审核第 4 条的配套：保存一条鱼的鱼群设置
 // （触发 refreshAutoFishActiveBoostTx）不能把管理员设过的逐鱼 boost_base 打回缺省 15，
 // 重算出的 boost 必须继续按该鱼自己的基础值算。
 func TestSaveFishPaintKeepsPerFishBoostBase(t *testing.T) {
@@ -361,11 +361,11 @@ func TestSaveFishPaintKeepsPerFishBoostBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	if base != 20 || manual != 1 {
-		t.Fatalf("保存画笔后逐鱼基础值被打回: base=%v manual=%v", base, manual)
+		t.Fatalf("保存鱼群设置后逐鱼基础值被打回: base=%v manual=%v", base, manual)
 	}
 	boostAfter := readBoostValue(t, db, loc, fishKey)
 	if boostAfter != boostBefore {
-		t.Fatalf("保存画笔后倍率变了: before=%v after=%v", boostBefore, boostAfter)
+		t.Fatalf("保存鱼群设置后倍率变了: before=%v after=%v", boostBefore, boostAfter)
 	}
 }
 

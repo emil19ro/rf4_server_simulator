@@ -53,20 +53,7 @@ const PALETTE_LABEL = [t('admin.ecology.text_000'), t('admin.ecology.text_001'),
 // 模式名仅 global/area：深水模式及其阈值字段已随 PR-4 旧模型删除
 // （Validate 只接受 global/area，00116 迁移把旧深水行归一为 global）。
 const MODE_NAME = { global: t('admin.ecology.text_012'), area: t('admin.ecology.text_014') };
-// 水域标记：kind 仅用于数据分组与保存，渲染不再按 kind 分色；颜色深浅表达的是
-// 编辑器绘制刻度（非真实水深，真源见 cast_water_depth.go，仅 level_001_lake）。
-const WATER = [
-  { key: 'river', label: t('admin.ecology.text_015'), color: '#34c759' },
-  { key: 'sea', label: t('admin.ecology.text_016'), color: '#3f7bff' },
-  { key: 'pond', label: t('admin.ecology.text_017'), color: '#9b6b3f' },
-  { key: 'dead', label: t('admin.ecology.text_018'), color: '#e3c53f' },
-  { key: 'erase', label: t('admin.ecology.text_019'), color: '#888888' },
-];
-const WATER_COLOR = Object.fromEntries(WATER.map((w) => [w.key, w.color]));
-// 水域只读化开关：false = 水域视图只读展示（无画笔/橡皮/保存/清空，动作栏只留导入导出）。
-// 恢复编辑时改成 true，函数体均保留，无需重写逻辑。
-const WATER_EDIT_ENABLED = false;
-// 水域渲染：蓝的深浅 = 编辑器米制刻度（1–255，float64 精度到厘米），不再按 kind 分色。
+// 水域渲染：蓝的深浅 = 编辑器米制刻度（1–255，float64 精度到厘米），不按 kind 分色。
 // 这是编辑器刻度、不是真实水深（真源只有图一毫米网格）；归一分母固定用常量，禁止写死 /255。
 const WATER_DEPTH_MAX = 255;
 // 水域页固定半透明，保留地图底图可见；鱼群页作为叠加层再压低一档。
@@ -78,13 +65,7 @@ function waterColor(depth) {          // 浅蓝 → 深蓝，返回 rgb(...)
   const lo = [186, 226, 249], hi = [18, 92, 168];
   return 'rgb(' + Math.round(lo[0] + (hi[0] - lo[0]) * t2) + ',' + Math.round(lo[1] + (hi[1] - lo[1]) * t2) + ',' + Math.round(lo[2] + (hi[2] - lo[2]) * t2) + ')';
 }
-// 鱼群与水域共用同一套画笔大小；0 = 单格，适合描窄河沟或逐格微调。
-const RADII = [0, 4, 8, 16, 24, 40, 80, 160];
-// 模块级：切换「鱼群画笔 / 水域画笔」页时保留上次选中的画笔大小。
-let LAST_RADIUS = 8;
 const SVG = {
-  brush: '<path d="M18.4 2.6a2 2 0 0 1 3 3L12 15l-4-4Z"/><path d="M7 14c-2 0-3.5 1.5-3.5 3.5 0 1.4-.5 2.5-1.5 3 3 .5 7-1 7-4.5"/>',
-  erase: '<path d="M3 15l6-6 6 6-3 3H6zM9 9l6-6 6 6-6 6"/>',
   pan: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/>',
   hotspot: '<path d="M12 2s6 7 6 11a6 6 0 0 1-12 0c0-4 6-11 6-11z"/><path d="M12 8v8M8 12h8"/>',
   pin: '<path d="M12 21s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z"/><circle cx="12" cy="9" r="2.5"/>',
@@ -198,7 +179,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // 顶部只有两个状态：编辑鱼群（默认）/ 显示并编辑水域。
     // 水域只用于判定落饵点是否有效；鱼的分布按水深活动带。
     waterEdit: initialView === 'water',
-    water: new Map(), waterKind: 'river', waterDepth: 20, waterDirty: false,
+    water: new Map(),
     // 与后端下发的名义全域格数同源（paint / water 接口）；水域格只读自服务端。
     // 本图最深处（米）：深度计的底端刻度，来自 /api/fish/water 的 max_depth。
     mapMaxDepth: 0,
@@ -211,9 +192,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     hoverPt: null,
     editForm: { x: '', y: '', kami: '5', shape: '' },
     blink: false,
-    // 保留字段供水域导入包兼容读取；只读视图下恒为 -1，无编辑入口写入。
-    waterBand: -1,
-    mode: initialView === 'water' ? 'water' : 'fish', tool: 'select', radius: LAST_RADIUS, erase: false,
+    mode: initialView === 'water' ? 'water' : 'fish', tool: 'select',
     view: { tx: 0, ty: 0, k: 1 }, fitted: false, imgOk: false,
     stroke: null, filter: '', pointListOpen: false,
     // 说明收纳块的展开状态：编辑器内所有说明文本统一可折叠，状态按 key 记忆。
@@ -233,7 +212,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       expect: null, expectSeq: 0, expectError: '', expectOpen: true, helpOpen: false,
       listCollapsed: false, pos: null, drag: null },
   };
-  setLeaveGuard(() => S.dirty || S.waterDirty);
+  setLeaveGuard(() => S.dirty);
 
   // 参数联动：编辑器里任何改动都自动写库并让落饵详情重算，
   // 「保存」降级为离开页面时的最终兜底。用 debounce 聚合连续编辑，
@@ -349,7 +328,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   const r1 = (v) => (Math.round(Number(v) * 10) / 10).toFixed(1);
   const cellKey = (gx, gz) => gx + ',' + gz;
   // 水域读数只取服务端下发的格深度：S.water 来自 GET /api/fish/water。
-  // 只读视图不得使用编辑滑杆的 S.waterDepth，否则所有格都会显示同一个默认值。
   const waterCellAt = (pos) => {
     const [wx, wz] = toWorld(pos[0], pos[1]);
     return S.water.get(cellKey(Math.floor(wx / CELL), Math.floor(wz / CELL)));
@@ -372,7 +350,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   let isWater = !!S.waterEdit;
   // 左侧工具条：鱼群相关工具（箭头 / 鱼情查看）恒定可用；水域视图只读。
   const toolButtons = {};
-  let brushBoxEl = null;
   const toolBtn = (key, label, title, onclick) => (toolButtons[key] = h('button', { type: 'button', title, 'aria-label': label, onclick }, svg(SVG[key], 18)));
   const toolbar = h('div', { class: 'zmap-tools' });
   function renderToolbar() {
@@ -389,33 +366,19 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       h('button', { type: 'button', title: t('admin.zones.t1452'), 'aria-label': t('admin.zones.t1452'), onclick: fit }, svg(SVG.fit, 18)),
     ].filter(Boolean);
     toolbar.replaceChildren(...items);
-    // 当前工具在切换后可能已不存在（例如关掉水域仍在画笔上），退回箭头。
+    // 当前工具在切换后可能已不存在，退回箭头。
     const usable = Object.keys(toolButtons);
     if (usable.length && !usable.includes(S.tool)) { S.tool = 'select'; }
     for (const [k, b] of Object.entries(toolButtons)) b.classList.toggle('on', k === S.tool);
-    // 笔刷尺寸控件保留 DOM 供恢复编辑；水域只读、鱼群用固定点半径，两视图均隐藏。
-    if (brushBoxEl) brushBoxEl.style.display = isWater ? '' : 'none';
     paintEditBox();
   }
   renderToolbar();
-  // 画笔大小紧贴工具栏下方，两页共用同一组笔刷；切换页面时保留上次选择。
-  const sizeButtons = {};
-  const brushBox = (brushBoxEl = h('div', { class: 'zmap-brush' },
-    h('div', { class: 'zmap-brush-label', text: t('admin.ecology.text_037') }),
-    h('div', { class: 'zmap-brush-grid' }, ...RADII.map((r) => (
-      sizeButtons[r] = h('button', {
-        type: 'button', class: r === S.radius ? 'on' : '',
-        title: r === 0 ? t('admin.ecology.text_038') : t('admin.ecology.text_039', { v0: r }),
-        'aria-label': r === 0 ? t('admin.ecology.text_040') : t('admin.ecology.text_041', { v0: r }),
-        onclick: () => setRadius(r),
-      }, r === 0 ? t('admin.ecology.text_040') : String(r))
-    )))));
-  // 工具栏（含笔刷尺寸）悬浮在地图左上角，不占左侧列宽；
+  // 工具栏悬浮在地图左上角，不占左侧列宽；
   // 左侧那一排改给「鱼群筛选 | 权重 | 鱼情 | 深度计」四个栏目。
   // 映射坐标从左上角工具栏挪走，和两视图共用的 readout 合并成右上角一个悬浮控件。
   const coordEl = h('div', { class: 'zmap-coord', title: t('admin.ecology.text_311') }, 'X – · Z –');
   const infoFloat = h('div', { class: 'zmap-info-float' }, readout, coordEl);
-  const toolFloat = h('div', { class: 'zmap-toolfloat' }, toolbar, brushBox);
+  const toolFloat = h('div', { class: 'zmap-toolfloat' }, toolbar);
   // 工具悬浮层上的点击不能落到地图上，否则会穿透触发选格/鱼情查询。
   ['pointerdown', 'pointermove', 'pointerup', 'click', 'wheel'].forEach((ev) =>
     toolFloat.addEventListener(ev, (e) => e.stopPropagation()));
@@ -460,7 +423,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     stageRO = new ResizeObserver(() => { applyView(); drawAll(); });
     stageRO.observe(stage);
   }
-  // 顶部只有两项：鱼群（默认编辑器视图）/ 显示水域（叠加水域层并放开水域画笔）。
+  // 顶部只有两项：鱼群（默认编辑器视图）/ 显示水域（叠加只读水域层）。
   // 「保存」与标题同行放在最右，放大显眼；正常改动都自动写库，它只做离页兜底。
   const fishViewBtn = h('button', { type: 'button', title: t('admin.ecology.text_049'), 'aria-label': t('admin.ecology.text_248'), onclick: () => setWaterEdit(false) },
     svg(SVG.fishSingle, 16), h('span', { text: t('admin.ecology.text_248') }));
@@ -796,12 +759,6 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     S.blink = false;
     drawActive();
   }
-  function setRadius(r) {
-    S.radius = LAST_RADIUS = Number(r);
-    for (const [k, b] of Object.entries(sizeButtons)) b.classList.toggle('on', Number(k) === S.radius);
-    drawAll();
-  }
-
   // ---------- 视图 ----------
   function applyView() {
     const v = S.view, w = stage.clientWidth || 1, hh = stage.clientHeight || 1;
@@ -1292,23 +1249,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   function drawTop(pos) {
     const g = ctx(cvTop);
     if (!S.imgOk) return;
-    // 当前画笔圆圈（米→像素）；鱼群/水域共用 S.radius。
-    if (pos && (S.tool === 'brush' || S.tool === 'erase')) {
-      const [wx, wz] = toWorld(pos[0], pos[1]);
-      const [px, py] = toImg(wx, wz);
-      const cfg = S.active ? S.cfg.get(S.active) : null;
-      const col = S.tool === 'erase' ? '#ffffff' : isWater
-        ? WATER_COLOR[S.waterKind === 'erase' ? 'river' : S.waterKind] : (cfg ? cfg.color : '#ffbb55');
-      g.strokeStyle = col; g.lineWidth = 3; g.setLineDash([8, 5]);
-      if (S.radius <= 0) {
-        // 单格模式：光标下的 8m 格轮廓，方便贴着河岸一格一格描。
-        const [x, y, wpx, hpx] = cellRect(Math.floor(wx / CELL), Math.floor(wz / CELL));
-        g.strokeRect(x + 1, y + 1, Math.max(wpx - 2, 1), Math.max(hpx - 2, 1));
-      } else {
-        g.beginPath(); g.arc(px, py, S.radius * P.scale, 0, Math.PI * 2); g.stroke();
-      }
-      g.setLineDash([]);
-    }
     // 热点列表联动：悬停某一行时在地图上画十字线（贯穿全图）+ 圈出该点
     if (S.hoverHot) {
       const [hx, hy] = toImg(S.hoverHot.wx, S.hoverHot.wz);
@@ -1401,43 +1341,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     else toast(t('admin.ecology.text_054', { v0: r2n(cap) }), 'bad');
   }
 
-  function hitsAt(pos, radius = S.radius) {
-    const [wx, wz] = toWorld(pos[0], pos[1]);
-    if (radius <= 0) return [cellKey(Math.floor(wx / CELL), Math.floor(wz / CELL))];
-    const gx0 = Math.floor((wx - radius) / CELL), gx1 = Math.floor((wx + radius) / CELL);
-    const gz0 = Math.floor((wz - radius) / CELL), gz1 = Math.floor((wz + radius) / CELL);
-    const r2 = radius * radius;
-    const hits = [];
-    for (let gx = gx0; gx <= gx1; gx++) {
-      for (let gz = gz0; gz <= gz1; gz++) {
-        const cx = (gx + 0.5) * CELL, cz = (gz + 0.5) * CELL;
-        if ((cx - wx) ** 2 + (cz - wz) ** 2 <= r2) hits.push(cellKey(gx, gz));
-      }
-    }
-    return hits;
-  }
-  // 水域笔画的格命中（仅 paintWater 用）；只读期由 WATER_EDIT_ENABLED 短路，函数体保留供恢复。
-  function paintWater(pos, erase) {
-    if (!WATER_EDIT_ENABLED) return; // 只读第二道保险：任何新增调用路径也不会置 S.waterDirty
-    const kind = S.waterKind === 'erase' || erase ? 'erase' : S.waterKind;
-    let changed = false;
-    for (const ck of hitsAt(pos, S.radius)) {
-      const [gx, gz] = ck.split(',').map(Number);
-      if (Math.abs(gx) > CELL_ABS_MAX || Math.abs(gz) > CELL_ABS_MAX) continue;
-      if (kind === 'erase') {
-        if (S.water.delete(ck)) changed = true;
-      } else {
-        const prev = S.water.get(ck);
-        // 米制浮点刻度，保留厘米精度（两位小数）；不取整成整数米。
-        const depth = Math.max(1, Math.min(WATER_DEPTH_MAX, Math.round(Number(S.waterDepth) * 100) / 100));
-        if (!prev || prev.kind !== kind || prev.depth !== depth || prev.band !== S.waterBand) {
-          S.water.set(ck, { kind, depth, band: S.waterBand });
-          changed = true;
-        }
-      }
-    }
-    if (changed) { S.waterDirty = true; updateSideStats(); }
-  }
   // 水深活动带 / 热点几何由生态脚本落库，编辑器只读展示 + 参数微调。
 
   function freshCfg(key) {
@@ -1479,12 +1382,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       }
       if (isWater) {
         if (e.button === 1) { S.stroke = { pan: true, sx: e.clientX, sy: e.clientY, tx: S.view.tx, ty: S.view.ty }; return; }
-        if (!WATER_EDIT_ENABLED) { readout.textContent = waterReadout(pos); return; } // 只读：不落笔，读数来自服务端格深度
-        S.stroke = { water: true, erase: e.button === 2 || e.altKey || S.tool === 'erase' || S.waterKind === 'erase' };
-        paintWater(pos, S.stroke.erase);
-        drawAll(pos);
-        const kind = WATER.find((w) => w.key === S.waterKind);
-        readout.textContent = t('admin.ecology.text_056', { v0: S.stroke.erase ? t('admin.ecology.text_019') : t('admin.ecology.text_057'), v1: S.water.size, v2: S.stroke.erase ? t('admin.event_gifts.t455') : (kind ? kind.label + t('admin.ecology.text_059') + t('admin.ecology.depth_alpha_suffix', { depth: S.waterDepth }) : '') });
+        readout.textContent = waterReadout(pos);
         return;
       }
       if (e.button === 1 || S.tool === 'pan') { S.stroke = { pan: true, sx: e.clientX, sy: e.clientY, tx: S.view.tx, ty: S.view.ty }; return; }
@@ -1514,14 +1412,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       }
       const st = S.stroke;
       if (st && st.pan) { S.view.tx = st.tx + (e.clientX - st.sx); S.view.ty = st.ty + (e.clientY - st.sy); applyView(); return; }
-      if (st && st.water) {
-        if (!WATER_EDIT_ENABLED) return; // 只读：拖拽同样不落笔
-        paintWater(pos, st.erase);
-        drawAll(pos);
-        const kind = WATER.find((w) => w.key === S.waterKind);
-        readout.textContent = t('admin.ecology.text_056', { v0: st.erase ? t('admin.ecology.text_019') : t('admin.ecology.text_057'), v1: S.water.size, v2: st.erase ? t('admin.event_gifts.t455') : (kind ? kind.label + t('admin.ecology.text_059') + t('admin.ecology.depth_alpha_suffix', { depth: S.waterDepth }) : '') });
-        return;
-      }
       drawAll(pos);
       if (isWater) {
         // 水域只读页不依赖选鱼；状态栏报服务端格数 + 当前格的服务器深度。
@@ -1552,10 +1442,10 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       const tag = (document.activeElement && document.activeElement.tagName) || '';
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey) return;
       const k = e.key.toLowerCase();
-      const t = { v: 'select', i: 'inspect', b: 'brush', e: 'erase' }[k];
-      // 水域只读：只剩选择工具；b/e 一律无效，切回鱼群后仍按新模型语义。
-      if (isWater && !WATER_EDIT_ENABLED && t !== 'select') return;
-      if (t && (t !== 'brush' && t !== 'erase' || isWater)) { setTool(t); e.preventDefault(); }
+      const t = { v: 'select', i: 'inspect' }[k];
+      // 水域只读：只剩选择工具。
+      if (isWater && t !== 'select') return;
+      if (t) { setTool(t); e.preventDefault(); }
     };
     document.addEventListener('keydown', onKey);
     // 离开页面时立即摘掉全局快捷键，避免旧实例在切页后继续改工具状态。
@@ -1578,7 +1468,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   function setTool(t) {
     S.tool = t;
     for (const [k, b] of Object.entries(toolButtons)) b.classList.toggle('on', k === t);
-    stage.style.cursor = t === 'select' ? 'default' : t === 'pan' ? 'grab' : t === 'erase' ? 'cell' : 'crosshair';
+    stage.style.cursor = t === 'select' ? 'default' : t === 'pan' ? 'grab' : 'crosshair';
     drawAll();
   }
 
@@ -1594,9 +1484,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     // 深度计只属于鱼群视图：水域只读视图不编辑深度带，保留它会白占地图横向空间。
     // .zmap-gauge 作者样式有 display:flex，hidden 属性会被覆盖，必须用 inline display。
     gauge.style.display = isWater ? 'none' : '';
-    // 笔刷格随视图切换显隐：CSS 的 .zmap-brush 无 display 声明，hidden 直接生效。
-    // 必须放在 setWaterEdit 而非 renderToolbar——后者首调时 brushBox 尚未初始化（TDZ）。
-    brushBox.hidden = isWater && !WATER_EDIT_ENABLED;
     renderSide();
     // 默认工具：水域只读强制箭头；鱼群页新模型本来就只需箭头。
     setTool('select');
@@ -2434,30 +2321,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       // 深度计底端：用服务端按已落库水域算出的本图最深值，前端不自行推算。
       S.mapMaxDepth = Number(d.max_depth) > 0 ? Number(d.max_depth) : 0;
     } catch (e) { /* 水深未加载：保持 0，尺子显示未加载，不画假刻度 */ }
-    S.waterDirty = false;
     // 刻度不依赖选鱼：水域数据一回就按本图水深重画尺子。
     renderGauge();
     drawWater(); updateSideStats(); drawWaterPanel();
-  }
-  // 只读期不挂载（见动作栏 isWater 分支）；函数体保留，恢复编辑时加回按钮即可。
-  async function saveWater() {
-    if (!WATER_EDIT_ENABLED) return; // 只读期保留函数体，任何旁路调用也不写库
-    const cells = [...S.water.entries()].map(([ck, v]) => { const [gx, gz] = splitCK(ck); return { gx, gz, kind: v.kind, depth: v.depth, band: Number.isInteger(v.band) ? v.band : -1 }; });
-    try {
-      const res = await post('/api/fish/water', { loc, cells });
-      S.waterDirty = false;
-      // 保存后回读服务端 max_depth：本地 cells 可能含未保存的画笔默认 20 m，
-      // 直接拿它当尺子上限会把只有几米深的图显示成几十米。
-      try {
-        const fresh = await apiRead('/api/fish/water?loc=' + encodeURIComponent(loc), { timeoutMs: 120000 });
-        S.mapMaxDepth = Number(fresh && fresh.max_depth) > 0 ? Number(fresh.max_depth) : 0;
-      } catch (e) { S.mapMaxDepth = 0; }
-      gaugeTickKey = '';
-      drawWaterPanel();
-      drawActive(); refreshProps && refreshProps(); updateSideStats();
-      refreshInspectIfOpen();
-      toast(t('admin.ecology.text_143', { v0: res.cells ?? cells.length }));
-    } catch (e) { toast(errText(e), 'bad'); }
   }
   function renderSide() {
     // 鱼列表占满鱼种区剩余高度、自己滚动；与下方权重板块是两个独立滚动区。
@@ -2590,11 +2456,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       baitFilterEls,
       h('div', { class: 'card' }, baitList));
 
-    // 水域属性：只在「水域画笔」页显示；画笔大小在左侧工具栏，与鱼群共用。
+    // 水域属性：只在「水域」页显示。
     const waterPanel = h('div', { class: 'zsec' });
-    // 只读面板：只保留标题、格数与说明。原类型分段 seg / 深度滑杆 depth / depthVal
-    // 与下方引用一并移除——只删控件定义会留下 ReferenceError 导致整块面板不渲染。
-    // 恢复编辑时把整段函数体换回（连同 WATER_EDIT_ENABLED=true + 动作栏按钮）。
+    // 只读面板：只保留标题、格数与说明。
     drawWaterPanel = () => {
       // 深度范围同样只从服务端下发的 S.water 统计；不读编辑滑杆的默认值。
       let dMin = Infinity, dMax = -Infinity;
@@ -2876,7 +2740,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           refreshProps(); refreshList(); drawPaint(); drawActive(); updateSideStats();
           toast(t('admin.ecology.text_250', { v0: res.rows ?? 0 }));
         } else {
-          S.waterDirty = false;
           await loadWater();
           await reload();
           toast(t('admin.ecology.text_251', { v0: res.cells ?? 0, v1: Number(res.trim_cells) ? t('admin.ecology.text_252', { v0: res.trim_cells }) : '' }));
@@ -2892,9 +2755,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       } catch (err) { toast(errText(err), 'bad'); }
     }, 'sm', { title: t('admin.ecology.text_255') });
     const importBtn = btn(t('admin.ecology.text_256'), () => fileInput.click(), 'sm', { title: t('admin.ecology.text_257') });
-    const waterSaveBtn = btn(t('admin.ecology.text_240'), () => { if (!WATER_EDIT_ENABLED) return; void saveWater(); }, 'primary sm'); // 只读期不挂载，恢复编辑时用
     if (isWater) {
-      // 水域编辑：左侧只留工具条 + 深度计，鱼群列表/权重板让位给地图。
+      // 水域只读：左侧只留工具条 + 深度计，鱼群列表/权重板让位给地图。
       fishSlot.replaceChildren();
       fishCol.replaceChildren(fishSlot);
       side.replaceChildren(
@@ -3065,7 +2927,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
   }
 
   paintViewBar();
-  // 先按当前状态渲染右侧配置区，再设默认工具（鱼群=箭头，水域=画笔）。
+  // 先按当前状态渲染右侧配置区，再设默认工具（箭头）。
   setWaterEdit(S.waterEdit);
   // 先备齐本图最大水深与静态活跃水层，再加载配置：任何换算都要拿到真实的
   // 本地图数据，不能让兜底值参与（否则加载期就会被写成错误的浅水档）。

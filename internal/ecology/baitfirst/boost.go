@@ -16,7 +16,7 @@ const (
 	DefaultBoostBase  = BoostCommonBase
 )
 
-// RarityClassForWeight 按画笔基础权重返回稀有度档位（1 极其罕见、2 罕见、4 普通）。
+// RarityClassForWeight 按鱼群设置基础权重返回稀有度档位（1 极其罕见、2 罕见、4 普通）。
 func RarityClassForWeight(weight float64) int64 {
 	switch {
 	case weight <= 5:

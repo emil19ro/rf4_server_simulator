@@ -10,7 +10,7 @@ import (
 
 // paintBridge 是原生服务端与 rf4server/internal/ecology/paint 的唯一接口实现。
 // 全部方法只做委托：DB 读写、队列推送、审计与日志仍走原有基础设施；
-// 文件里不含任何画笔/水域/活跃区业务规则。
+// 文件里不含任何鱼群设置/水域/活跃区业务规则。
 type paintBridge struct {
 	s *Server
 }

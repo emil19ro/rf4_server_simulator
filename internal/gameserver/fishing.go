@@ -1721,7 +1721,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	if pk, pw, hit := s.applyFishPaint(cctx, statLoc, keys, wts, c); hit && c.forcedSpecies == "" {
 		keys, wts = pk, pw
 		if len(keys) == 0 {
-			markEmpty("鱼群画笔分布（全被过滤）")
+			markEmpty("鱼群设置分布（全被过滤）")
 			if c.gateBlocked != nil {
 				*c.gateBlocked = true
 			}

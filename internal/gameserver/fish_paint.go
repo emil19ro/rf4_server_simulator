@@ -9,8 +9,8 @@ import (
 	"rf4server/internal/store"
 )
 
-// 鱼群画笔分布（以鱼为中心）：后台给每条鱼配深度带/全域/深水模式，
-// 判鱼时作为逐鱼权重覆盖层，作用在图区名册之后。没配画笔的鱼完全不受影响。
+// 鱼群设置分布（以鱼为中心）：后台给每条鱼配深度带/全域/深水模式，
+// 判鱼时作为逐鱼权重覆盖层，作用在图区名册之后。没配鱼群设置的鱼完全不受影响。
 //
 // PR-4 判鱼链只走 WeightAt：热区一律按固定点+半径生效，活动区按深度带判定。
 // 水层判定深度只认 c.depthCM（厘米，/100 转米）或图一毫米真源 measuredWaterDepthM；
@@ -21,7 +21,7 @@ const (
 	fishPaintCacheTTL = 30 * time.Second
 )
 
-// fishPaintFor 取当前水域的画笔配置（按鱼 key 索引），带 TTL 缓存。
+// fishPaintFor 取当前水域的鱼群设置（按鱼 key 索引），带 TTL 缓存。
 func (s *Server) fishPaintFor(ctx context.Context, loc string) map[string]store.FishPaint {
 	if s.DB == nil || loc == "" {
 		return nil
@@ -41,7 +41,7 @@ func (s *Server) fishPaintFor(ctx context.Context, loc string) map[string]store.
 	}
 	all, err := s.DB.ListAllFishPaint(ctx)
 	if err != nil {
-		s.log.Warn("读取鱼群画笔分布失败", "err", err)
+		s.log.Warn("读取鱼群设置分布失败", "err", err)
 		all = nil
 	}
 	m := map[string]map[string]store.FishPaint{}
@@ -62,12 +62,12 @@ func (s *Server) invalidateFishPaint() {
 	s.fishPaintMu.Unlock()
 }
 
-// fishPaintWeightFor 返回画笔层对指定鱼在当前落点的权重系数：
+// fishPaintWeightFor 返回鱼群设置层对指定鱼在当前落点的权重系数：
 // 返回值 = 0 表示这条鱼在此不出；-1 表示没有配置（调用方保持原权重）。
 // weight 是 1..该图预设上限（loc_fish.catches 最大值，后台 FishPaintWeightLimit 给出），
 // 直接作为相对权重乘子（同一水域各鱼之间按值竞争，越高越多）。上限只取预设的最大值，
 // 不照搬预设权重的分布。
-// fishPaintDepthM 返回画笔层判定用的水深（米）与是否已知。
+// fishPaintDepthM 返回鱼群设置层判定用的水深（米）与是否已知。
 // 只认客户端钓深 c.depthCM（厘米 /100 转米）和图一毫米真源 measuredWaterDepthM；
 // spotEnv.DepthM 是坐标哈希模拟值，禁止作水层判据。
 func fishPaintDepthM(c fishRollContext) (float64, bool) {
@@ -85,10 +85,10 @@ func fishPaintWeightFor(p store.FishPaint, c fishRollContext) float64 {
 	return paint.WeightAt(p, known, depthM)
 }
 
-// applyFishPaint 把画笔分布作为逐鱼权重覆盖层作用到候选上：
-// 配置了画笔的鱼，权重 = 画笔值（global 全图 / deep 达水深阈值 / area 落点格权重）；
+// applyFishPaint 把鱼群设置分布作为逐鱼权重覆盖层作用到候选上：
+// 配置了鱼群设置的鱼，权重 = 鱼群设置值（global 全图 / deep 达水深阈值 / area 落点格权重）；
 // 没配置的鱼保持原权重不变。权重 0 的鱼剔除。
-// 返回 (keys, wts, changed)；changed=false 表示没有任何鱼配了画笔，调用方什么都不用做。
+// 返回 (keys, wts, changed)；changed=false 表示没有任何鱼配了鱼群设置，调用方什么都不用做。
 func (s *Server) applyFishPaint(ctx context.Context, statLoc string, keys []string, wts []float64, c fishRollContext) ([]string, []float64, bool) {
 	paints := s.fishPaintFor(ctx, statLoc)
 	if len(paints) == 0 {

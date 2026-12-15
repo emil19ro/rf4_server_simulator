@@ -47,7 +47,7 @@
 
 - ✅ 管理接口走 JWT，由 launcher 内嵌的 Control Deck 调用；游戏协议侧不注册任何管理命令。
   - ❌ 把开关、调参、封禁挂到游戏协议里 → 客户端可见即可伪造，等于越权入口。
-- ✅ 生态编辑器 PR-2 新增 5 条路由（4 写 + 1 读，JWT 保护，来自 `paint` mod）：4 写为 `POST /api/fish/paint/boost-base`、`POST /api/fish/paint/rarity`、`POST /api/fish/paint/group`、`POST /api/fish/paint/fixed-points`；1 读为 `GET /api/fish/paint/fixed-points`（只读，不写库也不推送）。旧路由全部保留，前端切换在后续阶段。写入后推 `{"op":"invalidate_fish_paint","loc":...}` 只失效画笔/倍率缓存，不触发活跃区重掷。
+- ✅ 生态编辑器 PR-2 新增 5 条路由（4 写 + 1 读，JWT 保护，来自 `paint` mod）：4 写为 `POST /api/fish/paint/boost-base`、`POST /api/fish/paint/rarity`、`POST /api/fish/paint/group`、`POST /api/fish/paint/fixed-points`；1 读为 `GET /api/fish/paint/fixed-points`（只读，不写库也不推送）。旧路由全部保留，前端切换在后续阶段。写入后推 `{"op":"invalidate_fish_paint","loc":...}` 只失效鱼群设置/倍率缓存，不触发活跃区重掷。
 
 ## 5. 钩型配置与静态库边界
 

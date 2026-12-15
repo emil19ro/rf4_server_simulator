@@ -52,7 +52,7 @@ func (d *DB) FishActiveBoostsFor(ctx context.Context, loc string) (map[string]Fi
 	return out, rows.Err()
 }
 
-// FishActiveBoostInfoFor 读取单条倍率的来源分档，供画笔页区分「默认分档」与
+// FishActiveBoostInfoFor 读取单条倍率的来源分档，供生态编辑器区分「默认分档」与
 // 「手动改过」：没有热点区时默认显示倍率 1，但手改过的值要照常显示、照常计算。
 func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (boost float64, rarityClass int64, source string, found bool) {
 	var override int64
@@ -81,7 +81,7 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 	return boost, rarityClass, autoFishActiveBoostSource, true
 }
 
-// SetFishActiveBoost 写入/更新单条 (水域,鱼种) 的活跃倍率，供后台画笔逐鱼编辑。
+// SetFishActiveBoost 写入/更新单条 (水域,鱼种) 的活跃倍率，供后台生态编辑器逐鱼编辑。
 func (d *DB) SetFishActiveBoost(ctx context.Context, loc, fishKey string, boost float64, rarityClass int64, source string) error {
 	_, err := d.SQL.ExecContext(ctx,
 		`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
@@ -100,7 +100,7 @@ func (d *DB) FishActiveBoostFor(ctx context.Context, loc, fishKey string) (float
 }
 
 // UpdateFishActiveBoostValue 只改倍率值，保留已有 rarity_class 分档标签。
-// 生态化热点区里倍率是聚团强度，后台画笔页逐鱼手改时调用：既有行保留分档，
+// 生态化热点区里倍率是聚团强度，后台生态编辑器逐鱼手改时调用：既有行保留分档，
 // 缺失行按默认分档 4 落库。避免手改倍率把稀有度分档冲成错误值。
 func (d *DB) UpdateFishActiveBoostValue(ctx context.Context, loc, fishKey string, boost float64, source string) error {
 	rarityClass := int64(4)
@@ -193,7 +193,7 @@ func (d *DB) defaultBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string
 	return baitfirst.DefaultHotspotBoost(base, baitfirst.DielCurveSum(curve)), rarityClass
 }
 
-// refreshAutoFishActiveBoostTx 按当前画笔权重和昼夜曲线刷新一条自动倍率。
+// refreshAutoFishActiveBoostTx 按当前鱼群设置权重和昼夜曲线刷新一条自动倍率。
 // 后台手改过的行 source 不是 fish_config_all*，必须保持原值。
 func (d *DB) refreshAutoFishActiveBoostTx(ctx context.Context, tx *sql.Tx, loc, fishKey string, weight float64) error {
 	// 与启动时全量重算、逐鱼重算同一口径：普通档基础值取 tunable/逐鱼 boost_base，

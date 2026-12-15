@@ -1,4 +1,4 @@
-// Package paint 是「鱼群画笔 / 水域画笔」编辑器的自包含实现。
+// Package paint 是「鱼群设置 / 水域标记」编辑器的自包含实现。
 //
 // 本包不依赖 rf4server、不碰数据库、不读 tunables：只定义领域类型、纯算法、
 // 编辑器服务与 HTTP handler。服务端原生代码只需实现 Deps 接口并注册路由，
@@ -18,7 +18,7 @@ import (
 // 不是 ×100 厘米刻度，也不是真实水深（真源只有图一毫米网格）。
 const WaterDepthMaxM = 255.0
 
-// FishPaint 是一条鱼在某水域的画笔配置。
+// FishPaint 是一条鱼在某水域的鱼群设置。
 // mode: global 全域 / deep 深水 / area 深度带区域。
 // PR-4 起活动区只由 DepthBands 表达，热区只由 FixedPoints 几何表达；
 // 活动区与热区只由上述新字段表达。
@@ -134,7 +134,7 @@ type FishBoost struct {
 	Source string  `json:"source,omitempty"`
 }
 
-// WaterCell 是画笔页手动标出的一个 8m 水域细格。
+// WaterCell 是生态编辑器手动标出的一个 8m 水域细格。
 // Kind: river / sea / pond / dead；Depth 是编辑器米制刻度 0~255（float64，精度到厘米），
 // 不是真实水深（真源只有图一毫米网格），也不是 ×100 厘米刻度。
 type WaterCell struct {
@@ -159,13 +159,13 @@ const (
 	// 只约束一次写入的固定点数量，不影响人工在宿主半径内逐个输入。
 	// 999 是审核收紧后的口径（原 2000）：三处引用（handler/service/Validate）同判自动生效。
 	MaxHotspots = 999
-	// PaintWeightCap 是画笔页基础权重输入框与格子权重的统一上限（2026-12-02 拍板）。
+	// PaintWeightCap 是生态编辑器基础权重输入框与格子权重的统一上限（2026-12-02 拍板）。
 	// 仍保留 AbsMaxWeight 作为结构体反序列化的粗安全网，业务写入以本上限为准。
 	PaintWeightCap = 199
 	AbsMaxWeight   = 5000
 )
 
-// Validate 校验画笔配置结构，并就地归一化空白值与水深缺省值。
+// Validate 校验鱼群设置结构，并就地归一化空白值与水深缺省值。
 func (p *FishPaint) Validate() error {
 	p.Loc = strings.TrimSpace(p.Loc)
 	p.FishKey = strings.TrimSpace(p.FishKey)

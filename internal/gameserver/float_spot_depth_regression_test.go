@@ -4,7 +4,7 @@ import "testing"
 
 // 真源（图一毫米网格）未命中时，不能把 spotEnv.DepthM 覆盖成 0：
 // spotEnv.DepthM 是 fishSpotEnvironmentFor 生成的哈希模拟值（Known=true），
-// 清零会让它变成「已知但水深为 0」，下游（鱼猎窝料、声呐、画笔深度门）拿到假值。
+// 清零会让它变成「已知但水深为 0」，下游（鱼猎窝料、声呐、鱼群深度门）拿到假值。
 // measuredWaterDepthM 保持 0 表示真源未知，这条语义不变。
 func TestPrepareFishRollRuntimeKeepsHashDepthWhenCastSourceMisses(t *testing.T) {
 	s, _ := newStaticRigTestServer(t)

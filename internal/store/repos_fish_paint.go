@@ -12,7 +12,7 @@ import (
 	"rf4server/internal/ecology/paint"
 )
 
-// 鱼群画笔的领域类型、校验与热点几何算法全部封装在 rf4server/internal/ecology/paint。
+// 鱼群设置的领域类型、校验与热点几何算法全部封装在 rf4server/internal/ecology/paint。
 // 这里只保留 SQLite 读写，类型用别名保持旧调用方源码兼容。
 type FishPaint = paint.FishPaint
 
@@ -41,7 +41,7 @@ func decodeFixedPoints(raw string, shared bool) []paint.FixedPoint {
 }
 
 // FishPaintWeightLimit 返回该水域修复权重表中的最大预设值，仅作数据参考：
-// 2026-12-02 起画笔写入上限统一为 paint.PaintWeightCap（199），预设只决定新配置初值。
+// 2026-12-02 起鱼群设置权重上限统一为 paint.PaintWeightCap（199），预设只决定新配置初值。
 func (d *DB) FishPaintWeightLimit(ctx context.Context, loc string) int {
 	var w int
 	if err := d.SQL.QueryRowContext(ctx, `SELECT MAX(weight) FROM brush_weight_preset WHERE loc=?`, loc).Scan(&w); err == nil && w > 0 {
@@ -83,7 +83,7 @@ func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
 	return out
 }
 
-// ListFishPaint 按水域取全部画笔配置。
+// ListFishPaint 按水域取全部鱼群设置。
 // 读整行（含固定点/共享点/偏爱水深/深度带），窄写入口看不见这几列，
 // 若 SELECT 漏列，读侧会把库内几何当成空，写回时会被抹掉。
 func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error) {
@@ -227,7 +227,7 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	return tx.Commit()
 }
 
-// ReplaceFishPaintLoc 在一个事务里整图替换画笔配置，供 JSON 导入使用。
+// ReplaceFishPaintLoc 在一个事务里整图替换鱼群设置，供 JSON 导入使用。
 func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPaint, boosts map[string]FishBoost, who string) error {
 	now := float64(time.Now().UnixNano()) / 1e9
 	weights := make(map[string]float64, len(rows))
@@ -424,7 +424,7 @@ func (d *DB) DeleteFishPaint(ctx context.Context, loc, fishKey string) error {
 	return tx.Commit()
 }
 
-// ClearFishPaintLoc 清空整张地图的画笔配置（后台「清空此图」用）。
+// ClearFishPaintLoc 清空整张地图的鱼群设置（后台「清空此图」用）。
 func (d *DB) ClearFishPaintLoc(ctx context.Context, loc string) error {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
@@ -472,7 +472,7 @@ func (d *DB) FishPaintGroupKeys(ctx context.Context, loc, group, exclude string)
 	return keys, rows.Err()
 }
 
-// SetFishPaintZoneEnabled 只切换一条鱼的活跃区总开关，不碰其它画笔字段。
+// SetFishPaintZoneEnabled 只切换一条鱼的活跃区总开关，不碰其它鱼群设置字段。
 func (d *DB) SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool) error {
 	_, err := d.SQL.ExecContext(ctx,
 		`UPDATE fish_paint SET zone_enabled=? WHERE loc=? AND fish_key=?`,

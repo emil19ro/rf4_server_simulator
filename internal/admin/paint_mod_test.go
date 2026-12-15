@@ -14,7 +14,7 @@ import (
 	"rf4server/internal/logging"
 )
 
-// 解耦回归：画笔前端由 rf4server/internal/ecology/paint 提供，原生 web/ 里只剩一行 shim；
+// 解耦回归：生态编辑器前端由 rf4server/internal/ecology/paint 提供，原生 web/ 里只剩一行 shim；
 // API handler 同样来自 mod，原生只负责认证包装与路由注册。
 func TestPaintModWiring(t *testing.T) {
 	db := testDB(t)

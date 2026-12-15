@@ -173,7 +173,7 @@ type fishPointWeight struct {
 	inHotspot      bool // 落点命中激活热点
 }
 
-// 按名册顺序保留每条有效基础权重，分母只计画笔覆盖后、热点折算前的权重。
+// 按名册顺序保留每条有效基础权重，分母只计鱼群设置覆盖后、热点折算前的权重。
 func (pt *fishPointContext) computeWeights(x, z float64) ([]fishPointWeight, float64) {
 	weights := make([]fishPointWeight, 0, len(pt.roster))
 	denomKeys := make([]string, 0, len(pt.roster))

@@ -24,10 +24,10 @@ func (e *APIError) Error() string { return e.Msg }
 func bad(msg string) error   { return &APIError{Code: 400, Msg: msg} }
 func failed(err error) error { return &APIError{Code: 500, Msg: err.Error()} }
 
-// Deps 是服务端原生代码与画笔 mod 的唯一接口面。
-// 原生侧只需把这些方法委托给现有 store/队列即可，不需要感知任何画笔算法。
+// Deps 是服务端原生代码与生态编辑器 mod 的唯一接口面。
+// 原生侧只需把这些方法委托给现有 store/队列即可，不需要感知任何编辑算法。
 type Deps interface {
-	// 鱼群画笔
+	// 鱼群设置
 	ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 	FishPaintWeightLimit(ctx context.Context, loc string) int
 	FishPaintPresets(ctx context.Context, loc string) map[string]int
@@ -48,7 +48,7 @@ type Deps interface {
 	FishPaintGroupKeys(ctx context.Context, loc, group, exclude string) ([]string, error)
 	SetFishPaintZoneEnabled(ctx context.Context, loc, fishKey string, enabled bool) error
 
-	// 水域画笔
+	// 水域标记
 	ListFishWaterCells(ctx context.Context, loc string) ([]WaterCell, error)
 	ReplaceFishWaterCells(ctx context.Context, loc string, cells []WaterCell) error
 	// 水域更新后裁剪全域鱼落在水外的热点格
@@ -100,7 +100,7 @@ type Service struct{ Deps Deps }
 
 func NewService(d Deps) *Service { return &Service{Deps: d} }
 
-// ListPaint 返回该水域全部画笔配置与权重上限/预设。
+// ListPaint 返回该水域全部鱼群设置与权重上限/预设。
 func (sv *Service) ListPaint(ctx context.Context, loc string) (map[string]any, error) {
 	rows, err := sv.Deps.ListFishPaint(ctx, loc)
 	if err != nil {
@@ -114,7 +114,7 @@ func (sv *Service) ListPaint(ctx context.Context, loc string) (map[string]any, e
 }
 
 // ListBoosts 一次性返回本水域每条已配置鱼的热点倍率与来源。
-// 画笔页在加载时取回，用来在涂热点/改倍率前即时校验「非热点格不低于 1」。
+// 生态编辑器在加载时取回，用来在涂热点/改倍率前即时校验「非热点格不低于 1」。
 func (sv *Service) ListBoosts(ctx context.Context, loc string) map[string]any {
 	out := map[string]any{}
 	rows, err := sv.Deps.ListFishPaint(ctx, loc)
@@ -198,7 +198,7 @@ func (sv *Service) checkBoostFloorOnActivate(ctx context.Context, loc, fishKey s
 	return nil
 }
 
-// hotspotFloorMaxBoost 在一条鱼当前画笔配置下，算出保证非热点格折算后权重
+// hotspotFloorMaxBoost 在一条鱼当前鱼群设置下，算出保证非热点格折算后权重
 // 不低于 1 的最大倍率。与判鱼 hotspotActivityOf、前端 hotspotFloorInfo 三处同口径：
 // 热点面积走 ActiveHotspotArea（0.5 m 并集采样），活动区走 FishActivityArea，
 // 权重各乘 p.Weight，minCold 也等于 p.Weight（所有格权重相同）。
@@ -504,7 +504,7 @@ func (sv *Service) SetGroup(ctx context.Context, loc, fishKey, group, actor stri
 	}
 	p := sv.findPaint(ctx, loc, fishKey)
 	if p == nil {
-		return nil, bad("该鱼还没有画笔配置: " + fishKey)
+		return nil, bad("该鱼还没有鱼群设置: " + fishKey)
 	}
 	oldGroup := strings.TrimSpace(p.Group)
 	if oldGroup == group {
@@ -586,7 +586,7 @@ func (sv *Service) warnHotspotWater(ctx context.Context, p *FishPaint) []string 
 	return []string{"热点中心落在已涂水域之外（不影响保存）: " + formatPoints(outside)}
 }
 
-// SavePaint 保存一条鱼的画笔配置，并按分组规则同步同科鱼的活跃区模式与固定点位。
+// SavePaint 保存一条鱼的鱼群设置，并按分组规则同步同科鱼的活跃区模式与固定点位。
 // 除落库外还做三件兼容期保护：
 //  1. 水深活动带/偏爱水深为空时回填库内旧值，全新鱼按本图活跃水层换算默认值；
 //  2. 同科临时热点不随前端 JSON 上送，科组未变则继承库内副本；
@@ -754,7 +754,7 @@ func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enab
 	if enabled {
 		p = sv.findPaint(ctx, loc, fishKey)
 		if p == nil {
-			return nil, bad("该鱼还没有画笔配置")
+			return nil, bad("该鱼还没有鱼群设置")
 		}
 		// 护栏函数都先看 ZoneEnabled，存库里是关闭态会直接短路；
 		// 先用"即将启用"的配置副本算，但封顶被拒时不写 zone_enabled。
@@ -773,7 +773,7 @@ func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enab
 	// 不会出现"开关已开、休眠未落库"的越权态；若开关写失败，最多留下已休眠但未启用，安全。
 	// 跨调用无事务，二选一：反过来先开开关会更糟（超限倍率被激活但休眠没落库）。
 	// 极端失败下允许 active 先于 zone_enabled 为真（库里 active:true / zone_enabled:0，
-	// 即 N1 的反方向瞬时窗口）；这是可接受的降级态，下次保存画笔 refreshFixedPoints 自动纠正。
+	// 即 N1 的反方向瞬时窗口）；这是可接受的降级态，下次保存鱼群设置 refreshFixedPoints 自动纠正。
 	if enabled && len(slept) > 0 {
 		if err := sv.persistHotspotDormancy(ctx, loc, fishKey, actor, p); err != nil {
 			return nil, failed(err)
@@ -879,7 +879,7 @@ func (sv *Service) GetBoost(ctx context.Context, loc, fishKey string) (float64, 
 	return b, ok
 }
 
-// GetBoostInfo 连同来源一起返回，供画笔页区分默认分档与手改值：
+// GetBoostInfo 连同来源一起返回，供生态编辑器区分默认分档与手改值：
 // 没有热点区时对默认分档显示倍率 1，手改过的值照常显示、照常参与计算。
 func (sv *Service) GetBoostInfo(ctx context.Context, loc, fishKey string) (float64, string, bool) {
 	return sv.Deps.FishBoostFor(ctx, strings.TrimSpace(loc), strings.TrimSpace(fishKey))
@@ -969,7 +969,7 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 	// 对本 loc 有生效几何且热点开着的鱼重算一次（复用上面替换后的 clean，不逐鱼查水纹）。
 	// 只置休眠、不自动唤醒：扩水后已休眠的点保持休眠，需前端手动激活（既定设计）。
 	if paints, err := sv.Deps.ListFishPaint(ctx, loc); err != nil {
-		sv.Deps.Warn("读鱼画笔失败，水域变更后热点预算未重算", "loc", loc, "err", err)
+		sv.Deps.Warn("读鱼鱼群设置失败，水域变更后热点预算未重算", "loc", loc, "err", err)
 	} else {
 		for i := range paints {
 			p := &paints[i]
@@ -1067,7 +1067,7 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	}
 	p := sv.findPaint(ctx, loc, fishKey)
 	if p == nil {
-		return nil, nil, bad("该鱼还没有画笔配置: " + fishKey)
+		return nil, nil, bad("该鱼还没有鱼群设置: " + fishKey)
 	}
 	if len(points) > 0 && !p.ZoneEnabled {
 		return nil, nil, bad("该鱼热点区已关闭，先打开热点开关再写固定点")
@@ -1194,7 +1194,7 @@ func (sv *Service) clampRadiusToMap(ctx context.Context, p *FishPaint) {
 	}
 }
 
-// refreshFixedPoints 保存画笔配置前按「热点开关 + 未休眠 + 半径有效」重算 Active。
+// refreshFixedPoints 保存鱼群设置前按「热点开关 + 未休眠 + 半径有效」重算 Active。
 // 自身点与同科临时点都写 JSON 且 Active 参与去重键，两处必须同规则刷新。
 func (sv *Service) refreshFixedPoints(p *FishPaint) {
 	for i := range p.FixedPoints {

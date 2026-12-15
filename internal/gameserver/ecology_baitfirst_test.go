@@ -247,7 +247,7 @@ func TestFishActiveBoostCachePreservesManualValue(t *testing.T) {
 	if err := db.SaveFishPaint(context.Background(), &p, "test"); err != nil {
 		t.Fatal(err)
 	}
-	// 后台手改行直接读库，不按画笔权重覆盖；自动行会在画笔/生态更新时刷新。
+	// 后台手改行直接读库，不按鱼群设置权重覆盖；自动行会在鱼群设置/生态更新时刷新。
 	if _, err := db.SQL.Exec(`INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
 		VALUES(?,?,9,4,'admin',0)
 		ON CONFLICT(loc,fish_key) DO UPDATE SET boost=9, rarity_class=4, source='admin'`, p.Loc, p.FishKey); err != nil {

@@ -1,6 +1,6 @@
 package paint
 
-// 画笔配置的本地 JSON 导入/导出：把一张地图的完整画笔配置写成文件，
+// 生态编辑器配置的本地 JSON 导入/导出：把一张地图的完整配置写成文件，
 // 放在与纸地图贴图（ref/paper_maps/）同级的 ref/fish_paint/ 与
 // ref/water_paint/ 下，便于玩家之间传递地图配置。
 //
@@ -26,7 +26,7 @@ const (
 	maxBundleRows     = 2000
 )
 
-// FishBundle 是一张地图的全部鱼群画笔信息。
+// FishBundle 是一张地图的全部鱼群设置信息。
 // 热区在每行的 zone_fixed_points / zone_shared_points 中，活动区由 zone_depth_bands 表达。
 // v1/v2 老包里的 cells / zone_cells / zone_points / global_zone / active_zones
 // 字段未知，读入时由 encoding/json 直接忽略，不再写回。
@@ -209,7 +209,7 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		return nil, bad("参数错误：空配置")
 	}
 	if b.Format != FishBundleFormat {
-		return nil, bad("这不是鱼群画笔导出的 JSON（format 不匹配）")
+		return nil, bad("这不是鱼群设置导出的 JSON（format 不匹配）")
 	}
 	if b.Version != BundleVersion {
 		return nil, bad("不支持的配置版本: " + strconv.Itoa(b.Version))
@@ -281,7 +281,7 @@ func (sv *Service) ImportWaterBundle(ctx context.Context, b *WaterBundle, loc, a
 		return nil, bad("参数错误：空配置")
 	}
 	if b.Format != WaterBundleFormat {
-		return nil, bad("这不是水域画笔导出的 JSON（format 不匹配）")
+		return nil, bad("这不是水域标记导出的 JSON（format 不匹配）")
 	}
 	if b.Version != BundleVersion {
 		return nil, bad("不支持的配置版本: " + strconv.Itoa(b.Version))

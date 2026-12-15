@@ -96,7 +96,7 @@ test('ecology views and diagnostics translate every locale while retaining exter
       await page.locator('.zmap-viewbar').getByRole('button', { name: text[key], exact: true }).click();
       await assertLocalizedUI(page, rawText);
     }
-    // 水域只读：画笔/保存不出现，工具栏不留 null 文本，读数只取服务端 depth=137。
+    // 水域只读：鱼群设置/保存不出现，工具栏不留 null 文本，读数只取服务端 depth=137。
     assert.equal(await page.locator('.zmap-brush').isVisible(), false);
     assert.equal(await page.locator('.zmap-actions').count(), 0);
     assert.equal(await page.locator('.zmap-viewbar').getByRole('button', { name: text['admin.bait.save_5'], exact: true }).isVisible(), false);

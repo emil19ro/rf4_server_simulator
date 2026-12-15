@@ -2,7 +2,7 @@ package baitfirst
 
 import "math"
 
-// 权重参数精度：后台画笔按两位小数显示与填写，零和折算也收敛到这一位。
+// 权重参数精度：后台生态编辑器按两位小数显示与填写，零和折算也收敛到这一位。
 const ClusterPrecision = 0.01
 
 func round2(v float64) float64 {
