@@ -52,6 +52,7 @@ type fishQueryRegions struct {
 	worldBounds                       [4]float64
 	minCellX, minCellZ, width, height int
 	waterFiltered                     bool
+	waterFromStore                    bool
 	// zones 是该水域的区域固定鱼种名册；cells 记录每个区域代表点的世界坐标
 	// （与 fishArea 用的格角同源），供区域评分乘名册系数。
 	zones []store.FishZone

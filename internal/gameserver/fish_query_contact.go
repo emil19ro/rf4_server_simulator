@@ -35,8 +35,8 @@ func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 
 const fishQueryHelp = "发送：鱼名 [地图]\n例如：河鲈；河鲈 下通古斯卡河。\n鱼名支持拼音前缀，如“圆腹”或“yuanfu”；多种匹配直接取第一种。\n默认当前地图，按路亚、手杆、底钓分组推荐，每组最多三条方案（区域、鱼饵和钓法）。仅支持已核对坐标的地图；按当前条件估算理论条/小时，不含客户端等待、非实际鱼获。\n查询一般很快；复杂地图请预留约3秒，结果通过个人消息返回。\n\n" +
 	"计算说明：单竿、单饵无窝料，先粗筛区域再配饵，不保证全图最优。区域估算不逐点计算水深、底质和水流。\n" +
-	"水陆说明：有本图数据时做中心与四角五点粗筛，任一点有水即保留；混合格可能含陆地，不保证可达。缺少本图数据时未排除陆地。\n" +
-	"可达说明：有本图水域数据时，区域只保证格内有水；缺少本图水域数据时未排除陆地。两种情况都不保证人能走到岸边或抛得到；无路、无桥、不能涉水的地方到不了。回复里的距离是按最近一次位置上报算的直线距离与地图坐标差，不是路线，也不是可达承诺。\n" +
+	"水陆说明：优先用中心与四角五点粗筛，缺表时依次参考本图水域标记和渔获落点。混合格可能含陆地。\n" +
+	"可达说明：有本图水域数据时，区域只表示格内有水域依据；水域数据不足时不推荐区域。区域不保证人能走到岸边或抛得到；无路、无桥、不能涉水的地方到不了。回复里的距离是按最近一次位置上报算的直线距离与地图坐标差，不是路线，也不是可达承诺。\n" +
 	"理论速率不含客户端等待、占竿、搏鱼、收鱼、重抛及落水就位保护，不是实际鱼获或未来一小时预测。"
 const fishQueryBudget = 3 * time.Second
 const fishQueryTimeoutReply = "查询超时（计算预算3秒），请稍后重试。"
@@ -150,6 +150,7 @@ func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, 
 	lines := []string{result.Plans[0].MapName + " · " + fishName}
 	reference := ""
 	uniform := false
+	unknownWater := false
 	missingFamily := false
 	for _, family := range fishQueryFamilyRenderOrder {
 		plans := make([]FishQueryPlan, 0, fishQueryPlansPerFamily)
@@ -180,7 +181,9 @@ func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, 
 				bait = fmt.Sprintf("%s（同效饵 %d 个）", bait, plan.EquivalentBaits)
 			}
 			lines = append(lines, fmt.Sprintf("%d. %s · %s · 理论 %.2f条/小时", i+1, bait, method, plan.TheoreticalPerHour))
-			if plan.Region != nil {
+			if plan.Region != nil && !result.WaterFiltered {
+				unknownWater = true
+			} else if plan.Region != nil {
 				lines = append(lines, "   "+formatFishQueryRegion(*plan.Region))
 				if ref.ok && playerLevel != "" && plan.Map == playerLevel {
 					if offset, ok := formatFishQueryPlayerOffset(*plan.Region, ref); ok {
@@ -206,6 +209,9 @@ func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, 
 	}
 	if reference != "" {
 		lines = append(lines, "攻略参考点："+reference+"（未参与概率计算）")
+	}
+	if unknownWater {
+		lines = append(lines, "本图水域数据不足，暂不推荐区域，仅供选饵和钓法参考。")
 	}
 	if uniform {
 		lines = append(lines, "鱼群分布未开启，不推荐区域。")

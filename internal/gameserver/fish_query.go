@@ -300,7 +300,9 @@ func (s *Server) QueryFish(ctx context.Context, req FishQueryRequest) (*FishQuer
 	response.Notes = []string{"理论条/小时 = 3600 × 单次目标鱼概率 ÷ 平均判鱼间隔；单竿、单饵无窝料，按当前条件折算，不是官服概率或未来一小时预测。不含客户端等待、占竿、搏鱼、收鱼、重抛及落水就位保护，非实际鱼获。", "只查指定地图、当前时段，比较天然饵及拟饵各最多24组与代表钓法；不是全饵、全天候最优解。", "海图比较最多6个有依据的落点，假设已上船；内陆默认岸钓。"}
 	if maps[0].regions != nil {
 		response.Notes = append(response.Notes, "区域范围采用游戏显示坐标，左闭右开；代表鱼饵落入的区域，不是角色站位或指定落点。忽略局部水深、底质、水流和结构，实际落点概率会有差异。")
-		if response.WaterFiltered {
+		if maps[0].regions.waterFromStore {
+			response.Notes = append(response.Notes, "仅保留本图水域标记或渔获落点所在的区域，不保证整格有水或岸边可达。")
+		} else if response.WaterFiltered {
 			response.Notes = append(response.Notes, "已按中心与四角五点做水陆粗筛；任一点有水即保留，混合格仍可能含陆地，不保证可达。")
 		} else if maps[0].regions.enabled {
 			response.Notes = append(response.Notes, "缺少本图水陆数据，未排除陆地，不保证可达。")

@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+
+	"rf4server/internal/ecology/paint"
 )
 
 var errFishQueryWaterInvalid = errors.New("水陆数据无效，请重新生成并重启游戏服务")
@@ -122,10 +125,65 @@ func (g *fishQueryRegions) filterWater(grid *fishQueryWaterGrid) error {
 			return fmt.Errorf("%w: 地图裁剪范围已变化", errFishQueryWaterInvalid)
 		}
 	}
+	g.keepWaterAreas(grid.Samples)
+	return nil
+}
+
+// 缺少本图五点表时，优先使用管理员标记的水域。默认安装只有内置鱼群，
+// 只取有实际渔获记录的落饵点作为水域证据，不能把任意手绘热点当成水面。
+// 所有鱼种的记录只证明该格有水，目标鱼是否出现仍由原有评分决定。
+func (s *Server) filterQueryWater(ctx context.Context, loc string, g *fishQueryRegions) error {
+	water, err := s.DB.ListFishWaterCells(ctx, loc)
+	if err != nil {
+		return err
+	}
+	samples := make([]int, len(g.areas))
+	b := g.worldBounds
+	found := false
+	mark := func(x, z float64) {
+		if !validFishQueryCoordinate(x) || !validFishQueryCoordinate(z) || x < b[0] || z < b[1] || x >= b[2] || z >= b[3] {
+			return
+		}
+		ix := int(math.Floor(x/fishQueryAreaSize)) - g.minCellX
+		iz := int(math.Floor(z/fishQueryAreaSize)) - g.minCellZ
+		samples[ix*g.height+iz] = 1
+		found = true
+	}
+	if len(water) > 0 {
+		for _, c := range water {
+			if c.Depth > 0 {
+				mark((float64(c.GX)+0.5)*paint.CellM, (float64(c.GZ)+0.5)*paint.CellM)
+			}
+		}
+	} else {
+		rows, err := s.DB.ListFishPaint(ctx, loc)
+		if err != nil {
+			return err
+		}
+		for _, p := range rows {
+			if !p.Enabled || !p.ZoneEnabled {
+				continue
+			}
+			for _, pt := range p.FixedPoints {
+				if pt.Source == "catch_table" && pt.Active && !pt.Dormant && pt.XPresent && pt.ZPresent {
+					mark(pt.X, pt.Z)
+				}
+			}
+		}
+	}
+	if !found {
+		return nil
+	}
+	g.keepWaterAreas(samples)
+	g.waterFromStore = true
+	return nil
+}
+
+func (g *fishQueryRegions) keepWaterAreas(samples []int) {
 	areas := make([]string, 0, len(g.areas))
 	bounds := make([]FishQueryRegion, 0, len(g.bounds))
 	cells := make([][2]float64, 0, len(g.cells))
-	for i, sample := range grid.Samples {
+	for i, sample := range samples {
 		if sample != 0 {
 			areas = append(areas, g.areas[i])
 			bounds = append(bounds, g.bounds[i])
@@ -135,5 +193,4 @@ func (g *fishQueryRegions) filterWater(grid *fishQueryWaterGrid) error {
 	g.areas, g.bounds, g.cells = areas, bounds, cells
 	g.scanned = len(areas)
 	g.waterFiltered = true
-	return nil
 }

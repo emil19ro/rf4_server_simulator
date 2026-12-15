@@ -405,12 +405,16 @@ func TestFishQueryVerifiedMapQueries(t *testing.T) {
 				}
 			}
 			if mapKey == "level_011_ladoga_02" {
+				// 岛图原点为 -500，负世界坐标的水域格也须按原网格投影到地图。
+				if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,depth) VALUES('rules-test',-3,-4,1)`); err != nil {
+					t.Fatal(err)
+				}
 				if err := db.SetPlayerLocation(t.Context(), uid, mapKey, mapKey, 11); err != nil {
 					t.Fatal(err)
 				}
 				for _, query := range []string{"常见拟鲤 " + mapKey, "常见拟鲤"} {
 					reply := s.fishQueryReply(t.Context(), &Session{Srv: s, Userid: uid}, query)
-					if strings.Contains(reply, "不支持") || !strings.Contains(reply, "区域 ") {
+					if strings.Contains(reply, "不支持") || !strings.Contains(reply, "区域 92:92～100:100") {
 						t.Fatalf("islands query=%s reply=%s", query, reply)
 					}
 				}
@@ -541,7 +545,7 @@ func TestFishQueryLadogaIslandsCoordinates(t *testing.T) {
 }
 
 func TestFishQueryReplyRegionRange(t *testing.T) {
-	result := &FishQueryResponse{Plans: []FishQueryPlan{{MapName: "下通古斯卡河", BaitName: "蚯蚓", RigName: rigNameForType(1), Chance: .183, TheoreticalPerHour: 65.88,
+	result := &FishQueryResponse{WaterFiltered: true, Plans: []FishQueryPlan{{MapName: "下通古斯卡河", BaitName: "蚯蚓", RigName: rigNameForType(1), Chance: .183, TheoreticalPerHour: 65.88,
 		RigType: 1, CoordinateKind: "inland_region", Region: &FishQueryRegion{MinX: 80, MinZ: 96, MaxX: 88, MaxZ: 104}}}}
 	reply := formatFishQueryReply("河鲈", result)
 	if !strings.Contains(reply, "80:96～88:104（上限不含）") || !strings.Contains(reply, "蚯蚓 · 浮钓 · 理论 65.88条/小时") || !strings.Contains(reply, "理论速率不计搏鱼、收鱼时间。") || strings.Contains(reply, "世界落点") || strings.Contains(reply, "攻略") {

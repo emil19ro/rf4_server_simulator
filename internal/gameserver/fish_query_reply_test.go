@@ -92,7 +92,7 @@ func TestFishQueryPlayerOffsetUsesMapCoordinateScale(t *testing.T) {
 }
 
 func TestFishQueryReplyOffsetOnlyForSameMapWithPosition(t *testing.T) {
-	result := &FishQueryResponse{Plans: []FishQueryPlan{{
+	result := &FishQueryResponse{WaterFiltered: true, Plans: []FishQueryPlan{{
 		Map: "level_016_yama", MapName: "亚马河", BaitName: "亮片", RigType: 5, RigName: "路亚",
 		CoordinateKind: "inland_region", Region: &FishQueryRegion{MinX: 80, MinZ: 96, MaxX: 88, MaxZ: 104},
 	}}}
@@ -117,7 +117,7 @@ func TestFishQueryReplyOffsetOnlyForSameMapWithPosition(t *testing.T) {
 }
 
 func TestFishQueryHelpStatesReachabilityLimit(t *testing.T) {
-	for _, detail := range []string{"有本图水域数据时", "只保证格内有水", "缺少本图水域数据时未排除陆地", "不保证人能走到岸边", "不是路线"} {
+	for _, detail := range []string{"有本图水域数据时", "格内有水域依据", "水域数据不足时不推荐区域", "不保证人能走到岸边", "不是路线"} {
 		if !strings.Contains(fishQueryHelp, detail) {
 			t.Fatalf("帮助缺少可达性说明 %q：%s", detail, fishQueryHelp)
 		}

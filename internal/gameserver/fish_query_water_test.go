@@ -279,3 +279,50 @@ func TestFishQueryWaterIntegration(t *testing.T) {
 		}
 	}
 }
+
+func TestFishQueryFallbackWaterSources(t *testing.T) {
+	s, db := seedBaitWeightTest(t)
+	const level = "level_015_tunguska"
+	const uid = 1000001
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`UPDATE loc_alias SET alias=? WHERE alias='level_900_rules'`, level); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(t.Context(), "fish_distribution_enabled", "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	s.execAdminCmd(&AdminCommand{Op: "reload_tunables"})
+	query := func() *FishQueryResponse {
+		t.Helper()
+		result, err := s.QueryFish(t.Context(), FishQueryRequest{UID: uid, Fish: "c.roach", Map: level, Bait: "rule_worm", Grade: 1})
+		if err != nil || len(result.Plans) == 0 {
+			t.Fatalf("query: %+v %v", result, err)
+		}
+		return result
+	}
+	if got := formatFishQueryReply("拟鲤", query()); !strings.Contains(got, "水域数据不足") || strings.Contains(got, "上限不含") {
+		t.Errorf("无水域依据时仍推荐位置: %s", got)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO fish_paint(loc,fish_key,enabled,zone_enabled,zone_fixed_points_json) VALUES('rules-test','fixture',1,1,'[{"active":true,"source":"catch_table","x":142,"z":205,"px":130,"pz":190},{"active":true,"source":"catch_table","x":-9000,"z":205},{"active":true,"source":"manual","x":490,"z":45}]')`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(x, z float64) {
+		t.Helper()
+		r := query()
+		if !r.WaterFiltered || r.Regions != 1 {
+			t.Fatalf("水域候选数 %d, filtered=%v", r.Regions, r.WaterFiltered)
+		}
+		for _, p := range r.Plans {
+			if p.Region == nil || p.Region.MinX != x || p.Region.MinZ != z {
+				t.Fatalf("错位: %+v", p.Region)
+			}
+		}
+	}
+	check(24, 40)
+	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth) VALUES('rules-test',51,36,'river',2),('rules-test',50,60,'pond',0)`); err != nil {
+		t.Fatal(err)
+	}
+	check(80, 56)
+}

@@ -220,10 +220,12 @@ func (s *Server) fishQueryMaps(ctx context.Context, req FishQueryRequest, c fish
 				if err != nil {
 					return nil, err
 				}
-				if water != nil {
+				if water != nil && water.Maps[key] != nil {
 					if err := loc.regions.filterWater(water.Maps[key]); err != nil {
 						return nil, err
 					}
+				} else if err := s.filterQueryWater(ctx, statLoc, loc.regions); err != nil {
+					return nil, err
 				}
 			}
 			if err := loc.regions.shortlist(ctx, req.Fish, coarseWeights); err != nil {
