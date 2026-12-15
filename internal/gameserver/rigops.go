@@ -1483,40 +1483,7 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 	// 注：曾短暂实现过浮钓/沉底单钩「整包装填」（来源堆整包搬上钩），
 	// 被反编译证伪：客户端发丝族按子实例数量渲染并计重，整包上钩直接超重；
 	// 整包删源栈还会让第二根竿选不到同种饵。已回归官方的按挂饵方式数量拆分。
-	if opts.SplitStack && itemCat == catBait && s.stackCountOf(ctx, it) > 1 {
-		n := s.baitHookCount(ctx, parentGUID, it)
-		sourceGUID := itemGUID
-		g, srcRemoved := s.splitMountableChild(ctx, uid, parentGUID, itemGUID, n)
-		itemGUID = g
-		if srcRemoved != "" {
-			removed = append(removed, srcRemoved)
-			materialized = true
-		} else if itemGUID != sourceGUID {
-			// 来源堆留在背包：数量减了 n。客户端只按「新增/移除」更新背包
-			// 计数，这里同时提供新树（回包 f1）和回包后的移除+重加刷新。
-			if src, serr := s.DB.GetItemByGUID(ctx, sourceGUID); serr == nil && src != nil {
-				if t, terr := s.itemTree(ctx, src); terr == nil {
-					res.SourceGUID = sourceGUID
-					res.SourceTree = t
-					updated = append(updated, t)
-				}
-			}
-		}
-	} else if opts.SplitStack {
-		sourceGUID := itemGUID
-		itemGUID, _ = s.splitMountableChild(ctx, uid, parentGUID, itemGUID, 1)
-		if itemGUID != sourceGUID {
-			// 拆分把来源堆数量减一。客户端只按「新增/移除」更新背包计数，
-			// 这里同时提供新树（回包 f1）和回包后的移除+重加刷新。
-			if src, serr := s.DB.GetItemByGUID(ctx, sourceGUID); serr == nil && src != nil {
-				if t, terr := s.itemTree(ctx, src); terr == nil {
-					res.SourceGUID = sourceGUID
-					res.SourceTree = t
-					updated = append(updated, t)
-				}
-			}
-		}
-	} else if opts.HanditemFullStack {
+	if opts.HanditemFullStack && !opts.SplitStack {
 		sourceGUID := itemGUID
 		g, srcRemoved := s.materializeHanditemChild(ctx, uid, parentGUID, itemGUID)
 		itemGUID = g
@@ -1552,19 +1519,36 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 				}
 			} else {
 				removed = append(removed, oldGUID)
-				if rel.SourceTree != nil {
-					if rel.SourceGUID == res.SourceGUID {
-						// 同堆重挂先拆后退，快照和推送都只能使用退回后的数量。
-						for i, tree := range updated {
-							if tree == res.SourceTree {
-								updated[i] = rel.SourceTree
-							}
-						}
-						res.SourceTree = rel.SourceTree
-					} else {
-						updated = append(updated, rel.SourceTree)
-						released = append(released, rel)
-					}
+				// 同堆重挂必须先退再拆，否则背包只剩一份时会把来源堆本身挂上竿。
+				// 退回时的数量只是中间值，快照与推送统一使用下方拆分后的来源堆。
+				if rel.SourceTree != nil && (!opts.SplitStack || rel.SourceGUID != itemGUID) {
+					updated = append(updated, rel.SourceTree)
+					released = append(released, rel)
+				}
+			}
+		}
+	}
+
+	// 请求指向已挂载的子实例时保留原件，不能把竿上的多份饵再当作背包堆拆分。
+	if opts.SplitStack && oldGUID != itemGUID {
+		n := int64(1)
+		if itemCat == catBait {
+			n = s.baitHookCount(ctx, parentGUID, it)
+		}
+		sourceGUID := itemGUID
+		g, srcRemoved := s.splitMountableChild(ctx, uid, parentGUID, itemGUID, n)
+		itemGUID = g
+		if srcRemoved != "" {
+			removed = append(removed, srcRemoved)
+			materialized = true
+		} else if itemGUID != sourceGUID {
+			// 来源堆留在背包：数量减了 n。客户端只按「新增/移除」更新背包
+			// 计数，这里同时提供新树（回包 f1）和回包后的移除+重加刷新。
+			if src, serr := s.DB.GetItemByGUID(ctx, sourceGUID); serr == nil && src != nil {
+				if t, terr := s.itemTree(ctx, src); terr == nil {
+					res.SourceGUID = sourceGUID
+					res.SourceTree = t
+					updated = append(updated, t)
 				}
 			}
 		}
