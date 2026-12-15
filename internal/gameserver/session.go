@@ -397,7 +397,7 @@ func (s *Session) disconnectWithBan(reason string, ban store.Ban) {
 	defer s.sendMu.Unlock()
 	payload := []byte(reason)
 	if notify {
-		text := "账户已封禁\n" + ban.Message()
+		text := ban.Notice(s.Srv.chatLanguage())
 		if body := s.encodePush(24, 27, buildChatEchoPush("", text, uint64(s.Userid), 1)); body != nil {
 			callID := uint32(s.Srv.nextCallID(s.Token))
 			env := proto.BuildRequestEnvelope(callID, 24, 27, append(body, 0x01))

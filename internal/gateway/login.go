@@ -488,7 +488,7 @@ func writeJoinLoginError(w http.ResponseWriter, status int, message string) {
 	writeJoinRejection(w, status, map[string]string{"error": message})
 }
 
-func writeJoinBan(w http.ResponseWriter, ban store.Ban) {
+func writeJoinBan(w http.ResponseWriter, ban store.Ban, lang string) {
 	writeJoinRejection(w, http.StatusForbidden, map[string]string{
 		"code": "account_banned", "error": "账户已封禁\n" + ban.Message(),
 	})
@@ -606,7 +606,7 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 	} else if banned.Active {
 		loginErrors.Inc()
 		s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
-		writeJoinBan(w, banned)
+		writeJoinBan(w, banned, store.BanLanguage(s.cfg.Region))
 		return
 	}
 	cfg, err := s.currentJoinConfigForRequest(r, time.Now())
@@ -620,7 +620,7 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 			if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
 				loginErrors.Inc()
 				s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
-				writeJoinBan(w, banned)
+				writeJoinBan(w, banned, store.BanLanguage(s.cfg.Region))
 				return
 			}
 		}
@@ -1192,7 +1192,7 @@ func (s *LoginServer) writeBannedLogin(w http.ResponseWriter, r *http.Request, u
 		Error   int    `xml:"error"`
 		Region  string `xml:"region"`
 		Reason  string `xml:"block_reason"`
-	}{XMLName: xml.Name{Local: "logon"}, Error: 7, Region: region, Reason: ban.Message()}
+	}{XMLName: xml.Name{Local: "logon"}, Error: 7, Region: region, Reason: ban.MessageFor(store.BanLanguage(s.cfg.Region))}
 	plain := clientPlainHTTP(r)
 	if plain {
 		reply.XMLName.Local = "response"

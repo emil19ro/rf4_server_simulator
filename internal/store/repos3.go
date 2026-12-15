@@ -320,6 +320,39 @@ func (ban Ban) Message() string {
 	return until + "\n封禁理由：" + reason
 }
 
+// Notice 按语言返回带标题的封禁提示：en 出英文，其余沿用中文 Message。
+func (ban Ban) Notice(lang string) string {
+	if lang != "en" {
+		return "账户已封禁\n" + ban.Message()
+	}
+	return "Account banned\n" + ban.MessageFor(lang)
+}
+
+// MessageFor 按语言返回封禁期限与理由：en 出英文，其余沿用中文 Message。
+func (ban Ban) MessageFor(lang string) string {
+	if lang != "en" {
+		return ban.Message()
+	}
+	until := "Permanent ban"
+	if ban.Until != 0 {
+		until = "Ban expires: " + time.Unix(ban.Until, 0).In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02 15:04:05 MST")
+	}
+	reason := ban.Reason
+	if reason == "" {
+		reason = "Not provided"
+	}
+	return until + "\nReason: " + reason
+}
+
+// BanLanguage 由 gateway.region 推断封禁提示语言：CN 或留空为 zh，其他为 en。
+func BanLanguage(region string) string {
+	switch strings.ToUpper(strings.TrimSpace(region)) {
+	case "", "CN":
+		return "zh"
+	}
+	return "en"
+}
+
 func (d *DB) SetBanTx(ctx context.Context, tx *sql.Tx, uid int64, ban Ban) ([]string, error) {
 	if !ban.Active {
 		ban = Ban{}
