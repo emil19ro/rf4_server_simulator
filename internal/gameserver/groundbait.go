@@ -820,30 +820,31 @@ func (s *Server) groundbaitAffinityNow(ctx context.Context, c fishRollContext,
 
 // groundbaitRuleVote 攻略吃饵表这一票：这条鱼在攻略里接受哪些食性族，以及
 // 攻略到底有没有收录它（没收录就不能只凭生态表判它是掠食者）。
-// 中文名先取生态档案里的 source.name，读不到再退回数据库名字表。
+// 同一来源先用生态档案名，再用全局名。全局名的覆盖也优先于档案名的内置规则。
 func (s *Server) groundbaitRuleVote(ctx context.Context, c fishRollContext, fishKey string) (map[string]bool, bool) {
-	if name := groundbaitFishName(fishKey); name != "" {
-		if rule, ok := lookupFishBaitRule(name); ok {
+	names := make([]string, 0, 2)
+	source := groundbaitFishName(fishKey)
+	if source != "" {
+		names = append(names, source)
+	}
+	if roster, ok := s.cachedFishNames(ctx, c); ok {
+		if global := roster.global[fishKey]; global != "" && global != source {
+			names = append(names, global)
+		}
+	}
+	if len(names) == 0 {
+		return nil, false
+	}
+	if rule, _, ok := s.lookupOverrideOrBuiltinRule(ctx, names, names); ok {
+		return groundbaitAcceptedFamilies(rule), true
+	}
+	// 严格清单只补窝料的食性票，不受钩饵 bait_exact_only 开关影响。
+	for _, name := range names {
+		if rule, ok := lookupStrictFishBaitRule(name); ok {
 			return groundbaitAcceptedFamilies(rule), true
 		}
 	}
-	names, namesOK := s.cachedFishNames(ctx, c)
-	if !namesOK {
-		return nil, false
-	}
-	// 静态名册也含没有规则的鱼，沿用原先的收录判定。
-	name := names.global[fishKey]
-	r, known := lookupFishBaitRule(name)
-	if !known {
-		_, known = lookupStrictFishBaitRule(name)
-	}
-	if !known {
-		_, known = s.baitOverrides(ctx)[name]
-	}
-	if !known {
-		return nil, false
-	}
-	return groundbaitAcceptedFamilies(r), true
+	return nil, false
 }
 
 // cachedGroundbaitFishDiet 取鱼种生态食性向量（含 lure/plankton 这类窝料勾不到

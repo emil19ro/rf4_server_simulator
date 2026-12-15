@@ -74,16 +74,25 @@ func activeBaitGroup(rot baitRotation, now time.Time) []string {
 
 // resolveBaitRule 按本湖图鉴名查后台覆盖，缺省时按全局名查内置食谱。
 func (s *Server) resolveBaitRule(ctx context.Context, overrideName, builtinName string) (fishBaitRule, baitRotation) {
-	key := store.NormalizeBaitFishName(overrideName)
-	if ov, ok := s.baitOverrides(ctx)[key]; ok {
-		return ov.rule, ov.rot
+	rule, rot, _ := s.lookupOverrideOrBuiltinRule(ctx, []string{overrideName}, []string{builtinName})
+	return rule, rot
+}
+
+// lookupOverrideOrBuiltinRule 先查完所有覆盖名，再按内置名查攻略。
+// 启用的覆盖即使 allow 为空也替换整条规则，不能用 allow 长度判断是否命中。
+func (s *Server) lookupOverrideOrBuiltinRule(ctx context.Context, overrideNames, builtinNames []string) (fishBaitRule, baitRotation, bool) {
+	overrides := s.baitOverrides(ctx)
+	for _, name := range overrideNames {
+		if ov, ok := overrides[store.NormalizeBaitFishName(name)]; ok {
+			return ov.rule, ov.rot, true
+		}
 	}
-	// 库里的鱼名并不统一（泥鳅鱼/泥鳅、大西洋鲑/大西洋鲑鱼），必须走归一查找，
-	// 否则同一条鱼会因为名字取到哪一版而时有时无地丢掉整条规则。
-	if r, ok := lookupFishBaitRule(builtinName); ok {
-		return r, baitRotation{}
+	for _, name := range builtinNames {
+		if r, ok := lookupFishBaitRule(name); ok {
+			return r, baitRotation{}, true
+		}
 	}
-	return fishBaitRule{}, baitRotation{}
+	return fishBaitRule{}, baitRotation{}, false
 }
 
 // baitOverrides 读取后台覆盖并缓存；写操作会主动清缓存，这里再兜一层 TTL。

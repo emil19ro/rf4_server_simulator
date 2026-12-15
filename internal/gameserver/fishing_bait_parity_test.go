@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"rf4server/internal/store"
 )
 
 func TestBaitRuleLookupParity(t *testing.T) {
@@ -191,27 +193,160 @@ func TestGroundbaitRuleVoteSnapshot(t *testing.T) {
 	// 两份内置表的鱼名回退后重叠，串行替换严格表以构造单表命中。
 	original := fishBaitRulesStrict
 	t.Cleanup(func() { fishBaitRulesStrict = original })
-	fishBaitRulesStrict = map[string]fishBaitRule{"strict": {allow: []string{"蚯蚓"}}}
-	if _, ok := lookupStrictFishBaitRule("泥鳅"); ok {
+	fishBaitRulesStrict = map[string]fishBaitRule{
+		"strict": {allow: []string{"玉米"}},
+		"两表":     {allow: []string{"红虫"}},
+		"泥鳅鱼":    {allow: []string{"虾"}},
+	}
+	if _, ok := lookupStrictFishBaitRule("常见拟鲤"); ok {
 		t.Fatal("strict lookup fell back to builtin")
 	}
-	s.baitOvCache = map[string]baitOverrideEntry{"覆盖": {rule: fishBaitRule{allow: []string{"蚯蚓"}}}}
+	s.baitOvCache = map[string]baitOverrideEntry{
+		"覆盖": {rule: fishBaitRule{allow: []string{"蚯蚓"}}},
+		"两表": {rule: fishBaitRule{allow: []string{"鱼肉"}}},
+	}
 	s.baitOvAt = time.Now()
 	cache := newFishingRollCache()
 	cache.fishNamesLoaded, cache.fishNamesOK = true, true
 	cache.fishNames.global = map[string]string{
 		"short": "泥鳅", "long": "泥鳅鱼", "strict-only": "\ufeff S(TR)ICT ",
-		"override": "覆盖", "raw": " 覆盖 ", "missing": "未收录",
+		"override": "覆盖", "raw": "\ufeff 覆盖　", "missing": "未收录",
+		"strict-suffix": "strict鱼", "both": "两表", "inner-space": "覆 盖",
+	}
+	if r, _ := s.resolveBaitRule(t.Context(), "strict", "strict"); !reflect.DeepEqual(r, fishBaitRule{}) {
+		t.Fatalf("主路径不应回退严格表: %+v", r)
+	}
+	cache.gbFishDiet["strict-only"] = map[string]float64{"lure": 2, "plant": .4}
+	loach := map[string]bool{"worm": true, "plant": true}
+	for _, exact := range []string{"0", "1"} {
+		setBaitRuleTunable(t, s, "bait_exact_only", exact)
+		c := fishRollContext{cache: cache}
+		if _, status := s.groundbaitAffinityNow(t.Context(), c, map[string]float64{"plant": 1}, "strict-only"); status != groundbaitAffComputed {
+			t.Errorf("exact=%s: strict-only status=%d", exact, status)
+		}
+		for key, want := range map[string]map[string]bool{
+			"short": loach, "long": loach, "missing": nil, "inner-space": nil,
+			"strict-only": {"plant": true}, "strict-suffix": {"plant": true},
+			"override": {"worm": true}, "raw": {"worm": true}, "both": {"fish": true},
+		} {
+			got, known := s.groundbaitRuleVote(t.Context(), c, key)
+			if known != (want != nil) || !reflect.DeepEqual(got, want) {
+				t.Errorf("exact=%s %s: got %#v, %t, want %#v", exact, key, got, known, want)
+			}
+		}
+	}
+}
+
+func TestGroundbaitRuleVoteNames(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := t.Context()
+	if _, err := db.SQL.Exec(`INSERT INTO loc_fish(loc,fish_key,name_zh,catches)
+		VALUES ('rules-test','vjun','泥鳅鱼',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh)
+		VALUES ('rules-test','vjun',?),('rules-test','custom','自定义'),('rules-test','empty','空清单')`, " \ufeff泥鳅　"); err != nil {
+		t.Fatal(err)
+	}
+	save := func(ov store.FishBaitOverride) {
+		t.Helper()
+		if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+			t.Fatal(err)
+		}
+		s.invalidateBaitOverrides()
+	}
+	check := func(c fishRollContext, key string, want map[string]bool) {
+		t.Helper()
+		got, known := s.groundbaitRuleVote(ctx, c, key)
+		if known != (want != nil) || !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: got %#v, %t, want %#v", key, got, known, want)
+		}
+	}
+	c := fishRollContext{cache: newFishingRollCache()}
+	names, ok := s.cachedFishNames(ctx, c)
+	if !ok || names.global["vjun"] != "泥鳅" || groundbaitFishName("vjun") != "泥鳅鱼" {
+		t.Fatalf("vjun names = %q / %q", names.global["vjun"], groundbaitFishName("vjun"))
 	}
 	loach := map[string]bool{"worm": true, "plant": true}
-	// P1-5b 待修：strict 或覆盖单独命中只保留 known，原始缓存名也不会再次清洗。
-	for key, want := range map[string]map[string]bool{
-		"short": loach, "long": loach, "strict-only": {}, "override": {}, "raw": nil, "missing": nil,
+	save(store.FishBaitOverride{FishZh: "泥鳅鱼", Allow: []string{"鱼肉"}, Enabled: false})
+	save(store.FishBaitOverride{FishZh: "自定义", Allow: []string{"煮饵"}, Enabled: true})
+	save(store.FishBaitOverride{FishZh: "空清单", Enabled: true})
+	check(c, "vjun", loach)
+	check(c, "custom", map[string]bool{"boilie": true})
+	check(c, "empty", map[string]bool{})
+	check(c, "unknown", nil)
+
+	// 固定两族生态和等份配方，单族配方的折扣会在加权平均时抵消。
+	c.cache.gbFishDiet["custom"] = map[string]float64{"boilie": 2, "plant": .2}
+	row, status := s.groundbaitAffinityNow(ctx, c, map[string]float64{"boilie": .5, "plant": .5}, "custom")
+	t.Logf("custom appetite=%.12f", row.Appetite)
+	if status != groundbaitAffComputed || !(math.Abs(row.Appetite-1.4) <= 1e-12) {
+		t.Fatalf("custom status=%d appetite=%g", status, row.Appetite)
+	}
+
+	save(store.FishBaitOverride{FishZh: "泥鳅", Allow: []string{"蚯蚓"}, RotateSec: 731, Enabled: true})
+	check(c, "vjun", map[string]bool{"worm": true})
+	failed := fishRollContext{cache: newFishingRollCache()}
+	failed.cache.fishNamesLoaded = true // 名册读取失败时仍可用生态档案名。
+	check(failed, "vjun", loach)
+	check(failed, "custom", nil)
+	save(store.FishBaitOverride{FishZh: "泥鳅鱼", Allow: []string{"鱼肉"}, Enabled: true})
+	check(c, "vjun", map[string]bool{"fish": true})
+	check(failed, "vjun", map[string]bool{"fish": true})
+	save(store.FishBaitOverride{FishZh: "泥鳅鱼", Enabled: true})
+	check(c, "vjun", map[string]bool{}) // 空覆盖也应截住另一名字的覆盖与内置规则。
+
+	// 主路径仍只用本湖名查覆盖，不能把全局名的覆盖带入另一水域。
+	r, rot := s.resolveBaitRule(ctx, "\ufeff泥鳅 ", "泥鳅鱼")
+	if !slices.Equal(r.allow, []string{"蚯蚓"}) || rot.rotateSec != 731 {
+		t.Fatalf("local override: %+v, %+v", r, rot)
+	}
+	r, rot = s.resolveBaitRule(ctx, "其他水域名", "泥鳅鱼")
+	if !reflect.DeepEqual(r, fishBaitRules["泥鳅"]) || !reflect.DeepEqual(rot, baitRotation{}) {
+		t.Fatalf("builtin fallback: %+v, %+v", r, rot)
+	}
+}
+
+func TestGroundbaitRuleVoteAffinity(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := t.Context()
+	const key = "n.pike"
+	st := groundbaitSpotState{dietSig: "mixed", diet: map[string]float64{"plant": .2, "fish": .8}}
+	for _, tc := range []struct {
+		name     string
+		allow    []string
+		want     map[string]bool
+		status   int
+		appetite float64
+	}{
+		{"builtin", nil, map[string]bool{}, groundbaitAffFrozen, 0},
+		// 鱼肉占 80% 且只拿生态票，植物占 20% 且拿到攻略票。
+		{"plant override", []string{"玉米"}, map[string]bool{"plant": true}, groundbaitAffComputed, 1.43142707150426},
+		{"empty override", []string{}, map[string]bool{}, groundbaitAffFrozen, 0},
 	} {
-		got, known := s.groundbaitRuleVote(t.Context(), fishRollContext{cache: cache}, key)
-		if known != (want != nil) || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: got %#v, %t, want %#v", key, got, known, want)
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.allow != nil {
+				ov := store.FishBaitOverride{FishZh: "常见狗鱼", Allow: tc.allow, Enabled: true}
+				if err := db.SaveFishBaitOverride(ctx, ov, "test"); err != nil {
+					t.Fatal(err)
+				}
+				s.invalidateBaitOverrides()
+			}
+			c := fishRollContext{cache: newFishingRollCache(), now: time.Unix(1_800_000_000, 0)}
+			got, known := s.groundbaitRuleVote(ctx, c, key)
+			if !known || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("accepted = %v, known = %t", got, known)
+			}
+			row, status := s.groundbaitAffinityNow(ctx, c, st.diet, key)
+			m := s.groundbaitSpeciesMultiplier(ctx, c, st, key, 1, 1)
+			t.Logf("accepted=%v status=%d appetite=%.12f multiplier=%.12f", got, status, row.Appetite, m)
+			if status != tc.status || !(math.Abs(row.Appetite-tc.appetite) <= 1e-12) {
+				t.Fatalf("want status=%d appetite=%g", tc.status, tc.appetite)
+			}
+			if (status == groundbaitAffFrozen && m != 1) || (status == groundbaitAffComputed && !(m > 1)) {
+				t.Fatalf("unexpected multiplier %g", m)
+			}
+		})
 	}
 }
 
