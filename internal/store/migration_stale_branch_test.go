@@ -1,7 +1,6 @@
 package store
 
 import (
-	"fmt"
 	"io/fs"
 	"testing"
 )
@@ -42,24 +41,15 @@ func TestMigrateRetiresStaleBranchRowBlockingTripState(t *testing.T) {
 // 没有冲突的编号必须原地保留，不然等于篡改别人的迁移历史。
 func TestMigrateKeepsUnrelatedBranchRowInPlace(t *testing.T) {
 	db := openCatchHistoryDBAtVersion(t, 33)
-	names, err := fs.Glob(migrationsFS, "migrations/*.sql")
-	if err != nil {
+	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(120,'migrations/00120_some_branch_feature.sql',0)`); err != nil {
 		t.Fatal(err)
 	}
-	var version int64
-	for _, name := range names {
-		version = max(version, migrationVersion(name)+1)
-	}
-	branchName := fmt.Sprintf("migrations/%05d_some_branch_feature.sql", version)
-	mustExec(t, db, `INSERT INTO schema_migrations VALUES(?,?,0)`, version, branchName)
 
 	if err := db.Migrate(); err != nil {
 		t.Fatalf("无冲突的旧分支登记不该影响迁移: %v", err)
 	}
-	var got int64
-	if err := db.SQL.QueryRow(`SELECT version FROM schema_migrations WHERE name=?`, branchName).Scan(&got); err != nil || got != version {
-		t.Fatalf("无冲突的旧分支登记应保留版本 %d，实际 %d，err=%v", version, got, err)
-	}
+	assertCount(t, db,
+		`SELECT COUNT(*) FROM schema_migrations WHERE version=120 AND name='migrations/00120_some_branch_feature.sql'`, 1)
 	assertCount(t, db,
 		`SELECT COUNT(*) FROM schema_migrations WHERE name LIKE 'retired/%'`, 0)
 }

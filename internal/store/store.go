@@ -389,7 +389,7 @@ var guardedColumnMigrations = map[string][]struct {
 	column string
 	alter  string
 }{
-	"migrations/00120_profile_ban_details.sql": {
+	"migrations/00122_profile_ban_details.sql": {
 		{table: "profile", column: "ban_until", alter: "ALTER TABLE profile ADD COLUMN ban_until INTEGER NOT NULL DEFAULT 0;"},
 		{table: "profile", column: "ban_reason", alter: "ALTER TABLE profile ADD COLUMN ban_reason TEXT NOT NULL DEFAULT '';"},
 	},

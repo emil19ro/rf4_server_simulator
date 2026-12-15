@@ -213,6 +213,33 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 `seed` 会将静态表导入主数据库，作为迁移和兼容副本。运行时会将对存储层所列静态表的读取重定向到只读的 `static` schema。
 
+### 限时封禁版本回退
+
+回退到不认识 `ban_login_notice` 的旧版时，旧 `seed` 会拒绝含该表的玩家库。可直接恢复与旧版本匹配的升级前备份，这会丢失备份后的进度。若要保留当前进度，请在启动旧版前完成以下步骤。
+
+1. 退出启动器，停止所有读写玩家库的进程或容器。完整备份当前 `data/`（含 WAL 文件）、配置和证书。核对 `sqlite.path` 或 `RF4_SQLITE_PATH` 指向的玩家库，记录仍在生效的限时封禁和解封时间。
+2. 从本版源码根目录执行[回退脚本](../internal/store/assets/rollback_timed_ban.sql)。以下为默认路径，使用 SQLite 3.38 或以上版本。第一条列出需手动解封的玩家，第二条只打开已有的玩家库。
+
+```sh
+sqlite3 -readonly data/rf4server.db "SELECT uid,datetime(ban_until,'unixepoch') AS until_utc FROM profile WHERE banned<>0 AND ban_until>unixepoch();"
+sqlite3 -bail "file:data/rf4server.db?mode=rw" ".read internal/store/assets/rollback_timed_ban.sql" "PRAGMA integrity_check;"
+```
+
+Docker 命名卷可在宿主机用临时容器执行同一脚本。下面使用单容器默认卷名，Compose 请先用 `docker volume ls` 确认实际的 `player-data` 卷名并替换。不要删除数据卷。
+
+```sh
+docker run --rm -v rf4-player-data:/data -v "$PWD/internal/store/assets/rollback_timed_ban.sql:/rollback.sql:ro" python:3.13-alpine python -c '
+import sqlite3
+db = sqlite3.connect("file:/data/rf4server.db?mode=rw", uri=True)
+print("UID, ban_until (Unix seconds)", db.execute("SELECT uid,ban_until FROM profile WHERE banned<>0 AND ban_until>unixepoch()").fetchall())
+db.executescript(open("/rollback.sql", encoding="utf-8").read())
+print(db.execute("PRAGMA integrity_check").fetchone()[0])
+db.close()'
+```
+
+3. 仅在命令成功且完整性检查输出 `ok` 后启动旧版并确认 `seed` 成功。失败时保持停服，检查库路径、权限和备份。脚本在同一事务中清除已到期标记，删除提示摘要表及对应迁移登记，保留档案附加列和有效封禁。旧版只读 `banned`，须按记录手动解封。
+4. 再次升级时运行新版 `seed`，迁移 `00123` 会重建空表。原登录凭据仍然失效，已清理的拒绝提示摘要无法恢复。核对回退期间改动过的封禁期限和理由。
+
 ## 安全与协议约束
 
 - 网关登录流程不会认证游戏账户。它会为配置的用户 ID 签发 token，而实时连接会接受结构有效、但未在当前 token 存储中注册的 token。请将网络访问边界视为信任边界，不要将服务暴露到公网。

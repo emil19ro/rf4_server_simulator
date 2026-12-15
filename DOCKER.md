@@ -49,3 +49,5 @@ docker cp rf4-server-single:/app/certs/server.crt ./server.crt
 ```
 
 玩家数据库和 HTTPS 证书分别保存在 `rf4-player-data`、`rf4-gateway-certs` 命名卷中。删除容器不会删除存档；只有执行 `docker volume rm rf4-player-data rf4-gateway-certs` 才会清空。
+
+保留数据卷回退到不含限时封禁的旧镜像时，请在启动旧版前执行[限时封禁版本回退步骤](docs/deploy.md#限时封禁版本回退)，否则旧版 `seed` 会因不认识提示表而停止启动。

@@ -12,7 +12,7 @@
 - ✅ 迁移要能在**旧库升级**场景跑通，不只是空库。
   - ❌ 只在全新库上验证 → 线上老档升级时炸。
 - ✅ 已有做法值得照抄：用 `BEFORE INSERT ON schema_migrations` 触发器人为让迁移失败，断言失败后库仍可用（见 `internal/store/migration_cafe_campfire_test.go`、`membership_test.go`）。
-- 限时封禁迁移 `00120`、`00121` 兼容主线 v119 和使用旧编号的封禁分支库。旧封禁按永久处理，回退旧服务端前须处理已到期标记。兼容与回退说明见 [限时封禁设计](../changes/timed-ban-details/spec.md)，升级、失败回滚和重跑用例见 [ban_test.go](../../internal/store/ban_test.go)。
+- 限时封禁迁移 `00122`、`00123` 兼容主线 v119 和两批旧编号分支库。旧封禁按永久处理。保留新库回退时按[部署指南](../../docs/deploy.md#限时封禁版本回退)清理到期标记、提示表及其迁移登记，否则旧 seed 的表归属检查或后续重升会失败。兼容说明见[限时封禁设计](../changes/timed-ban-details/spec.md)，升级、失败回滚和重跑用例见 [ban_test.go](../../internal/store/ban_test.go)。
 - ✅ 生态编辑器 PR-2 迁移 00110–00113 只做加列/补种子：`00110` 给 `fish_active_boost` 加 `rarity_override`，`00112` 加逐鱼 `boost_base`/`boost_base_manual`（`boost_base=0` 表示未初始化，读取时按档位默认值回落，不是合法的基础值本身），`00111`/`00113` 只补 tunable 种子（`fish_hotspot_boost_base` / `fish_paint_activity_source`，语义见 `admin-and-tunables.md`）；均不改旧列内容，旧库升级安全。
   - 倍率的物化重算走 `internal/store/assets/recompute_fish_active_boost_v2.sql`（非迁移，不在 `schema_migrations` 留记录）；已发布的 `00105` 保持原样不修改。
   - 对照测试：`TestBoostMigrationFromLegacyVersion`（旧库 v109 升级到最新）、`TestBoostMigrationFailureLeavesDBReadable`（迁移失败后库仍可读，去掉触发器后可重跑），见 `repos_boost_base_test.go`。
