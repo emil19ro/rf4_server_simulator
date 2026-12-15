@@ -571,7 +571,7 @@ func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {
 		0:  proto.StrVal(row.FishKey),
 		1:  proto.U32(uint32(row.WeightG)),
 		2:  proto.F32(float32(row.LengthM)),
-		3:  proto.U32(uint32(maxInt64(row.Grade, 1))),
+		3:  proto.U32(uint32(max(row.Grade, 1))),
 		4:  proto.U32(uint32(row.XP)),
 		5:  proto.U64(unixToFiletime100ns(row.TS)),
 		6:  proto.U32(0),
@@ -598,11 +598,4 @@ func hSocialNamedFish(ctx *Ctx) ([]byte, bool) {
 		return []byte{0x00}, true
 	}
 	return encodeSocialTree(ctx, proto.BytesOf(raw))
-}
-
-func maxInt64(a, b int64) int64 {
-	if a > b {
-		return a
-	}
-	return b
 }

@@ -326,10 +326,10 @@ func randomSonarSchools(cols, rows int, profile *sonarProfile, rng *rand.Rand) [
 		if radiusY*2+1 > rows {
 			radiusY = (rows - 1) / 2
 		}
-		radiusX = maxInt(1, radiusX)
-		radiusY = maxInt(1, radiusY)
-		centerX := radiusX + rng.Intn(maxInt(1, cols-2*radiusX))
-		centerY := radiusY + rng.Intn(maxInt(1, rows-2*radiusY))
+		radiusX = max(1, radiusX)
+		radiusY = max(1, radiusY)
+		centerX := radiusX + rng.Intn(max(1, cols-2*radiusX))
+		centerY := radiusY + rng.Intn(max(1, rows-2*radiusY))
 		schools = append(schools, sonarSchool{
 			centerX: centerX,
 			centerY: centerY,
@@ -757,13 +757,13 @@ func (s *Server) rosterSonarSchools(ctx context.Context, systemID string, grid s
 		radiusX := 1 + rng.Intn(3) + int(math.Round(traits.schooling*2))
 		radiusY := 1 + rng.Intn(2) + int(math.Round(traits.schooling))
 		if radiusX*2+1 > cols {
-			radiusX = maxInt(1, (cols-1)/2)
+			radiusX = max(1, (cols-1)/2)
 		}
 		if radiusY*2+1 > rows {
-			radiusY = maxInt(1, (rows-1)/2)
+			radiusY = max(1, (rows-1)/2)
 		}
-		centerX := radiusX + rng.Intn(maxInt(1, cols-2*radiusX))
-		centerY := radiusY + rng.Intn(maxInt(1, rows-2*radiusY))
+		centerX := radiusX + rng.Intn(max(1, cols-2*radiusX))
+		centerY := radiusY + rng.Intn(max(1, rows-2*radiusY))
 		if len(schools) == 0 && playerKnown {
 			centerX = playerCol + rng.Intn(3) - 1
 			centerY = playerRow + rng.Intn(3) - 1
@@ -778,13 +778,6 @@ func (s *Server) rosterSonarSchools(ctx context.Context, systemID string, grid s
 		})
 	}
 	return schools
-}
-
-func maxInt(a, b int) int {
-	if a > b {
-		return a
-	}
-	return b
 }
 
 // sonarChartLevel 判断该地图有没有海图网格。目前只有挪威海有声呐水域资源，

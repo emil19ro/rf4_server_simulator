@@ -253,7 +253,7 @@ func (s *Server) giftRows811(ctx context.Context, lines []gift811Line) (*proto.V
 		}
 		obj, err := wiregen.MakeObj("bkmnmjcfbic", map[int]*proto.Value{
 			0: proto.U32(uint32(line.source)), // ehbdkjmbdee=来源码
-			1: proto.U32(uint32(max64(0, line.param))),
+			1: proto.U32(uint32(max(0, line.param))),
 			2: items,
 			3: proto.Args(proto.S("61")), // 恒空数组（红线：数组不发 null）
 		})

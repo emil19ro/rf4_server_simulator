@@ -433,7 +433,7 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 			ctx.Sess.Push2_9(100, uint64(extraBonus))
 		}
 		if extraLevel > result.Level {
-			ctx.Sess.Push2_6(max64(1, extraLevel-1))
+			ctx.Sess.Push2_6(max(1, extraLevel-1))
 		}
 		if !replayed && pending.NamedID != "" {
 			if err := s.DB.NamedFishNoteRecatch(cctx, pending.NamedID); err != nil {
@@ -449,7 +449,7 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 		if !replayed && result.Bonus > 0 {
 			ctx.Sess.Push2_9(100, uint64(bonus))
 			if result.LevelsGained > 0 {
-				ctx.Sess.Push2_6(max64(1, result.Level-1))
+				ctx.Sess.Push2_6(max(1, result.Level-1))
 			}
 		}
 		// 放生路径的升级礼物：礼物本体推 4/22 同步背包（与该路径既有

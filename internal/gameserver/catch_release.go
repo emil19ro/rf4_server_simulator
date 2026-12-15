@@ -62,7 +62,7 @@ func (s *Server) releaseCatchOnce(ctx context.Context, uid int64, fishGUID strin
 	if result.Level > maxLevel {
 		result.Level = maxLevel
 	}
-	result.LevelsGained = max64(0, result.Level-oldLevel)
+	result.LevelsGained = max(0, result.Level-oldLevel)
 	result.Bonus = bonus
 	if bonus > 0 {
 		now := float64(time.Now().UnixNano()) / 1e9

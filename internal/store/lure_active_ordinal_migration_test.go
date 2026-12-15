@@ -1,6 +1,9 @@
 package store
 
-import "testing"
+import (
+	"strconv"
+	"testing"
+)
 
 // TestLureActiveOrdinalMigration 验证 00104：旧档把活动钩下标写在拟饵
 // fields_json[1]（f1），迁移把它回填到 lure_state 从表，并把 f1 改写为
@@ -56,7 +59,7 @@ func TestLureActiveOrdinalMigrationRejectsBitPatternAsOrdinal(t *testing.T) {
 	for i, f1Bits := range []int64{1065353216, 1142496256} { // 1.0f, 579.5f
 		guid := "lure-bits-" + string(rune('a'+i))
 		legacy := `[{"f":"val","v":{"code":"60","items":[]}},{"f":"u32","v":` +
-			itoa(f1Bits) + `}]`
+			strconv.FormatInt(f1Bits, 10) + `}]`
 		if _, err := db.SQL.Exec(`INSERT INTO item(guid,uid,item_id,wire_class,fields_json)
 			VALUES(?,?,?,'ioombppcnlh',?);`, guid, int64(9002+i), "plug_s_2360", legacy); err != nil {
 			t.Fatal(err)
@@ -82,18 +85,4 @@ func TestLureActiveOrdinalMigrationRejectsBitPatternAsOrdinal(t *testing.T) {
 			t.Fatalf("f1 应归位为 1.0f 位模式，实得 %d", f1)
 		}
 	}
-}
-
-func itoa(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	return string(buf[i:])
 }

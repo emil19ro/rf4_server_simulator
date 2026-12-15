@@ -25,7 +25,7 @@ func (e effectiveFishingEffects) mastery(catID int64) float64 {
 }
 
 func (e effectiveFishingEffects) nodeLevel(nd skillNodeDef) int64 {
-	learned := max64(0, e.Learned[nd.NodeID])
+	learned := max(0, e.Learned[nd.NodeID])
 	if learned > nd.MaxLevel {
 		learned = nd.MaxLevel
 	}

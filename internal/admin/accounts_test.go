@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -74,7 +75,7 @@ func adminToken(t *testing.T, call func(method, path, token, body string) (int, 
 
 func bindProfileInstance(t *testing.T, call func(string, string, string, string) (int, string), token string, uid int64) string {
 	t.Helper()
-	code, body := call("GET", "/api/players/detail?uid="+itoa(uid), token, "")
+	code, body := call("GET", "/api/players/detail?uid="+strconv.FormatInt(uid, 10), token, "")
 	var p struct {
 		Instance string `json:"profile_instance"`
 	}
@@ -584,7 +585,7 @@ func TestAdminAccountProfileIntegration(t *testing.T) {
 	}
 
 	// 玩家详情应包含 linked account。
-	code, body = call("GET", "/api/players/detail?uid="+itoa(uid), token, "")
+	code, body = call("GET", "/api/players/detail?uid="+strconv.FormatInt(uid, 10), token, "")
 	if code != 200 || !strings.Contains(body, `"account":{"userid":`) {
 		t.Fatalf("玩家详情应返回关联账号信息: %d %s", code, body)
 	}
@@ -616,29 +617,6 @@ func TestAdminAccountProfileIntegration(t *testing.T) {
 	if _, err := db.GetProfile(ctx, uid); err == nil {
 		t.Fatal("账号 123 对应的存档应一并删除")
 	}
-}
-
-// itoa 是 int64 → 十进制字符串的小工具（避免测试里散落 strconv）。
-func itoa(v int64) string {
-	if v == 0 {
-		return "0"
-	}
-	neg := v < 0
-	if neg {
-		v = -v
-	}
-	var buf [20]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	if neg {
-		i--
-		buf[i] = '-'
-	}
-	return string(buf[i:])
 }
 
 // 同秒、同名、同 UID 的账号和档案也必须区分，分别覆盖只换账号、只换档案和两者都换。

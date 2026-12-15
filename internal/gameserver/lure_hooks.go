@@ -27,6 +27,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -46,7 +47,7 @@ const (
 // lureFactoryHookKey 第 i 槽原装出厂钩的 GUID 派生 key。
 // 卸下/替换原装钩时按拍板物化独立背包实例退包（每槽只退这一次）。
 func lureFactoryHookKey(i int) string {
-	return lureHooksAttr + itoa(i)
+	return lureHooksAttr + strconv.Itoa(i)
 }
 
 // lureRestoredHookKey 卸钩后回填槽位的恢复出厂钩 GUID 派生 key。

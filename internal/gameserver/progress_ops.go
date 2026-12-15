@@ -83,7 +83,7 @@ func (s *Server) grantXpMonotonic(ctx context.Context, uid, xpGain int64) (int64
 		newXp, newLevel, float64(time.Now().Unix()), uid)
 	_ = s.DB.AddTxn(ctx, uid, "xp", "", "", 0, 0,
 		fmt.Sprintf("xp+%d level %d->%d", xpGain, oldLevel, newLevel))
-	return newLevel, newXp, max64(0, newLevel-oldLevel)
+	return newLevel, newXp, max(0, newLevel-oldLevel)
 }
 
 // settleCatchXP 计算并持久化一条钓获的经验、熟练度、纪录和装备磨损。
@@ -301,7 +301,7 @@ func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r
 	if r.replayed {
 		skillGain = 0
 	} else {
-		levelsGained = max64(0, r.levelsGained)
+		levelsGained = max(0, r.levelsGained)
 	}
 	if skillGain <= 0 {
 		// 无熟练度可报（满级钳到 0 / 回执重放）：310.f2 归零 = 官服「无技能大类」
@@ -336,7 +336,7 @@ func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r
 		2: proto.U32(uint32(skillID)),
 		3: proto.F32(float32(skillGain)),
 		4: proto.Null(),
-		5: proto.U32(uint32(max64(0, r.levelsGained))),
+		5: proto.U32(uint32(max(0, r.levelsGained))),
 		6: bonuses,
 	})
 	keep25 := s.buildPending25(f, s.fishingStateForFish(uid, f), s.currentLevel(uid))
@@ -622,10 +622,10 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 			}
 			fresh = true
 			leveledUp = leveledUp || result.levelsGained > 0
-			level = max64(level, result.newLevel)
+			level = max(level, result.newLevel)
 		}
 		if leveledUp {
-			ctx.Sess.Push2_6(max64(1, level-1))
+			ctx.Sess.Push2_6(max(1, level-1))
 			ctx.Sess.pushLevelUpChat(level)
 		}
 		if fresh {

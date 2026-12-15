@@ -399,7 +399,7 @@ func (s *Server) learnedCastSkillPct(ctx context.Context, effects effectiveFishi
 		default:
 			continue
 		}
-		level := max64(0, learned[nodeID]+gear[nodeID])
+		level := max(0, learned[nodeID]+gear[nodeID])
 		if maxLevel > 0 && level > maxLevel {
 			level = maxLevel
 		}

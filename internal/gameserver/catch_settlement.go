@@ -237,7 +237,7 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 		newXP = base
 	}
 	r := catchReceipt{Bonuses: bonuses, PremiumXP: premiumXP, BaseXP: xp, TotalXP: totalXP, Silver: silver, Level: level,
-		AccumulatedXP: newXP, LevelsGained: max64(0, level-oldLevel), SkillID: 1}
+		AccumulatedXP: newXP, LevelsGained: max(0, level-oldLevel), SkillID: 1}
 	r.SkillID = fishingSkillCatForRig(rigType)
 	var oldSkill float64
 	if err := tx.QueryRowContext(ctx, `SELECT MIN(points,100.0) FROM skill WHERE uid=? AND skill_id=?`, uid, r.SkillID).Scan(&oldSkill); err != nil && err != sql.ErrNoRows {

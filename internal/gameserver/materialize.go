@@ -212,21 +212,6 @@ func (s *Server) lureHookAt(ctx context.Context, attrs map[string]any, lureGUID 
 	return obj
 }
 
-// itoa 小整数转串（下标派生用）。
-func itoa(v int) string {
-	if v == 0 {
-		return "0"
-	}
-	var buf [12]byte
-	i := len(buf)
-	for v > 0 {
-		i--
-		buf[i] = byte('0' + v%10)
-		v /= 10
-	}
-	return string(buf[i:])
-}
-
 // strengthBitsFor 返回物品的受力/强度值。渔轮使用最大摩擦制动力
 // omghfmdfjpc；传动比 dpgbopbanal 仅用于收线速度，不能作为力度上限。
 // 其他类型读取顶层 kngaaefkpka。实例强度等于定义值乘以耐久。
