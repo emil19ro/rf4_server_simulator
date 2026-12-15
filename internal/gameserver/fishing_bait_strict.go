@@ -33,14 +33,14 @@ func parseStrictFishBaitRules() map[string]fishBaitRule {
 	out := make(map[string]fishBaitRule, len(rows))
 	for _, row := range rows {
 		name := strings.TrimSpace(row.Fish)
-		allow := cleanStrictRuleTerms(row.Allow)
+		allow := cleanBaitRuleTerms(row.Allow)
 		if name == "" || len(allow) == 0 {
 			continue
 		}
 		r := fishBaitRule{
 			allow:      allow,
-			deny:       cleanStrictRuleTerms(row.Deny),
-			bottomOnly: cleanStrictRuleTerms(row.Bottom),
+			deny:       cleanBaitRuleTerms(row.Deny),
+			bottomOnly: cleanBaitRuleTerms(row.Bottom),
 			condition:  strings.TrimSpace(row.Condition),
 		}
 		r.deriveConditionFlags()
@@ -49,33 +49,11 @@ func parseStrictFishBaitRules() map[string]fishBaitRule {
 	return out
 }
 
-func cleanStrictRuleTerms(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, v := range in {
-		if v = strings.TrimSpace(v); v != "" {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 // lookupStrictFishBaitRule 与 lookupFishBaitRule 使用同一套鱼名归一化和
 // “去/加结尾鱼”回退，但只查严格清单，不会把 fishing_bait_rules.txt 的
 // 宽泛规则带进 strict 模式。
 func lookupStrictFishBaitRule(fishZh string) (fishBaitRule, bool) {
-	key := ruleName(fishZh)
-	if r, ok := fishBaitRulesStrict[key]; ok {
-		return r, true
-	}
-	if strings.HasSuffix(key, "鱼") {
-		if r, ok := fishBaitRulesStrict[strings.TrimSuffix(key, "鱼")]; ok {
-			return r, true
-		}
-	}
-	if r, ok := fishBaitRulesStrict[key+"鱼"]; ok {
-		return r, true
-	}
-	return fishBaitRule{}, false
+	return lookupFishRuleIn(fishBaitRulesStrict, fishZh)
 }
 
 // strictBaitScore 是绝对严格模式的判饵：
@@ -101,14 +79,14 @@ func strictBaitScore(r fishBaitRule, baits []ruleBait, c fishRollContext, loc, k
 	preferred := 0
 	for _, b := range baits {
 		variation := fishVariation(fmt.Sprintf("%s/%s/%s/%d", loc, key, b.id, period))
-		best = math.Max(best, 1.0+0.5*variation)
+		best = math.Max(best, baitVariationScore(variation))
 		preferred++
 	}
 	if best <= 0 {
 		return 0, false
 	}
 	if preferred > 1 {
-		best *= 1 + math.Min(0.15, 0.05*float64(preferred-1))
+		best *= baitPreferredMultiplier(preferred)
 	}
 	return best, true
 }

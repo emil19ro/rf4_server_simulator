@@ -37,23 +37,36 @@ type fishBaitRule struct {
 
 var fishBaitRules = parseFishBaitRules(fishBaitRuleText)
 
-// lookupFishBaitRule 按鱼名找规则：先精确命中，再退一步去掉结尾的「鱼」
-// 再试（客户端「大西洋鲑」vs 规则「大西洋鲑鱼」、数据库「泥鳅鱼」vs
-// 规则「泥鳅」）。两个方向都只试一次，不做模糊匹配，避免误配同科鱼。
 func lookupFishBaitRule(fishZh string) (fishBaitRule, bool) {
-	if r, ok := fishBaitRules[ruleName(fishZh)]; ok {
+	return lookupFishRuleIn(fishBaitRules, fishZh)
+}
+
+// lookupFishRuleIn 先查精确名，再尝试去掉末尾的「鱼」，最后给原名追加「鱼」。
+// 两个方向都只试一次，不做模糊匹配，避免误配同科鱼。
+func lookupFishRuleIn(table map[string]fishBaitRule, fishZh string) (fishBaitRule, bool) {
+	key := ruleName(fishZh)
+	if r, ok := table[key]; ok {
 		return r, true
 	}
-	key := ruleName(fishZh)
 	if strings.HasSuffix(key, "鱼") {
-		if r, ok := fishBaitRules[strings.TrimSuffix(key, "鱼")]; ok {
+		if r, ok := table[strings.TrimSuffix(key, "鱼")]; ok {
 			return r, true
 		}
 	}
-	if r, ok := fishBaitRules[key+"鱼"]; ok {
+	if r, ok := table[key+"鱼"]; ok {
 		return r, true
 	}
 	return fishBaitRule{}, false
+}
+
+func cleanBaitRuleTerms(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 const maxBaitPreference = 1.5 * 1.15
@@ -510,6 +523,14 @@ func (s *Server) loadLocalBaitEvidence(ctx context.Context, loc, baitID, baitNam
 	return evidence
 }
 
+func baitVariationScore(variation float64) float64 {
+	return 1.0 + 0.5*variation
+}
+
+func baitPreferredMultiplier(preferred int) float64 {
+	return 1 + math.Min(0.15, 0.05*float64(preferred-1))
+}
+
 func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weights []float64, now time.Time, contexts ...fishRollContext) ([]string, []float64) {
 	if s.DB == nil {
 		return nil, nil
@@ -696,13 +717,13 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 				// 要么靠白名单点满，两者都没有就停在 0.35 倍。
 				if full && allowed {
 					preferred++
-					score = (1.0 + 0.5*variation) * lureFactor
+					score = baitVariationScore(variation) * lureFactor
 				} else {
 					score = scoreFloor
 				}
 			} else if full {
 				preferred++
-				score = (1.0 + 0.5*variation) * lureFactor
+				score = baitVariationScore(variation) * lureFactor
 			} else if grading && share >= medium {
 				score = maxBaitPreference * 0.35
 			} else if grading && share >= tail {
@@ -729,7 +750,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 		if preferred > 1 {
 			// 多款偏好饵叠加收益要收敛：原来固定 ×1.15 与饵数量无关，
 			// 挂 2 款和挂 20 款拿同样的加成。改成每多一款 +5%，上限 +15%。
-			best *= 1 + math.Min(0.15, 0.05*float64(preferred-1))
+			best *= baitPreferredMultiplier(preferred)
 		}
 		outKeys = append(outKeys, key)
 		outWeights = append(outWeights, weights[i]*best)

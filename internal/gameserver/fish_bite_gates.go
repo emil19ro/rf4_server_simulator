@@ -201,26 +201,10 @@ func (s *Server) biteGateDietScore(key string, diet map[string]float64,
 	baits []ruleBait, r fishBaitRule, companion []map[string]int64, local []map[string]bool, c fishRollContext, cfg biteGateConfig) float64 {
 	best := 0.0
 	for j, b := range baits {
-		if bottomRigTypes[c.rigType] && len(r.bottomOnly) > 0 && !b.matchesAny(r.bottomOnly) {
+		if baitBlockedByRule(r, c, b) {
 			return 0
 		}
-		denied := false
-		for _, term := range r.deny {
-			if b.matches(term) {
-				denied = true
-				break
-			}
-		}
-		if denied {
-			return 0
-		}
-		allowed := false
-		for _, term := range r.allow {
-			if b.matches(term) {
-				allowed = true
-				break
-			}
-		}
+		allowed := b.matchesAny(r.allow)
 		evidence := allowed || companion[j][key] > 0 || local[j][key]
 		ecology := false
 		for _, dk := range biteGateDietKeys(b) {

@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"rf4server/internal/store"
@@ -113,9 +112,9 @@ func (s *Server) baitOverrides(ctx context.Context) map[string]baitOverrideEntry
 				continue
 			}
 			rule := fishBaitRule{
-				allow:      cleanRuleTerms(o.Allow),
-				deny:       cleanRuleTerms(o.Deny),
-				bottomOnly: cleanRuleTerms(o.BottomOnly),
+				allow:      cleanBaitRuleTerms(o.Allow),
+				deny:       cleanBaitRuleTerms(o.Deny),
+				bottomOnly: cleanBaitRuleTerms(o.BottomOnly),
 				condition:  o.Condition,
 			}
 			rule.deriveConditionFlags()
@@ -140,17 +139,6 @@ func (s *Server) invalidateBaitOverrides() {
 	s.baitOvCache = nil
 	s.baitOvAt = time.Time{}
 	s.baitOvMu.Unlock()
-}
-
-// cleanRuleTerms 去掉空白项，避免后台保存的空串影响匹配。
-func cleanRuleTerms(in []string) []string {
-	out := make([]string, 0, len(in))
-	for _, s := range in {
-		if s = strings.TrimSpace(s); s != "" {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // rotationScoreMultiplier 返回该饵在本轮的权重系数：
