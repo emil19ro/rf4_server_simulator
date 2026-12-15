@@ -53,6 +53,11 @@ func main() {
 		log.Error("迁移失败", "err", err)
 		os.Exit(1)
 	}
+	// 后台也可能先于网关启动，旧 IP 即使从未建档也要先占号。
+	if err := db.ImportIPUIDs(ctx, cfg.Gateway.UseridMapFile, cfg.Gateway.UseridStart); err != nil {
+		log.Error("导入旧 IP 映射失败", "err", err)
+		os.Exit(1)
+	}
 	// 管理员凭据以配置为准：账号不存在则创建，密码哈希不一致则更新。
 	// -init-admin 仅用于首次初始化，优先级低于配置。
 	if *initAdmin != "" {

@@ -880,35 +880,11 @@ func registerMailHandlers(d *Dispatch) {
 //
 // 指令：{"op":"kick","uid":N} / {"op":"grant_item","uid":N,"item_id":"x","qty":1}
 //       {"op":"send_mail","uid":N,"text":"..","items":[{item_id,qty}]}
-//       {"op":"delete_profile","uid":N,"admin":".."}
+//       {"op":"delete_profile","uid":N,"admin":"..","profile_instance":".."}
 //       {"op":"broadcast","text":".."}
 
-// AdminCommand 表示管理后台投递的指令。
-type AdminCommand struct {
-	Op                 string              `json:"op"`
-	UID                int64               `json:"uid,omitempty"`
-	Reason             string              `json:"reason,omitempty"` // kick：断开原因（默认 admin_kick，封禁时为 banned）
-	RevokedTokenHashes []string            `json:"revoked_token_hashes,omitempty"`
-	Admin              string              `json:"admin,omitempty"`   // delete_profile：受理该请求的管理员，用于完成态审计
-	Attempt            int                 `json:"attempt,omitempty"` // delete_profile：执行失败后的重试次数
-	ItemID             string              `json:"item_id,omitempty"`
-	Qty                int64               `json:"qty,omitempty"`
-	Text               string              `json:"text,omitempty"`
-	Loc                string              `json:"loc,omitempty"` // 水域定位（缓存失效/管理指令复用）
-	Items              []store.MailItem    `json:"items,omitempty"`
-	GUIDs              []string            `json:"guids,omitempty"`
-	Keepnet            *store.KeepnetEntry `json:"keepnet,omitempty"`
-	KeepnetGUIDs       []string            `json:"keepnet_guids,omitempty"`
-	MailIDs            []string            `json:"mail_ids,omitempty"`    // delete_mail：要删除的邮件 id（十进制字符串或 GUID）
-	Species            string              `json:"species,omitempty"`     // arm_fish：鱼种（空=默认池随机）
-	WeightG            int64               `json:"weight_g,omitempty"`    // arm_fish：克重（空=默认池范围内）
-	Grade              int64               `json:"grade,omitempty"`       // 兼容旧指令；实际档位按结算尺和重量计算。
-	Channel            int64               `json:"channel,omitempty"`     // fish_tv_test：聊天推送通道 24..31
-	Kind               int64               `json:"kind,omitempty"`        // fish_tv_test：401.f0 消息类型；负值为参数位探测
-	KVShape            int64               `json:"kv_shape,omitempty"`    // fish_tv_test：401.f4 模板 KV 形状或外层参数探测编号
-	AchID              int64               `json:"ach_id,omitempty"`      // achievement_push_test：成就 id
-	NotifyType         int64               `json:"notify_type,omitempty"` // achievement_push_test：2/9 的 306.f0 取值
-}
+// AdminCommand 与存储层共用消息格式，确保领取前校验和实际消费按相同类型解码。
+type AdminCommand = store.AdminCommand
 
 // StartAdminSubscriber 轮询共享 SQLite 队列，每 500ms 处理一批管理指令。
 func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) {
@@ -926,12 +902,19 @@ func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) {
 			case <-ticker.C:
 				for {
 					raw, ok, err := db.QueuePop(ctx)
-					if err != nil || !ok {
+					if err != nil {
+						s.log.Warn("管理指令领取失败", "err", err)
+						break
+					}
+					if !ok {
 						break
 					}
 					var cmd AdminCommand
 					if err := json.Unmarshal([]byte(raw), &cmd); err != nil {
 						s.log.Warn("管理指令解析失败", "err", err)
+						if discardErr := db.DiscardMalformedClaim(ctx, raw); discardErr != nil {
+							s.log.Warn("核销异常管理指令失败", "err", discardErr)
+						}
 						continue
 					}
 					s.execAdminCmd(&cmd)
@@ -970,34 +953,38 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		}
 		s.log.Info("管理指令：重置欢乐时光", "uid", cmd.UID, "sessions", len(sessions))
 	case "delete_profile":
-		// 必须先关会话：Close 会回写欢乐时光、酒兴、钓鱼游等玩家行，
-		// 反过来做会把刚删掉的数据重新写回来。
-		sessions := s.sessionsForUID(cmd.UID)
-		for _, sess := range sessions {
-			sess.Close("admin_delete_profile")
+		active, err := s.DB.ProfileDeleteClaimActive(ctx, cmd.UID, cmd.DeleteClaim)
+		if err != nil {
+			s.log.Warn("管理指令：未能确认删档请求，等待重新领取", "uid", cmd.UID, "err", err)
+			break
+		}
+		if !active {
+			break
 		}
 		p, perr := s.DB.GetProfile(ctx, cmd.UID)
 		if perr != nil && !errors.Is(perr, sql.ErrNoRows) {
-			// 读不到名字不能影响删除本身，但审计 detail 不能因此落空。
 			s.log.Warn("管理指令：读取待删档案名失败", "uid", cmd.UID, "err", perr)
 		}
-		n, err := s.DB.DeletePlayerProfile(ctx, cmd.UID)
-		if err != nil && !errors.Is(err, store.ErrPlayerNotFound) {
-			s.log.Warn("管理指令：删除玩家档案失败", "uid", cmd.UID, "sessions", len(sessions), "err", err)
-			// 队列行已出队；失败后重试一次，避免一次瞬时锁冲突让删除彻底丢失。
-			if cmd.Attempt < 1 {
-				retry := *cmd
-				retry.Attempt++
-				if payload, jerr := json.Marshal(retry); jerr == nil {
-					qctx, qcancel := context.WithTimeout(context.Background(), 2*time.Second)
-					if qerr := s.DB.QueuePush(qctx, string(payload)); qerr != nil {
-						s.log.Warn("管理指令：删除失败后重新入队失败", "uid", cmd.UID, "err", qerr)
-					} else {
-						s.log.Info("管理指令：删除失败，已重新入队重试", "uid", cmd.UID, "attempt", retry.Attempt)
-					}
-					qcancel()
-				}
+		// 必须先关会话：Close 会回写欢乐时光、酒兴、钓鱼游等玩家行。
+		// 旧指令迟到时跳过新档案的会话，真正删除时还会在写事务内核对实例。
+		sessions := s.sessionsForUID(cmd.UID)
+		if p == nil || p.InstanceID == cmd.ProfileInstance {
+			for _, sess := range sessions {
+				sess.Close("admin_delete_profile")
 			}
+		}
+		n, err := s.DB.DeleteClaimedProfile(ctx, cmd.UID, cmd.DeleteClaim)
+		if errors.Is(err, store.ErrProfileChanged) {
+			s.log.Warn("管理指令：跳过过期删档请求", "uid", cmd.UID)
+			break
+		}
+		if err != nil && !errors.Is(err, store.ErrPlayerNotFound) {
+			s.log.Warn("管理指令：删除玩家档案失败", "uid", cmd.UID, "attempt", cmd.Attempt, "err", err)
+			qctx, qcancel := context.WithTimeout(context.Background(), 2*time.Second)
+			if qerr := s.DB.FinishFailedProfileDelete(qctx, cmd.UID, cmd.DeleteClaim, cmd.Attempt < 1); qerr != nil {
+				s.log.Warn("管理指令：更新删档重试状态失败", "uid", cmd.UID, "err", qerr)
+			}
+			qcancel()
 			break
 		}
 		// 档案已消失，进程内 per-UID 缓存必须一起清掉：本机固定 UID / IP 映射

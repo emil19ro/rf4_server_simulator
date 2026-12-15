@@ -21,7 +21,7 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
 
   let accounts = [
     {
-      userid: 1001001,
+      userid: 1001001, account_instance: 'acc-1', profile_instance: 'save-1001001',
       username: 'existing_user',
       status: 'active',
       note: '老玩家',
@@ -47,6 +47,10 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
       account_username: 'existing_user',
       account_status: 'active',
     },
+    {
+      uid: 1000001, name: '湖边老张', level: 31, xp: 12500, silver: 87500, gold: 20,
+      bank: 0, banned: false, online: false, online_known: true,
+    },
   ];
 
   await page.addInitScript(({ theme }) => {
@@ -71,7 +75,7 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
       const body = req.postDataJSON();
       writes.push([p, body]);
       const created = {
-        userid: 1001002,
+        userid: 1001002, account_instance: 'acc-2', profile_instance: 'save-1001002',
         username: body.username,
         status: 'active',
         note: body.note || '',
@@ -98,6 +102,25 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
       }];
       return route.fulfill({ json: created });
     }
+    if (p === '/api/accounts/bind' && req.method() === 'POST') {
+      const body = req.postDataJSON();
+      writes.push([p, body]);
+      if (body.profile_instance !== 'save-' + body.userid) {
+        return route.fulfill({ status: 409, json: { error_key: 'admin.accounts.profile_changed' } });
+      }
+      if (accounts.some((a) => a.username === body.username)) {
+        return route.fulfill({ status: 409, json: { error_key: 'admin.accounts.username_taken' } });
+      }
+      const pl = players.find((item) => item.uid === body.userid);
+      const linked = {
+        userid: pl.uid, account_instance: 'linked', profile_instance: body.profile_instance, username: body.username, status: 'active', has_profile: true,
+        profile_name: pl.name, profile_level: pl.level,
+      };
+      accounts.push(linked);
+      pl.account_username = body.username;
+      pl.account_status = linked.status;
+      return route.fulfill({ json: linked });
+    }
     if (p === '/api/accounts/delete') {
       const body = req.postDataJSON();
       writes.push([p, body]);
@@ -115,6 +138,7 @@ async function openMockAdmin(browser, { theme = 'dark', hash = '#players/account
       return route.fulfill({
         json: {
           ...pl,
+          profile_instance: 'save-' + pl.uid,
           membership: 0,
           membership_exp: 0,
           membership_active: false,
@@ -246,6 +270,103 @@ test('新增玩家账号弹窗美观布局、全宽输入行、暖金主按钮�
   assert.deepEqual(errors, []);
 });
 
+test('档案标题中的账号入口在明暗主题下可用，窄屏操作按钮成对排列', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors, writes } = await openMockAdmin(browser, { hash: '#players/1000001/profile' });
+  const chip = page.locator('.player-heading').getByRole('button', { name: '未设置账号' });
+  await chip.waitFor();
+  await page.evaluate(() => document.fonts.ready);
+  for (const [theme, width] of [['light', 1920], ['dark', 320]]) {
+    await page.setViewportSize({ width, height: 860 });
+    await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    const layout = await chip.evaluate(button => {
+      const card = button.closest('.player-overview');
+      const bounds = card.getBoundingClientRect();
+      const actions = [...card.querySelectorAll('.player-actions button')];
+      const fits = [button, ...actions].every(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right + 1 && el.scrollWidth <= el.clientWidth + 1;
+      });
+      return {
+        rounded: parseFloat(getComputedStyle(button).borderRadius) >= button.offsetHeight / 2,
+        fits: fits && bounds.right <= innerWidth + 1,
+        rows: actions.map(el => el.offsetTop),
+        height: Math.min(...actions.map(el => el.offsetHeight)),
+      };
+    });
+    assert.ok(layout.rounded && layout.fits, JSON.stringify(layout));
+    assert.equal(layout.rows.length, 4);
+    assert.equal(layout.rows[0], layout.rows[1]);
+    assert.equal(layout.rows[2], layout.rows[3]);
+    assert.equal(new Set(layout.rows).size, width === 320 ? 2 : 1);
+    assert.ok(layout.height >= (width === 320 ? 44 : 36));
+  }
+  await chip.press('Enter');
+  const dlg = page.getByRole('dialog', { name: '设置账号密码' });
+  await dlg.getByRole('button', { name: '取消', exact: true }).click();
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
+test('同一 UID 删档重建后提示刷新，保留输入和原页面草稿', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors, writes } = await openMockAdmin(browser, { hash: '#players/1000001/profile' });
+  const nickname = page.locator('.player-profile-form input').first();
+  await nickname.fill('尚未保存的昵称');
+  await page.getByRole('button', { name: '设置账号密码', exact: true }).click();
+  const dlg = page.getByRole('dialog', { name: '设置账号密码' });
+  const name = dlg.locator('input[maxlength="20"]');
+  await name.fill('lake_angler');
+  await dlg.locator('input[type="password"]').fill('sample123');
+  await page.route('**/api/accounts/bind', (route) => route.fulfill({
+    status: 409, json: { error_key: 'admin.accounts.profile_changed' },
+  }));
+  await dlg.getByRole('button', { name: '保存', exact: true }).click();
+  await dlg.getByText('原档案已变更，请刷新页面并重新核对角色。').waitFor();
+  assert.equal(await name.inputValue(), 'lake_angler');
+  await dlg.getByRole('button', { name: '取消', exact: true }).click();
+  assert.equal(await nickname.inputValue(), '尚未保存的昵称');
+  assert.deepEqual(writes, []);
+  assert.deepEqual(errors, []);
+});
+
+test('旧角色直接设置账号密码，重名可更正，保存后仍是原档案', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, errors, writes } = await openMockAdmin(browser, { hash: '#players/1000001/profile' });
+  const setLogin = page.getByRole('button', { name: '设置账号密码', exact: true });
+  const nickname = page.locator('.player-profile-form input').first();
+  await nickname.fill('尚未保存的昵称');
+  await setLogin.click();
+  const dlg = page.getByRole('dialog', { name: '设置账号密码' });
+  await dlg.getByText('湖边老张（UID 1000001） · Lv.31', { exact: true }).waitFor();
+  assert.equal(await dlg.locator('input').count(), 2);
+  const name = dlg.locator('input[maxlength="20"]');
+  const password = dlg.locator('input[type="password"]');
+  await name.fill('existing_user');
+  await password.fill('sample123');
+  await dlg.getByRole('button', { name: '保存', exact: true }).click();
+  await dlg.getByText('该用户名已被使用，请换一个。').waitFor();
+  await name.fill('lake_angler');
+  await password.press('Enter');
+  await dlg.getByRole('heading', { name: '账号密码已设置' }).waitFor();
+  await dlg.getByText('湖边老张 · Lv.31', { exact: true }).waitFor();
+  assert.equal(await dlg.getByRole('button', { name: '管理玩家档案' }).count(), 0);
+  await dlg.getByRole('button', { name: '完成' }).click();
+  await page.locator('aside').getByText('lake_angler', { exact: true }).waitFor();
+  await page.locator('.player-heading').getByRole('link', { name: '@lake_angler' }).waitFor();
+  await page.getByRole('button', { name: '改密', exact: true }).waitFor();
+  assert.equal(await setLogin.count(), 0);
+  assert.equal(await nickname.inputValue(), '尚未保存的昵称');
+  assert.equal(new URL(page.url()).hash, '#players/1000001/profile');
+  assert.deepEqual(writes, ['existing_user', 'lake_angler'].map((username) => [
+    '/api/accounts/bind', { userid: 1000001, profile_instance: 'save-1000001', username, password: 'sample123' },
+  ]));
+  assert.deepEqual(errors, []);
+});
+
 test('账号列表把时间压成一行、操作收成图标按钮且不溢出容器', async (t) => {
   const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
   t.after(() => browser.close());
@@ -334,6 +455,42 @@ test('删除账号提示连带清空档案并提交删除请求', async (t) => {
   assert.ok((await dlg.innerText()).includes('永久清空对应的玩家档案与全部存档数据'));
   await dlg.getByRole('button', { name: '删除', exact: true }).click();
   await page.getByText('已删除账号 existing_user', { exact: true }).waitFor();
-  assert.deepEqual(writes, [['/api/accounts/delete', { userid: 1001001 }]]);
+  assert.deepEqual(writes, [['/api/accounts/delete', { userid: 1001001, account_instance: 'acc-1', profile_instance: 'save-1001001' }]]);
+  assert.deepEqual(errors, []);
+});
+
+test('旧页面改密、停用和删除都提交原来的账号和档案实例，冲突时提示重新确认', async (t) => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const { page, writes, errors } = await openMockAdmin(browser, { hash: '#players/1001001/profile' });
+  for (const op of ['update', 'delete']) {
+    await page.route('**/api/accounts/' + op, (route) => {
+      writes.push([op, route.request().postDataJSON()]);
+      return route.fulfill({ status: 409, json: { error_key: 'admin.accounts.account_changed' } });
+    });
+  }
+  const card = page.locator('.player-account-actions');
+  await card.getByRole('button', { name: '改密' }).click();
+  const reset = page.getByRole('dialog');
+  await reset.locator('input[type="password"]').fill('sample123');
+  await reset.getByRole('button', { name: '保存', exact: true }).click();
+  const warning = '账号或档案已变更，请刷新页面并重新确认。';
+  await reset.getByText(warning).waitFor();
+  await reset.getByRole('button', { name: '取消' }).click();
+  await card.getByRole('button', { name: '停用' }).click();
+  await page.getByText(warning).first().waitFor();
+  await card.getByRole('button', { name: /删除/ }).click();
+  const del = page.getByRole('dialog', { name: '删除玩家账号' });
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith('/api/accounts/delete') && r.status() === 409),
+    del.getByRole('button', { name: '删除', exact: true }).click(),
+  ]);
+  const target = { userid: 1001001, account_instance: 'acc-1', profile_instance: 'save-1001001' };
+  assert.deepEqual(writes, [
+    ['update', { ...target, password: 'sample123' }],
+    ['update', { ...target, status: 'disabled' }],
+    ['delete', target],
+  ]);
+  assert.equal(new URL(page.url()).hash, '#players/1001001/profile');
   assert.deepEqual(errors, []);
 });

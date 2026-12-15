@@ -17,6 +17,128 @@ var ErrPlayerNotFound = errors.New("玩家档案不存在")
 // ErrPlayerDeleted 表示该 uid 已被删除、尚未重新登录建号；在途请求不得再为其建档案。
 var ErrPlayerDeleted = errors.New("玩家档案已删除")
 
+// ErrProfileChanged 表示该 UID 已不再对应操作时的档案。
+var ErrProfileChanged = errors.New("玩家档案已变化，请刷新后重试")
+
+// ErrProfileDeleting 覆盖指令排队、执行及等待重试。
+var ErrProfileDeleting = errors.New("玩家档案正在删除")
+
+// SQL 约束用于定位删档目标和领取凭据，保留对显式 null 和重试次数的限制。
+// 补绑和领取还须通过 decodeProfileDelete 校验完整消息。
+const profileDeleteFields = `json_valid(payload) AND json_extract(payload,'$.op')='delete_profile'
+    AND json_type(payload,'$.uid')='integer' AND typeof(json_extract(payload,'$.uid'))='integer'
+    AND json_extract(payload,'$.uid')>0
+    AND COALESCE(json_type(payload,'$.admin'),'text')='text'
+    AND COALESCE(json_type(payload,'$.profile_instance'),'text')='text'
+    AND COALESCE(json_type(payload,'$.delete_claim'),'text')='text'
+    AND COALESCE(json_type(payload,'$.delete_until'),'integer')='integer'
+    AND COALESCE(json_type(payload,'$.attempt'),'integer')='integer'
+    AND COALESCE(json_extract(payload,'$.attempt'),0) IN (0,1)`
+
+// 0 表示删档字段异常，不能直接用会把字符串、小数转为整数的 UID 索引值。
+const profileDeleteUID = `CASE WHEN ` + profileDeleteFields + ` THEN json_extract(payload,'$.uid') ELSE 0 END`
+
+// CheckProfileTargetTx 供补绑和投递删档使用。先取得写锁，再核实管理员看到的
+// 档案实例和删除状态；调用方必须在同一事务内完成操作。
+func CheckProfileTargetTx(ctx context.Context, tx *sql.Tx, uid int64, instance string) error {
+	var current string
+	err := tx.QueryRowContext(ctx, `UPDATE kv SET v=v WHERE k='profile-instance:' || ?1
+        AND EXISTS(SELECT 1 FROM profile WHERE uid=?1) AND NOT EXISTS(SELECT 1 FROM kv WHERE k=?2)
+        RETURNING v`, uid, PlayerDeletedKey(uid)).Scan(&current)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrPlayerNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if instance == "" || current != instance {
+		return ErrProfileChanged
+	}
+	// 游戏服离线时也要清理本 UID 的异常记录。逐条检查，避免坏记录遮住后面的有效删档。
+	for {
+		var id, target int64
+		var payload string
+		err := tx.QueryRowContext(ctx, `SELECT id, payload, `+profileDeleteUID+` FROM admin_queue
+            WHERE json_valid(payload) AND CAST(json_extract(payload,'$.uid') AS INTEGER)=?
+              AND json_extract(payload,'$.op')='delete_profile' ORDER BY id LIMIT 1`, uid).Scan(&id, &payload, &target)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, valid := decodeProfileDelete(payload, target); valid {
+			return ErrProfileDeleting
+		}
+		if err := discardMalformedDelete(ctx, tx, id, payload); err != nil {
+			return err
+		}
+	}
+}
+
+// 按领取凭据核销，迟到的消费者不能重试、撤销或执行已被其他进程重新领取的指令。
+const deleteClaimWhere = ` WHERE ` + profileDeleteFields + `
+    AND CAST(json_extract(payload,'$.uid') AS INTEGER)=? AND json_extract(payload,'$.delete_claim')=?`
+
+// ProfileDeleteClaimActive 在关闭会话前过滤已被取消或重新领取的指令。
+func (d *DB) ProfileDeleteClaimActive(ctx context.Context, uid int64, claim string) (bool, error) {
+	var active bool
+	err := d.SQL.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM admin_queue`+deleteClaimWhere+`)`, uid, claim).Scan(&active)
+	return active, err
+}
+
+// DeleteClaimedProfile 将指令核销和删档一起提交。失败时指令保留，期间补绑仍被拒绝。
+func (d *DB) DeleteClaimedProfile(ctx context.Context, uid int64, claim string) (int64, error) {
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	var instance string
+	err = tx.QueryRowContext(ctx, `DELETE FROM admin_queue`+deleteClaimWhere+` RETURNING json_extract(payload,'$.profile_instance')`, uid, claim).Scan(&instance)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrProfileChanged
+	}
+	if err != nil {
+		return 0, err
+	}
+	var current string
+	err = tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k='profile-instance:' || ?`, uid).Scan(&current)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return 0, err
+	}
+	if current == "" || current != instance {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		if current == "" {
+			return 0, ErrPlayerNotFound
+		}
+		return 0, ErrProfileChanged
+	}
+	n, err := DeletePlayerProfileTx(ctx, tx, uid)
+	if err != nil {
+		return 0, err
+	}
+	return n, tx.Commit()
+}
+
+// FinishFailedProfileDelete 首次失败原地重试一次，最终失败释放删除状态。
+func (d *DB) FinishFailedProfileDelete(ctx context.Context, uid int64, claim string, retry bool) error {
+	if retry {
+		_, err := d.SQL.ExecContext(ctx, `UPDATE admin_queue SET payload=json_set(
+            json_remove(payload,'$.delete_claim','$.delete_until'),'$.attempt',1)`+deleteClaimWhere, uid, claim)
+		if err == nil {
+			return nil
+		}
+		// 若无法登记重试，也不能留下一条会在无提示的情况下再次删除的指令。
+		_, releaseErr := d.SQL.ExecContext(ctx, `DELETE FROM admin_queue`+deleteClaimWhere, uid, claim)
+		return errors.Join(err, releaseErr)
+	}
+	_, err := d.SQL.ExecContext(ctx, `DELETE FROM admin_queue`+deleteClaimWhere, uid, claim)
+	return err
+}
+
 // PlayerDeletedKey 返回删除墓碑的 KV 键。用 `/` 分隔 uid，避免被删除事务的
 // `%:<uid>` / `%:<uid>:%` 玩家键清理规则命中；重新登录时由 EnsureLoginProfile 清除。
 func PlayerDeletedKey(uid int64) string {
@@ -88,6 +210,15 @@ func (d *DB) DeletePlayerProfile(ctx context.Context, uid int64) (int64, error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	deleted, err := DeletePlayerProfileTx(ctx, tx, uid)
+	if err != nil {
+		return 0, err
+	}
+	return deleted, tx.Commit()
+}
+
+// DeletePlayerProfileTx 允许离线连带删除账号时共用同一写事务。
+func DeletePlayerProfileTx(ctx context.Context, tx *sql.Tx, uid int64) (int64, error) {
 	// 先取写锁：DEFERRED 事务不能在读完快照后再升级，否则另一个进程提交后
 	// 会直接以 SQLITE_BUSY_SNAPSHOT(517) 失败；同时保证存在性检查与删除之间
 	// 没有并发写入。更新 uid 自身是空操作，不触发会员到期兼容触发器。
@@ -229,9 +360,6 @@ func (d *DB) DeletePlayerProfile(ctx context.Context, uid int64) (int64, error) 
 	}
 
 	if err := exec("profile", `DELETE FROM profile WHERE uid=?`, uid); err != nil {
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return deleted, nil

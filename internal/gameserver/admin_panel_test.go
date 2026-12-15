@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strconv"
 	"testing"
+	"time"
 
 	"rf4server/internal/store"
 	"rf4server/internal/tunnel"
@@ -45,6 +46,28 @@ func TestAdminCommandsModifyItemsAndKeepnet(t *testing.T) {
 	}
 }
 
+func claimProfileDelete(t *testing.T, db *store.DB, uid int64) *AdminCommand {
+	t.Helper()
+	ctx := t.Context()
+	p, err := db.GetProfile(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, err := json.Marshal(AdminCommand{Op: "delete_profile", UID: uid, Admin: "admin", ProfileInstance: p.InstanceID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueuePush(ctx, string(payload)); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok, err := db.QueuePop(ctx)
+	var cmd AdminCommand
+	if err != nil || !ok || json.Unmarshal([]byte(raw), &cmd) != nil || cmd.UID != uid || cmd.DeleteClaim == "" {
+		t.Fatalf("未能领取删除指令 %s %v", raw, err)
+	}
+	return &cmd
+}
+
 func TestAdminDeleteProfileCommand(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	ctx := context.Background()
@@ -81,7 +104,7 @@ func TestAdminDeleteProfileCommand(t *testing.T) {
 		}
 	}
 
-	srv.execAdminCmd(&AdminCommand{Op: "delete_profile", UID: uid, Admin: "admin"})
+	srv.execAdminCmd(claimProfileDelete(t, db, uid))
 	if !sess.Closed() {
 		t.Fatal("delete_profile 未关闭目标玩家的在线会话")
 	}
@@ -134,7 +157,7 @@ func TestAdminDeleteProfileCommand(t *testing.T) {
 }
 
 // TestAdminDeleteProfileRetriesOnce 覆盖删除执行失败后的重试：
-// QueuePop 已出队，瞬时失败必须重新入队一次，成功后仍写完成审计。
+// 瞬时失败可再次领取一次，成功后仍写完成审计。
 func TestAdminDeleteProfileRetriesOnce(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	ctx := context.Background()
@@ -149,7 +172,7 @@ func TestAdminDeleteProfileRetriesOnce(t *testing.T) {
 		BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
 		t.Fatal(err)
 	}
-	srv.execAdminCmd(&AdminCommand{Op: "delete_profile", UID: uid, Admin: "admin"})
+	srv.execAdminCmd(claimProfileDelete(t, db, uid))
 	if _, err := db.GetProfile(ctx, uid); err != nil {
 		t.Fatalf("第一次失败不应删除档案: %v", err)
 	}
@@ -178,6 +201,98 @@ func TestAdminDeleteProfileRetriesOnce(t *testing.T) {
 	}
 	if done != 1 {
 		t.Fatalf("重试成功后应写 1 条完成审计，实得 %d", done)
+	}
+}
+
+func TestAdminDeleteProfileFailureReleasesBind(t *testing.T) {
+	for _, stage := range []string{"retry_exhausted", "retry_write_failed"} {
+		t.Run(stage, func(t *testing.T) {
+			srv, db := newDetachTestServer(t)
+			ctx := t.Context()
+			const uid = 1000006
+			if err := srv.EnsurePlayer(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			cmd := claimProfileDelete(t, db, uid)
+			if _, err := db.SQL.Exec(`CREATE TRIGGER fail_delete_profile BEFORE DELETE ON profile
+                BEGIN SELECT RAISE(ABORT,'blocked'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if stage == "retry_write_failed" {
+				if _, err := db.SQL.Exec(`CREATE TRIGGER fail_retry BEFORE UPDATE ON admin_queue
+                    BEGIN SELECT RAISE(ABORT,'retry blocked'); END`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			bind := func() error {
+				_, err := db.BindAccount(ctx, uid, cmd.ProfileInstance, store.AccountInput{Username: "recovered", PasswordSHA1: "test"})
+				return err
+			}
+			srv.execAdminCmd(cmd)
+			if stage == "retry_exhausted" {
+				if err := bind(); !errors.Is(err, store.ErrProfileDeleting) {
+					t.Fatalf("重试排队时允许补绑，err=%v", err)
+				}
+				raw, ok, err := db.QueuePop(ctx)
+				var retry AdminCommand
+				if err != nil || !ok || json.Unmarshal([]byte(raw), &retry) != nil || retry.Attempt != 1 {
+					t.Fatalf("重试领取失败 %s %v", raw, err)
+				}
+				if err := bind(); !errors.Is(err, store.ErrProfileDeleting) {
+					t.Fatalf("重试执行中允许补绑，err=%v", err)
+				}
+				srv.execAdminCmd(&retry)
+			}
+			if err := bind(); err != nil {
+				t.Fatalf("最终失败未解除补绑限制 %v", err)
+			}
+			if _, err := db.SQL.Exec(`DROP TRIGGER fail_delete_profile`); err != nil {
+				t.Fatal(err)
+			}
+			srv.execAdminCmd(cmd)
+			if p, err := db.GetProfile(ctx, uid); err != nil || p.InstanceID != cmd.ProfileInstance {
+				t.Fatalf("失败后重放旧指令误删档案 %v", err)
+			}
+			var done int
+			if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM audit_log WHERE action='delete_player_done'`).Scan(&done); err != nil || done != 0 {
+				t.Fatalf("删除失败误记完成 %d %v", done, err)
+			}
+		})
+	}
+}
+
+func TestAdminDeleteProfileReclaimAfterInterruption(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	ctx := t.Context()
+	const uid = 1000006
+	if err := srv.EnsurePlayer(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	old := claimProfileDelete(t, db, uid)
+	// 不等待实际超时，模拟消费进程退出后领取到期。
+	if _, err := db.SQL.Exec(`UPDATE admin_queue SET payload=json_set(payload,'$.delete_until',0)`); err != nil {
+		t.Fatal(err)
+	}
+	raw, ok, err := db.QueuePop(ctx)
+	var next AdminCommand
+	if err != nil || !ok || json.Unmarshal([]byte(raw), &next) != nil || next.DeleteClaim == old.DeleteClaim || next.ProfileInstance != old.ProfileInstance {
+		t.Fatalf("重新领取失败 %s %v", raw, err)
+	}
+	sess := newSession(srv, 913, "claim-recovery", uid, nil)
+	srv.sessions[sess.ID] = sess
+	srv.execAdminCmd(old)
+	if sess.Closed() {
+		t.Fatal("过期指令不应关闭会话")
+	}
+	if _, err := db.GetProfile(ctx, uid); err != nil {
+		t.Fatalf("过期指令误删档案 %v", err)
+	}
+	if _, err := db.BindAccount(ctx, uid, old.ProfileInstance, store.AccountInput{Username: "another", PasswordSHA1: "test"}); !errors.Is(err, store.ErrProfileDeleting) {
+		t.Fatalf("过期指令误清删除状态 %v", err)
+	}
+	srv.execAdminCmd(&next)
+	if _, err := db.EnsureProfile(ctx, uid); !errors.Is(err, store.ErrPlayerDeleted) {
+		t.Fatalf("重新领取后未删除 %v", err)
 	}
 }
 
@@ -341,7 +456,7 @@ func TestAccountProfileDeletedReloginCreatesFreshSave(t *testing.T) {
 	}
 
 	// 仅删除玩家档案（模拟玩家管理中的删档）。
-	srv.execAdminCmd(&AdminCommand{Op: "delete_profile", UID: uid, Admin: "admin"})
+	srv.execAdminCmd(claimProfileDelete(t, db, uid))
 
 	if _, found, err := db.LookupAccountByUserid(ctx, uid); err != nil || !found {
 		t.Fatalf("仅删除档案应保留登录账号: found=%v err=%v", found, err)
@@ -376,5 +491,43 @@ func TestAccountProfileDeletedReloginCreatesFreshSave(t *testing.T) {
 	}
 	if row, _ := db.GetItemByGUID(ctx, extra.GUID); row != nil {
 		t.Fatalf("旧物品不应残留在新存档中: %+v", row)
+	}
+}
+
+func TestAdminMalformedProfileDeleteRecovery(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	ctx := t.Context()
+	p, err := db.EnsureLoginProfile(ctx, 81)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"op":"delete_profile","uid":"81"}`,
+		`{"op":"delete_profile","uid":81,"qty":"bad"}`,
+		`{"op":"kick","uid":82}`,
+	} {
+		if err := db.QueuePush(ctx, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	srv.StartAdminSubscriber(db, stop)
+	deadline := time.Now().Add(4 * time.Second)
+	for {
+		var n int
+		if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM admin_queue`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("异常记录未核销，队列仍有 %d 条", n)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if _, err := db.BindAccount(ctx, 81, p.InstanceID, store.AccountInput{Username: "recovered", PasswordSHA1: "test"}); err != nil {
+		t.Fatalf("原档案应可补绑 %v", err)
 	}
 }

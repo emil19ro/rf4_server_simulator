@@ -4275,29 +4275,54 @@ main{container:workspace / inline-size;overflow:visible!important}
 .player-presence[data-state=unknown]{color:#684a12;background:#fff0c7}
 
 /* 玩家概要卡：身份 / 关联账号 / 操作按钮收在同一张卡片里，主次分明。 */
-#work .player-overview{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;
+#work .player-overview{container:player-overview / inline-size;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
   padding:16px 18px;margin:0 0 16px;border:1px solid var(--line);background:var(--raise);border-radius:12px}
-#work .player-overview-main{display:grid;gap:8px;min-width:0;flex:1 1 340px}
-#work .player-overview .player-heading{gap:10px}
-#work .player-overview .player-heading h2{margin:0}
-#work .player-overview .hint{margin:0;font-size:12.4px;color:var(--muted);font-variant-numeric:tabular-nums}
-#work .player-meta-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0}
-#work .player-account-chip{display:inline-flex;align-items:center;gap:6px;min-height:28px;max-width:100%;min-width:0;
-  padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:var(--sunk);color:var(--ink);
-  font-size:12px;text-decoration:none;white-space:nowrap}
+#work .player-overview-main{display:grid;gap:6px;min-width:0;flex:2 1 400px}
+#work .player-overview .player-heading{gap:8px;min-width:0}
+#work .player-overview .player-heading h2{margin:0!important;overflow-wrap:anywhere}
+#work .player-heading>span{display:flex}
+#work .player-heading .player-presence{border-radius:16px;padding:4px 9px}
+#work .player-heading .player-presence[data-state=offline]{background:color-mix(in srgb,#8b9d83 17%,transparent);
+  color:color-mix(in srgb,var(--muted) 70%,var(--ink))}
+#work .player-overview .hint{margin:0;font-size:12.4px;color:var(--muted);font-variant-numeric:tabular-nums;
+  text-wrap:balance;word-break:keep-all}
+#work .player-account-chip{display:inline-flex;align-items:center;gap:6px;height:32px;max-width:100%;min-width:0;
+  padding:0 10px!important;border:1px solid var(--line);border-radius:16px!important;background:var(--sunk);color:var(--ink);
+  font-size:12.5px!important;font-weight:600;text-decoration:none;white-space:nowrap}
 #work .player-account-chip>span:not(.account-state-dot){overflow:hidden;text-overflow:ellipsis;min-width:0}
 #work .player-account-chip:hover{border-color:var(--accent);color:var(--accent)}
-#work .player-account-chip.missing{color:var(--muted);border-style:dashed;background:transparent}
-#work .player-account-chip svg{flex:none;width:14px;height:14px;opacity:.8}
+#work .player-account-chip svg{flex:none;width:14px;height:14px}
+/* 保持账号入口的暖金描边，避免被浅色裸按钮和深色通用按钮规则覆盖。 */
+#app #work .player-account-chip.missing{--ochre:#c08e3a;background:color-mix(in srgb,var(--ochre) 10%,transparent)!important;
+  border-color:color-mix(in srgb,var(--ochre) 48%,transparent)!important;color:var(--warn)!important;box-shadow:none!important}
+#app #work .player-account-chip.missing:is(:hover,:focus-visible){background:color-mix(in srgb,var(--ochre) 20%,transparent)!important;
+  border-color:var(--accent)!important}
 #work .player-account-chip .account-state-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--ok)}
 #work .player-account-chip .account-state-dot[data-state=disabled]{background:var(--bad)}
-#work .player-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end;flex:0 1 auto;padding-top:2px}
-#work .player-actions .btn{min-height:36px;padding:0 13px}
+#work .player-actions{display:flex;gap:8px;max-width:100%}
+#work .player-actions .btn{gap:6px;min-height:36px;height:auto;padding:6px 12px!important;font-size:13px!important;
+  line-height:1.4;white-space:normal;overflow-wrap:anywhere}
+#work .player-actions .btn svg{flex:none}
+#app #work .player-actions .btn.danger{color:var(--bad)!important;border-color:color-mix(in srgb,var(--bad) 42%,transparent)!important}
+#app #work .player-actions .btn.danger:hover:not(:disabled){background:color-mix(in srgb,var(--bad) 9%,transparent)!important;
+  border-color:var(--bad)!important}
+#work .player-overview :is(.btn,.player-account-chip):focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 #work .player-account-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px}
 #work .player-account-actions .btn{min-height:34px;padding:0 11px}
 @media(max-width:760px){
   #work .player-overview{padding:14px}
-  #work .player-actions{justify-content:flex-start;width:100%}
+}
+/* 两栏容纳不下整排按钮时先排成两列，档案再窄就整组换行。 */
+@container player-overview (max-width:830px){
+  #work .player-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));flex:1 1 248px}
+  #work .player-actions .btn{padding:6px!important}
+}
+@container player-overview (max-width:660px){
+  #work .player-actions .btn{min-height:44px}
+  #work .player-account-chip{height:36px;border-radius:18px!important}
+}
+@container player-overview (max-width:400px){
+  #work .player-heading h2{width:100%}
 }
 #work .player-profile-form .rows{grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:0 26px}
 #work .player-profile-form .row{padding:12px 0}

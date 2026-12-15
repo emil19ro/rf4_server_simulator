@@ -174,7 +174,7 @@ export default async function players(params, scope) {
       deleteLabel.hidden = true;
       deleteBusy.hidden = false;
       try {
-        await post('/api/players/delete', { uid: p.uid });
+        await post('/api/players/delete', { uid: p.uid, profile_instance: p.profile_instance });
         toast(t('admin.players.delete_profile_6'));
         // 删除已生效，未保存的档案草稿也失去意义：直接回列表，不再触发离开确认。
         replaceHash('#players');
@@ -194,47 +194,57 @@ export default async function players(params, scope) {
     btn(t('admin.players.t649'), async () => {
       if (!(await confirmDialog({ title: t('admin.players.kick_confirm', { name: p.name }), desc: t('admin.players.player_10'), confirm: t('admin.players.t649') }))) return;
       try { await post('/api/players/kick', { uid: p.uid }); toast(t('admin.players.t653')); } catch (e) { toast(errText(e), 'bad'); }
-    }, 'ghost sm'),
+    }, 'sm', { icon: 'logout' }),
     btn(p.banned ? t('admin.players.t654') : t('admin.players.t655'), async () => {
       const ban = !p.banned;
       if (!(await confirmDialog({ title: ban ? t('admin.players.ban_confirm', { name: p.name }) : t('admin.players.unban_confirm', { name: p.name }), desc: ban ? t('admin.players.player_11') : t('admin.players.player_12'), confirm: ban ? t('admin.players.t655') : t('admin.players.t654'), danger: ban }))) return;
       try { await post('/api/players/ban', { uid: p.uid, banned: ban }); toast(ban ? t('admin.players.t628') : t('admin.players.t663')); render(); } catch (e) { toast(errText(e), 'bad'); }
-    }, p.banned ? 'ghost sm' : 'danger sm'),
+    }, p.banned ? 'sm' : 'danger sm', { icon: p.banned ? 'check' : 'lock' }),
     deleteBtn);
 
   // 关联概览：把「这个玩家是谁、关联了哪个登录账号、能做什么」压在一个卡片里，
   // 避免标题、元信息、操作按钮三块分散在页面上。
-  const acct = p.account || null;
-  const accountStatusLabel = acct
-    ? (acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active'))
-    : '';
-  const accountChip = acct
+  const setCredentials = () => openCreateAccountDialog({
+    profile: p,
+    onCreated: (account) => {
+      if (!isCurrent()) return;
+      // 只更新账号区域，保留管理员在档案或背包里尚未保存的改动。
+      p.account = account;
+      accountChip.replaceWith(buildAccountChip(account));
+      accountAside.replaceWith(buildAccountAside(account));
+      const row = list.find((player) => player.uid === p.uid);
+      if (row) { row.account_username = account.username; drawWho(); }
+    },
+  });
+  const accountStatusLabel = (acct) => acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active');
+  const buildAccountChip = (acct) => acct
     ? h('a', {
         class: 'player-account-chip',
         href: '#players/' + p.uid + '/accounts',
-        title: t('admin.accounts.account_section') + ' · ' + accountStatusLabel + ' · @' + acct.username,
+        title: t('admin.accounts.account_section') + ' · ' + accountStatusLabel(acct) + ' · @' + acct.username,
       }, icon('users', 14), h('span', { text: '@' + acct.username }),
       h('span', { class: 'account-state-dot', dataset: { state: acct.status }, 'aria-hidden': 'true' }))
-    : h('a', {
-        class: 'player-account-chip missing',
-        href: '#players/' + p.uid + '/accounts',
-        title: t('admin.accounts.no_account_hint'),
-      }, icon('users', 14), h('span', { text: t('admin.accounts.account_section') + ' —' }));
+    : h('button', {
+        class: 'btn player-account-chip missing',
+        type: 'button', onclick: setCredentials,
+        title: t('admin.accounts.bind'), 'aria-haspopup': 'dialog',
+      }, icon('key', 14), h('span', { text: t('admin.accounts.unbound') }), icon('chevron', 14));
+  const accountChip = buildAccountChip(p.account);
   const overview = h('section', { class: 'player-overview' },
     h('div', { class: 'player-overview-main' },
-      h('div', { class: 'player-heading' }, h2s(t('admin.common.name_uid', { name: p.name, uid: p.uid })), headerStatus),
-      h('div', { class: 'player-meta-row' }, hint(meta), accountChip)),
+      h('div', { class: 'player-heading' }, h2s(t('admin.common.name_uid', { name: p.name, uid: p.uid })), headerStatus, accountChip),
+      hint(meta)),
     actRow);
 
   const builders = { profile, items, keepnet, records, skills, mail };
   const pane = builders[tab](p, reload, scope.setLeaveGuard);
 
   const hh = p.happy_hour || {};
-  const accountAside = acct
+  const buildAccountAside = (acct) => acct
     ? ib(t('admin.accounts.account_section'), null,
       kv([
         [t('admin.accounts.username'), acct.username],
-        [t('admin.accounts.status'), badge(acct.status === 'disabled' ? t('admin.accounts.status_disabled') : t('admin.accounts.status_active'), acct.status === 'disabled' ? 'bad' : 'ok')],
+        [t('admin.accounts.status'), badge(accountStatusLabel(acct), acct.status === 'disabled' ? 'bad' : 'ok')],
         acct.note ? [t('admin.accounts.note'), acct.note] : null,
       ]),
       h('div', { class: 'player-account-actions' },
@@ -245,7 +255,10 @@ export default async function players(params, scope) {
           onDeleted: () => { replaceHash('#players'); render(); },
         }), 'danger sm')),
       hint(t('admin.accounts.profile_reset_hint')))
-    : ib(t('admin.accounts.account_section'), null, hint(t('admin.accounts.no_account_hint')));
+    : ib(t('admin.accounts.account_section'), null, hint(t('admin.accounts.no_account_hint')),
+      h('div', { class: 'player-account-actions' },
+        btn(t('admin.accounts.bind'), setCredentials, 'primary sm', { icon: 'key' })));
+  const accountAside = buildAccountAside(p.account);
 
   const aside = [
     ib(t('admin.players.t664'), null, status, kv([

@@ -190,6 +190,7 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	// 玩家用户名/密码在 /api/login 上必然校验失败，因此无法登录后台。
 	mux.HandleFunc("GET /api/accounts", auth(s.handleAccountList))
 	mux.HandleFunc("POST /api/accounts", auth(s.handleAccountCreate))
+	mux.HandleFunc("POST /api/accounts/bind", auth(s.handleAccountBind))
 	mux.HandleFunc("POST /api/accounts/update", auth(s.handleAccountUpdate))
 	mux.HandleFunc("POST /api/accounts/delete", auth(s.handleAccountDelete))
 	mux.HandleFunc("GET /api/accounts/logs", auth(s.handleAccountLogs))
@@ -984,11 +985,15 @@ func (s *Server) handlePlayerDetail(w http.ResponseWriter, r *http.Request) {
 	happy, _ := s.db.GetHappyHourStatus(ctx, uid, time.Now())
 	var linkedAccount any
 	if acc, found, aerr := s.db.LookupAccountByUserid(ctx, uid); aerr == nil && found && acc != nil {
-		v := newAccountView(*acc, true, p.Name, p.Level)
+		if acc.ProfileInstance != p.InstanceID {
+			httpError(w, 409, apiMessage("admin.accounts.profile_changed"))
+			return
+		}
+		v := newAccountView(*acc)
 		linkedAccount = v
 	}
 	writeJSON(w, map[string]any{
-		"uid": p.UID, "name": p.Name, "level": p.Level, "xp": p.XP,
+		"uid": p.UID, "profile_instance": p.InstanceID, "name": p.Name, "level": p.Level, "xp": p.XP,
 		"silver": p.Silver, "gold": p.Gold, "bank": p.Bank,
 		"membership": p.Membership, "membership_exp": p.MembershipExp,
 		"membership_active": store.MembershipAt(p.Membership, p.MembershipExp, time.Now().Unix()).Active,
@@ -1237,6 +1242,25 @@ func revokedTokenHashes(tokens []string) []string {
 
 var errPlayerDeleteUnconfirmed = errors.New("服务器尚未确认删除完成")
 
+// stageProfileDeletion 将实例校验、删档指令和审计放在同一写事务里。
+// 删除账号时，同一个 adminWrite 还会删除登录身份并吊销凭据。
+func stageProfileDeletion(aw *adminWrite, p *store.Profile, queued bool) {
+	aw.exec(func(ctx context.Context, tx *sql.Tx) error {
+		if err := store.CheckProfileTargetTx(ctx, tx, p.UID, p.InstanceID); err != nil {
+			return err
+		}
+		if !queued {
+			_, err := store.DeletePlayerProfileTx(ctx, tx, p.UID)
+			return err
+		}
+		return nil
+	})
+	if queued {
+		aw.push(mustJSON(map[string]any{"op": "delete_profile", "uid": p.UID, "admin": aw.admin, "profile_instance": p.InstanceID}))
+	}
+	aw.audit("delete_player", strconv.FormatInt(p.UID, 10), p.Name)
+}
+
 // handlePlayerDelete 删除玩家档案。会话关闭与逐表删除必须由 gameserver 执行，
 // 这里只投递指令并等待 profile 消失；超时不代表指令没入队，所以错误文案要求
 // 管理员刷新核对，而不是提示重复提交。
@@ -1245,7 +1269,8 @@ var errPlayerDeleteUnconfirmed = errors.New("服务器尚未确认删除完成")
 // 若将来引入普通操作角色，再在这里补权限判定。
 func (s *Server) handlePlayerDelete(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		UID int64 `json:"uid"`
+		UID             int64  `json:"uid"`
+		ProfileInstance string `json:"profile_instance"`
 	}
 	if err := readJSON(r, &req); err != nil || req.UID <= 0 {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
@@ -1264,17 +1289,20 @@ func (s *Server) handlePlayerDelete(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusInternalServerError, apiMessage("admin.api.profile_read_failed"))
 		return
 	}
+	if req.ProfileInstance == "" || req.ProfileInstance != p.InstanceID {
+		httpError(w, 409, apiMessage("admin.accounts.profile_changed"))
+		return
+	}
 	admin := adminOf(r)
 	aw := adminWrite{admin: admin}
-	aw.push(mustJSON(map[string]any{"op": "delete_profile", "uid": req.UID, "admin": admin}))
-	aw.audit("delete_player", strconv.FormatInt(req.UID, 10), p.Name)
+	stageProfileDeletion(&aw, p, true)
 	if !s.commitAdmin(ctx, w, aw) {
 		return
 	}
 	// 投递与等待用两个独立上下文：commitAdmin 慢时不能吃掉等待窗口。
 	waitCtx, waitCancel := context.WithTimeout(r.Context(), s.deleteWait+2*time.Second)
 	defer waitCancel()
-	confirmed, err := s.waitPlayerDeleted(waitCtx, req.UID, p.CreatedTS)
+	confirmed, err := s.waitPlayerDeleted(waitCtx, req.UID, p.InstanceID)
 	if err != nil {
 		s.log.l.Warn("玩家档案删除未确认", "uid", req.UID, "err", err)
 		// 只有「等待窗口内未确认」才是 504（指令可能稍后执行）；轮询期间的存储
@@ -1309,8 +1337,8 @@ func (s *Server) writePlayerDeleteDoneAudit(admin, target, detail string) error 
 
 // waitPlayerDeleted 轮询「受理时的原档案」是否已消失，返回是否确认完成。
 // 只看 profile 是否存在会把「删除后玩家立刻重登建号」误报成超时：重登由
-// EnsureLoginProfile 清墓碑并建全新档案，因此还要比较受理时记下的 created_ts。
-func (s *Server) waitPlayerDeleted(ctx context.Context, uid int64, createdTS float64) (bool, error) {
+// EnsureLoginProfile 清墓碑并建全新档案，因此还要比较受理时记下的档案实例标识。
+func (s *Server) waitPlayerDeleted(ctx context.Context, uid int64, instance string) (bool, error) {
 	if s.deleteWait <= 0 {
 		return false, errPlayerDeleteUnconfirmed
 	}
@@ -1329,7 +1357,7 @@ func (s *Server) waitPlayerDeleted(ctx context.Context, uid int64, createdTS flo
 			if err != nil {
 				return false, err
 			}
-			if cur.CreatedTS != createdTS {
+			if cur.InstanceID != instance {
 				// 原档案已删，当前是玩家重登后新建的档案；删除本身已成功。
 				return true, nil
 			}

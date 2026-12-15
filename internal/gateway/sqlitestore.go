@@ -186,7 +186,7 @@ func (s *SQLiteStore) LookupAccount(ctx context.Context, username string) (store
 // useridSeqKey 共享 userid 计数器在 kv 表中的键。
 const useridSeqKey = "userid_seq"
 
-// NextUserid 分配下一个全局 userid（登录签发用）。
+// NextUserid 仅递增旧序号，不预留身份。登录发号统一走玩家库 UseridForIP。
 //
 // 取当前值与写回新值必须是同一条语句：先读后写会让并发调用读到同一个旧值，
 // 两名玩家拿到同一个 userid，进而共用一份档案与背包。这里用 UPSERT 自增，

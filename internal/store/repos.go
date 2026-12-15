@@ -11,6 +11,7 @@ import (
 // Profile 玩家档案（profile 表行）。
 type Profile struct {
 	UID           int64
+	InstanceID    string `json:"-"` // 仅后台确认档案身份，不能用秒级 created_ts 区分同秒重建。
 	Name          string
 	Level         int64
 	XP            int64
@@ -110,13 +111,14 @@ func (d *DB) GetProfile(ctx context.Context, uid int64) (*Profile, error) {
 	row := d.SQL.QueryRowContext(ctx, `
 		SELECT uid, name, level, xp, silver, gold, COALESCE(region,'CN'),
 		       membership, COALESCE(membership_exp,0), stars, bank, COALESCE(email,''), role,
-		       COALESCE(banned,0), COALESCE(created_ts,0), COALESCE(updated_ts,0)
+		       COALESCE(banned,0), COALESCE(created_ts,0), COALESCE(updated_ts,0),
+		       COALESCE((SELECT v FROM kv WHERE k='profile-instance:' || profile.uid),'')
 		FROM profile WHERE uid=?`, uid)
 	var p Profile
 	var banned int64
 	err := row.Scan(&p.UID, &p.Name, &p.Level, &p.XP, &p.Silver, &p.Gold,
 		&p.Region, &p.Membership, &p.MembershipExp, &p.Stars, &p.Bank, &p.Email, &p.Role,
-		&banned, &p.CreatedTS, &p.UpdatedTS)
+		&banned, &p.CreatedTS, &p.UpdatedTS, &p.InstanceID)
 	if err != nil {
 		return nil, err
 	}

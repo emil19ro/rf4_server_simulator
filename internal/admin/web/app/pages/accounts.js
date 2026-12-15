@@ -212,8 +212,9 @@ function bindEnterSubmit(container, fn) {
   });
 }
 
-// 美化后的「新增玩家账号」弹窗：提交成功后自动关联新档案并展示凭证回执。
-export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
+// 从已有角色打开时只提交该 UID 和登录凭据，不能走新建档案的接口。
+export function openCreateAccountDialog({ profile, onCreated, onManageProfile } = {}) {
+  const action = profile ? t('admin.accounts.save') : t('admin.accounts.create');
   const errText_ = h('span');
   const errBox = h('div', { class: 'acct-error', role: 'alert', hidden: true },
     h('span', { class: 'acct-error-ic', 'aria-hidden': 'true' }, icon('alert', 15)), errText_);
@@ -255,13 +256,13 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
   pwCtrl.genBtn.addEventListener('click', clearError);
   const genBtn = pwCtrl.genBtn;
 
-  const nickname = h('input', {
+  const nickname = profile ? null : h('input', {
     class: 'input acct-input',
     maxlength: '24',
     placeholder: t('admin.accounts.nickname_placeholder'),
     autocomplete: 'off',
   });
-  const noteInput = h('input', {
+  const noteInput = profile ? null : h('input', {
     class: 'input acct-input',
     maxlength: '80',
     placeholder: t('admin.accounts.note_placeholder'),
@@ -278,8 +279,7 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
       h('div', { class: 'acct-field' },
         fieldLabel(t('admin.accounts.password'), { required: true, trailing: genBtn }),
         pwCtrl.field)),
-    // 第二组：可选的档案信息，两列并排，不阻塞提交。
-    h('div', { class: 'acct-group' },
+    profile ? null : h('div', { class: 'acct-group' },
       h('div', { class: 'acct-two' },
         h('div', { class: 'acct-field' },
           fieldLabel(t('admin.accounts.nickname')),
@@ -287,7 +287,8 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
         h('div', { class: 'acct-field' },
           fieldLabel(t('admin.accounts.note')),
           inputShell({ iconName: 'edit', input: noteInput })))),
-    h('div', { class: 'acct-link-note' }, icon('info', 16), h('span', { text: t('admin.accounts.link_note') })));
+    h('div', { class: 'acct-link-note' }, icon('info', 16),
+      h('span', { text: profile ? t('admin.accounts.bind_hint') : t('admin.accounts.link_note') })));
 
   let ref = null;
   let busy = false;
@@ -296,8 +297,6 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
     clearError();
     const uname = username.value.trim();
     const pw = pwCtrl.input.value;
-    const nick = nickname.value.trim();
-    const note = noteInput.value.trim();
 
     if (!USERNAME_RE.test(uname)) {
       username.setAttribute('aria-invalid', 'true');
@@ -314,21 +313,18 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
 
     busy = true;
     const footBtn = ref?.box?.querySelector('.dialog-foot .btn.primary');
-    const origText = footBtn ? footBtn.textContent : t('admin.accounts.create');
     if (footBtn) {
       footBtn.disabled = true;
       footBtn.classList.add('is-loading');
       footBtn.setAttribute('aria-busy', 'true');
-      footBtn.textContent = t('admin.accounts.creating');
+      footBtn.textContent = profile ? t('admin.accounts.saving') : t('admin.accounts.creating');
     }
     try {
-      const created = await post('/api/accounts', {
-        username: uname,
-        password: pw,
-        nickname: nick,
-        note,
-      });
-      toast(t('admin.accounts.created', { name: created.username, uid: created.userid }));
+      const credentials = { username: uname, password: pw };
+      const created = profile
+        ? await post('/api/accounts/bind', { userid: profile.uid, profile_instance: profile.profile_instance, ...credentials })
+        : await post('/api/accounts', { ...credentials, nickname: nickname.value.trim(), note: noteInput.value.trim() });
+      toast(profile ? t('admin.accounts.bound') : t('admin.accounts.created', { name: created.username, uid: created.userid }));
       onCreated?.(created);
       showSuccessReceipt(created, pw);
     } catch (e) {
@@ -339,7 +335,7 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
         footBtn.disabled = false;
         footBtn.classList.remove('is-loading');
         footBtn.removeAttribute('aria-busy');
-        footBtn.textContent = origText;
+        footBtn.textContent = action;
       }
     }
     return true;
@@ -351,8 +347,8 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
     attachHeadIcon(ref.box, 'check', 'ok');
     const h3 = ref.box.querySelector('.dialog-head h3');
     const desc = ref.box.querySelector('.dialog-head p');
-    if (h3) h3.textContent = t('admin.accounts.success_title');
-    if (desc) desc.textContent = t('admin.accounts.success_desc');
+    if (h3) h3.textContent = profile ? t('admin.accounts.bound') : t('admin.accounts.success_title');
+    if (desc) desc.textContent = profile ? t('admin.accounts.bind_success') : t('admin.accounts.success_desc');
 
     let shown = false;
     const pwVal = h('code', { class: 'mono', text: '••••••••' });
@@ -410,7 +406,12 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
           }
         },
       }, icon('copy', 15), t('admin.accounts.copy_credentials'));
-      const doneBtn = btn(t('admin.accounts.done'), () => ref.close(), 'ghost');
+      const doneBtn = btn(t('admin.accounts.done'), () => ref.close(), profile ? 'primary' : 'ghost');
+      if (profile) {
+        // 已在目标档案中，重新导航会丢失尚未保存的编辑。
+        footEl.replaceChildren(copyBtn, doneBtn);
+        return;
+      }
       const manageBtn = btn(t('admin.accounts.manage_profile'), () => {
         ref.close();
         if (onManageProfile) onManageProfile(created);
@@ -427,17 +428,22 @@ export function openCreateAccountDialog({ onCreated, onManageProfile } = {}) {
   });
 
   ref = dialog({
-    title: t('admin.accounts.create_title'),
-    desc: t('admin.accounts.create_hint'),
+    title: profile ? t('admin.accounts.bind') : t('admin.accounts.create_title'),
+    desc: profile ? t('admin.common.name_uid', profile) + ' · Lv.' + profile.level : t('admin.accounts.create_hint'),
     size: 'account-dialog',
     body: formEl,
     actions: [
       { label: t('admin.shell.cancel'), kind: 'ghost' },
-      { label: t('admin.accounts.create'), kind: 'primary', onClick: () => submit() },
+      { label: action, kind: 'primary', onClick: () => submit() },
     ],
   });
-  attachHeadIcon(ref.box, 'userPlus');
+  attachHeadIcon(ref.box, profile ? 'key' : 'userPlus');
   return ref;
+}
+
+// 只提交管理员看到的身份，确认时不能按 UID 重新取目标。
+function accountTarget({ userid, account_instance, profile_instance }) {
+  return { userid, account_instance, profile_instance };
 }
 
 // 美化后的「重设密码」弹窗。
@@ -485,7 +491,7 @@ export function openResetPasswordDialog(account, { onUpdated } = {}) {
       footBtn.textContent = t('admin.accounts.saving');
     }
     try {
-      const updated = await post('/api/accounts/update', { userid: account.userid, password: pw });
+      const updated = await post('/api/accounts/update', { ...accountTarget(account), password: pw });
       toast(t('admin.accounts.reset_done', { name: account.username }));
       onUpdated?.(updated);
       ref?.close();
@@ -526,7 +532,7 @@ export function openResetPasswordDialog(account, { onUpdated } = {}) {
 export async function toggleAccountStatus(account, { onUpdated } = {}) {
   const next = account.status === 'active' ? 'disabled' : 'active';
   try {
-    const updated = await post('/api/accounts/update', { userid: account.userid, status: next });
+    const updated = await post('/api/accounts/update', { ...accountTarget(account), status: next });
     toast(next === 'disabled'
       ? t('admin.accounts.disabled_done', { name: account.username })
       : t('admin.accounts.enabled_done', { name: account.username }));
@@ -539,6 +545,7 @@ export async function toggleAccountStatus(account, { onUpdated } = {}) {
 }
 
 export async function deleteAccountWithConfirm(account, { onDeleted } = {}) {
+  const target = accountTarget(account);
   const confirmed = await confirmDialog({
     title: t('admin.accounts.delete_title'),
     desc: t('admin.accounts.delete_message', { name: account.username, uid: account.userid }),
@@ -547,7 +554,7 @@ export async function deleteAccountWithConfirm(account, { onDeleted } = {}) {
   });
   if (!confirmed) return false;
   try {
-    await post('/api/accounts/delete', { userid: account.userid });
+    await post('/api/accounts/delete', target);
     toast(t('admin.accounts.deleted', { name: account.username }));
     onDeleted?.(account);
     return true;
@@ -643,6 +650,7 @@ export async function accountsTab({ onOpenPlayer, onChanged } = {}) {
   draw();
   const aside = [
     ib(t('admin.accounts.how_title'), null, bullets([
+      t('admin.accounts.how_bind'),
       t('admin.accounts.how_1'),
       t('admin.accounts.how_2'),
       t('admin.accounts.how_3'),

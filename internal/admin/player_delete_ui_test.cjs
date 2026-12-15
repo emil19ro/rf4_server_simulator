@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 
 const WEB = path.join(__dirname, 'web');
 const PLAYER = {
-  uid: 42, name: '夹具角色', level: 3, xp: 200, silver: 5100, gold: 0, bank: 0,
+  uid: 42, profile_instance: 'save-42', name: '夹具角色', level: 3, xp: 200, silver: 5100, gold: 0, bank: 0,
   membership: 0, membership_exp: 0, membership_active: false, stars: 0, email: '',
   role: 0, banned: false, item_count: 0, keepnet_count: 0, mail_count: 0,
   items: [], keepnet: [], mails: [], skills: [], skill_total: 0, skill_spent: 0,
@@ -67,7 +67,7 @@ test('登录后的玩家详情页确认删除、显示加载态并回到列表',
   assert.equal(await page.getByRole('button', { name: '删除玩家档案' }).count(), 0);
 
   await page.getByText('删除成功', { exact: true }).waitFor();
-  assert.deepEqual(writes, [{ uid: 42 }]);
+  assert.deepEqual(writes, [{ uid: 42, profile_instance: 'save-42' }]);
   await page.waitForFunction(() => location.hash === '#players');
   await page.getByText('先在上面选一个玩家。', { exact: false }).waitFor();
 });

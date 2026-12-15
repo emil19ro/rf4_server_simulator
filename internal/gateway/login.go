@@ -26,7 +26,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -85,7 +84,6 @@ type LoginServer struct {
 	ln        net.Listener
 	compatSrv *http.Server
 	compatLn  net.Listener
-	userid    int64 // 本进程内递增序号，共享序号不可用时使用
 	ipUID     *ipUIDTable
 
 	// 一键加入 / 注册相关状态
@@ -182,6 +180,11 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 		s.joinConfigKey, err = joinconfig.EnsurePrivateKey(cfg.JoinConfigKeyFile)
 		if err != nil {
 			return nil, fmt.Errorf("加载一键加入配置签名密钥: %w", err)
+		}
+	}
+	if storage, ok := s.store.(*SQLiteStore); ok {
+		if err := s.ipUID.importLegacy(storage.DB, cfg.UseridStart); err != nil {
+			return nil, err
 		}
 	}
 	s.buildHandler()
@@ -786,9 +789,6 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// 兼容旧部署：客户端不带凭据时沿用「按来源 IP 分配固定 UID」的
 		// 设备身份模式，保证局域网/Radmin 多客户端与既有存档继续可用。
 		userid = s.useridForRemote(r.RemoteAddr)
-		if userid <= 0 {
-			userid, _ = s.nextUserid(r.Context())
-		}
 	}
 	if userid <= 0 {
 		s.rejectLogin(w, r, "missing userid")
@@ -1016,16 +1016,6 @@ func formKeys(form url.Values) []string {
 	return keys
 }
 
-func (s *LoginServer) nextUserid(ctx context.Context) (int64, error) {
-	// 从共享存储获取下一个 userid；共享存储不可用时退化为进程内序号。
-	if v, err := s.store.NextUserid(ctx); err == nil {
-		return v, nil
-	} else {
-		s.log.Warn("共享 userid 序号不可用，退化进程内序号", "err", err)
-	}
-	return atomic.AddInt64(&s.userid, 1), nil
-}
-
 // hasCredentials 报告这次请求是否携带了账号密码。
 //
 // 4.0.25034 客户端带凭据；旧部署/测试客户端可能不带（纯设备身份）。
@@ -1098,9 +1088,6 @@ func (s *LoginServer) authenticate(r *http.Request) (int64, bool) {
 			return 0, false
 		}
 		uid := s.useridForRemote(r.RemoteAddr)
-		if uid <= 0 {
-			uid, _ = s.nextUserid(r.Context())
-		}
 		return uid, uid > 0
 	}
 	if !s.passwordCredentialsValid(r.Context(), login, password) {
@@ -1117,9 +1104,6 @@ func (s *LoginServer) authenticateCredentials(ctx context.Context, remote, login
 		return account.Userid, true
 	}
 	uid := s.useridForRemote(remote)
-	if uid <= 0 {
-		uid, _ = s.nextUserid(ctx)
-	}
 	return uid, uid > 0
 }
 
@@ -1282,16 +1266,38 @@ func (s *LoginServer) useridForRemote(remote string) int64 {
 	if host == "" || host == "127.0.0.1" || host == "::1" || host == "localhost" {
 		return base
 	}
+	if storage, ok := s.store.(*SQLiteStore); ok {
+		if err := s.ipUID.importLegacy(storage.DB, base); err != nil {
+			s.log.Error("导入旧 IP 映射失败", "err", err)
+			return 0
+		}
+		uid, err := storage.DB.UseridForIP(context.Background(), host, base)
+		if err != nil {
+			// 禁止降级到独立序号，否则可能误入其他玩家档案。
+			s.log.Error("分配来源 IP 的玩家 UID 失败", "err", err)
+			return 0
+		}
+		return uid
+	}
 	return s.ipUID.uid(host, base, s.log)
 }
 
-// defaultIPUIDFile 是 IP→userid 映射表的默认文件名，相对进程工作目录解析。
-// 表记录的是玩家身份，换工作目录等于换一张表，部署时可用 gateway.userid_map_file 固定。
-const defaultIPUIDFile = "gateway_ip_uids.json"
+const defaultIPUIDFile = store.DefaultIPUIDFile
 
-// ipUIDTable 按来源 IP 分配 userid：首次分配时读盘，之后常驻内存，
-// 每次新增条目都原子写回磁盘——分配结果落不了盘，重启后同一 IP 就会换号。
-// 读不明白时禁止写盘：磁盘上的旧表可能完好，写回等于把它覆盖成单行。
+// 生产环境只导入旧文件，之后统一使用 SQLite。内存存储仍使用原文件实现。
+func (t *ipUIDTable) importLegacy(db *store.DB, base int64) error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.loaded {
+		return nil
+	}
+	if err := db.ImportIPUIDs(context.Background(), t.path, base); err != nil {
+		return err
+	}
+	t.loaded = true
+	return nil
+}
+
 type ipUIDTable struct {
 	mu     sync.Mutex
 	path   string

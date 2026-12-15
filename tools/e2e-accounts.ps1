@@ -34,6 +34,8 @@ $cfgPath = Join-Path $work 'admin.yaml'
 sqlite:
   path: "$($dbPath -replace '\\','/')"
   static_path: "$staticPath"
+gateway:
+  userid_map_file: "$($work -replace '\\','/')/gateway_ip_uids.json"
 admin:
   http_addr: "127.0.0.1:$adminPort"
   jwt_secret: "e2e-secret"
@@ -128,7 +130,12 @@ try {
 
     Write-Host "== 7. 停用账号 ==" -ForegroundColor Cyan
     $disabled = Invoke-RestMethod -Uri "$base/api/accounts/update" -Method Post -ContentType 'application/json' `
-        -Body (@{ userid=$created.userid; status='disabled' } | ConvertTo-Json -Compress) `
+        -Body (@{
+            userid = $created.userid
+            account_instance = $created.account_instance
+            profile_instance = $created.profile_instance
+            status = 'disabled'
+        } | ConvertTo-Json -Compress) `
         -Headers @{ Authorization = "Bearer $adminToken" }
     Write-Host "  停用后 status=$($disabled.status)"
     if ($disabled.status -ne 'disabled') { throw '停用失败' }

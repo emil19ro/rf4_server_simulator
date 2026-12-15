@@ -56,6 +56,15 @@ func adminLoginToken(t *testing.T, base, username, password string) string {
 	return out.Token
 }
 
+func profileDeleteBody(t *testing.T, db *store.DB, uid int64) string {
+	t.Helper()
+	p, err := db.GetProfile(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return mustJSON(map[string]any{"uid": uid, "profile_instance": p.InstanceID})
+}
+
 // TestPlayerDeleteRequiresLoginAndEnqueues 锁定删除接口的鉴权与指令入队：
 // 未登录请求 401 且不写队列；登录后的管理会话返回 200 并投递 delete_profile。
 func TestPlayerDeleteRequiresLoginAndEnqueues(t *testing.T) {
@@ -76,7 +85,7 @@ func TestPlayerDeleteRequiresLoginAndEnqueues(t *testing.T) {
 	t.Cleanup(ts.Close)
 	base := ts.URL
 
-	code, body := adminCall(t, base, "POST", "/api/players/delete", "", `{"uid":1000001}`)
+	code, body := adminCall(t, base, "POST", "/api/players/delete", "", profileDeleteBody(t, db, uid))
 	if code != http.StatusUnauthorized {
 		t.Fatalf("未登录删除应 401: %d %s", code, body)
 	}
@@ -92,7 +101,7 @@ func TestPlayerDeleteRequiresLoginAndEnqueues(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"name":"player"`) {
 		t.Fatalf("读取玩家详情失败: %d %s", code, body)
 	}
-	code, body = adminCall(t, base, "POST", "/api/players/delete", adminToken, `{"uid":1000001}`)
+	code, body = adminCall(t, base, "POST", "/api/players/delete", adminToken, profileDeleteBody(t, db, uid))
 	if code != http.StatusGatewayTimeout {
 		t.Fatalf("无 gameserver 消费时删除应 504: %d %s", code, body)
 	}
@@ -158,7 +167,7 @@ func TestPlayerDeleteWritesCompletionAudit(t *testing.T) {
 	}()
 
 	adminToken := adminLoginToken(t, ts.URL, "admin", "admin123")
-	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", adminToken, `{"uid":1000002}`)
+	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", adminToken, profileDeleteBody(t, db, uid))
 	if code != 200 {
 		t.Fatalf("确认删除后应 200: %d %s", code, body)
 	}
@@ -234,7 +243,8 @@ func TestPlayerDeleteReloginIsConfirmed(t *testing.T) {
 		t.Fatal(err)
 	}
 	const uid = int64(1000004)
-	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+	p, err := db.EnsureProfile(ctx, uid)
+	if err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Admin{HTTPAddr: "127.0.0.1:0", JWTSecret: "test"}
@@ -263,9 +273,9 @@ func TestPlayerDeleteReloginIsConfirmed(t *testing.T) {
 					consumed <- derr
 					return
 				}
-				// 登录建号与受理可能落在同一秒，显式错开 created_ts，避免依赖时钟粒度。
+				// 强制新旧档案创建时间完全相同，确认按实例识别重建。
 				if _, derr := db.SQL.ExecContext(ctx,
-					`UPDATE profile SET created_ts=created_ts+1 WHERE uid=?`, uid); derr != nil {
+					`UPDATE profile SET created_ts=? WHERE uid=?`, p.CreatedTS, uid); derr != nil {
 					consumed <- derr
 					return
 				}
@@ -277,7 +287,7 @@ func TestPlayerDeleteReloginIsConfirmed(t *testing.T) {
 	}()
 
 	token := adminLoginToken(t, ts.URL, "admin", "admin123")
-	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", token, `{"uid":1000004}`)
+	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", token, profileDeleteBody(t, db, uid))
 	if code != 200 {
 		t.Fatalf("重登建号后删除应确认成功: %d %s", code, body)
 	}
@@ -326,7 +336,7 @@ func TestPlayerDeletePollingDBErrorReturns500(t *testing.T) {
 	}()
 
 	token := adminLoginToken(t, ts.URL, "admin", "admin123")
-	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", token, `{"uid":1000005}`)
+	code, body := adminCall(t, ts.URL, "POST", "/api/players/delete", token, profileDeleteBody(t, db, uid))
 	<-done
 	if code != http.StatusInternalServerError {
 		t.Fatalf("轮询期存储故障应 500: %d %s", code, body)

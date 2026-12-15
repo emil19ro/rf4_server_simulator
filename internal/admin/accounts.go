@@ -27,20 +27,22 @@ import (
 
 // accountView 是后台列表项。绝不返回 password_sha1。
 type accountView struct {
-	Userid    int64   `json:"userid"`
-	Username  string  `json:"username"`
-	Status    string  `json:"status"`
-	Note      string  `json:"note"`
-	CreatedBy string  `json:"created_by"`
-	CreatedTS float64 `json:"created_ts"`
-	UpdatedTS float64 `json:"updated_ts"`
+	Userid          int64   `json:"userid"`
+	AccountInstance string  `json:"account_instance"`
+	ProfileInstance string  `json:"profile_instance"`
+	Username        string  `json:"username"`
+	Status          string  `json:"status"`
+	Note            string  `json:"note"`
+	CreatedBy       string  `json:"created_by"`
+	CreatedTS       float64 `json:"created_ts"`
+	UpdatedTS       float64 `json:"updated_ts"`
 	// HasProfile 表示该 UID 已有角色档案；ProfileName / ProfileLevel 用于后台联动展示。
 	HasProfile   bool   `json:"has_profile"`
 	ProfileName  string `json:"profile_name,omitempty"`
 	ProfileLevel int64  `json:"profile_level,omitempty"`
 }
 
-func newAccountView(a store.Account, hasProfile bool, profileName string, profileLevel int64) accountView {
+func newAccountView(a store.Account) accountView {
 	status := a.Status
 	if status == "" {
 		status = store.AccountStatusActive
@@ -48,7 +50,8 @@ func newAccountView(a store.Account, hasProfile bool, profileName string, profil
 	return accountView{
 		Userid: a.Userid, Username: a.Username, Status: status, Note: a.Note,
 		CreatedBy: a.CreatedBy, CreatedTS: a.CreatedTS, UpdatedTS: a.UpdatedTS,
-		HasProfile: hasProfile, ProfileName: profileName, ProfileLevel: profileLevel,
+		AccountInstance: a.InstanceID, ProfileInstance: a.ProfileInstance,
+		HasProfile: a.HasProfile, ProfileName: a.ProfileName, ProfileLevel: a.ProfileLevel,
 	}
 }
 
@@ -61,49 +64,85 @@ func (s *Server) handleAccountList(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]accountView, 0, len(list))
 	for _, a := range list {
-		name, level, hasProfile := s.accountProfile(r, a.Userid)
-		out = append(out, newAccountView(a, hasProfile, name, level))
+		out = append(out, newAccountView(a))
 	}
 	writeJSON(w, out)
 }
 
-// accountProfile 判断该 UID 是否已有角色档案；读失败按「没有」处理。
-func (s *Server) accountProfile(r *http.Request, uid int64) (string, int64, bool) {
-	p, err := s.db.GetProfile(r.Context(), uid)
-	if err != nil || p == nil {
-		return "", 0, false
-	}
-	return p.Name, p.Level, true
-}
-
-type accountCreateRequest struct {
+type accountCredentials struct {
 	Username string `json:"username"`
 	Password string `json:"password"`
-	Note     string `json:"note"`
-	Nickname string `json:"nickname"`
+}
+
+// 新建档案和为已有档案设置登录凭据共用校验，用户名不能遮蔽兼容登录入口。
+func (s *Server) accountInput(w http.ResponseWriter, r *http.Request, req accountCredentials) (store.AccountInput, bool) {
+	username := strings.TrimSpace(req.Username)
+	if !usernameValid(username) {
+		httpError(w, 400, apiMessage("admin.accounts.rule_username"))
+		return store.AccountInput{}, false
+	}
+	admin, _ := s.cfg.EffectiveCredentials()
+	if strings.EqualFold(username, admin) || strings.EqualFold(username, s.cfg.ReservedLoginAccount) || strings.EqualFold(username, "return2") {
+		httpError(w, 409, apiMessage("admin.accounts.reserved_username"))
+		return store.AccountInput{}, false
+	}
+	if len(req.Password) < 6 || len(req.Password) > 64 {
+		httpError(w, 400, apiMessage("admin.accounts.password_length"))
+		return store.AccountInput{}, false
+	}
+	return store.AccountInput{Username: username, PasswordSHA1: sha1Hex(req.Password), CreatedBy: adminOf(r)}, true
+}
+
+// handleAccountBind 仅允许为没有账号的已有角色设置用户名和密码。
+func (s *Server) handleAccountBind(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		accountCredentials
+		Userid          int64  `json:"userid"`
+		ProfileInstance string `json:"profile_instance"`
+	}
+	if err := readJSON(r, &req); err != nil || req.Userid <= 0 {
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
+		return
+	}
+	in, ok := s.accountInput(w, r, req.accountCredentials)
+	if !ok {
+		return
+	}
+	account, err := s.db.BindAccount(r.Context(), req.Userid, req.ProfileInstance, in)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrProfileChanged):
+			httpError(w, 409, apiMessage("admin.accounts.profile_changed"))
+		case errors.Is(err, store.ErrProfileDeleting):
+			httpError(w, 409, apiMessage("admin.accounts.profile_deleting"))
+		case errors.Is(err, store.ErrPlayerNotFound):
+			httpError(w, 404, apiMessage("admin.api.player_missing"))
+		case errors.Is(err, store.ErrAccountAlreadyBound):
+			httpError(w, 409, apiMessage("admin.accounts.already_bound"))
+		case errors.Is(err, store.ErrAccountExists):
+			httpError(w, 409, apiMessage("admin.accounts.username_taken"))
+		default:
+			s.log.l.Error("设置玩家登录账号失败", "userid", req.Userid, "err", err)
+			httpError(w, 500, apiMessage("admin.accounts.bind_failed"))
+		}
+		return
+	}
+	writeJSON(w, newAccountView(*account))
 }
 
 // handleAccountCreate 创建普通玩家账号并原子创建关联玩家档案。
-//
-// 这是本次功能的主入口：管理员在后台建号，玩家拿这组用户名/密码去登录游戏。
 func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request) {
-	var req accountCreateRequest
+	var req struct {
+		accountCredentials
+		Note     string `json:"note"`
+		Nickname string `json:"nickname"`
+	}
 	if err := readJSON(r, &req); err != nil {
-		httpError(w, 400, "参数错误")
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
-	username := strings.TrimSpace(req.Username)
-	if !usernameValid(username) {
-		httpError(w, 400, "用户名需为 3-20 位字母、数字或下划线")
-		return
-	}
-	// 配置单账号名是保留名：建同名玩家账号会遮蔽旧存档的按 IP 身份。
-	if s.cfg.Username != "" && strings.EqualFold(username, s.cfg.Username) {
-		httpError(w, 409, "该用户名已被后台占用，请换一个")
-		return
-	}
-	if len(req.Password) < 6 || len(req.Password) > 64 {
-		httpError(w, 400, "密码需为 6-64 个字符")
+	in, ok := s.accountInput(w, r, req.accountCredentials)
+	if !ok {
 		return
 	}
 	nickname := strings.TrimSpace(req.Nickname)
@@ -111,30 +150,25 @@ func (s *Server) handleAccountCreate(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "角色昵称不能超过 24 个字符")
 		return
 	}
-	account, err := s.db.CreateAccount(r.Context(), store.AccountInput{
-		Username:     username,
-		PasswordSHA1: sha1Hex(req.Password),
-		Note:         req.Note,
-		CreatedBy:    adminOf(r),
-		Nickname:     nickname,
-	}, s.useridStart())
+	in.Note, in.Nickname = req.Note, nickname
+	account, err := s.db.CreateAccount(r.Context(), in, s.useridStart())
 	if err != nil {
 		if errors.Is(err, store.ErrAccountExists) {
-			httpError(w, 409, "该用户名已被注册")
+			httpError(w, 409, apiMessage("admin.accounts.username_taken"))
 			return
 		}
 		httpError(w, 500, "创建账号失败")
 		return
 	}
-	name, level, hasProfile := s.accountProfile(r, account.Userid)
 	_ = s.db.AccountLog(r.Context(), account.Userid, account.Username,
 		"create", adminOf(r), "由后台创建玩家账号")
 	_ = s.db.AuditLogWrite(r.Context(), adminOf(r), "player_account_create",
-		account.Username, mustJSON(map[string]any{"userid": account.Userid, "note": req.Note, "nickname": name}))
-	writeJSON(w, newAccountView(*account, hasProfile, name, level))
+		account.Username, mustJSON(map[string]any{"userid": account.Userid, "note": req.Note, "nickname": account.ProfileName}))
+	writeJSON(w, newAccountView(*account))
 }
 
 type accountUpdateRequest struct {
+	store.AccountTarget
 	Userid   int64   `json:"userid"`
 	Password *string `json:"password"`
 	Status   *string `json:"status"`
@@ -148,7 +182,7 @@ func (s *Server) handleAccountUpdate(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 400, "参数错误")
 		return
 	}
-	patch := store.AccountUpdate{Status: req.Status, Note: req.Note}
+	patch := store.AccountUpdate{Target: &req.AccountTarget, Status: req.Status, Note: req.Note}
 	if req.Password != nil {
 		if len(*req.Password) < 6 || len(*req.Password) > 64 {
 			httpError(w, 400, "密码需为 6-64 个字符")
@@ -163,6 +197,10 @@ func (s *Server) handleAccountUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 	updated, err := s.db.UpdateAccount(r.Context(), req.Userid, patch, adminOf(r))
 	if err != nil {
+		if errors.Is(err, store.ErrAccountChanged) {
+			httpError(w, 409, apiMessage("admin.accounts.account_changed"))
+			return
+		}
 		if errors.Is(err, store.ErrAccountNotFound) {
 			httpError(w, 404, "玩家账号不存在")
 			return
@@ -181,19 +219,17 @@ func (s *Server) handleAccountUpdate(w http.ResponseWriter, r *http.Request) {
 	_ = s.db.AccountLog(r.Context(), updated.Userid, updated.Username, action, adminOf(r), detail)
 	_ = s.db.AuditLogWrite(r.Context(), adminOf(r), "player_account_"+action,
 		updated.Username, detail)
-	name, level, hasProfile := s.accountProfile(r, updated.Userid)
-	writeJSON(w, newAccountView(*updated, hasProfile, name, level))
+	writeJSON(w, newAccountView(*updated))
 }
 
 type accountDeleteRequest struct {
+	store.AccountTarget
 	Userid int64 `json:"userid"`
 }
 
 // handleAccountDelete 删除玩家账号并连带清空对应玩家档案。
 //
-// 先删除 gw_account 与网关登录 token 阻止玩家重新接入，再清空玩家档案：
-// 若 gameserver 在线则投递 delete_profile 指令并等待确认（保证踢掉在线会话不回写）；
-// 若 gameserver 离线则直接调用 store.DeletePlayerProfile 清空玩家数据。
+// 在线时将删除账号、吊销网关凭据和投递删档指令一起提交。离线时同事务清档。
 func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 	var req accountDeleteRequest
 	if err := readJSON(r, &req); err != nil || req.Userid <= 0 {
@@ -203,56 +239,48 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
 	defer cancel()
 
-	if _, found, err := s.db.LookupAccountByUserid(ctx, req.Userid); err != nil {
+	acc, found, err := s.db.LookupAccountByUserid(ctx, req.Userid)
+	if err != nil {
 		s.log.l.Error("读取玩家账号失败", "userid", req.Userid, "err", err)
 		httpError(w, 500, "读取玩家账号失败")
 		return
 	} else if !found {
-		httpError(w, 404, "玩家账号不存在")
+		httpError(w, 409, apiMessage("admin.accounts.account_changed"))
 		return
-	}
-
-	p, err := s.db.GetProfile(ctx, req.Userid)
-	if err != nil {
-		if !errors.Is(err, sql.ErrNoRows) {
-			s.log.l.Error("读取玩家档案失败", "uid", req.Userid, "err", err)
-			httpError(w, http.StatusInternalServerError, apiMessage("admin.api.profile_read_failed"))
-			return
-		}
-		p = nil
 	}
 
 	admin := adminOf(r)
-	deleted, err := s.db.DeleteAccount(ctx, req.Userid)
-	if err != nil {
-		if errors.Is(err, store.ErrAccountNotFound) {
-			httpError(w, 404, "玩家账号不存在")
-			return
+	queued := acc.HasProfile && s.onlineUIDs(ctx) != nil
+	aw := adminWrite{admin: admin}
+	aw.exec(func(ctx context.Context, tx *sql.Tx) error {
+		deleted, err := s.db.DeleteAccountTx(ctx, tx, req.Userid, &req.AccountTarget)
+		if err != nil {
+			return err
 		}
-		httpError(w, 500, "删除账号失败")
+		// 审计和指令均来自这次请求的预读快照，也要与锁内目标相同。
+		if deleted.InstanceID != acc.InstanceID || deleted.ProfileInstance != acc.ProfileInstance {
+			return store.ErrAccountChanged
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO gw_account_log(userid,username,action,actor,detail,ts)
+            VALUES(?,?,'delete',?,'由后台删除玩家账号并清空对应档案',?)`, deleted.Userid, deleted.Username, admin, time.Now().Unix())
+		return err
+	})
+	aw.audit("player_account_delete", acc.Username, mustJSON(req))
+	if acc.HasProfile {
+		stageProfileDeletion(&aw, &store.Profile{UID: acc.Userid, Name: acc.ProfileName, InstanceID: acc.ProfileInstance}, queued)
+	}
+	if !s.commitAdmin(ctx, w, aw) {
 		return
 	}
-	_ = s.db.AccountLog(ctx, deleted.Userid, deleted.Username,
-		"delete", admin, "由后台删除玩家账号并清空对应档案")
-	_ = s.db.AuditLogWrite(ctx, admin, "player_account_delete",
-		deleted.Username, mustJSON(req))
-
-	if p == nil {
+	if !acc.HasProfile {
 		writeJSON(w, map[string]any{"deleted": true, "userid": req.Userid, "profile_deleted": false})
 		return
 	}
-
 	targetUID := strconv.FormatInt(req.Userid, 10)
-	if s.onlineUIDs(ctx) != nil {
-		aw := adminWrite{admin: admin}
-		aw.push(mustJSON(map[string]any{"op": "delete_profile", "uid": req.Userid, "admin": admin}))
-		aw.audit("delete_player", targetUID, p.Name)
-		if !s.commitAdmin(ctx, w, aw) {
-			return
-		}
+	if queued {
 		waitCtx, waitCancel := context.WithTimeout(r.Context(), s.deleteWait+2*time.Second)
 		defer waitCancel()
-		confirmed, werr := s.waitPlayerDeleted(waitCtx, req.Userid, p.CreatedTS)
+		confirmed, werr := s.waitPlayerDeleted(waitCtx, req.Userid, acc.ProfileInstance)
 		if werr != nil {
 			s.log.l.Warn("删除账号后清理玩家档案未确认", "uid", req.Userid, "err", werr)
 			if !errors.Is(werr, errPlayerDeleteUnconfirmed) &&
@@ -264,7 +292,7 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if confirmed {
-			if aerr := s.writePlayerDeleteDoneAudit(aw.admin, targetUID, p.Name); aerr != nil {
+			if aerr := s.writePlayerDeleteDoneAudit(aw.admin, targetUID, acc.ProfileName); aerr != nil {
 				s.log.l.Warn("玩家档案删除完成审计写入失败", "uid", req.Userid, "err", aerr)
 			}
 		}
@@ -272,13 +300,7 @@ func (s *Server) handleAccountDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, derr := s.db.DeletePlayerProfile(ctx, req.Userid); derr != nil && !errors.Is(derr, store.ErrPlayerNotFound) {
-		s.log.l.Error("删除账号后清空玩家档案失败", "uid", req.Userid, "err", derr)
-		httpError(w, 500, "清空玩家档案失败")
-		return
-	}
-	_ = s.db.AuditLogWrite(ctx, admin, "delete_player", targetUID, p.Name)
-	if aerr := s.writePlayerDeleteDoneAudit(admin, targetUID, p.Name); aerr != nil {
+	if aerr := s.writePlayerDeleteDoneAudit(admin, targetUID, acc.ProfileName); aerr != nil {
 		s.log.l.Warn("玩家档案删除完成审计写入失败", "uid", req.Userid, "err", aerr)
 	}
 	writeJSON(w, map[string]any{"deleted": true, "userid": req.Userid, "profile_deleted": true})
@@ -299,8 +321,7 @@ func (s *Server) handleAccountLogs(w http.ResponseWriter, r *http.Request) {
 // useridStart 返回账号 UID 分配基数（gateway.userid_start）。
 // admin 进程不直接持有 gateway 配置，这里读共享 kv；读不到时用默认值。
 func (s *Server) useridStart() int64 {
-	// admin 与 gateway 共享同一个库：gateway 首次登录时会把 userid_seq 写进 kv。
-	// 账号 UID 必须与按 IP 发的 UID 区间分开（+AccountUIDOffset），因此这里只取基数。
+	// 后台和网关均在导入旧 IP 映射时登记配置的本机 UID。
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if v, ok, err := s.db.KVGet(ctx, "userid_start"); err == nil && ok {

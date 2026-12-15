@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -19,6 +21,188 @@ func openAccountTestDB(t *testing.T) *DB {
 		t.Fatal(err)
 	}
 	return db
+}
+
+func profileInstance(t *testing.T, db *DB, uid int64) string {
+	t.Helper()
+	p, err := db.GetProfile(t.Context(), uid)
+	if err != nil || p.InstanceID == "" {
+		t.Fatalf("档案 %d 缺少实例标识，err=%v", uid, err)
+	}
+	return p.InstanceID
+}
+
+func TestProfileInstanceUpgradeAndRollback(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 72)
+	ctx := t.Context()
+	mustExec(t, db, `INSERT INTO profile(uid,name,level,xp,silver) VALUES(81,'旧角色',31,34567,45678);
+        INSERT INTO item(uid,guid,item_id,qty) VALUES(81,'old-item','worm_01',9);
+        CREATE TRIGGER reject_instance BEFORE INSERT ON schema_migrations WHEN NEW.version=118
+        BEGIN SELECT RAISE(ABORT,'migration failed'); END`)
+	if err := db.Migrate(); err == nil {
+		t.Fatal("迁移登记失败必须回滚")
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM profile WHERE uid=81 AND level=31`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM kv WHERE k='profile-instance:81'`, 0)
+	assertCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'profile_instance_%'`, 0)
+	mustExec(t, db, `DROP TRIGGER reject_instance`)
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	instance := profileInstance(t, db, 81)
+	// 模拟已建触发器但缺失迁移登记。重跑不能让仍有效的表单失效。
+	mustExec(t, db, `DELETE FROM schema_migrations WHERE version=118`)
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.BindAccount(ctx, 81, instance, AccountInput{Username: "old_player", PasswordSHA1: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	path := db.Path
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := reopened.EnsureLoginProfile(ctx, 81)
+	if err != nil || p.InstanceID != instance || p.Name != "旧角色" || p.Level != 31 || p.XP != 34567 || p.Silver != 45678 {
+		t.Fatalf("升级绑定后重开档案有误，档案=%+v err=%v", p, err)
+	}
+	assertCount(t, reopened, `SELECT COUNT(*) FROM gw_account WHERE userid=81 AND username='old_player'`, 1)
+	assertCount(t, reopened, `SELECT COUNT(*) FROM item WHERE uid=81 AND guid='old-item' AND qty=9`, 1)
+}
+
+func TestClaimedProfileDeleteAfterUpgrade(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 117)
+	ctx := t.Context()
+	mustExec(t, db, `INSERT INTO profile(uid,level) VALUES(81,31);
+        INSERT INTO admin_queue(payload,created_ts) VALUES('invalid',1),('{"op":"delete_profile","uid":81}',2),('{"op":"kick","uid":82}',3)`)
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	old := profileInstance(t, db, 81)
+	mustExec(t, db, `DELETE FROM profile WHERE uid=81; INSERT INTO profile(uid) VALUES(81)`)
+	current := profileInstance(t, db, 81)
+	if old == current {
+		t.Fatal("重建后实例标识未变")
+	}
+	if raw, ok, err := db.QueuePop(ctx); err != nil || !ok || raw != "invalid" {
+		t.Fatalf("异常指令影响消费 %s %v", raw, err)
+	}
+	raw, ok, err := db.QueuePop(ctx)
+	var cmd struct {
+		Claim    string `json:"delete_claim"`
+		Instance string `json:"profile_instance"`
+	}
+	if err != nil || !ok || json.Unmarshal([]byte(raw), &cmd) != nil || cmd.Instance != old || cmd.Claim == "" {
+		t.Fatalf("升级改变了旧指令目标 %s %v", raw, err)
+	}
+	if raw, ok, err := db.QueuePop(ctx); err != nil || !ok || raw != `{"op":"kick","uid":82}` {
+		t.Fatalf("执行中删档阻塞其他指令 %s %v", raw, err)
+	}
+	if _, err := db.DeleteClaimedProfile(ctx, 81, cmd.Claim); !errors.Is(err, ErrProfileChanged) {
+		t.Fatalf("过期指令未拒绝 %v", err)
+	}
+	if _, err := db.BindAccount(ctx, 81, current, AccountInput{Username: "fresh", PasswordSHA1: "test"}); err != nil {
+		t.Fatalf("重建后新档案不可用 %v", err)
+	}
+}
+
+func TestBindAccountPreservesSave(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	const uid = 1000001
+	mustExec(t, db, `INSERT INTO profile(uid,name,level,xp,silver,banned,created_ts,updated_ts) VALUES (?,'原角色',31,12345,51234,1,42,99)`, uid)
+	mustExec(t, db, `INSERT INTO item(guid,uid,item_id,qty) VALUES ('old-item',?,'worm_01',9)`, uid)
+	before, err := db.GetProfile(ctx, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := AccountInput{Username: "angler", PasswordSHA1: "test-hash", CreatedBy: "operator"}
+	acc, err := db.BindAccount(ctx, uid, before.InstanceID, in)
+	if err != nil || acc.Userid != uid || acc.Username != in.Username {
+		t.Fatalf("绑定失败 %v", err)
+	}
+	if _, err := db.BindAccount(ctx, uid, before.InstanceID, in); !errors.Is(err, ErrAccountAlreadyBound) {
+		t.Fatalf("重复绑定 %v", err)
+	}
+	after, err := db.GetProfile(ctx, uid)
+	if err != nil || *before != *after {
+		t.Fatalf("档案被修改 %+v -> %+v，err=%v", before, after, err)
+	}
+	for _, query := range []string{
+		`SELECT count(*) FROM profile`,
+		`SELECT count(*) FROM item WHERE uid=1000001 AND guid='old-item' AND qty=9`,
+		`SELECT count(*) FROM gw_account_log WHERE userid=1000001 AND action='bind' AND actor='operator' AND detail NOT LIKE '%test-hash%'`,
+		`SELECT count(*) FROM audit_log WHERE target='angler' AND action='player_account_bind' AND admin='operator' AND detail='{"userid":1000001}'`,
+	} {
+		if n := countRows(t, db, query); n != 1 {
+			t.Fatalf("%s 记录数 %d", query, n)
+		}
+	}
+	if n := countRows(t, db, `SELECT count(*) FROM kv WHERE k='account_uid_seq'`); n != 0 {
+		t.Fatal("补绑推进了发号计数器")
+	}
+}
+
+func TestBindAccountDeletedAndRollback(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	const uid = 1000001
+	in := AccountInput{Username: "angler", PasswordSHA1: "test", CreatedBy: "admin"}
+	mustExec(t, db, `INSERT INTO profile(uid) VALUES (1000001),(1000002)`)
+	instance := profileInstance(t, db, uid)
+	if _, err := db.DeletePlayerProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.BindAccount(ctx, uid, instance, in); !errors.Is(err, ErrPlayerNotFound) {
+		t.Fatalf("已删档仍能补绑 %v", err)
+	}
+	if countRows(t, db, `SELECT COUNT(*) FROM kv WHERE k=?`, PlayerDeletedKey(uid)) != 1 || countRows(t, db, `SELECT COUNT(*) FROM profile WHERE uid=?`, uid) != 0 {
+		t.Fatal("补绑恢复了已删档案或清除了墓碑")
+	}
+	mustExec(t, db, `CREATE TRIGGER reject_bind BEFORE INSERT ON audit_log BEGIN SELECT RAISE(ABORT,'audit failed'); END`)
+	if err := db.QueuePush(ctx, `{"op":"delete_profile","uid":1000002,"qty":"bad"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.BindAccount(ctx, 1000002, profileInstance(t, db, 1000002), in); err == nil {
+		t.Fatal("审计失败应回滚")
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM admin_queue`, 1)
+	if countRows(t, db, `SELECT COUNT(*) FROM gw_account`) != 0 || countRows(t, db, `SELECT COUNT(*) FROM gw_account_log`) != 0 {
+		t.Fatal("绑定或审计残留")
+	}
+}
+
+func TestBindAccountConcurrentAndNewUID(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := context.Background()
+	mustExec(t, db, `INSERT INTO profile(uid) VALUES(1001001),(1001002)`)
+	instance := profileInstance(t, db, 1001001)
+	results := make(chan error, 2)
+	for _, name := range []string{"angler1", "angler2"} {
+		go func() {
+			_, err := db.BindAccount(ctx, 1001001, instance, AccountInput{Username: name, PasswordSHA1: "test", CreatedBy: "admin"})
+			results <- err
+		}()
+	}
+	first, second := <-results, <-results
+	if first != nil {
+		first, second = second, first
+	}
+	if first != nil || !errors.Is(second, ErrAccountAlreadyBound) {
+		t.Fatalf("并发绑定结果 %v %v", first, second)
+	}
+	acc, err := db.CreateAccount(ctx, AccountInput{Username: "fresh", PasswordSHA1: "test"}, 1000001)
+	if err != nil || acc.Userid != 1001003 {
+		t.Fatalf("发号必须跳过已绑及未绑旧档，err=%v", err)
+	}
 }
 
 // TestCreateAccountAllocatesDistinctUids 断言连续建号的 UID 互不相同，
@@ -282,5 +466,129 @@ func TestUpdateAccountPasswordRevokesGatewayTokens(t *testing.T) {
 	}
 	if countTok("gw_token", "tok-other-1") != 0 || countTok("gw_handoff", "tok-other-1") != 0 {
 		t.Fatalf("停用账号后旧 gw_token / gw_handoff 应已吊销")
+	}
+}
+
+func TestAccountInstanceUpgradeAndRollback(t *testing.T) {
+	db := openCatchHistoryDBAtVersion(t, 118)
+	mustExec(t, db, `INSERT INTO gw_account(userid,username,password_sha1) VALUES(81,'legacy','test');
+        INSERT INTO profile(uid,name,level) VALUES(81,'old',31);
+        CREATE TRIGGER reject_identity BEFORE INSERT ON schema_migrations WHEN NEW.version=119
+        BEGIN SELECT RAISE(ABORT,'migration failed'); END`)
+	if err := db.Migrate(); err == nil {
+		t.Fatal("必须回滚失败的迁移")
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM gw_account WHERE userid=81 AND username='legacy'`, 1)
+	assertCount(t, db, `SELECT COUNT(*) FROM kv WHERE k='account-instance/81'`, 0)
+	assertCount(t, db, `SELECT COUNT(*) FROM sqlite_master WHERE name LIKE 'account_instance_%' OR name='gw_ip_uid'`, 0)
+	mustExec(t, db, `DROP TRIGGER reject_identity`)
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	a, found, err := db.LookupAccountByUserid(t.Context(), 81)
+	if err != nil || !found || a.InstanceID == "" || a.ProfileInstance == "" || a.ProfileLevel != 31 {
+		t.Fatalf("存量账号未迁移 %v", err)
+	}
+	mustExec(t, db, `DELETE FROM schema_migrations WHERE version=119`)
+	path := db.Path
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	b, found, err := reopened.LookupAccountByUserid(t.Context(), 81)
+	if err != nil || !found || *a != *b {
+		t.Fatalf("重开并重跑迁移意外修改存量账号 %v", err)
+	}
+}
+
+func TestMalformedProfileDeletesDoNotBlockBind(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := t.Context()
+	p, err := db.EnsureLoginProfile(ctx, 81)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, fields := range []string{`"uid":"81"`, `"uid":81.5`, `"uid":null`, `"uid":0`, `"uid":81,"admin":42`,
+		`"uid":81,"attempt":"0"`, `"uid":81,"profile_instance":[]`, `"uid":81,"delete_claim":true`,
+		`"uid":81,"delete_until":"later","delete_claim":"old"`,
+		`"uid":81,"qty":"bad"`, `"uid":81,"guids":["item",5]`, `"uid":81,"items":[{"qty":"bad"}]`,
+		`"uid":81,"keepnet":{"weight_g":false}`, `"uid":81,"channel":9223372036854775808`,
+		`"uid":81,"delete_claim":"old","delete_until":4102444800,"mail_ids":[42]`} {
+		if err := db.QueuePush(ctx, `{"op":"delete_profile",`+fields+`}`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const next = `{"op":"kick","uid":81}`
+	const other = `{"op":"delete_profile","uid":82,"qty":"bad"}`
+	for _, raw := range []string{next, other} {
+		if err := db.QueuePush(ctx, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.BindAccount(ctx, 81, p.InstanceID, AccountInput{Username: "valid", PasswordSHA1: "test"}); err != nil {
+		t.Fatalf("异常指令阻塞补绑 %v", err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.uid')=81 AND json_extract(payload,'$.op')='delete_profile'`, 0)
+	if countRows(t, db, `SELECT COUNT(*) FROM admin_queue WHERE payload IN (?,?)`, next, other) != 2 {
+		t.Fatal("补绑误清理了普通指令或其他玩家的队列记录")
+	}
+	if raw, ok, err := db.QueuePop(ctx); err != nil || !ok || raw != next {
+		t.Fatalf("正常指令应继续执行 %s %v", raw, err)
+	}
+	for range 2 {
+		if raw, ok, err := db.QueuePop(ctx); err != nil || ok {
+			t.Fatalf("异常指令被重新领取 %s %v", raw, err)
+		}
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM admin_queue`, 0)
+	if profileInstance(t, db, 81) != p.InstanceID {
+		t.Fatal("原档案被修改")
+	}
+}
+
+func TestMixedProfileDeletesStillBlockBind(t *testing.T) {
+	db := openAccountTestDB(t)
+	ctx := t.Context()
+	p, err := db.EnsureLoginProfile(ctx, 81)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range []string{
+		`{"op":"delete_profile","uid":81,"qty":"bad"}`,
+		`{"op":"delete_profile","uid":81,"delete_claim":"old","delete_until":4102444800,"items":[{"qty":false}]}`,
+		`{"op":"delete_profile","uid":81,"qty":2,"items":[{"qty":1}],"guids":["ok"],"future":{"key":42}}`,
+	} {
+		if err := db.QueuePush(ctx, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind := func() error {
+		_, err := db.BindAccount(ctx, 81, p.InstanceID, AccountInput{Username: "valid", PasswordSHA1: "test"})
+		return err
+	}
+	if err := bind(); !errors.Is(err, ErrProfileDeleting) {
+		t.Fatalf("异常指令之后的有效删档应阻止补绑，err=%v", err)
+	}
+	raw, ok, err := db.QueuePop(ctx)
+	var cmd AdminCommand
+	if err != nil || !ok || json.Unmarshal([]byte(raw), &cmd) != nil || cmd.DeleteClaim == "" || cmd.Qty != 2 {
+		t.Fatalf("应跳过异常记录，只领取有效指令，raw=%s err=%v", raw, err)
+	}
+	assertCount(t, db, `SELECT COUNT(*) FROM admin_queue`, 1)
+	if err := bind(); !errors.Is(err, ErrProfileDeleting) {
+		t.Fatalf("已领取的有效删档应阻止补绑，err=%v", err)
+	}
+	if err := db.FinishFailedProfileDelete(ctx, 81, cmd.DeleteClaim, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := bind(); err != nil {
+		t.Fatalf("有效指令退出后应可补绑，err=%v", err)
 	}
 }

@@ -48,7 +48,7 @@ var RuntimeTables = []string{
 	"rf4records_catch",
 	// 玩家登录账号与管理员建号审计：属于运营配置与登录身份，不进玩家存档，
 	// 也不许 seed 覆盖（重跑 seed 清掉账号等于把玩家挡在门外）。
-	"gw_account", "gw_account_log",
+	"gw_account", "gw_account_log", "gw_ip_uid",
 	// 后台咖啡厅悬赏覆盖：按水域的运营配置，不随玩家存档迁移。
 	"cafe_bounty_water", "cafe_bounty_slot", "cafe_bounty_refresh",
 }

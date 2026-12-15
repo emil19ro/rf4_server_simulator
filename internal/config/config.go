@@ -129,6 +129,9 @@ type Admin struct {
 	ObsAddr   string `yaml:"obs_addr"`
 	Username  string `yaml:"username"` // 管理员账号（以配置为准，启动时同步）
 	Password  string `yaml:"password"` // 管理员密码（明文进 yaml，注意文件权限）
+
+	// 从网关配置派生，防止玩家账号占用旧存档的兼容登录名。
+	ReservedLoginAccount string `yaml:"-"`
 }
 
 // 本地开箱默认值：发布包首次启动即可登录管理后台，对外开放前必须替换。
@@ -216,6 +219,7 @@ func Load(path string) (*Config, error) {
 	cfg.applyEnvOverrides()
 	cfg.resolveLanguage()
 	cfg.Game.Region = cfg.Gateway.Region
+	cfg.Admin.ReservedLoginAccount = cfg.Gateway.LoginAccount
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}

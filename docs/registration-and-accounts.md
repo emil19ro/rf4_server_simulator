@@ -20,7 +20,7 @@
            ├─ 用户名校验（3-20 位字母/数字/下划线）
            ├─ 密码校验（6-64 位）
            ├─ 单事务：分配 UID → 写 gw_account → 写回计数器
-           ├─ 补建角色档案 profile（默认昵称 "player"）
+           ├─ 同一事务创建新档案（未填昵称时使用用户名）
            └─ 写 gw_account_log + audit_log 审计
 
 玩家 → 拿管理员给的账号密码，直接登录游戏（HTTPS 登录口或一键加入 EXE）
@@ -94,24 +94,24 @@ CREATE TABLE IF NOT EXISTS gw_account_log(
 CREATE INDEX IF NOT EXISTS idx_gw_account_log_user ON gw_account_log(userid, ts);
 ```
 
-`action` ∈ `create | update | password_reset | delete`，`actor` 是管理员用户名。
+`action` ∈ `create | bind | update | password_reset | delete`，`actor` 是管理员用户名。
 
 > 这套账号日志与后台 `audit_log` 是**两套**：前者记「这个账号经历了什么」，
-> 后者记「哪个管理员做了什么」。删除账号后只有 `audit_log` 还留着操作痕迹。
+> 后者记「哪个管理员做了什么」。删除账号后两套日志都保留。
 
 ### 2.3 表归属
 
-[repos_integrity.go](../internal/store/repos_integrity.go) 把两张表登记为 **runtime 组**：
+[repos_integrity.go](../internal/store/repos_integrity.go) 将账号、审计和 IP 映射登记到 **runtime 组**。
 
 ```go
 // 玩家登录账号与管理员建号审计：属于运营配置与登录身份，不进玩家存档，
 // 也不许 seed 覆盖（重跑 seed 清掉账号等于把玩家挡在门外）。
-"gw_account", "gw_account_log",
+"gw_account", "gw_account_log", "gw_ip_uid",
 ```
 
 含义：
 - 不参与玩家存档的备份/导出；
-- `seed` **不许覆盖**这两张表；
+- `seed` **不许覆盖**这三张表；
 - 与 `gw_token` / `gw_handoff` 同组。
 
 > 新增表**必须**在这里登记，否则 `ValidateTableOwnership` 会让相关测试直接失败
@@ -121,41 +121,26 @@ CREATE INDEX IF NOT EXISTS idx_gw_account_log_user ON gw_account_log(userid, ts)
 
 ## 3. 账号 UID 分配
 
-### 3.1 为什么要偏移 1000
+### 3.1 各种身份的发号起点
 
-[repos_account.go](../internal/store/repos_account.go)：
+| 身份来源 | UID 分配方式 |
+| --- | --- |
+| 本机 | 固定使用 `gateway.userid_start`，默认为 `1000001` |
+| 原 IP | 继续使用旧映射中的 UID，即使档案已删除 |
+| 新 IP | 从本机 UID 和已登记 IP 最大 UID 中取较大值，加一后查找空位 |
+| 新建账号 | 从 `userid_start + 1000` 和 `kv.account_uid_seq + 1` 中取较大值，再查找空位 |
+| 旧档设置账号密码 | 使用原角色 UID，不分配新 UID，不改变 IP 映射 |
 
-```
-// 旧逻辑按来源 IP 发的 UID 从 userid_start(+1) 起；账号 UID 从 +1000 起，
-// 两段区间分开，避免已存在的局域网存档和注册账号撞号。
-const AccountUIDOffset = 1000
-```
+[共享发号逻辑](../internal/store/repos_ip_uid.go)在 SQLite 写事务中检查账号、档案、删除墓碑、本机固定 UID 和 `gw_ip_uid`。新 IP 先登记映射再获得登录凭据。后台即使在游戏服建档前创建账号，也会跳过该 UID。不同进程通过同一个玩家库的写锁串行分配。持久化失败时，网关拒绝本次设备登录。
 
-| 身份来源 | UID 区间 | 说明 |
-| --- | --- | --- |
-| 设备身份（按来源 IP） | `userid_start`（本机固定）、`userid_start+1...` | 旧部署兼容，见 [login.go](../internal/gateway/login.go) 的 `useridForRemote` |
-| 管理员创建的账号 | `userid_start + 1000` 起单调递增 | 账号固定 UID |
+例如旧 IP 持有 `1001001`，后台新建账号获得 `1001002`，下一个新 IP 将取得 `1001003`。旧玩家删档重登时仍使用 `1001001`，由 `EnsureLoginProfile` 清除墓碑并重新建档。
 
-`config.yaml` 默认 `userid_start: 1000001` → 账号 UID 从 **1001001** 开始
-（测试 `TestAdminCreatesPlayerAccount` 断言第一个账号就是 `1001001`）。
+### 3.2 从旧版升级
 
-### 3.2 分配实现
-
-`nextAccountUserid`（事务内）：
-
-```go
-next := useridStart + AccountUIDOffset
-if useridStart <= 0 { next = 1 + AccountUIDOffset }
-// kv.account_uid_seq 存已分配的最大值；下一个取 max(base, seq+1)
-if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, accountUIDSeqKey).Scan(&seq); err == nil {
-    if n, convErr := strconv.ParseInt(seq, 10, 64); convErr == nil && n+1 > next { next = n + 1 }
-}
-```
-
-- 计数器键：`kv.account_uid_seq`（`accountUIDSeqKey`）；
-- **整个分配在创建事务内完成**，最后用 `INSERT ... ON CONFLICT DO UPDATE` 写回计数器；
-- 并发安全依赖 SQLite 的写事务串行化，**不要**把「读计数器 → 分配 → 写回」拆成事务外的两步，
-  否则两名玩家会拿到同一个 UID、共用一份档案与背包。
+1. 停止旧服务，备份完整玩家库和旧 IP 映射文件。让网关和后台使用同一个玩家库、相同的 `gateway.userid_start` 和同一份 `gateway.userid_map_file`。默认文件为工作目录下的 `gateway_ip_uids.json`。如果两个进程的工作目录不同，请显式指定同一路径。
+2. 同步更新网关、后台和游戏服务。启动时自动执行 [00118](../internal/store/migrations/00118_profile_instance.sql) 和 [00119](../internal/store/migrations/00119_account_identity.sql)。后台和网关各自在受理请求前导入旧映射，先启动哪一个都可以。文件缺失时只使用库中已有的映射，首次升级前务必确认旧文件位置正确。
+3. 历史映射冲突、文件损坏或本机 UID 已分给其他身份时，导入事务回滚，相关进程停止启动并输出错误。请保留原文件，结合备份和账号日志核对归属后再启动。程序不会自动拆分已经共用的档案。
+4. 升级后刷新管理页面。SQLite 中的 `gw_ip_uid` 持久保存新增映射，旧 JSON 仅用于兼容导入。迁移机器时要带上完整玩家库，单独复制旧 JSON 会漏掉后来加入的玩家。
 
 ---
 
@@ -167,8 +152,9 @@ if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, accountUIDSeqKey
 | --- | --- | --- | --- |
 | `GET` | `/api/accounts` | 必须登录 | 列表，每项附 `has_profile` |
 | `POST` | `/api/accounts` | 必须登录 | **创建账号**（本次功能主入口） |
+| `POST` | `/api/accounts/bind` | 必须登录 | 为已有档案设置账号密码 |
 | `POST` | `/api/accounts/update` | 必须登录 | 改密 / 停用启用 / 改备注 |
-| `POST` | `/api/accounts/delete` | 必须登录 | 删除登录身份（保留角色存档） |
+| `POST` | `/api/accounts/delete` | 必须登录 | 删除账号及其对应的角色存档 |
 | `GET` | `/api/accounts/logs?userid=` | 必须登录 | 账号生命周期日志 |
 
 路由注册在 [admin/api.go](../internal/admin/api.go) 的 `NewServer`，全部包 `auth(...)`。
@@ -180,46 +166,43 @@ if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, accountUIDSeqKey
   "userid": 1001001, "username": "angler", "status": "active",
   "note": "首位玩家", "created_by": "admin",
   "created_ts": 1764..., "updated_ts": 1764...,
-  "has_profile": true
+  "has_profile": true,
+  "account_instance": "a53f...", "profile_instance": "27dc..."
 }
 ```
 
 > **响应里绝不出现 `password_sha1`**（有测试断言响应体不含 `password` 字样）。
 
-### 4.2 校验顺序（`handleAccountCreate`）
+### 4.2 为旧存档直接设置账号密码
 
-顺序**不能调换**，它决定管理员看到哪条提示：
+在 **玩家管理 → 档案** 选中原角色，在「登录账号」里点「设置账号密码」。核对昵称、等级和 UID 后填写用户名和密码并保存。下次使用该账号登录即可继续原进度。已有账号可用「改密」重设密码。
 
-| # | 校验 | 失败码 | 提示 |
-| --- | --- | --- | --- |
-| 1 | JSON 解析 | 400 | `参数错误` |
-| 2 | 用户名匹配 `^[A-Za-z0-9_]{3,20}$` | 400 | `用户名需为 3-20 位字母、数字或下划线` |
-| 3 | 用户名 == 后台管理员名（大小写不敏感） | 409 | `该用户名已被后台占用，请换一个` |
-| 4 | 密码长度 6–64 | 400 | `密码需为 6-64 个字符` |
-| 5 | `ErrAccountExists` | 409 | `该用户名已被注册` |
-| 6 | 其他写库错误 | 500 | `创建账号失败` |
+- `GET /api/players/detail` 返回 `profile_instance`。管理页面在 `POST /api/accounts/bind` 中原样提交该值及 `userid`、`username`、`password`。管理员身份来自后台 JWT。
+- [迁移 00118](../internal/store/migrations/00118_profile_instance.sql) 为已有档案生成随机实例标识，保存在玩家库 `kv` 的 `profile-instance:<uid>`。重登、升级和改名保留标识。同一个 UID 删档重建后会获得新标识，即使创建时间相同。
+- `BindAccount` 将原角色的 `profile.uid` 写入 `gw_account.userid`，连同账号日志 `bind` 和管理审计 `player_account_bind` 一起提交。原档案、背包和发号计数器保持不变。
+- 档案不存在或已删除返回 404。已有账号、用户名被占用、档案正在删除、实例标识缺失或过期均返回 409。遇到档案变更提示，请刷新后重新核对角色。补绑成功后点「完成」关闭弹窗，当前页面未提交的昵称等编辑会保留。
+- **原来的 IP 登录方式仍然可用**。设置密码增加了一种进入该存档的方式。共享来源地址的部署仍需考虑原有的按 IP 识别行为。
 
-要点：
-- 第 3 步的「保留名」：后台管理员名不能被玩家账号占用，避免两套身份同名造成困惑；
-- 用户名格式/密码长度**先于**写入校验，参数错不会被「用户名已注册」掩盖。
+#### 更新或删除前确认目标
 
-### 4.3 建号后的两件事
+账号列表、玩家详情中的关联账号，以及建号、补绑和更新回执都会返回 `account_instance` 和 `profile_instance`。账号实例标识随账号创建，单独删档后保留。删除账号再用同名重新补绑会生成新标识。
 
-```go
-// 补建角色档案：客户端首次连接依赖 profile 存在，且默认昵称必须是 "player"。
-hasProfile := true
-if _, err := s.db.EnsureProfile(r.Context(), account.Userid); err != nil {
-    s.log.l.Error("玩家账号补建档案失败", "userid", account.Userid, "err", err)
-    hasProfile = false
-}
-```
+- `POST /api/accounts/update` 和 `POST /api/accounts/delete` 必须携带页面读取的 `userid`、`account_instance` 和 `profile_instance`。账号暂无档案时，显式传入空字符串作为 `profile_instance`。
+- 改密、启停、改备注和删除都在写事务里核对两个实例。标识缺失或目标发生变化时返回 HTTP 409，请刷新页面并重新确认。
+- `POST /api/players/delete` 单独删档时提交 `uid` 和 `profile_instance`。档案重建后，旧弹窗的请求同样会被拒绝。
 
-1. **补建角色档案**：`EnsureProfile` 用 `INSERT ... ON CONFLICT (uid) DO NOTHING`，
-   默认昵称固定 `"player"`。
-   - 源码注释明确要求：**不要生成 `player_<uid>`**，客户端首次连接依赖这个固定名称。
-   - 补建失败**不回滚账号**（账号已提交），接口仍返回 200，但 `has_profile=false`，
-     管理员可在列表里看到「缺失（进游戏后自动补建）」。
-2. **写审计**：`gw_account_log(action='create')` + `audit_log(player_account_create)`。
+#### 删除期间的补绑保护
+
+- 游戏服务在线时，后台在同一事务内删除账号、吊销网关凭据、记录审计并投递删档指令。离线时账号和档案一起删除。入队或离线清档失败会回滚本次操作。
+- 投递后，`delete_profile` 指令在 `admin_queue` 中保留至事务完成。后台等待超时返回 504，排队、执行和重试期间仍禁止补绑。游戏服务中断后，其他消费者可在领取满 30 秒后重新领取。旧的领取凭据随即失效。
+- 后台补绑和游戏服领取指令时都要求删档 UID 是正整数，并按同一格式解码完整指令。即使游戏服离线，后台也会在补绑事务中核销该 UID 下无法解码的删档记录并记日志。例如 `qty` 误写为字符串时，该指令不会阻止补绑。同一角色仍有有效删档指令时，补绑继续返回 409。
+- 游戏服务首次删档失败后重试一次。最终失败后，原档案保留，管理员可以重新设置账号密码。已受理的账号删除仍生效。升级时请同步更新后台和游戏服务，旧版消费者会提前移除队列记录。
+
+### 4.3 新建和补绑的校验
+
+两种操作共用 `accountInput` 校验。用户名须符合 `^[A-Za-z0-9_]{3,20}$`，密码长度为 6 至 64 字节。管理员名、`gateway.login_account` 和旧客户端使用的 `return2` 为保留名。格式错误返回 400，保留名或重名返回 409，比较时忽略大小写。
+
+「新增账号」仍通过 `CreateAccount` 在同一事务里分配 UID 并创建初始角色。昵称仅用于显示，填写已有角色的同名昵称也会开新档。
 
 ---
 
@@ -503,6 +486,7 @@ python tools/check_admin_i18n_keys.py    # 校验页面用到的键在五种语�
 | 配置 | 位置 | 作用 |
 | --- | --- | --- |
 | `gateway.userid_start` | `config.yaml` | 账号 UID 基数；账号实际从 `+1000` 起 |
+| `gateway.userid_map_file` | `config.yaml` | 导入历史 IP 与 UID 的映射，默认 `gateway_ip_uids.json` |
 | `gateway.login_account` | `config.yaml` | 配置单账号名，**建号保留名**，不可被占用 |
 | `gateway.login_password` | `config.yaml` | 配置单账号密码（明文，运行期算 SHA1 比对） |
 | `gateway.player_register_enabled` | `config.yaml` | 是否允许玩家自助注册；**默认 false** |
@@ -517,8 +501,7 @@ python tools/check_admin_i18n_keys.py    # 校验页面用到的键在五种语�
 - **没有邮箱验证**：账号只靠用户名+密码。
 - **注册接口无限流**：因为默认关闭（403），秒过即走，不需要限流；
   若要打开 `player_register_enabled`，建议先在网关前置限流。
-- **删除账号不删存档**：`DeleteAccount` 只删 `gw_account` 行。
-  要连角色数据一起清，走后台的玩家删除接口（`/api/players/delete`）。
+- **删除账号及档案会清空对应存档**。旧档设置账号后也适用。请勿用删除操作解除关联。
 - **邀请码相关代码已移除**：`invite_code` / `invite_code_use` / `invite_code_log`
   三张表与后台邀请码页在本仓库**不存在**。若将来要恢复邀请制，
   需要新增迁移与 `RegisterAccountWithInvite` 这类事务，并重新评估 §5 的语义。
@@ -531,20 +514,23 @@ python tools/check_admin_i18n_keys.py    # 校验页面用到的键在五种语�
 
 | 文件 | 覆盖 |
 | --- | --- |
-| [internal/store/repos_account_test.go](../internal/store/repos_account_test.go) | UID 互不相同且从 `+1000` 起、重名返回 `ErrAccountExists`、大小写不敏感、停用往返、非法状态拒绝、删除不删存档 |
-| [internal/admin/accounts_test.go](../internal/admin/accounts_test.go) | 后台建号全流程、响应不含密码、补建档案、重名 409、非法参数 400、改密、停用、账号日志、**玩家账号无法登录后台**、删除保留存档 |
+| [internal/store/repos_account_test.go](../internal/store/repos_account_test.go) | UID 互不相同且从 `+1000` 起、重名返回 `ErrAccountExists`、大小写不敏感、停用往返、补绑保留原档、并发冲突、审计失败回滚 |
+| [internal/admin/accounts_test.go](../internal/admin/accounts_test.go) | 后台建号全流程、响应不含密码、补建档案、重名 409、非法参数 400、改密、停用、账号日志、**玩家账号无法登录后台**、旧档补绑、删除账号及档案 |
 | [internal/gateway/join_login_test.go](../internal/gateway/join_login_test.go) | 后台建的账号能过 `/api/join-login`、错误密码 401、停用账号 401、配置信封可验签 |
 | [internal/portal/portal_test.go](../internal/portal/portal_test.go) | 设备身份、会话绑 IP、购买幂等、资源可访问 |
 
 ### 12.2 关键断言（改代码别破坏它们）
 
 ```text
-首个管理员建的账号        → userid == userid_start + 1000
+空库首次新增账号          → userid == userid_start + 1000
 重名建号（大小写不敏感）  → 409，且不产生第二行
 不发密码字段              → 列表/创建响应体不含 password
 玩家账号登录后台          → 401（且 admin_user 表里没有该用户名）
 停用账号登录游戏/启动器   → 401
-删除账号                  → gw_account 行消失，profile 仍在
+旧档设置账号密码          → gw_account.userid == 原 profile.uid
+后台删除账号及档案        → 登录账号及对应存档被清空
+旧页面提交改密或删除      → HTTP 409，重建后的账号和档案不变
+两个网关和后台同时发号    → 同一 IP 始终同号，不同身份互不重叠
 新增表                    → 必须在 repos_integrity.go 登记，否则 store 测试失败
 ```
 

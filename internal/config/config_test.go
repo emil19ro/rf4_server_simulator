@@ -184,6 +184,7 @@ func TestAdminDefaultsStayOpenOutOfBox(t *testing.T) {
 
 // 显式配置必须覆盖默认值，包括把监听地址放回所有网卡。
 func TestAdminConfigOverridesDefaults(t *testing.T) {
+	t.Setenv("RF4_GATEWAY_LOGIN_ACCOUNT", "compat_player")
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	data := "admin:" + "\n" +
 		"  http_addr: \":8080\"" + "\n" +
@@ -199,6 +200,9 @@ func TestAdminConfigOverridesDefaults(t *testing.T) {
 	}
 	if cfg.Admin.HTTPAddr != ":8080" {
 		t.Fatalf("http_addr 应取配置值 :8080，实得 %q", cfg.Admin.HTTPAddr)
+	}
+	if cfg.Admin.ReservedLoginAccount != "compat_player" {
+		t.Fatalf("未保留网关兼容账号名 %q", cfg.Admin.ReservedLoginAccount)
 	}
 	if cfg.Admin.JWTSecret != "lan-secret" {
 		t.Fatalf("jwt_secret 应取配置值 lan-secret，实得 %q", cfg.Admin.JWTSecret)

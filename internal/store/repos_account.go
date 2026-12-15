@@ -26,6 +26,12 @@ type Account struct {
 	Note         string
 	CreatedBy    string
 	UpdatedTS    float64
+	// 后台回执与账号同一快照，避免按 UID 二次查询时读到重建的角色。
+	InstanceID      string
+	ProfileInstance string
+	HasProfile      bool
+	ProfileName     string
+	ProfileLevel    int64
 }
 
 // 账号状态取值。只有 active 的账号能登录游戏。
@@ -36,11 +42,14 @@ const (
 
 // AccountUIDOffset 账号 UID 相对 userid_start 的偏移。
 // 旧逻辑按来源 IP 发的 UID 从 userid_start(+1) 起；账号 UID 从 +1000 起，
-// 两段区间分开，避免已存在的局域网存档和账号撞号。
+// 偏移量只决定发号起点，仍需逐个排除既有账号、档案与保留的 UID。
 const AccountUIDOffset = 1000
 
 // ErrAccountExists 用户名已被占用（大小写不敏感）。
 var ErrAccountExists = errors.New("用户名已被注册")
+
+// ErrAccountAlreadyBound 表示该档案已有登录账号，不能覆盖原凭据。
+var ErrAccountAlreadyBound = errors.New("该档案已设置登录账号")
 
 // ErrAccountNotFound 账号不存在。
 var ErrAccountNotFound = errors.New("账号不存在")
@@ -94,27 +103,76 @@ func (d *DB) CreateAccount(ctx context.Context, in AccountInput, useridStart int
 		accountUIDSeqKey, strconv.FormatInt(next, 10), strconv.FormatInt(next, 10)); err != nil {
 		return nil, err
 	}
-	if err := clearPlayerDeletionTombstone(ctx, tx, next); err != nil {
-		return nil, err
-	}
 	profileName := strings.TrimSpace(in.Nickname)
 	if profileName == "" {
 		profileName = username
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO profile(uid, name, created_ts, updated_ts)
-		VALUES(?, ?, ?, ?) ON CONFLICT (uid) DO NOTHING`,
+		VALUES(?, ?, ?, ?)`,
 		next, profileName, now, now); err != nil {
+		return nil, err
+	}
+	account, err := readAccountTx(ctx, tx, next)
+	if err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return &Account{
-		Userid: next, Username: username, PasswordSHA1: in.PasswordSHA1,
-		CreatedTS: now, Status: AccountStatusActive,
-		Note: strings.TrimSpace(in.Note), CreatedBy: strings.TrimSpace(in.CreatedBy), UpdatedTS: now,
-	}, nil
+	return account, nil
+}
+
+// BindAccount 为已有档案首次设置登录凭据。只写身份和审计，不分配 UID 或修改档案。
+func (d *DB) BindAccount(ctx context.Context, uid int64, instance string, in AccountInput) (*Account, error) {
+	username := strings.TrimSpace(in.Username)
+	if uid <= 0 || username == "" || in.PasswordSHA1 == "" {
+		return nil, fmt.Errorf("缺少玩家 UID、账号名或密码")
+	}
+	tx, err := d.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if err := CheckProfileTargetTx(ctx, tx, uid, instance); err != nil {
+		return nil, err
+	}
+	now := float64(time.Now().Unix())
+	res, err := tx.ExecContext(ctx, `
+        INSERT INTO gw_account(userid, username, password_sha1, created_ts, status, note, created_by, updated_ts)
+        VALUES(?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`,
+		uid, username, in.PasswordSHA1, now, AccountStatusActive, strings.TrimSpace(in.Note), in.CreatedBy, now)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		var bound bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gw_account WHERE userid=?)`, uid).Scan(&bound); err != nil {
+			return nil, err
+		}
+		if bound {
+			return nil, ErrAccountAlreadyBound
+		}
+		return nil, ErrAccountExists
+	}
+	account, err := readAccountTx(ctx, tx, uid)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO gw_account_log(userid, username, action, actor, detail, ts)
+		VALUES(?, ?, 'bind', ?, '为已有档案设置登录账号', ?)`, uid, username, in.CreatedBy, now); err != nil {
+		return nil, err
+	}
+	if err := d.AuditLogWriteTx(ctx, tx, in.CreatedBy, "player_account_bind", username, fmt.Sprintf(`{"userid":%d}`, uid)); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return account, nil
 }
 
 // isUniqueViolation 判断错误是否为唯一约束冲突（modernc.org/sqlite 的报错文案）。
@@ -136,6 +194,10 @@ func nextAccountUserid(ctx context.Context, tx *sql.Tx, useridStart int64) (int6
 	if next <= 0 {
 		next = AccountUIDOffset
 	}
+	// 先取得写锁，再读计数器与占用状态，避免跨进程并发发号时升级快照。
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?, '0')`, accountUIDSeqKey); err != nil {
+		return 0, err
+	}
 	var seq string
 	if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, accountUIDSeqKey).Scan(&seq); err == nil {
 		if n, convErr := strconv.ParseInt(seq, 10, 64); convErr == nil && n+1 > next {
@@ -144,25 +206,34 @@ func nextAccountUserid(ctx context.Context, tx *sql.Tx, useridStart int64) (int6
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
-	return next, nil
+	return nextFreeUserid(ctx, tx, next)
 }
 
-const accountColumns = `userid, username, password_sha1, COALESCE(created_ts,0),
-	COALESCE(status,'active'), COALESCE(note,''), COALESCE(created_by,''), COALESCE(updated_ts,0)`
+const accountQuery = `SELECT a.userid, a.username, a.password_sha1, a.created_ts,
+    a.status, a.note, a.created_by, a.updated_ts, COALESCE(ai.v,''), COALESCE(pi.v,''),
+    p.uid IS NOT NULL, COALESCE(p.name,''), COALESCE(p.level,0)
+    FROM gw_account a LEFT JOIN profile p ON p.uid=a.userid
+    LEFT JOIN kv ai ON ai.k='account-instance/' || a.userid
+    LEFT JOIN kv pi ON pi.k='profile-instance:' || p.uid`
 
-func scanAccount(row *sql.Row) (*Account, error) {
+func scanAccount(row interface{ Scan(...any) error }) (*Account, error) {
 	var a Account
 	if err := row.Scan(&a.Userid, &a.Username, &a.PasswordSHA1, &a.CreatedTS,
-		&a.Status, &a.Note, &a.CreatedBy, &a.UpdatedTS); err != nil {
+		&a.Status, &a.Note, &a.CreatedBy, &a.UpdatedTS, &a.InstanceID, &a.ProfileInstance,
+		&a.HasProfile, &a.ProfileName, &a.ProfileLevel); err != nil {
 		return nil, err
 	}
 	return &a, nil
 }
 
+func readAccountTx(ctx context.Context, tx *sql.Tx, uid int64) (*Account, error) {
+	return scanAccount(tx.QueryRowContext(ctx, accountQuery+" WHERE a.userid=?", uid))
+}
+
 // LookupAccountByUsername 按用户名查账号（列带 COLLATE NOCASE，大小写不敏感）。
 func (d *DB) LookupAccountByUsername(ctx context.Context, username string) (*Account, bool, error) {
 	row := d.SQL.QueryRowContext(ctx,
-		`SELECT `+accountColumns+` FROM gw_account WHERE username=?`, strings.TrimSpace(username))
+		accountQuery+" WHERE a.username=?", strings.TrimSpace(username))
 	a, err := scanAccount(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -176,7 +247,7 @@ func (d *DB) LookupAccountByUsername(ctx context.Context, username string) (*Acc
 // LookupAccountByUserid 按 UID 查账号；用于后台/个人中心展示账号名。
 func (d *DB) LookupAccountByUserid(ctx context.Context, uid int64) (*Account, bool, error) {
 	row := d.SQL.QueryRowContext(ctx,
-		`SELECT `+accountColumns+` FROM gw_account WHERE userid=?`, uid)
+		accountQuery+" WHERE a.userid=?", uid)
 	a, err := scanAccount(row)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -190,25 +261,55 @@ func (d *DB) LookupAccountByUserid(ctx context.Context, uid int64) (*Account, bo
 // ListAccounts 列出全部玩家账号（按 UID 升序），供后台账号管理页使用。
 func (d *DB) ListAccounts(ctx context.Context) ([]Account, error) {
 	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT `+accountColumns+` FROM gw_account ORDER BY userid ASC`)
+		accountQuery+" ORDER BY a.userid")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]Account, 0, 16)
 	for rows.Next() {
-		var a Account
-		if err := rows.Scan(&a.Userid, &a.Username, &a.PasswordSHA1, &a.CreatedTS,
-			&a.Status, &a.Note, &a.CreatedBy, &a.UpdatedTS); err != nil {
+		a, err := scanAccount(rows)
+		if err != nil {
 			return nil, err
 		}
-		out = append(out, a)
+		out = append(out, *a)
 	}
 	return out, rows.Err()
 }
 
+// AccountTarget 固定页面读取的两个实例。空字符串明确表示当时无档案，缺字段则拒绝。
+type AccountTarget struct {
+	AccountInstance string  `json:"account_instance"`
+	ProfileInstance *string `json:"profile_instance"`
+}
+
+var ErrAccountChanged = errors.New("账号或档案已变化，请刷新后重新确认")
+
+// lockAccountTx 先取写锁再核对页面快照，直至更新或删除及其副作用一并提交。
+func lockAccountTx(ctx context.Context, tx *sql.Tx, uid int64, target *AccountTarget) (*Account, error) {
+	if _, err := tx.ExecContext(ctx, `UPDATE kv SET v=v WHERE k='account-instance/' || ?`, uid); err != nil {
+		return nil, err
+	}
+	a, err := readAccountTx(ctx, tx, uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		if target != nil {
+			return nil, ErrAccountChanged
+		}
+		return nil, ErrAccountNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if target != nil && (a.InstanceID == "" || a.InstanceID != target.AccountInstance || target.ProfileInstance == nil ||
+		a.ProfileInstance != *target.ProfileInstance || a.HasProfile != (a.ProfileInstance != "")) {
+		return nil, ErrAccountChanged
+	}
+	return a, nil
+}
+
 // AccountUpdate 是后台对玩家账号的部分更新；nil 表示该字段不变。
 type AccountUpdate struct {
+	Target       *AccountTarget // 后台请求必须提供页面快照。
 	PasswordSHA1 *string
 	Status       *string
 	Note         *string
@@ -233,6 +334,11 @@ func (d *DB) UpdateAccount(ctx context.Context, userid int64, patch AccountUpdat
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	if patch.Target != nil {
+		if _, err := lockAccountTx(ctx, tx, userid, patch.Target); err != nil {
+			return nil, err
+		}
+	}
 	now := float64(time.Now().Unix())
 	sets := []string{"updated_ts=?"}
 	args := []any{now}
@@ -277,8 +383,7 @@ func (d *DB) UpdateAccount(ctx context.Context, userid int64, patch AccountUpdat
 			}
 		}
 	}
-	row := tx.QueryRowContext(ctx, `SELECT `+accountColumns+` FROM gw_account WHERE userid=?`, userid)
-	updated, err := scanAccount(row)
+	updated, err := readAccountTx(ctx, tx, userid)
 	if err != nil {
 		return nil, err
 	}
@@ -302,22 +407,21 @@ func (d *DB) DeleteAccount(ctx context.Context, userid int64) (*Account, error) 
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	row := tx.QueryRowContext(ctx, `SELECT `+accountColumns+` FROM gw_account WHERE userid=?`, userid)
-	existing, err := scanAccount(row)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrAccountNotFound
-		}
-		return nil, err
-	}
-	res, err := tx.ExecContext(ctx, `DELETE FROM gw_account WHERE userid=?`, userid)
+	existing, err := d.DeleteAccountTx(ctx, tx, userid, nil)
 	if err != nil {
 		return nil, err
 	}
-	if n, err := res.RowsAffected(); err != nil {
+	return existing, tx.Commit()
+}
+
+// DeleteAccountTx 必须与连带删档或投递删除指令在同一事务中完成。
+func (d *DB) DeleteAccountTx(ctx context.Context, tx *sql.Tx, userid int64, target *AccountTarget) (*Account, error) {
+	existing, err := lockAccountTx(ctx, tx, userid, target)
+	if err != nil {
 		return nil, err
-	} else if n == 0 {
-		return nil, ErrAccountNotFound
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM gw_account WHERE userid=?`, userid); err != nil {
+		return nil, err
 	}
 	tokens, err := playerTokens(ctx, tx, userid)
 	if err != nil {
@@ -331,25 +435,28 @@ func (d *DB) DeleteAccount(ctx context.Context, userid int64) (*Account, error) 
 			return nil, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
-		return nil, err
-	}
 	return existing, nil
 }
 
-// DeleteAccountAndProfile 删除玩家登录账号并连带清空对应角色档案。
+// DeleteAccountAndProfile 离线时同事务删除账号与角色档案，删除失败时一并回滚。
 func (d *DB) DeleteAccountAndProfile(ctx context.Context, userid int64) (*Account, bool, error) {
-	acc, err := d.DeleteAccount(ctx, userid)
+	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
-	if _, err := d.DeletePlayerProfile(ctx, userid); err != nil {
-		if errors.Is(err, ErrPlayerNotFound) {
-			return acc, false, nil
-		}
-		return acc, false, err
+	defer func() { _ = tx.Rollback() }()
+	acc, err := d.DeleteAccountTx(ctx, tx, userid, nil)
+	if err != nil {
+		return nil, false, err
 	}
-	return acc, true, nil
+	_, err = DeletePlayerProfileTx(ctx, tx, userid)
+	if err != nil && !errors.Is(err, ErrPlayerNotFound) {
+		return nil, false, err
+	}
+	if commitErr := tx.Commit(); commitErr != nil {
+		return nil, false, commitErr
+	}
+	return acc, err == nil, nil
 }
 
 // AccountLog 写一条账号生命周期日志；失败不影响业务。

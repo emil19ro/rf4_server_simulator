@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"log/slog"
 	"math"
 	"math/big"
 	"strconv"
@@ -1108,6 +1110,53 @@ func (d *DB) PlaySecondsChecked(ctx context.Context, uid int64) (int64, error) {
 	return n, nil
 }
 
+// AdminCommand 是后台队列与游戏服共用的完整消息格式。
+type AdminCommand struct {
+	Op                 string        `json:"op"`
+	UID                int64         `json:"uid,omitempty"`
+	Reason             string        `json:"reason,omitempty"` // kick：断开原因（默认 admin_kick，封禁时为 banned）
+	RevokedTokenHashes []string      `json:"revoked_token_hashes,omitempty"`
+	Admin              string        `json:"admin,omitempty"`        // delete_profile：受理该请求的管理员，用于完成态审计
+	DeleteClaim        string        `json:"delete_claim,omitempty"` // delete_profile：本次领取凭据
+	DeleteUntil        int64         `json:"delete_until,omitempty"` // delete_profile：领取租期截止时间（Unix 秒）
+	ProfileInstance    string        `json:"profile_instance,omitempty"`
+	Attempt            int           `json:"attempt,omitempty"` // delete_profile：执行失败后的重试次数
+	ItemID             string        `json:"item_id,omitempty"`
+	Qty                int64         `json:"qty,omitempty"`
+	Text               string        `json:"text,omitempty"`
+	Loc                string        `json:"loc,omitempty"` // 水域定位（缓存失效/管理指令复用）
+	Items              []MailItem    `json:"items,omitempty"`
+	GUIDs              []string      `json:"guids,omitempty"`
+	Keepnet            *KeepnetEntry `json:"keepnet,omitempty"`
+	KeepnetGUIDs       []string      `json:"keepnet_guids,omitempty"`
+	MailIDs            []string      `json:"mail_ids,omitempty"`    // delete_mail：要删除的邮件 id（十进制字符串或 GUID）
+	Species            string        `json:"species,omitempty"`     // arm_fish：鱼种（空=默认池随机）
+	WeightG            int64         `json:"weight_g,omitempty"`    // arm_fish：克重（空=默认池范围内）
+	Grade              int64         `json:"grade,omitempty"`       // 兼容旧指令；实际档位按结算尺和重量计算。
+	Channel            int64         `json:"channel,omitempty"`     // fish_tv_test：聊天推送通道 24..31
+	Kind               int64         `json:"kind,omitempty"`        // fish_tv_test：401.f0 消息类型；负值为参数位探测
+	KVShape            int64         `json:"kv_shape,omitempty"`    // fish_tv_test：401.f4 模板 KV 形状或外层参数探测编号
+	AchID              int64         `json:"ach_id,omitempty"`      // achievement_push_test：成就 id
+	NotifyType         int64         `json:"notify_type,omitempty"` // achievement_push_test：2/9 的 306.f0 取值
+}
+
+// decodeProfileDelete 要求完整消息可被游戏服解码，且目标与 SQLite 索引一致。
+// 即使删档用不到 qty、items 等字段，类型不符仍会导致整条指令解析失败。
+func decodeProfileDelete(payload string, uid int64) (AdminCommand, bool) {
+	var cmd AdminCommand
+	if uid <= 0 || json.Unmarshal([]byte(payload), &cmd) != nil || cmd.Op != "delete_profile" || cmd.UID != uid {
+		return AdminCommand{}, false
+	}
+	return cmd, true
+}
+
+// 按读取时的原文核销，避免误删其他进程刚更新的队列行。事务回滚时清理也会回滚。
+func discardMalformedDelete(ctx context.Context, db SQLExecer, id int64, payload string) error {
+	slog.Warn("发现字段异常的删档指令，尝试核销", "queue_id", id)
+	_, err := db.ExecContext(ctx, `DELETE FROM admin_queue WHERE id=? AND payload=?`, id, payload)
+	return err
+}
+
 // QueuePush 管理指令入队（admin 进程投递）。
 func (d *DB) QueuePush(ctx context.Context, payload string) error {
 	_, err := d.SQL.ExecContext(ctx,
@@ -1125,33 +1174,61 @@ func (d *DB) QueuePushTx(ctx context.Context, tx *sql.Tx, payload string) error 
 	return err
 }
 
-// QueuePop 取最旧一条指令并删除（gameserver 轮询消费）；空队列返回 ok=false。
+// QueuePop 普通指令取出即删除。删档指令保留至删除事务提交或重试耗尽，
+// 让其他进程在整段执行期都能识别删除中。进程中断后可重新领取，旧领取凭据失效。
 func (d *DB) QueuePop(ctx context.Context) (string, bool, error) {
-	tx, err := d.SQL.BeginTx(ctx, nil)
-	if err != nil {
-		return "", false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	var id int64
-	var payload string
-	err = tx.QueryRowContext(ctx,
-		`SELECT id, payload FROM admin_queue ORDER BY id LIMIT 1`).Scan(&id, &payload)
-	if err != nil {
+	var afterID int64
+	for {
+		// 先只读查找，避免每次空轮询都抢写锁。实际领取时按原值比较并更新。
+		var id, target int64
+		var payload, op string
+		err := d.SQL.QueryRowContext(ctx, `SELECT id, payload,
+            CASE WHEN json_valid(payload) THEN COALESCE(json_extract(payload,'$.op'),'') ELSE '' END,
+            `+profileDeleteUID+` FROM admin_queue WHERE id>? ORDER BY id LIMIT 1`, afterID).Scan(&id, &payload, &op, &target)
 		if err == sql.ErrNoRows {
 			return "", false, nil
 		}
-		return "", false, err
+		if err != nil {
+			return "", false, err
+		}
+		afterID = id
+		if op == "delete_profile" {
+			cmd, valid := decodeProfileDelete(payload, target)
+			if !valid {
+				if err := discardMalformedDelete(ctx, d.SQL, id, payload); err != nil {
+					return "", false, err
+				}
+				continue
+			}
+			now := time.Now().Unix()
+			if cmd.DeleteClaim != "" && cmd.DeleteUntil > now {
+				continue
+			}
+			// 租期覆盖 gameserver 的 10 秒执行窗口。兼容旧版后台投递的无实例标识指令。
+			err = d.SQL.QueryRowContext(ctx, `UPDATE admin_queue SET payload=json_set(payload,
+            '$.delete_claim',lower(hex(randomblob(16))), '$.delete_until',?,
+            '$.profile_instance',COALESCE(json_extract(payload,'$.profile_instance'),
+                (SELECT v FROM kv WHERE k='profile-instance:' || json_extract(payload,'$.uid')),''))
+            WHERE id=? AND payload=? RETURNING payload`, now+30, id, payload).Scan(&payload)
+		} else {
+			err = d.SQL.QueryRowContext(ctx, `DELETE FROM admin_queue WHERE id=? AND payload=? RETURNING payload`, id, payload).Scan(&payload)
+		}
+		if err == sql.ErrNoRows {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		return payload, true, nil
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM admin_queue WHERE id=?`, id); err != nil {
-		return "", false, err
-	}
-	if err := tx.Commit(); err != nil {
-		return "", false, err
-	}
-	return payload, true, nil
 }
 
-var _ = fmt.Sprintf
+// DiscardMalformedClaim 在领取后的消息仍无法解码时，按含随机领取凭据的完整原文
+// 核销，避免影响已被其他消费者重新领取的指令。普通指令在弹出时已经移除。
+func (d *DB) DiscardMalformedClaim(ctx context.Context, raw string) error {
+	_, err := d.SQL.ExecContext(ctx, `DELETE FROM admin_queue WHERE payload=? AND `+profileDeleteFields+` AND json_extract(payload,'$.delete_claim')<>''`, raw)
+	return err
+}
 
 // RemoveRigComponent 移除钓组某槽位组件行。
 func (d *DB) RemoveRigComponent(ctx context.Context, rigGUID string, slot int64) error {

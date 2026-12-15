@@ -10,7 +10,10 @@ package admin
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
+
+	"rf4server/internal/store"
 )
 
 // adminAudit 一条待写审计行。
@@ -79,10 +82,27 @@ func (s *Server) commit(ctx context.Context, w adminWrite) error {
 	return tx.Commit()
 }
 
-// commitAdmin 提交管理写操作：失败时记录操作与目标并回 5xx，
+// commitAdmin 提交管理写操作：档案冲突或不存在返回 4xx，其他失败记录操作与目标并回 5xx，
 // 返回 false 表示已经写出错误响应，调用方直接 return。
 func (s *Server) commitAdmin(ctx context.Context, w http.ResponseWriter, aw adminWrite) bool {
 	if err := s.commit(ctx, aw); err != nil {
+		switch {
+		case errors.Is(err, store.ErrAccountChanged):
+			httpError(w, http.StatusConflict, apiMessage("admin.accounts.account_changed"))
+			return false
+		case errors.Is(err, store.ErrProfileDeleting):
+			httpError(w, http.StatusConflict, apiMessage("admin.accounts.profile_deleting"))
+			return false
+		case errors.Is(err, store.ErrProfileChanged):
+			httpError(w, http.StatusConflict, apiMessage("admin.accounts.profile_changed"))
+			return false
+		case errors.Is(err, store.ErrPlayerNotFound):
+			httpError(w, http.StatusNotFound, apiMessage("admin.api.player_missing"))
+			return false
+		case errors.Is(err, store.ErrAccountNotFound):
+			httpError(w, http.StatusNotFound, "玩家账号不存在")
+			return false
+		}
 		attrs := []any{"admin", aw.admin, "audits", len(aw.audits), "queue", len(aw.queue), "err", err}
 		if len(aw.audits) > 0 {
 			attrs = append(attrs, "action", aw.audits[0].action, "target", aw.audits[0].target)

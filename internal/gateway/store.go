@@ -44,8 +44,6 @@ type Store interface {
 	SaveHandoff(ctx context.Context, token string, h Handoff, ttl time.Duration) error
 	LoadHandoff(ctx context.Context, token string) (*Handoff, error)
 	DeleteHandoff(ctx context.Context, token string) error
-	// NextUserid 全局自增玩家 id（登录签发用）。
-	NextUserid(ctx context.Context) (int64, error)
 	// DeleteToken 撤销单个 token（双令牌签发失败时回滚第一枚）。
 	DeleteToken(ctx context.Context, token string) error
 	// LookupAccount 按用户名查玩家账号（大小写不敏感）。
