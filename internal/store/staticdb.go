@@ -146,7 +146,7 @@ func prepareStaticConnection(ctx context.Context, conn driver.Conn, state *stati
 	if !ok {
 		return fmt.Errorf("SQLite 驱动连接不支持连接初始化 SQL")
 	}
-	if err := execStaticSQL(ctx, execer, `ATTACH DATABASE ? AS static`, sqliteReadOnlyURI(state.path)); err != nil {
+	if err := execStaticSQL(ctx, execer, `ATTACH DATABASE ? AS static`, SQLiteReadOnlyURI(state.path)); err != nil {
 		return fmt.Errorf("ATTACH 静态配置库（只读）: %w", err)
 	}
 	for _, table := range StaticTables {
@@ -242,7 +242,8 @@ func quoteIdentifier(v string) string {
 	return `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
 }
 
-func sqliteReadOnlyURI(path string) string {
+// SQLiteReadOnlyURI 返回以只读模式打开 SQLite 数据库的 file URI。
+func SQLiteReadOnlyURI(path string) string {
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		abs = path
