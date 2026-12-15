@@ -16,6 +16,7 @@ package gameserver
 //   - bkmnbppciao = mbplhipcojh 时效对象 {类型 1, 起始分钟, 时长分钟}
 
 import (
+	"context"
 	"time"
 
 	"rf4server/internal/proto"
@@ -456,180 +457,129 @@ func (s *Server) repairActiveTicketAnchor(ctx *Ctx, row *store.Item, fields []pr
 	return fields
 }
 
+type rentalTicket struct {
+	guid      string
+	row       *store.Item
+	fields    []proto.Field
+	useIdx    int
+	durMin    uint64
+	remainMin uint64
+}
+
+// rentalTicketRemain 将游戏分钟换算为现实分钟，截止分钟起返回 0。
+func rentalTicketRemain(startMin, durMin, nowMin uint64) uint64 {
+	realDur := (durMin + 23) / 24
+	if realDur < 1 {
+		realDur = 1
+	}
+	if end := startMin + realDur; end > nowMin {
+		return end - nowMin
+	}
+	return 0
+}
+
+// forEachBackpackTicket 按背包顺序逐张处理使用标记匹配且有租期的船票。
+func (s *Session) forEachBackpackTicket(usage uint64, fn func(context.Context, rentalTicket)) {
+	if s.Srv == nil || s.Srv.DB == nil {
+		return
+	}
+	cctx := s.pushCtx()
+	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
+	if err != nil {
+		return
+	}
+	nowMin := uint64(time.Now().Unix() / 60)
+	for _, g := range guids {
+		row, rerr := s.Srv.DB.GetItemByGUID(cctx, g)
+		if rerr != nil || row == nil || row.TypeID != boatTicketTypeID {
+			continue
+		}
+		fields, ferr := FieldsFromJSON(row.FieldsJSON)
+		if ferr != nil {
+			continue
+		}
+		ki := fieldIdxByCS(row.WireClass, "knpoijanngk")
+		if ki < 0 || ki >= len(fields) || u64Of(fields[ki].Num) != usage {
+			continue
+		}
+		ri := fieldIdxByCS(row.WireClass, "bkmnbppciao")
+		if ri < 0 || ri >= len(fields) || fields[ri].Val == nil || fields[ri].Val.Kind != proto.KindObj {
+			continue
+		}
+		rent := fields[ri].Val
+		if len(rent.Fields) < 4 {
+			continue
+		}
+		start := u64Of(rent.Fields[2].Num)
+		dur := u64Of(rent.Fields[3].Num)
+		fn(cctx, rentalTicket{
+			guid: g, row: row, fields: fields, useIdx: ki,
+			durMin: dur, remainMin: rentalTicketRemain(start, dur, nowMin),
+		})
+	}
+}
+
 // pushTicketRemaining 刷新已租用船票并记录当前剩余。
 //
 // oieepfcgjgn 必须保持为租用起始的世界总游戏分钟；客户端用
 // pioghgjeelp 根据 W 自行计算剩余，不能把剩余值写回锚点。
 func (s *Session) pushTicketRemaining() {
-	if s.Srv == nil || s.Srv.DB == nil {
-		return
-	}
-	cctx := s.pushCtx()
-	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
-	if err != nil {
-		return
-	}
-	nowMin := uint64(time.Now().Unix() / 60)
-	for _, g := range guids {
-		row, rerr := s.Srv.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.TypeID != boatTicketTypeID {
-			continue
-		}
-		fields, ferr := FieldsFromJSON(row.FieldsJSON)
-		if ferr != nil {
-			continue
-		}
-		ki := fieldIdxByCS(row.WireClass, "knpoijanngk")
-		if ki < 0 || ki >= len(fields) || u64Of(fields[ki].Num) != 1 {
-			continue
-		}
-		ri := fieldIdxByCS(row.WireClass, "bkmnbppciao")
-		if ri < 0 || ri >= len(fields) || fields[ri].Val == nil || fields[ri].Val.Kind != proto.KindObj {
-			continue
-		}
-		rent := fields[ri].Val
-		if len(rent.Fields) < 4 {
-			continue
-		}
-		start := u64Of(rent.Fields[2].Num)
-		dur := u64Of(rent.Fields[3].Num)
-		// 票时长是"游戏分钟"（24 倍速），换算成现实分钟判断是否到期。
-		// 游戏时间 24 倍速：现实分钟 = ceil(游戏分钟 / 24)
-		realDur := (dur + 23) / 24
-		if realDur < 1 {
-			realDur = 1
-		}
-		var remain uint64
-		if start+realDur > nowMin {
-			remain = start + realDur - nowMin
-		}
-		tree, terr := s.Srv.ItemToTree(cctx, row)
+	s.forEachBackpackTicket(1, func(cctx context.Context, t rentalTicket) {
+		tree, terr := s.Srv.ItemToTree(cctx, t.row)
 		if terr != nil {
-			continue
+			return
 		}
 		// 先"移除"再"添加"，强制客户端替换物品对象并重建提示。
-		s.Push(4, 21, proto.Args524(proto.GuidArr([]string{g})))
+		s.Push(4, 21, proto.Args524(proto.GuidArr([]string{t.guid})))
 		s.Push(4, 22, proto.Args(proto.S("61"), tree))
-		s.log.Info("船票剩余分钟推送", "guid", guidShort(g), "remain", remain, "dur", dur)
-	}
+		s.log.Info("船票剩余分钟推送", "guid", guidShort(t.guid), "remain", t.remainMin, "dur", t.durMin)
+	})
 }
 
-// expireRentalTickets 清理已过期的租用票：直接从背包移除并推送 4/21。
-// 票是"用一次就消耗"的道具，租期结束后不应留在背包里。
+// expireRentalTickets 取消到期船票的使用状态，保留租用记录供下次验票时清理。
 func (s *Session) expireRentalTickets() {
-	if s.Srv == nil || s.Srv.DB == nil {
-		return
-	}
-	cctx := s.pushCtx()
-	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
-	if err != nil {
-		return
-	}
-	nowMin := uint64(time.Now().Unix() / 60)
-	for _, g := range guids {
-		row, rerr := s.Srv.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.TypeID != boatTicketTypeID {
-			continue
+	s.forEachBackpackTicket(1, func(cctx context.Context, t rentalTicket) {
+		if t.remainMin > 0 {
+			return
 		}
-		fields, ferr := FieldsFromJSON(row.FieldsJSON)
-		if ferr != nil {
-			continue
-		}
-		ki := fieldIdxByCS(row.WireClass, "knpoijanngk")
-		if ki < 0 || ki >= len(fields) || u64Of(fields[ki].Num) != 1 {
-			continue
-		}
-		ri := fieldIdxByCS(row.WireClass, "bkmnbppciao")
-		if ri < 0 || ri >= len(fields) || fields[ri].Val == nil || fields[ri].Val.Kind != proto.KindObj {
-			continue
-		}
-		rent := fields[ri].Val
-		if len(rent.Fields) < 4 {
-			continue
-		}
-		start := u64Of(rent.Fields[2].Num)
-		dur := u64Of(rent.Fields[3].Num)
-		// 票时长是游戏分钟（24 倍速），换算成现实分钟。
-		// 游戏时间 24 倍速：现实分钟 = ceil(游戏分钟 / 24)
-		realDur := (dur + 23) / 24
-		if realDur < 1 {
-			realDur = 1
-		}
-		if start+realDur > nowMin {
-			continue
-		}
-		// 到期先"取消使用中"：推 4/22 让 HUD 立刻恢复正常，
-		// 票本身保留到玩家下船时再删除（避免船上出现"UI 在用、服务端没有"的矛盾）。
-		if ki < len(fields) {
-			fields[ki].Num = ptrU64(0)
-		}
-		fj, jerr := FieldsToJSON(fields)
+		g, row := t.guid, t.row
+		t.fields[t.useIdx].Num = ptrU64(0)
+		fj, jerr := FieldsToJSON(t.fields)
 		if jerr != nil {
-			continue
+			return
 		}
 		if uerr := s.Srv.DB.UpdateItemFields(cctx, g, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); uerr != nil {
 			s.log.Error("船票到期状态写回失败", "guid", guidShort(g), "err", uerr)
-			continue
+			return
 		}
+		// 推送仍按写回前的行构树，只清零树上的世界时钟锚点。
 		tree, terr := s.Srv.ItemToTree(cctx, row)
 		if terr != nil {
-			continue
+			return
 		}
 		if vi := fieldIdxByCS(row.WireClass, "oieepfcgjgn"); vi >= 0 && vi < len(tree.Fields) {
 			tree.Fields[vi].Num = ptrU64(0)
 		}
 		s.Push(4, 21, proto.Args524(proto.GuidArr([]string{g})))
 		s.Push(4, 22, proto.Args(proto.S("61"), tree))
-		s.log.Info("船票到期，已取消使用中", "guid", guidShort(g), "dur", dur)
-	}
+		s.log.Info("船票到期，已取消使用中", "guid", guidShort(g), "dur", t.durMin)
+	})
 }
 
 // cleanupConsumedTickets 删除已到期并被取消使用中的船票（已消耗）。
 func cleanupConsumedTickets(ctx *Ctx) {
-	if ctx == nil || ctx.Sess == nil || ctx.Sess.Srv == nil || ctx.Sess.Srv.DB == nil {
+	if ctx == nil || ctx.Sess == nil {
 		return
 	}
 	s := ctx.Sess
-	cctx := s.pushCtx()
-	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
-	if err != nil {
-		return
-	}
-	nowMin := uint64(time.Now().Unix() / 60)
-	for _, g := range guids {
-		row, rerr := s.Srv.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.TypeID != boatTicketTypeID {
-			continue
+	s.forEachBackpackTicket(0, func(cctx context.Context, t rentalTicket) {
+		if t.remainMin > 0 {
+			return // 还没到期，保留
 		}
-		fields, ferr := FieldsFromJSON(row.FieldsJSON)
-		if ferr != nil {
-			continue
+		if derr := s.Srv.DB.DeleteItems(cctx, []string{t.guid}); derr != nil {
+			return
 		}
-		ki := fieldIdxByCS(row.WireClass, "knpoijanngk")
-		if ki < 0 || ki >= len(fields) || u64Of(fields[ki].Num) != 0 {
-			continue
-		}
-		ri := fieldIdxByCS(row.WireClass, "bkmnbppciao")
-		if ri < 0 || ri >= len(fields) || fields[ri].Val == nil || fields[ri].Val.Kind != proto.KindObj {
-			continue
-		}
-		rent := fields[ri].Val
-		if len(rent.Fields) < 4 {
-			continue
-		}
-		start := u64Of(rent.Fields[2].Num)
-		dur := u64Of(rent.Fields[3].Num)
-		realDur := (dur + 23) / 24
-		if realDur < 1 {
-			realDur = 1
-		}
-		if start+realDur > nowMin {
-			continue // 还没到期，保留
-		}
-		if derr := s.Srv.DB.DeleteItems(cctx, []string{g}); derr != nil {
-			continue
-		}
-		s.Push(4, 21, proto.Args524(proto.GuidArr([]string{g})))
-		s.log.Info("已消耗船票已删除", "guid", guidShort(g))
-	}
+		s.Push(4, 21, proto.Args524(proto.GuidArr([]string{t.guid})))
+		s.log.Info("已消耗船票已删除", "guid", guidShort(t.guid))
+	})
 }
