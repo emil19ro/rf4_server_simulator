@@ -1652,6 +1652,13 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
 		if err != nil || row.ItemID != itemID {
 			continue
 		}
+		if itemID == crushedBoilsItemID {
+			// AddToStack 发放的是无来源物品，不能并入已有口味或规格的碎饵堆。
+			source, ok := crushedBoilSource(row.FieldsJSON)
+			if !ok || source != "" {
+				continue
+			}
+		}
 		fields, _ := FieldsFromJSON(row.FieldsJSON)
 		if cur, ok := itemStackQtyValue(row.WireClass, fields); ok {
 			// 若 row.qty 与字段值不一致，以字段值为基准修正后再累加。

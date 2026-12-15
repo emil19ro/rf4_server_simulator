@@ -1,9 +1,11 @@
 package gameserver
 
 import (
+	"context"
 	"testing"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 func TestCrushedBoilIconColors(t *testing.T) {
@@ -175,4 +177,106 @@ func TestCrushedBoilsKeepSource(t *testing.T) {
 		t.Fatal("制作 PVA 失败")
 	}
 	checkFeed(result.Fields[1].Val.Items[0].Fields[1].Val)
+}
+
+func setCrushedBoilStack(t *testing.T, s *Server, it *store.Item, source string, qty int64) {
+	t.Helper()
+	fields, err := FieldsFromJSON(it.FieldsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields[0].Str = proto.S(source)
+	setItemQty(it.WireClass, fields, uint64(qty))
+	raw, err := FieldsToJSON(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DB.UpdateItemFields(context.Background(), it.GUID, raw, qty, it.Durability, it.Workmanship, it.RigGUID); err != nil {
+		t.Fatal(err)
+	}
+	it.FieldsJSON = raw
+	it.Qty = qty
+}
+
+func TestCrushedBoilsAddToStackSeparatesSource(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	ctx := t.Context()
+	const uid = int64(1000001)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+
+	sourced := economyTestItem(t, s, uid, "crushed_boils", "backpack", 1)
+	setCrushedBoilStack(t, s, sourced, "boil_red", 1)
+
+	rows, err := s.grantItemUnits(ctx, uid, "crushed_boils", "backpack", 3)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("grantItemUnits rows=%v err=%v", rows, err)
+	}
+	unsourced := rows[0]
+	if unsourced.GUID == sourced.GUID {
+		t.Fatal("后台/礼包发放的无来源碎饵并入了有口味来源的堆")
+	}
+	source, ok := crushedBoilSource(unsourced.FieldsJSON)
+	if !ok || source != "" || unsourced.Qty != 3 {
+		t.Fatalf("新无来源碎饵 source=%q ok=%t qty=%d", source, ok, unsourced.Qty)
+	}
+	old, err := db.GetItemByGUID(ctx, sourced.GUID)
+	if err != nil || old.Qty != 1 {
+		t.Fatalf("有来源碎饵被改写: %v %v", old, err)
+	}
+
+	merged, stacked, err := s.AddToStack(ctx, uid, "crushed_boils", "backpack", 2)
+	if err != nil || !stacked || merged.GUID != unsourced.GUID || merged.Qty != 5 {
+		t.Fatalf("同无来源碎饵应继续合堆: %+v stacked=%t err=%v", merged, stacked, err)
+	}
+}
+
+func TestEventStageGiftCrushedBoilCapacityMatchesSource(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	ctx := t.Context()
+	const uid = int64(1000001)
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+
+	limit := bundleQuantityLimit("deckldefiap")
+	sourcedFull := economyTestItem(t, s, uid, "crushed_boils", "backpack", 1)
+	setCrushedBoilStack(t, s, sourcedFull, "boil_red", limit)
+	unsourced := economyTestItem(t, s, uid, "crushed_boils", "backpack", 1)
+	setCrushedBoilStack(t, s, unsourced, "", 1)
+	if _, err := db.SQL.Exec(`UPDATE item SET slot=0 WHERE guid=?; UPDATE item SET slot=1 WHERE guid=?`,
+		sourcedFull.GUID, unsourced.GUID); err != nil {
+		t.Fatal(err)
+	}
+
+	gift, err := s.prepareNewItem(ctx, uid, "crushed_boils", "backpack", 1, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := beginEconomyTx(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	row, err := grantEventStageGiftItemTx(ctx, tx, gift)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if row.GUID != unsourced.GUID || row.Qty != 2 {
+		t.Fatalf("阶段奖励应并入可容纳的无来源堆: got %s qty=%d want %s qty=2",
+			row.GUID, row.Qty, unsourced.GUID)
+	}
+	var n int
+	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM item WHERE uid=? AND item_id='crushed_boils'`, uid).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("阶段奖励不应因容量预检选错堆而新建行: count=%d", n)
+	}
 }
