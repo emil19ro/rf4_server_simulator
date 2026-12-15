@@ -957,27 +957,35 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 			clean = append(clean, c)
 		}
 	}
-	if err := sv.Deps.ReplaceFishWaterCells(ctx, loc, clean); err != nil {
-		return 0, 0, failed(err)
+	unchanged := false
+	if current, err := sv.Deps.ListFishWaterCells(ctx, loc); err == nil {
+		unchanged = sameWaterCells(clean, current)
 	}
-	// 水域更新后同步裁剪所有鱼落在水外的固定点，保证热点不留在水外。
-	trimFish, trimCells, trimErr := sv.Deps.TrimGlobalHotspotsToWater(ctx, loc, clean, actor)
-	if trimErr != nil {
-		sv.Deps.Warn("裁剪全域鱼水外热点失败", "loc", loc, "err", trimErr)
-	}
-	// 活动区面积是水纹的函数：水域缩小后原本合格的热点会超预算却保持激活。
-	// 对本 loc 有生效几何且热点开着的鱼重算一次（复用上面替换后的 clean，不逐鱼查水纹）。
-	// 只置休眠、不自动唤醒：扩水后已休眠的点保持休眠，需前端手动激活（既定设计）。
-	if paints, err := sv.Deps.ListFishPaint(ctx, loc); err != nil {
-		sv.Deps.Warn("读鱼鱼群设置失败，水域变更后热点预算未重算", "loc", loc, "err", err)
-	} else {
-		for i := range paints {
-			p := &paints[i]
-			if !p.ZoneEnabled || len(p.EffectiveHotspots()) == 0 {
-				continue
-			}
-			if _, err := sv.normalizeFishBudgetFor(ctx, p, actor, clean); err != nil {
-				sv.Deps.Warn("重算热点休眠预算失败", "loc", loc, "fish", p.FishKey, "err", err)
+	trimFish, trimCells := 0, 0
+	if !unchanged {
+		if err := sv.Deps.ReplaceFishWaterCells(ctx, loc, clean); err != nil {
+			return 0, 0, failed(err)
+		}
+		// 水域更新后同步裁剪所有鱼落在水外的固定点，保证热点不留在水外。
+		var trimErr error
+		trimFish, trimCells, trimErr = sv.Deps.TrimGlobalHotspotsToWater(ctx, loc, clean, actor)
+		if trimErr != nil {
+			sv.Deps.Warn("裁剪全域鱼水外热点失败", "loc", loc, "err", trimErr)
+		}
+		// 活动区面积是水纹的函数：水域缩小后原本合格的热点会超预算却保持激活。
+		// 对本 loc 有生效几何且热点开着的鱼重算一次（复用上面替换后的 clean，不逐鱼查水纹）。
+		// 只置休眠、不自动唤醒：扩水后已休眠的点保持休眠，需前端手动激活（既定设计）。
+		if paints, err := sv.Deps.ListFishPaint(ctx, loc); err != nil {
+			sv.Deps.Warn("读鱼鱼群设置失败，水域变更后热点预算未重算", "loc", loc, "err", err)
+		} else {
+			for i := range paints {
+				p := &paints[i]
+				if !p.ZoneEnabled || len(p.EffectiveHotspots()) == 0 {
+					continue
+				}
+				if _, err := sv.normalizeFishBudgetFor(ctx, p, actor, clean); err != nil {
+					sv.Deps.Warn("重算热点休眠预算失败", "loc", loc, "fish", p.FishKey, "err", err)
+				}
 			}
 		}
 	}
@@ -986,6 +994,25 @@ func (sv *Service) SaveWater(ctx context.Context, loc string, cells []WaterCell,
 	payloadBytes, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
 	_ = sv.Deps.QueuePush(ctx, string(payloadBytes))
 	return len(clean), trimCells, nil
+}
+
+// sameWaterCells 判断导入内容是否与当前整图一致。内置 00117 固定点含有少量
+// 水外实测点；原样回导若被当作修改会触发裁剪并不可逆丢点，因此无变化必须跳过写入。
+func sameWaterCells(a, b []WaterCell) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	byCell := make(map[[2]int]WaterCell, len(a))
+	for _, c := range a {
+		byCell[[2]int{c.GX, c.GZ}] = c
+	}
+	for _, c := range b {
+		old, ok := byCell[[2]int{c.GX, c.GZ}]
+		if !ok || old.Kind != c.Kind || old.Depth != c.Depth {
+			return false
+		}
+	}
+	return true
 }
 
 // ZoneEditRequest 是手动移动单块活跃区/调整倍率的请求体。
