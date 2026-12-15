@@ -4032,11 +4032,12 @@ details.advanced>summary{font-size:13px;color:var(--ink);padding:12px 0 2px}
 /* ===== 第四轮：圆角输入、暗色不刺眼、二级页签放大、水域分组去黑框 ===== */
 #app .input,#app .select,#app .textarea,#app .input-wrap .input{border-radius:9px!important}
 #app .input-wrap .input{width:118px!important;padding:6px 10px!important}
-#app .input:focus,#app .select:focus,#app .textarea:focus{border-color:var(--accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)!important;background:#fffef7!important;outline:none!important}
+/* 弹窗挂在 body 下，位于 #app 外，文本框也要沿用主题和聚焦样式。 */
+#app .input:focus,#app .select:focus,#app .textarea:focus,.dialog .textarea:focus{border-color:var(--accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 18%,transparent)!important;background:#fffef7!important;outline:none!important}
 :root[data-theme=dark] #app .input, :root[data-theme=dark] #app .select, :root[data-theme=dark] #app .textarea,
-:root[data-theme=dark] #app .input-wrap .input{background:#151b19!important;border-color:rgba(233,240,232,.22)!important;color:var(--ink)!important}
+:root[data-theme=dark] .dialog .textarea, :root[data-theme=dark] #app .input-wrap .input{background:#151b19!important;border-color:rgba(233,240,232,.22)!important;color:var(--ink)!important}
 :root[data-theme=dark] #app .input:focus, :root[data-theme=dark] #app .select:focus,
-:root[data-theme=dark] #app .input-wrap .input:focus{background:#1a231f!important;border-color:var(--accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)!important}
+:root[data-theme=dark] .dialog .textarea:focus, :root[data-theme=dark] #app .input-wrap .input:focus{background:#1a231f!important;border-color:var(--accent)!important;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)!important}
 /* 暗色下参数行 hover / focus-within 不能翻成纸白 */
 :root[data-theme=dark] .pblock .two .row:hover,:root[data-theme=dark] .pblock .two .row:focus-within{background:color-mix(in srgb,var(--raise) 88%,#fff 12%)!important}
 :root[data-theme=dark] #app .input-wrap .unit{color:rgba(233,239,230,.62)!important}

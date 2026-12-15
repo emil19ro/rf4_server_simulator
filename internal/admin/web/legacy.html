@@ -1403,7 +1403,8 @@ function renderPlayerDetail(){
   if(!PLAYER)return;
   const p=PLAYER;
   $('#playerDetail').innerHTML=`
-    <div class="player-hero"><div><h2>${esc(p.name)} <span class="muted">#${p.uid}</span></h2><div class="sub">Lv.${p.level} · XP ${fmt(p.xp)} · 背包/装备 ${p.item_count} · 护网 ${p.keepnet_count} · 邮件 ${p.mail_count}</div></div><div class="actions"><button class="btn alt sm" onclick="kickPlayer()">踢下线</button><button class="${p.banned?'btn good':'btn bad'} sm" onclick="toggleBan()">${p.banned?'解除封禁':'封禁玩家'}</button></div></div>
+    <div class="player-hero"><div><h2>${esc(p.name)} <span class="muted">#${p.uid}</span></h2><div class="sub">Lv.${p.level} · XP ${fmt(p.xp)} · 背包/装备 ${p.item_count} · 护网 ${p.keepnet_count} · 邮件 ${p.mail_count}</div></div><div class="actions"><button class="btn alt sm" onclick="kickPlayer()">踢下线</button>${p.banned?'<button class="btn alt sm" onclick="editBan()">修改封禁</button>':''}<button class="${p.banned?'btn good':'btn bad'} sm" onclick="toggleBan()">${p.banned?'解除封禁':'封禁玩家'}</button></div></div>
+    ${p.banned?`<p style="white-space:pre-wrap;overflow-wrap:anywhere">解封时间：${p.ban_until?timeText(p.ban_until):'永久封禁'} · 封禁理由：${esc(p.ban_reason||'未提供')}</p>`:''}
     <div class="tabs"><button class="${PLAYER_TAB==='profile'?'on':''}" onclick="setPlayerTab('profile')">档案与资产</button><button class="${PLAYER_TAB==='items'?'on':''}" onclick="setPlayerTab('items')">背包 / 装备</button><button class="${PLAYER_TAB==='keepnet'?'on':''}" onclick="setPlayerTab('keepnet')">护网</button><button class="${PLAYER_TAB==='records'?'on':''}" onclick="setPlayerTab('records')">鱼种记录</button><button class="${PLAYER_TAB==='skills'?'on':''}" onclick="setPlayerTab('skills')">技能熟练度</button><button class="${PLAYER_TAB==='mail'?'on':''}" onclick="setPlayerTab('mail')">邮箱</button></div>
     <div id="playerTabBody"></div>`;
   renderPlayerTab();
@@ -1559,7 +1560,46 @@ async function deleteMail(id){
   }
 }
 async function kickPlayer(){askConfirm('踢下线','把该玩家从服务器断开，可随时重新登录。',async()=>{await api('/api/players/kick',{method:'POST',body:JSON.stringify({uid:PLAYER.uid})});toast('已踢下线，见审计日志')})}
-async function toggleBan(){const banned=!PLAYER.banned;askConfirm(banned?'封禁玩家':'解除封禁',banned?'该玩家将无法登录游戏。':'该玩家恢复登录资格。',async()=>{await api('/api/players/ban',{method:'POST',body:JSON.stringify({uid:PLAYER.uid,banned})});toast(banned?'已封禁，见审计日志':'已解封，见审计日志');await selectPlayer(PLAYER.uid)})}
+function toggleBan(){
+  const p=PLAYER;
+  if(p.banned){
+    askConfirm('解除封禁','该玩家恢复登录资格。',()=>saveBan(p.uid,false));
+    return;
+  }
+  editBan();
+}
+function editBan(){
+  const p=PLAYER,permanent=p.banned&&!p.ban_until;
+  const originalUntil=p.ban_until||0,originalLocal=localInput(originalUntil);
+  showModal('封禁玩家 · '+p.name,'理由和期限将在登录时发送给玩家。',`
+    <div class="field"><label>封禁期限</label><select id="banMode" onchange="$('#banDate').hidden=this.value==='permanent'"><option value="timed">限时封禁</option><option value="permanent" ${permanent?'selected':''}>永久封禁</option></select></div>
+    <div id="banDate" ${permanent?'hidden':''}><div class="field"><label>解封时间（本地时间）</label><input id="banUntil" type="datetime-local" value="${originalLocal}"></div></div>
+    <div class="field"><label for="banReason">封禁理由</label><textarea id="banReason" rows="7" style="width:100%;resize:vertical">${esc(p.ban_reason||'')}</textarea><small class="muted" id="banCount"></small></div>
+    <div class="actions"><button class="btn bad" id="saveBan">确认封禁</button></div>`);
+  const reason=$('#banReason');
+  reason.oninput=()=>{
+    const length=[...reason.value].length;
+    $('#banCount').textContent=length+' / 600';
+    reason.setCustomValidity(length>600?'封禁理由最多 600 个字符':'');
+  };
+  reason.oninput();
+  $('#saveBan').onclick=async e=>{
+    if(!reason.reportValidity())return;
+    const timed=$('#banMode').value==='timed';
+    const until=$('#banUntil').value;
+    // 控件只显示到分钟。未改时间时保留原始 Unix 秒。
+    let end=0;
+    if(timed)end=until===originalLocal?originalUntil:Math.floor(Date.parse(until)/1000);
+    if(timed&&!(end>Date.now()/1000))return toast('请选择未来的解封时间','bad');
+    const button=e.currentTarget;
+    button.disabled=true;
+    try{await saveBan(p.uid,true,end,$('#banReason').value.trim())}finally{button.disabled=false}
+  };
+}
+async function saveBan(uid,banned,ban_until=0,ban_reason=''){
+  await api('/api/players/ban',{method:'POST',body:JSON.stringify({uid,banned,ban_until,ban_reason})});
+  closeModal();toast(banned?'已封禁，见审计日志':'已解封，见审计日志');await selectPlayer(uid)
+}
 const debounceTimers={};
 function debounce(key,fn,ms=240){clearTimeout(debounceTimers[key]);debounceTimers[key]=setTimeout(fn,ms)}
 async function loadStores(){

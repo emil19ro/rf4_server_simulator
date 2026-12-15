@@ -45,6 +45,7 @@ type Session struct {
 	chatRateCount     int
 	// call_id 由 Server 按 token 共享分配，见 nextCallID；Session 不单独计数。
 
+	admitted     atomic.Bool // 新连接成功发送 0/1 或重连接入完成后，才可发送在线封禁提示
 	closed       atomic.Bool
 	awardsSyncMu sync.Mutex    // 奖赏分组同步串行化
 	awardsSynced bool          // 奖赏分组 14 已向本会话推送成功
@@ -151,23 +152,10 @@ func (s *Session) Push(main, sub uint8, body *proto.Value) uint32 {
 	if s.closed.Load() || s.tunnel == nil {
 		return 0
 	}
-	bodyBytes, err := proto.EncodeValue(body, s.Srv.table)
-	if err != nil {
-		s.log.Error("推送编码失败", "cmd", cmdKey(main, sub), "err", err)
+	bodyBytes := s.encodePush(main, sub, body)
+	if bodyBytes == nil {
 		return 0
 	}
-	if len(bodyBytes) == 0 || bodyBytes[0] != 0x03 {
-		gsPushRejected.Inc()
-		s.log.Error("拒发推送：body 顶层不是 args(0x03)",
-			"cmd", cmdKey(main, sub), "first_byte", firstByte(bodyBytes))
-		return 0
-	}
-	if reason := checkPushArgsStrict(main, sub, body); reason != "" {
-		gsPushRejected.Inc()
-		s.log.Error("拒发推送：形状与合同不符", "cmd", cmdKey(main, sub), "reason", reason)
-		return 0
-	}
-
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
 	if s.closed.Load() {
@@ -186,6 +174,26 @@ func (s *Session) Push(main, sub uint8, body *proto.Value) uint32 {
 	}
 	gsPushes.Inc()
 	return callID
+}
+
+func (s *Session) encodePush(main, sub uint8, body *proto.Value) []byte {
+	bodyBytes, err := proto.EncodeValue(body, s.Srv.table)
+	if err != nil {
+		s.log.Error("推送编码失败", "cmd", cmdKey(main, sub), "err", err)
+		return nil
+	}
+	if len(bodyBytes) == 0 || bodyBytes[0] != 0x03 {
+		gsPushRejected.Inc()
+		s.log.Error("拒发推送：body 顶层不是 args(0x03)",
+			"cmd", cmdKey(main, sub), "first_byte", firstByte(bodyBytes))
+		return nil
+	}
+	if reason := checkPushArgsStrict(main, sub, body); reason != "" {
+		gsPushRejected.Inc()
+		s.log.Error("拒发推送：形状与合同不符", "cmd", cmdKey(main, sub), "reason", reason)
+		return nil
+	}
+	return bodyBytes
 }
 
 // PushRaw 以已编码 body（bytes）推送（跳过 args 守卫的调用方需自证形状合法）。
@@ -268,8 +276,8 @@ func (s *Session) startKeepalive() {
 					return
 				}
 				if s.Srv != nil && s.Srv.DB != nil {
-					if banned, err := s.Srv.DB.IsBanned(s.Srv.dbCtx(), s.Userid); err == nil && banned {
-						s.disconnect("banned")
+					if ban, err := s.Srv.DB.PlayerBan(s.Srv.dbCtx(), s.Userid); err == nil && ban.Active {
+						s.disconnectWithBan("banned", ban)
 						return
 					}
 				}
@@ -375,12 +383,28 @@ func (s *Session) closeLocal(reason string) bool {
 
 // disconnect 关闭主服会话并通过隧道下发 CLOSE，让网关对客户端执行断开（踢下线/封禁）。
 func (s *Session) disconnect(reason string) {
+	s.disconnectWithBan(reason, store.Ban{})
+}
+
+// 先摘除会话，再由网关写出最后一条本人可见的 24/27。接入阶段不发送游戏内推送。
+func (s *Session) disconnectWithBan(reason string, ban store.Ban) {
+	// 关闭收尾期间接入协程可能继续推进，按开始断开时的状态决定是否提示。
+	notify := reason == "banned" && ban.Active && s.admitted.Load()
 	if !s.closeLocal(reason) || s.tunnel == nil {
 		return
 	}
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	if err := s.tunnel.WriteRecord(tunnel.TypeClose, s.ID, []byte(reason)); err != nil && s.log != nil {
+	payload := []byte(reason)
+	if notify {
+		text := "账户已封禁\n" + ban.Message()
+		if body := s.encodePush(24, 27, buildChatEchoPush("", text, uint64(s.Userid), 1)); body != nil {
+			callID := uint32(s.Srv.nextCallID(s.Token))
+			env := proto.BuildRequestEnvelope(callID, 24, 27, append(body, 0x01))
+			payload = append([]byte(tunnel.BanNoticePrefix), env...)
+		}
+	}
+	if err := s.tunnel.WriteRecord(tunnel.TypeClose, s.ID, payload); err != nil && s.log != nil {
 		s.log.Warn("向网关发送断开指令失败", "reason", reason, "err", err)
 	}
 }

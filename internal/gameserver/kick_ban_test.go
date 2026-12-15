@@ -4,9 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
+	"rf4server/internal/proto"
+	"rf4server/internal/store"
 	"rf4server/internal/tunnel"
 )
 
@@ -30,16 +35,12 @@ func TestAdminKickDisconnectsGatewaySession(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			srv, _ := newDetachTestServer(t)
+			srv, db := newDetachTestServer(t)
 			if err := srv.EnsurePlayer(t.Context(), tc.cmd.UID); err != nil {
 				t.Fatal(err)
 			}
 			serverConn, clientConn := cleanupTestTunnel(t, srv.cfg.Tunnel.PSK)
-			sess := newSession(srv, 21001, "tok-"+tc.name, tc.cmd.UID, serverConn)
-			srv.mu.Lock()
-			srv.sessions[sess.ID] = sess
-			srv.byToken[sess.Token] = sess
-			srv.mu.Unlock()
+			t.Cleanup(srv.CloseAll)
 
 			gotCh := make(chan struct {
 				rt      tunnel.RecordType
@@ -60,6 +61,29 @@ func TestAdminKickDisconnectsGatewaySession(t *testing.T) {
 				}
 			}()
 
+			raw, err := json.Marshal(tunnel.OpenPayload{Token: "tok-" + tc.name, Userid: tc.cmd.UID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv.openSession(serverConn, 21001, raw)
+			sess := srv.byID(21001)
+			if sess == nil {
+				t.Fatal("未建立在线会话")
+			}
+			select {
+			case boot := <-gotCh:
+				env, ok := proto.ParseEnvelope([]byte(boot.payload))
+				if boot.rt != tunnel.TypeData || !ok || env.Main != 0 || env.Sub != 1 {
+					t.Fatalf("登录首包不是 0/1: %+v", boot)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("未收到登录引导包")
+			}
+			if tc.wantReason == "banned" {
+				if _, err := db.SQL.Exec(`UPDATE profile SET banned=1,ban_until=4070908800,ban_reason=? WHERE uid=?`, "第一段\n第二段", tc.cmd.UID); err != nil {
+					t.Fatal(err)
+				}
+			}
 			srv.execAdminCmd(&tc.cmd)
 
 			if !sess.Closed() {
@@ -70,12 +94,109 @@ func TestAdminKickDisconnectsGatewaySession(t *testing.T) {
 			}
 			select {
 			case rec := <-gotCh:
-				if rec.rt != tunnel.TypeClose || rec.sid != sess.ID || rec.payload != tc.wantReason {
+				if tc.wantReason == "banned" {
+					checkBanNotice(t, srv, rec.payload, "账户已封禁\n解封时间：2099-01-01 08:00:00 UTC+8\n封禁理由：第一段\n第二段")
+				}
+				if rec.rt != tunnel.TypeClose || rec.sid != sess.ID || (tc.wantReason != "banned" && rec.payload != tc.wantReason) {
 					t.Fatalf("隧道记录不符: rt=%v sid=%d payload=%q, want CLOSE sid=%d %q",
 						rec.rt, rec.sid, rec.payload, sess.ID, tc.wantReason)
 				}
 			case <-time.After(2 * time.Second):
 				t.Fatal("管理指令踢人未向网关发送 TypeClose（网关连接保持存活）")
+			}
+		})
+	}
+}
+
+func TestDelayedBanKickAfterRelease(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		online, unban bool
+	}{
+		{name: "expired_offline"},
+		{name: "expired_online", online: true},
+		{name: "early_unban", online: true, unban: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const uid int64 = 1000017
+			ctx := t.Context()
+			srv, db := newDetachTestServer(t)
+			t.Cleanup(srv.CloseAll)
+			if err := srv.EnsurePlayer(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			open := func(sid uint64, token string) *Session {
+				t.Helper()
+				payload, err := json.Marshal(tunnel.OpenPayload{Userid: uid, Token: token})
+				if err != nil {
+					t.Fatal(err)
+				}
+				srv.openSession(nil, sid, payload)
+				sess := srv.byID(sid)
+				if sess == nil {
+					t.Fatal("登录未建立会话")
+				}
+				return sess
+			}
+			var old *Session
+			if tc.online {
+				old = open(21006, "before-ban")
+				if _, err := db.SQL.Exec(`INSERT INTO gw_token(token,info_json,expires) VALUES(?,json_object('userid',?),unixepoch()+3600)`, old.Token, uid); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tx, err := db.SQL.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			revoked, err := db.SetBanTx(ctx, tx, uid, store.Ban{Active: true, Until: time.Now().Add(time.Hour).Unix()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := AdminCommand{Op: "kick", UID: uid, Reason: "banned"}
+			for _, token := range revoked {
+				cmd.RevokedTokenHashes = append(cmd.RevokedTokenHashes, revokedTokenHashesForTest(token))
+			}
+			payload, err := json.Marshal(cmd)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := db.QueuePushTx(ctx, tx, string(payload)); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			// 用数据库当前秒模拟到期边界，不依赖 sleep 或调度时序。
+			if tc.unban {
+				err = db.SetBanned(ctx, uid, false)
+			} else {
+				_, err = db.SQL.Exec(`UPDATE profile SET ban_until=unixepoch() WHERE uid=?`, uid)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh := open(21007, "after-release")
+			raw, ok, err := db.QueuePop(ctx)
+			if err != nil || !ok {
+				t.Fatalf("领取封禁指令: ok=%v err=%v", ok, err)
+			}
+			var queued AdminCommand
+			if err := json.Unmarshal([]byte(raw), &queued); err != nil {
+				t.Fatal(err)
+			}
+			srv.execAdminCmd(&queued)
+			if fresh.Closed() || srv.byID(fresh.ID) != fresh {
+				t.Error("已失效的封禁指令断开了新登录")
+			}
+			if old != nil {
+				if !old.Closed() || srv.byID(old.ID) != nil {
+					t.Error("已吊销凭据对应的旧会话未断开")
+				}
+				if reason, ok := srv.revokedGatewayTokenReason(old.Token); !ok || reason != "banned" {
+					t.Error("迟到的旧凭据仍须被拒绝")
+				}
 			}
 		})
 	}
@@ -137,6 +258,66 @@ func TestAdminKickRejectsLateOpenByRevokedToken(t *testing.T) {
 func revokedTokenHashesForTest(token string) string {
 	sum := sha256.Sum256([]byte(token))
 	return hex.EncodeToString(sum[:])
+}
+
+// 在注册后、首次封禁检查前暂停接入，让管理队列先处理封禁。
+func TestAdminBanDuringOpen(t *testing.T) {
+	srv, db := newDetachTestServer(t)
+	const uid = 1000018
+	const sid = 21008
+	if err := srv.EnsurePlayer(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	registered, resume := make(chan struct{}), make(chan struct{})
+	srv.log = slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{
+		ReplaceAttr: func(_ []string, a slog.Attr) slog.Attr {
+			if a.Key == slog.MessageKey && a.Value.String() == "会话开启" {
+				close(registered)
+				<-resume
+			}
+			return a
+		},
+	}))
+	serverConn, clientConn := cleanupTestTunnel(t, srv.cfg.Tunnel.PSK)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		srv.openSession(serverConn, sid, []byte(`{"userid":1000018,"token":"opening-ban"}`))
+	}()
+	defer func() {
+		close(resume)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			t.Error("接入流程未退出")
+		}
+	}()
+	select {
+	case <-registered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("会话未注册")
+	}
+	if srv.byID(sid) == nil {
+		t.Fatal("测试应停在会话注册之后")
+	}
+	if err := db.SetBanned(t.Context(), uid, true); err != nil {
+		t.Fatal(err)
+	}
+	timeout := time.AfterFunc(3*time.Second, func() { _ = clientConn.Close() })
+	defer timeout.Stop()
+	kicked := make(chan struct{})
+	go func() {
+		defer close(kicked)
+		srv.execAdminCmd(&AdminCommand{Op: "kick", UID: uid, Reason: "banned"})
+	}()
+	rt, gotID, payload, err := clientConn.ReadRecord()
+	<-kicked
+	if err != nil || rt != tunnel.TypeClose || gotID != sid || string(payload) != "banned" {
+		t.Fatalf("接入期应直接关闭，不应发送通知或引导包: type=%v sid=%d payload=%q err=%v", rt, gotID, payload, err)
+	}
+	if srv.byID(sid) != nil {
+		t.Fatal("被封禁的接入中会话仍然存在")
+	}
 }
 
 // TestOpenSessionRejectsBannedSynchronouslyWithoutBootPush 验证封禁玩家接入主服时：
@@ -207,12 +388,13 @@ func TestKeepaliveDisconnectsBannedPlayer(t *testing.T) {
 		t.Fatal(err)
 	}
 	serverConn, clientConn := cleanupTestTunnel(t, srv.cfg.Tunnel.PSK)
-	sess := newSession(srv, 21003, "tok-keepalive-ban", uid, serverConn)
-	srv.mu.Lock()
-	srv.sessions[sess.ID] = sess
-	srv.byToken[sess.Token] = sess
-	srv.mu.Unlock()
-	t.Cleanup(func() { sess.Close("test_cleanup") })
+	// 重连不发 0/1，完成接入后同样应收到在线封禁提示。
+	srv.openSession(serverConn, 21003, []byte(`{"userid":1000014,"token":"tok-keepalive-ban","reconnect":true}`))
+	t.Cleanup(srv.CloseAll)
+	sess := srv.byID(21003)
+	if sess == nil {
+		t.Fatal("重连未建立会话")
+	}
 
 	type rec struct {
 		rt      tunnel.RecordType
@@ -234,11 +416,11 @@ func TestKeepaliveDisconnectsBannedPlayer(t *testing.T) {
 	if err := db.SetBanned(t.Context(), uid, true); err != nil {
 		t.Fatal(err)
 	}
-	sess.startKeepalive()
 
 	select {
 	case r := <-gotCh:
-		if r.rt != tunnel.TypeClose || r.sid != sess.ID || r.payload != "banned" {
+		checkBanNotice(t, srv, r.payload, "账户已封禁\n永久封禁\n封禁理由：未提供")
+		if r.rt != tunnel.TypeClose || r.sid != sess.ID {
 			t.Fatalf("保活检测封禁应发送 CLOSE(\"banned\")，实得 rt=%v sid=%d payload=%q", r.rt, r.sid, r.payload)
 		}
 	case <-time.After(2 * time.Second):
@@ -246,5 +428,25 @@ func TestKeepaliveDisconnectsBannedPlayer(t *testing.T) {
 	}
 	if !sess.Closed() {
 		t.Fatal("保活踢出后会话应已关闭")
+	}
+}
+
+func checkBanNotice(t *testing.T, srv *Server, payload, want string) {
+	t.Helper()
+	raw, ok := strings.CutPrefix(payload, tunnel.BanNoticePrefix)
+	if !ok {
+		t.Fatal("缺少在线封禁通知")
+	}
+	env, ok := proto.ParseEnvelope([]byte(raw))
+	if !ok || env.Main != 24 || env.Sub != 27 || env.Expect == nil || *env.Expect != 1 {
+		t.Fatalf("推送信封错误: %+v", env)
+	}
+	v, _, err := proto.DecodeValue(env.Body, 0, srv.table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := v.ArgItem(0).Field(1)
+	if field.StrOr() != want {
+		t.Fatalf("通知文本 %q，期望 %q", field.StrOr(), want)
 	}
 }

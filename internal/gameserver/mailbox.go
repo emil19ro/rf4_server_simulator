@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -935,8 +936,25 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 			reason = "admin_kick"
 		}
 		s.rememberRevokedGatewayTokens(cmd.RevokedTokenHashes, reason)
-		for _, sess := range s.sessionsForUID(cmd.UID) {
-			sess.disconnect(reason)
+		// 先固定会话范围，避免读到有效封禁后又选中刚到期才登录的会话。
+		sessions := s.sessionsForUID(cmd.UID)
+		var ban store.Ban
+		revokedOnly := false
+		if reason == "banned" && s.DB != nil {
+			var err error
+			ban, err = s.DB.PlayerBan(ctx, cmd.UID)
+			if err != nil {
+				s.log.Warn("读取在线封禁提示失败", "uid", cmd.UID, "err", err)
+			} else {
+				revokedOnly = !ban.Active
+			}
+		}
+		for _, sess := range sessions {
+			// 到期或提前解封后，只断开这条指令实际吊销的旧会话。
+			if revokedOnly && !slices.Contains(cmd.RevokedTokenHashes, gatewayTokenHash(sess.Token)) {
+				continue
+			}
+			sess.disconnectWithBan(reason, ban)
 			s.log.Info("管理指令：踢下线", "uid", cmd.UID, "reason", reason)
 		}
 	case "reset_happy_hour":
@@ -1316,12 +1334,16 @@ func (s *Server) rememberRevokedGatewayTokens(hashes []string, reason string) {
 	}
 }
 
+func gatewayTokenHash(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
+}
+
 func (s *Server) revokedGatewayTokenReason(token string) (string, bool) {
 	if token == "" {
 		return "", false
 	}
-	sum := sha256.Sum256([]byte(token))
-	hash := hex.EncodeToString(sum[:])
+	hash := gatewayTokenHash(token)
 	now := time.Now()
 	s.revokedMu.Lock()
 	defer s.revokedMu.Unlock()

@@ -34,7 +34,7 @@ func (s *SQLiteStore) SaveToken(ctx context.Context, token string, info TokenInf
 	err = s.DB.SQL.QueryRowContext(ctx, `
 		INSERT INTO gw_token(token, info_json, expires)
 		SELECT ?,?,?
-		WHERE NOT EXISTS(SELECT 1 FROM profile WHERE uid=? AND COALESCE(banned,0)!=0)
+		WHERE NOT EXISTS(SELECT 1 FROM profile p WHERE uid=? AND `+store.ActiveBanSQL+`)
 		ON CONFLICT (token) DO UPDATE SET info_json=excluded.info_json, expires=excluded.expires
 		RETURNING 1`,
 		token, string(b), time.Now().Add(ttl).Unix(), info.Userid).Scan(&saved)
@@ -132,7 +132,7 @@ func (s *SQLiteStore) SaveHandoff(ctx context.Context, token string, h Handoff, 
 	err = s.DB.SQL.QueryRowContext(ctx, `
 		INSERT INTO gw_handoff(token, state_json, saved_at)
 		SELECT ?,?,?
-		WHERE NOT EXISTS(SELECT 1 FROM profile WHERE uid=? AND COALESCE(banned,0)!=0)
+		WHERE NOT EXISTS(SELECT 1 FROM profile p WHERE uid=? AND `+store.ActiveBanSQL+`)
 		ON CONFLICT (token) DO UPDATE SET state_json=excluded.state_json, saved_at=excluded.saved_at
 		RETURNING 1`,
 		token, string(b), h.SavedAt, h.Userid).Scan(&saved)

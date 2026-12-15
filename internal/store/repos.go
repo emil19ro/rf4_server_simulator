@@ -25,6 +25,8 @@ type Profile struct {
 	Email         string
 	Role          int64
 	Banned        bool
+	BanUntil      int64
+	BanReason     string
 	CreatedTS     float64
 	UpdatedTS     float64
 }
@@ -108,21 +110,28 @@ func (d *DB) ensureProfile(ctx context.Context, uid int64, login bool) (*Profile
 
 // GetProfile 取档案。
 func (d *DB) GetProfile(ctx context.Context, uid int64) (*Profile, error) {
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT uid, name, level, xp, silver, gold, COALESCE(region,'CN'),
-		       membership, COALESCE(membership_exp,0), stars, bank, COALESCE(email,''), role,
-		       COALESCE(banned,0), COALESCE(created_ts,0), COALESCE(updated_ts,0),
-		       COALESCE((SELECT v FROM kv WHERE k='profile-instance:' || profile.uid),'')
-		FROM profile WHERE uid=?`, uid)
 	var p Profile
-	var banned int64
-	err := row.Scan(&p.UID, &p.Name, &p.Level, &p.XP, &p.Silver, &p.Gold,
-		&p.Region, &p.Membership, &p.MembershipExp, &p.Stars, &p.Bank, &p.Email, &p.Role,
-		&banned, &p.CreatedTS, &p.UpdatedTS, &p.InstanceID)
+	read := func(banColumns string) error {
+		return d.SQL.QueryRowContext(ctx, `
+			SELECT uid, name, level, xp, silver, gold, COALESCE(region,'CN'),
+			       membership, COALESCE(membership_exp,0), stars, bank, COALESCE(email,''), role,
+			       `+banColumns+`, COALESCE(created_ts,0), COALESCE(updated_ts,0),
+			       COALESCE((SELECT v FROM kv WHERE k='profile-instance:' || p.uid),'')
+			FROM profile p WHERE uid=?`, uid).Scan(&p.UID, &p.Name, &p.Level, &p.XP, &p.Silver, &p.Gold,
+			&p.Region, &p.Membership, &p.MembershipExp, &p.Stars, &p.Bank, &p.Email, &p.Role,
+			&p.Banned, &p.BanUntil, &p.BanReason, &p.CreatedTS, &p.UpdatedTS, &p.InstanceID)
+	}
+	err := read(ActiveBanSQL + ", p.ban_until, p.ban_reason")
+	// 迁移前及升级回滚时仍能读旧档。旧标记没有期限，按永久封禁处理。
+	if err != nil && strings.Contains(err.Error(), "no such column: p.ban_") {
+		err = read("COALESCE(p.banned,0) != 0, 0, ''")
+	}
 	if err != nil {
 		return nil, err
 	}
-	p.Banned = banned != 0
+	if !p.Banned {
+		p.BanUntil, p.BanReason = 0, ""
+	}
 	return &p, nil
 }
 

@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -198,15 +199,30 @@ func (d *DB) MailDeleteAll(ctx context.Context, uid int64) error {
 // RevokePlayerTokensTx 在事务内吊销目标玩家的网关登录凭据（gw_token）与重连承接状态（gw_handoff）。
 // 踢下线与封禁复用该清理逻辑，避免被踢或被封客户端持旧凭据自动重连。
 func (d *DB) RevokePlayerTokensTx(ctx context.Context, tx *sql.Tx, uid int64) ([]string, error) {
+	return d.revokePlayerTokensTx(ctx, tx, uid, false)
+}
+
+func (d *DB) revokePlayerTokensTx(ctx context.Context, tx *sql.Tx, uid int64, notifyBan bool) ([]string, error) {
 	tokens := map[string]bool{}
 	issued, err := playerTokens(ctx, tx, uid)
 	if err != nil {
 		return nil, err
 	}
 	for _, token := range issued {
+		if notifyBan {
+			// 只记录原本有效的签发项，不能从孤立的重连快照推断身份。
+			if err := saveBanNotice(ctx, tx, uid, token, token); err != nil {
+				return nil, err
+			}
+		}
 		tokens[token] = true
 		if len(token) > 64 && token[64] == '|' {
 			tokens[token[:64]] = true
+			if notifyBan {
+				if err := saveBanNotice(ctx, tx, uid, token, token[:64]); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 
@@ -255,17 +271,76 @@ func (d *DB) RevokePlayerTokensTx(ctx context.Context, tx *sql.Tx, uid int64) ([
 	return revoked, nil
 }
 
+func saveBanNotice(ctx context.Context, tx *sql.Tx, uid int64, issued, key string) error {
+	sum := sha256.Sum256([]byte(key))
+	_, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO ban_login_notice(digest,uid,expires)
+		SELECT ?,?,expires FROM gw_token WHERE token=? AND expires>unixepoch()`, sum[:], uid, issued)
+	return err
+}
+
+// BanLoginNotice 仅可用于拒绝请求。摘要不进入 gw_token，不能签发新凭据。
+func (d *DB) BanLoginNotice(ctx context.Context, token string) (int64, Ban, error) {
+	sum := sha256.Sum256([]byte(token))
+	var uid int64
+	var b Ban
+	err := d.SQL.QueryRowContext(ctx, `SELECT p.uid,p.ban_until,p.ban_reason
+		FROM ban_login_notice n JOIN profile p ON p.uid=n.uid
+		WHERE n.digest=? AND n.expires>unixepoch() AND `+ActiveBanSQL, sum[:]).Scan(&uid, &b.Until, &b.Reason)
+	if err != nil {
+		return 0, Ban{}, err
+	}
+	b.Active = true
+	return uid, b, nil
+}
+
 // SetBannedTx 在事务内设置封禁标记；封禁时一并吊销该玩家的全部网关凭据与重连状态。
 func (d *DB) SetBannedTx(ctx context.Context, tx *sql.Tx, uid int64, banned bool) ([]string, error) {
-	v := int64(0)
-	if banned {
-		v = 1
+	return d.SetBanTx(ctx, tx, uid, Ban{Active: banned})
+}
+
+// ActiveBanSQL 在读取时判断期限，签发凭据的原子写入也使用同一条件。profile 别名为 p。
+const ActiveBanSQL = "(COALESCE(p.banned,0) != 0 AND (p.ban_until = 0 OR p.ban_until > unixepoch()))"
+
+type Ban struct {
+	Active bool
+	Until  int64 // Unix 秒，0 为永久
+	Reason string
+}
+
+// Message 供在线提示、游戏登录和启动器共用，避免本机时区影响显示。
+func (ban Ban) Message() string {
+	until := "永久封禁"
+	if ban.Until != 0 {
+		until = "解封时间：" + time.Unix(ban.Until, 0).In(time.FixedZone("UTC+8", 8*3600)).Format("2006-01-02 15:04:05 MST")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE profile SET banned=? WHERE uid=?`, v, uid); err != nil {
+	reason := ban.Reason
+	if reason == "" {
+		reason = "未提供"
+	}
+	return until + "\n封禁理由：" + reason
+}
+
+func (d *DB) SetBanTx(ctx context.Context, tx *sql.Tx, uid int64, ban Ban) ([]string, error) {
+	if !ban.Active {
+		ban = Ban{}
+	}
+	// 仅在编辑同一轮有效封禁时保留旧映射，解封或到期后重新封禁不能串用。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM ban_login_notice WHERE expires<=unixepoch()
+		OR (uid=? AND (NOT ? OR NOT EXISTS (SELECT 1 FROM profile p WHERE p.uid=? AND `+ActiveBanSQL+`)))`,
+		uid, ban.Active, uid); err != nil {
 		return nil, err
 	}
-	if banned {
-		return d.RevokePlayerTokensTx(ctx, tx, uid)
+	result, err := tx.ExecContext(ctx, `UPDATE profile SET banned=?,ban_until=?,ban_reason=? WHERE uid=?`, ban.Active, ban.Until, ban.Reason, uid)
+	if err != nil {
+		return nil, err
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return nil, err
+	} else if n == 0 {
+		return nil, ErrPlayerNotFound
+	}
+	if ban.Active {
+		return d.revokePlayerTokensTx(ctx, tx, uid, true)
 	}
 	return nil, nil
 }
@@ -285,12 +360,18 @@ func (d *DB) SetBanned(ctx context.Context, uid int64, banned bool) error {
 
 // IsBanned 查封禁。
 func (d *DB) IsBanned(ctx context.Context, uid int64) (bool, error) {
-	var v int64
-	err := d.SQL.QueryRowContext(ctx, `SELECT COALESCE(banned,0) FROM profile WHERE uid=?`, uid).Scan(&v)
-	if err != nil {
-		return false, err
+	ban, err := d.PlayerBan(ctx, uid)
+	return ban.Active, err
+}
+
+// PlayerBan 从同一个快照读取生效状态和给玩家的说明。
+func (d *DB) PlayerBan(ctx context.Context, uid int64) (Ban, error) {
+	var b Ban
+	err := d.SQL.QueryRowContext(ctx, `SELECT `+ActiveBanSQL+`,ban_until,ban_reason FROM profile p WHERE uid=?`, uid).Scan(&b.Active, &b.Until, &b.Reason)
+	if err != nil || !b.Active {
+		return Ban{}, err
 	}
-	return v != 0, nil
+	return b, nil
 }
 
 // ---- 管理员 ----

@@ -28,7 +28,10 @@
 - ✅ `admin` 只持 `*store.DB`：踢人、封禁、删除档案都写指令队列，gameserver 侧轮询 `execAdminCmd` 执行。
   - ❌ 假设踢人是同步的 → 界面已显示"已踢"，客户端还在线几秒。
   - ❌ 在 admin 里直接改会话/游戏内状态 → 越进程边界，且重启后丢失。
-- ✅ 踢人/封禁必须同事务吊销 `gw_token` 与 `gw_handoff`，由 gameserver 经隧道发 `TypeClose`（`admin_kick` / `banned`），网关下发 5 字节 Hermes `CLOSE` 帧并清理 handoff；管理队列还需携带短时有效的 token 摘要，覆盖“kick 先消费、OPEN 后到”的竞态。主服 `openSession` 必须在发 `0/1` 前同步校验封禁，网关登录入口也必须拦截 `profile.banned=1`。
+- ✅ 网关登录、凭据签发与校验、主服 `openSession`（发 `0/1` 前）、管理页和排行榜统一按 `ActiveBanSQL` 判断封禁。仅当 `banned != 0` 且 `ban_until` 为 0（永久）或晚于当前 Unix 秒时生效。旧档封禁按永久处理，到期后即使 `banned` 仍为 1 也应放行。
+- ✅ 踢人和封禁须在同一事务内吊销 `gw_token`、清理 `gw_handoff` 并写入管理队列。队列携带短时有效的 token 摘要，覆盖“kick 先消费、OPEN 后到”的竞态。
+  - `ban_login_notice` 仅保存封禁时仍有效的登录凭据摘要、玩家 UID 和原到期时间。只有原凭据未过期且封禁仍生效时，才用它返回拒绝提示。摘要不得用于认证、续签或重连，解封不会恢复已吊销的凭据。
+- ✅ 主服结束会话后经隧道发 `TypeClose`，网关清理 handoff。新连接成功发出 `0/1` 或重连恢复完成后，在线封禁才携带 `banned\x00<24/27 推送信封>`，网关只向该玩家发送提示，连接仍在时等待 7 秒再发 5 字节 Hermes `CLOSE` 帧。普通踢人和不带提示的封禁沿用 `admin_kick` / `banned`，立即关闭。
   - ❌ 仅调 `Session.Close` 不发隧道 `TypeClose` → 客户端不断线或持 handoff 自动重连，封禁玩家重登卡在「载入个人资料」。
 - ✅ 删除档案必须先关会话、再执行删除事务：`Session.Close` 会回写欢乐时光、酒兴、钓鱼游等玩家行，
   顺序反过来会把已删数据重新写回。

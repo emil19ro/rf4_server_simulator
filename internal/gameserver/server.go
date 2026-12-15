@@ -335,13 +335,14 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
 	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
 	// 会停留在「载入个人资料」且无法被主服本地 Close 踢出。
-	if s.CheckBanned(sess) {
+	if sess.Closed() || s.CheckBanned(sess) {
 		return
 	}
 
 	// 仅新连接发送 boot 0/1；重连沿用既有流程。
 	// 世界时钟保活必须对新连接和重连都启动：否则重连会话在约 10 秒
 	// 无下行数据后会被客户端判定断线，形成"重连-断开"循环。
+	admitted := op.Reconnect
 	if !op.Reconnect {
 		// 新玩家初始化（档案/starter 物品/快捷栏）。删除后重新登录拿到的是新 token，
 		// 走的是新连接分支，旧 uid 的进程内状态同样要清掉。
@@ -356,7 +357,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 		}
 		cancel()
 		s.recoverCompletedCatchOnLogin(sess)
-		sess.Push(0, 1, proto.Args524())
+		admitted = sess.Push(0, 1, proto.Args524()) != 0
 	} else {
 		// 兜底：后台删除档案后，若仍有旧 token 以「重连」接入，按新玩家初始化，
 		// 保证重新登录一定生成新档案；旧 uid 的进程内状态一并清掉。
@@ -372,6 +373,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 		}
 		s.recoverCompletedCatchOnLogin(sess)
 	}
+	sess.admitted.Store(admitted)
 	sess.startKeepalive()
 }
 

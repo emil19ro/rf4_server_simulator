@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -66,13 +67,6 @@ const loginFailedXML = `<logon success="false"></logon>`
 // legacyLoginFailedXML 是明文兼容口上的失败响应，根节点必须是 <response>。
 const legacyLoginFailedXML = `<?xml version="1.0" encoding="UTF-8"?>
 <response success="false"></response>`
-
-// bannedLoginXMLTpl / legacyBannedLoginXMLTpl 是 4.0.25034 客户端封禁登录响应：
-// success="false" 且 error=7 映射 kLoginError_AccountIsBlocked，且客户端解析 error=7 时要求存在 <region>。
-const bannedLoginXMLTpl = `<logon success="false"><error>7</error><region>%s</region></logon>`
-
-const legacyBannedLoginXMLTpl = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
-	`<response success="false"><error>7</error><region>%s</region></response>`
 
 // LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
 type LoginServer struct {
@@ -491,11 +485,21 @@ func (s *LoginServer) currentJoinConfigForRequest(r *http.Request, now time.Time
 }
 
 func writeJoinLoginError(w http.ResponseWriter, status int, message string) {
+	writeJoinRejection(w, status, map[string]string{"error": message})
+}
+
+func writeJoinBan(w http.ResponseWriter, ban store.Ban) {
+	writeJoinRejection(w, http.StatusForbidden, map[string]string{
+		"code": "account_banned", "error": "账户已封禁\n" + ban.Message(),
+	})
+}
+
+func writeJoinRejection(w http.ResponseWriter, status int, body map[string]string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": message})
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // handleJoinSession 校验启动器本地缓存的双令牌是否仍在网关有效且对应账号未停用。
@@ -594,15 +598,15 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 		writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
-	if banned, err := s.isUserBanned(r.Context(), userid); err != nil {
+	if banned, err := s.userBan(r.Context(), userid); err != nil {
 		loginErrors.Inc()
 		s.log.Error("启动器登录检查封禁状态失败", "err", err, "userid", userid)
 		writeJoinLoginError(w, http.StatusInternalServerError, "ban status lookup failed")
 		return
-	} else if banned {
+	} else if banned.Active {
 		loginErrors.Inc()
 		s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
-		writeJoinLoginError(w, http.StatusForbidden, "account banned")
+		writeJoinBan(w, banned)
 		return
 	}
 	cfg, err := s.currentJoinConfigForRequest(r, time.Now())
@@ -613,10 +617,10 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 	token, logintoken, expires, err := s.issueJoinLoginTokens(r.Context(), userid)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			if banned, berr := s.isUserBanned(r.Context(), userid); berr == nil && banned {
+			if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
 				loginErrors.Inc()
 				s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
-				writeJoinLoginError(w, http.StatusForbidden, "account banned")
+				writeJoinBan(w, banned)
 				return
 			}
 		}
@@ -771,6 +775,19 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		// 免密续登：只接受本网关签发过的 token。
 		info, ok := s.tokenLoginInfo(r)
 		if !ok {
+			// 封禁会在事务中删除登录凭据。只按原签发项的摘要选择拒绝文案，
+			// 绝不将提示中的 userid 带入下方的登录成功或续签路径。
+			token := strings.TrimSpace(r.URL.Query().Get("token"))
+			if storage, ok := s.store.(*SQLiteStore); ok && token != "" {
+				uid, ban, err := storage.DB.BanLoginNotice(r.Context(), token)
+				if err == nil && ban.Active {
+					s.writeBannedLogin(w, r, uid, ban)
+					return
+				}
+				if err != nil && !errors.Is(err, sql.ErrNoRows) {
+					s.log.Warn("读取自动登录封禁提示失败", "err", err)
+				}
+			}
 			s.rejectLogin(w, r, "invalid token")
 			return
 		}
@@ -794,13 +811,13 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.rejectLogin(w, r, "missing userid")
 		return
 	}
-	if banned, err := s.isUserBanned(r.Context(), userid); err != nil {
+	if banned, err := s.userBan(r.Context(), userid); err != nil {
 		loginErrors.Inc()
 		s.log.Error("检查封禁状态失败", "userid", userid, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
-	} else if banned {
-		s.writeBannedLogin(w, r, userid)
+	} else if banned.Active {
+		s.writeBannedLogin(w, r, userid, banned)
 		return
 	}
 	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
@@ -815,8 +832,8 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		logintoken = NewLegacyLoginToken()
 		if err := s.saveLoginTokens(r.Context(), token, logintoken, info, ttl); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				if banned, berr := s.isUserBanned(r.Context(), userid); berr == nil && banned {
-					s.writeBannedLogin(w, r, userid)
+				if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
+					s.writeBannedLogin(w, r, userid, banned)
 					return
 				}
 			}
@@ -835,8 +852,8 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		logintoken = NewLogintoken(userid)
 		if err := s.saveLoginTokens(r.Context(), token, logintoken, info, ttl); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
-				if banned, berr := s.isUserBanned(r.Context(), userid); berr == nil && banned {
-					s.writeBannedLogin(w, r, userid)
+				if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
+					s.writeBannedLogin(w, r, userid, banned)
 					return
 				}
 			}
@@ -1140,14 +1157,14 @@ func (s *LoginServer) tokenLoginInfo(r *http.Request) (TokenInfo, bool) {
 	return info, true
 }
 
-func (s *LoginServer) isUserBanned(ctx context.Context, userid int64) (bool, error) {
+func (s *LoginServer) userBan(ctx context.Context, userid int64) (store.Ban, error) {
 	storage, ok := s.store.(*SQLiteStore)
 	if !ok || storage == nil || storage.DB == nil {
-		return false, nil
+		return store.Ban{}, nil
 	}
-	banned, err := storage.DB.IsBanned(ctx, userid)
+	banned, err := storage.DB.PlayerBan(ctx, userid)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return store.Ban{}, nil
 	}
 	return banned, err
 }
@@ -1163,25 +1180,40 @@ func (s *LoginServer) saveLoginTokens(ctx context.Context, token, logintoken str
 	return nil
 }
 
-func (s *LoginServer) writeBannedLogin(w http.ResponseWriter, r *http.Request, userid int64) {
+func (s *LoginServer) writeBannedLogin(w http.ResponseWriter, r *http.Request, userid int64, ban store.Ban) {
 	region := strings.TrimSpace(s.cfg.Region)
 	if region == "" {
 		region = "CN"
 	}
-	var xml string
-	if clientPlainHTTP(r) {
-		xml = fmt.Sprintf(legacyBannedLoginXMLTpl, region)
+	// 4.0.25034 的 error=7 仍需 region；明文兼容口使用 response 根节点。
+	reply := struct {
+		XMLName xml.Name
+		Success bool   `xml:"success,attr"`
+		Error   int    `xml:"error"`
+		Region  string `xml:"region"`
+		Reason  string `xml:"block_reason"`
+	}{XMLName: xml.Name{Local: "logon"}, Error: 7, Region: region, Reason: ban.Message()}
+	plain := clientPlainHTTP(r)
+	if plain {
+		reply.XMLName.Local = "response"
+	}
+	body, err := xml.Marshal(reply)
+	if err != nil {
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+	if plain {
+		body = append([]byte(xml.Header), body...)
 		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Pragma", "no-cache")
 	} else {
-		xml = fmt.Sprintf(bannedLoginXMLTpl, region)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	}
-	w.Header().Set("Content-Length", strconv.Itoa(len(xml)))
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 	w.Header().Set("Connection", "close")
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(xml))
+	_, _ = w.Write(body)
 	s.log.Info("封禁玩家拒绝登录",
 		"method", r.Method, "remote", r.RemoteAddr,
 		"userid", userid, "region", region)

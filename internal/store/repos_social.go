@@ -292,7 +292,7 @@ func (d *DB) TopPlayersByXP(ctx context.Context, limit int64) ([]TopPlayer, erro
 		       COALESCE(p.created_ts,0), COALESCE(CAST(k.v AS INTEGER),0)
 		FROM profile p
 		LEFT JOIN kv k ON k.k = ? || p.uid
-		WHERE COALESCE(p.name,'') <> '' AND COALESCE(p.banned,0) = 0
+		WHERE COALESCE(p.name,'') <> '' AND NOT `+ActiveBanSQL+`
 		ORDER BY COALESCE(p.xp,0) DESC, p.uid ASC
 		LIMIT ?`, playSecondsKeyPrefix, limit)
 	if err != nil {

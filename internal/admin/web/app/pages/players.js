@@ -11,6 +11,57 @@ import {
   accountsTab, openCreateAccountDialog, openResetPasswordDialog, toggleAccountStatus, deleteAccountWithConfirm,
 } from './accounts.js';
 
+function toLocal(ts) {
+  if (!ts) return '';
+  const d = new Date(ts * 1000);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function openBanDialog(p, reload) {
+  const permanent = p.banned && !p.ban_until;
+  const mode = h('select', { class: 'input' },
+    h('option', { value: 'timed', text: t('admin.players.ban_timed') }),
+    h('option', { value: 'permanent', text: t('admin.players.ban_permanent'), selected: permanent }));
+  const originalUntil = p.ban_until || 0;
+  const originalLocal = toLocal(originalUntil);
+  const until = h('input', { class: 'input', type: 'datetime-local', value: originalLocal });
+  const dateField = h('label', { class: 'field', hidden: permanent }, t('admin.players.ban_until'), until);
+  mode.onchange = () => { dateField.hidden = mode.value === 'permanent'; };
+  const reason = h('textarea', { class: 'textarea', rows: 7, style: { resize: 'vertical', width: '100%' } }, p.ban_reason || '');
+  const count = h('small', { style: { fontVariantNumeric: 'tabular-nums' } });
+  const updateCount = () => {
+    const length = [...reason.value].length;
+    count.textContent = length + ' / 600';
+    reason.setCustomValidity(length > 600 ? t('admin.players.ban_hint') : '');
+  };
+  reason.oninput = updateCount;
+  updateCount();
+  dialog({
+    title: p.banned ? t('admin.players.ban_edit') + ' · ' + p.name : t('admin.players.ban_confirm', { name: p.name }),
+    desc: t('admin.players.player_11'),
+    body: h('div', { class: 'stack' },
+      h('label', { class: 'field' }, t('admin.players.ban_duration'), mode), dateField,
+      h('label', { class: 'field' }, t('admin.players.ban_reason'), reason), h('div', { style: { display: 'flex', justifyContent: 'space-between', gap: '1em' } }, hint(t('admin.players.ban_hint')), count)),
+    actions: [
+      { label: t('admin.shell.cancel'), kind: 'ghost' },
+      { label: p.banned ? t('admin.shell.save') : t('admin.players.t655'), kind: 'danger solid', onClick: async () => {
+        const timed = mode.value === 'timed';
+        // 控件只显示到分钟。未改时间时保留原始 Unix 秒。
+        let end = 0;
+        if (timed) end = until.value === originalLocal ? originalUntil : Math.floor(Date.parse(until.value) / 1000);
+        if (timed && !(end > Date.now() / 1000)) {
+          until.focus();
+          throw new Error(t('admin.players.ban_future'));
+        }
+        if (!reason.reportValidity()) throw new Error(t('admin.players.ban_hint'));
+        await post('/api/players/ban', { uid: p.uid, banned: true, ban_until: end, ban_reason: reason.value.trim() });
+        toast(t('admin.players.t628'));
+        reload();
+      } },
+    ],
+  });
+}
+
 const TABS = [
   ['profile', t('admin.players.t605')],
   ['items', t('admin.players.t606')],
@@ -132,6 +183,16 @@ export default async function players(params, scope) {
   const reload = () => { if (isCurrent() && whoRow.isConnected) render(); };
   const status = h('span');
   const headerStatus = h('span');
+  const banLabel = h('span', { text: p.banned ? t('admin.players.ban_edit') : t('admin.players.t655') });
+  const banButton = btn(banLabel, () => openBanDialog(p, reload), 'danger sm', { icon: 'lock' });
+  const unbanButton = btn(t('admin.players.t654'), async () => {
+    if (!(await confirmDialog({ title: t('admin.players.unban_confirm', { name: p.name }), desc: t('admin.players.player_12'), confirm: t('admin.players.t654') }))) return;
+    try { await post('/api/players/ban', { uid: p.uid, banned: false }); toast(t('admin.players.t663')); reload(); } catch (e) { toast(errText(e), 'bad'); }
+  }, 'sm', { icon: 'check' });
+  const banDetails = h('div', { hidden: !p.banned }, kv([
+    [t('admin.players.ban_until'), p.ban_until ? timeText(p.ban_until) : t('admin.players.ban_permanent')],
+    [t('admin.players.ban_reason'), h('span', { text: p.ban_reason || '—', style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } })],
+  ]), unbanButton);
   refreshPresence = syncStatus;
   syncStatus();
   function syncStatus() {
@@ -145,7 +206,24 @@ export default async function players(params, scope) {
     polling = true;
     try {
       await loadList(true);
+      if (!isCurrent() || !whoRow.isConnected) return;
+      let row = !listError && list.find(row => String(row.uid) === String(uid));
+      // 搜索条件或前 100 条限制可能排除当前玩家。查询失败时保留原状态，下次再试。
+      if (p.banned && !row && !expired) {
+        try {
+          const detail = await api('/api/players/detail?uid=' + encodeURIComponent(uid) + '&ban_only=1', { preserveSession: true });
+          if (detail.uid === p.uid && detail.profile_instance === p.profile_instance) row = detail;
+        } catch (e) { if (e.status === 401) expired = true; }
+      }
       if (isCurrent() && whoRow.isConnected) {
+        // 到期后只更新封禁控件，保留正在编辑的档案草稿。
+        if (p.banned && row?.banned === false) {
+          p.banned = false;
+          p.ban_until = 0;
+          p.ban_reason = '';
+          banDetails.hidden = true;
+          banLabel.textContent = t('admin.players.t655');
+        }
         drawWho(); syncStatus();
         if (expired) status.replaceChildren(t('admin.players.t645'), btn(t('admin.players.login_4'), () => loginDialog(), 'ghost'));
       }
@@ -195,12 +273,7 @@ export default async function players(params, scope) {
       if (!(await confirmDialog({ title: t('admin.players.kick_confirm', { name: p.name }), desc: t('admin.players.player_10'), confirm: t('admin.players.t649') }))) return;
       try { await post('/api/players/kick', { uid: p.uid }); toast(t('admin.players.t653')); } catch (e) { toast(errText(e), 'bad'); }
     }, 'sm', { icon: 'logout' }),
-    btn(p.banned ? t('admin.players.t654') : t('admin.players.t655'), async () => {
-      const ban = !p.banned;
-      if (!(await confirmDialog({ title: ban ? t('admin.players.ban_confirm', { name: p.name }) : t('admin.players.unban_confirm', { name: p.name }), desc: ban ? t('admin.players.player_11') : t('admin.players.player_12'), confirm: ban ? t('admin.players.t655') : t('admin.players.t654'), danger: ban }))) return;
-      try { await post('/api/players/ban', { uid: p.uid, banned: ban }); toast(ban ? t('admin.players.t628') : t('admin.players.t663')); render(); } catch (e) { toast(errText(e), 'bad'); }
-    }, p.banned ? 'sm' : 'danger sm', { icon: p.banned ? 'check' : 'lock' }),
-    deleteBtn);
+    banButton, deleteBtn);
 
   // 关联概览：把「这个玩家是谁、关联了哪个登录账号、能做什么」压在一个卡片里，
   // 避免标题、元信息、操作按钮三块分散在页面上。
@@ -261,7 +334,7 @@ export default async function players(params, scope) {
   const accountAside = buildAccountAside(p.account);
 
   const aside = [
-    ib(t('admin.players.t664'), null, status, kv([
+    ib(t('admin.players.t664'), null, status, banDetails, kv([
       ['UID', String(p.uid)],
       [t('admin.players.t665'), p.name || '—'],
       [t('admin.players.level'), 'Lv.' + p.level],
@@ -315,7 +388,6 @@ function profile(p, reload, setDirty) {
   // 会员：分段选择 + 到期时间
   const memberField = form.field({ key: 'membership', label: t('admin.players.t671'), kind: 'string' }, String(p.membership || 0));
   memberField.input = h('input', { type: 'hidden', value: memberField.original });
-  const toLocal = (ts) => { if (!ts) return ''; const d = new Date(ts * 1000); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 16); };
   const expField = form.field({ key: 'membership_exp', label: t('admin.players.t698'), kind: 'string' }, toLocal(p.membership_exp));
   const expInput = h('input', { type: 'datetime-local', class: 'input', value: expField.original, style: { width: '240px' }, oninput: () => form.refresh() });
   expField.input = expInput;

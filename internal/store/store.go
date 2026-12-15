@@ -268,7 +268,7 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 				}
 			}
 		}
-		if specs, ok := ecologyColumnMigrations[name]; ok {
+		if specs, ok := guardedColumnMigrations[name]; ok {
 			statements := make([]string, 0, len(specs)+1)
 			for _, spec := range specs {
 				var n int
@@ -381,14 +381,18 @@ var renumberedColumnMigrations = map[string]struct {
 	"migrations/00069_fish_zone_sea_set.sql": {table: "fish_zone", columns: []string{"sea_zones_json"}},
 }
 
-// ecologyColumnMigrations 列出生态编辑器的 ADD COLUMN 迁移。旧库或残留库可能
+// guardedColumnMigrations 列出需逐列检查的 ADD COLUMN 迁移。旧库或残留库可能
 // 已经建过其中部分列但没登记迁移号。迁移时逐列检查，只补缺失列，并保留
 // ecologyColumnRemainders 里的回填 SQL。
-var ecologyColumnMigrations = map[string][]struct {
+var guardedColumnMigrations = map[string][]struct {
 	table  string
 	column string
 	alter  string
 }{
+	"migrations/00120_profile_ban_details.sql": {
+		{table: "profile", column: "ban_until", alter: "ALTER TABLE profile ADD COLUMN ban_until INTEGER NOT NULL DEFAULT 0;"},
+		{table: "profile", column: "ban_reason", alter: "ALTER TABLE profile ADD COLUMN ban_reason TEXT NOT NULL DEFAULT '';"},
+	},
 	"migrations/00092_fish_paint_group.sql": {
 		{table: "fish_paint", column: "group_name",
 			alter: "ALTER TABLE fish_paint ADD COLUMN group_name TEXT NOT NULL DEFAULT '';"},

@@ -359,6 +359,9 @@ func DeletePlayerProfileTx(ctx context.Context, tx *sql.Tx, uid int64) (int64, e
 		return 0, err
 	}
 
+	if err := exec("ban_login_notice", `DELETE FROM ban_login_notice WHERE uid=?`, uid); err != nil {
+		return 0, err
+	}
 	if err := exec("profile", `DELETE FROM profile WHERE uid=?`, uid); err != nil {
 		return 0, err
 	}

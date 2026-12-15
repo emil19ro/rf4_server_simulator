@@ -23,6 +23,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/golang-jwt/jwt/v5"
 
@@ -884,7 +885,7 @@ func (s *Server) handlePlayers(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	rows := make([]playerRow, 0)
 	var err error
-	const selectCols = `SELECT p.uid, p.name, p.level, p.xp, p.silver, p.gold, p.bank, COALESCE(p.banned,0), COALESCE(p.updated_ts,0), COALESCE(a.username,''), COALESCE(a.status,''), COALESCE(a.note,'') FROM profile p LEFT JOIN gw_account a ON a.userid = p.uid`
+	const selectCols = `SELECT p.uid, p.name, p.level, p.xp, p.silver, p.gold, p.bank, ` + store.ActiveBanSQL + `, COALESCE(p.updated_ts,0), COALESCE(a.username,''), COALESCE(a.status,''), COALESCE(a.note,'') FROM profile p LEFT JOIN gw_account a ON a.userid = p.uid`
 	if q == "" {
 		err = queryPlayers(ctx, s.db, &rows, selectCols+` ORDER BY p.uid LIMIT 100`)
 	} else {
@@ -961,6 +962,14 @@ func (s *Server) handlePlayerDetail(w http.ResponseWriter, r *http.Request) {
 		httpError(w, 404, apiMessage("admin.api.player_missing"))
 		return
 	}
+	// 列表未包含选中玩家时，轮询只需核对档案身份与当前封禁状态。
+	if r.URL.Query().Get("ban_only") == "1" {
+		writeJSON(w, map[string]any{
+			"uid": p.UID, "profile_instance": p.InstanceID, "banned": p.Banned,
+			"ban_until": p.BanUntil, "ban_reason": p.BanReason,
+		})
+		return
+	}
 	items, _ := s.db.ListPlayerItemsAdmin(ctx, uid)
 	keepnet, _ := s.db.KeepnetList(ctx, uid)
 	mails, _ := s.db.MailList(ctx, uid, false)
@@ -998,7 +1007,7 @@ func (s *Server) handlePlayerDetail(w http.ResponseWriter, r *http.Request) {
 		"membership": p.Membership, "membership_exp": p.MembershipExp,
 		"membership_active": store.MembershipAt(p.Membership, p.MembershipExp, time.Now().Unix()).Active,
 		"stars":             p.Stars, "email": p.Email,
-		"role": p.Role, "banned": p.Banned,
+		"role": p.Role, "banned": p.Banned, "ban_until": p.BanUntil, "ban_reason": p.BanReason,
 		"item_count": len(items), "keepnet_count": len(keepnet), "mail_count": len(mails),
 		"items": items, "keepnet": keepnet, "mails": mailRows, "skills": skillRows,
 		"skill_total": skillTotal, "skill_spent": skillSpent,
@@ -1200,10 +1209,23 @@ func (s *Server) handleHappyHourReset(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleBan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		UID    int64 `json:"uid"`
-		Banned bool  `json:"banned"`
+		UID    int64  `json:"uid"`
+		Banned *bool  `json:"banned"`
+		Until  int64  `json:"ban_until"`
+		Reason string `json:"ban_reason"`
 	}
-	if err := readJSON(r, &req); err != nil || req.UID == 0 {
+	if err := readJSON(r, &req); err != nil || req.UID <= 0 || req.Banned == nil {
+		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
+		return
+	}
+	ban := store.Ban{Active: *req.Banned}
+	if ban.Active {
+		ban.Until = req.Until
+		ban.Reason = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(req.Reason, "\r\n", "\n"), "\r", "\n"))
+	}
+	invalidTime := ban.Until != 0 && (ban.Until <= time.Now().Unix() || ban.Until > 253402300799)
+	invalidText := strings.IndexFunc(ban.Reason, func(r rune) bool { return (r < 32 && r != '\n' && r != '\t') || r == 0xfffe || r == 0xffff }) >= 0
+	if invalidTime || invalidText || utf8.RuneCountInString(ban.Reason) > 600 {
 		httpError(w, 400, apiMessage("admin.api.invalid_parameters"))
 		return
 	}
@@ -1211,8 +1233,8 @@ func (s *Server) handleBan(w http.ResponseWriter, r *http.Request) {
 	var revoked []string
 	aw.exec(func(ctx context.Context, tx *sql.Tx) error {
 		var err error
-		revoked, err = s.db.SetBannedTx(ctx, tx, req.UID, req.Banned)
-		if err != nil || !req.Banned {
+		revoked, err = s.db.SetBanTx(ctx, tx, req.UID, ban)
+		if err != nil || !ban.Active {
 			return err
 		}
 		return s.db.QueuePushTx(ctx, tx, mustJSON(map[string]any{
@@ -1221,10 +1243,12 @@ func (s *Server) handleBan(w http.ResponseWriter, r *http.Request) {
 		}))
 	})
 	action := "unban"
-	if req.Banned {
+	detail := ""
+	if ban.Active {
 		action = "ban"
+		detail = mustJSON(map[string]any{"ban_until": ban.Until, "ban_reason": ban.Reason})
 	}
-	aw.audit(action, strconv.FormatInt(req.UID, 10), "")
+	aw.audit(action, strconv.FormatInt(req.UID, 10), detail)
 	if !s.commitAdmin(r.Context(), w, aw) {
 		return
 	}
