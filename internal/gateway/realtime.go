@@ -578,6 +578,8 @@ func (s *clientSession) writer() {
 	defer keepalive.Stop()
 
 	nextWireID := s.nextWireID
+	// 新连接只有把 0/1 写到客户端后才能发在线封禁提示。已恢复的重连不再发 0/1。
+	canNotifyBan := s.resumed
 	_ = s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 
 	// 周期性保存 handoff，避免进程异常退出时丢失 RC4 流和 wire_id。
@@ -607,6 +609,10 @@ drain:
 			s.saveHandoff(nextWireID)
 
 		case task := <-s.outCh:
+			// done 与队列可能同时就绪，强制关闭时丢弃尚未开始写出的数据。
+			if s.terminal.Load() != nil {
+				break drain
+			}
 			switch task.kind {
 			case outAck:
 				if _, err := s.conn.Write(proto.BuildAckFrame(task.wireID)); err != nil {
@@ -625,6 +631,10 @@ drain:
 					s.closed.Store(true)
 					continue
 				}
+				if !canNotifyBan {
+					env, ok := proto.ParseEnvelope(task.payload)
+					canNotifyBan = ok && env.Marker == -1 && env.Main == 0 && env.Sub == 1
+				}
 				s.framesSent.Add(1)
 				rtFramesOut.Inc()
 				_ = s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
@@ -640,7 +650,11 @@ drain:
 	}
 
 	if terminal := s.terminal.Load(); terminal != nil {
-		s.sendTerminalClose(nextWireID, terminal.notice)
+		notice := terminal.notice
+		if !canNotifyBan {
+			notice = ""
+		}
+		s.sendTerminalClose(nextWireID, notice)
 		return
 	}
 	// 收尾：保存重连接管状态（RC4 双向流 + 下一 wire_id）

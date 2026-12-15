@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -131,8 +132,26 @@ func startKickTestEnv(t *testing.T) (*LoginServer, *RealtimeServer, *SQLiteStore
 // TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff 验证主服下发 admin_kick / banned
 // 隧道 CLOSE 时，网关必须向客户端写出 5 字节 Hermes CLOSE 帧（[01 00 00 00 02]）、正常半关闭并清理 handoff。
 func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) {
-	for _, reason := range []string{"admin_kick", "banned", "ban_notice"} {
-		t.Run(reason, func(t *testing.T) {
+	args, err := proto.EncodeValue(proto.Args524(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := proto.BuildRequestEnvelope(8, 0, 1, append(args, 1))
+	notice := proto.BuildRequestEnvelope(9, 24, 27, []byte("private notice"))
+	ban := tunnel.BanNoticePrefix + string(notice)
+	for _, tc := range []struct {
+		name, reason               string
+		data                       []byte
+		queued, resume, wantNotice bool
+	}{
+		{name: "admin_kick", reason: "admin_kick"},
+		{name: "banned", reason: "banned"},
+		{name: "boot_queued", reason: ban, data: boot, queued: true},
+		{name: "non_boot_written", reason: ban, data: proto.BuildResponseEnvelope(8, args)},
+		{name: "ban_notice", reason: ban, data: boot, wantNotice: true},
+		{name: "ban_resumed", reason: ban, resume: true, wantNotice: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			_, rtSrv, storage, db, tunConnCh, openSIDCh := startKickTestEnv(t)
 			ctx := context.Background()
 			const uid int64 = 1000001
@@ -144,7 +163,16 @@ func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) 
 				t.Fatal(err)
 			}
 			// 预置一条 handoff，确认强制踢出后会将其清理且不回写新快照。
-			if err := storage.SaveHandoff(ctx, token, Handoff{Userid: uid, NextWireID: 7}, time.Hour); err != nil {
+			stream, err := proto.NewRC4([]byte(token))
+			if err != nil {
+				t.Fatal(err)
+			}
+			handoff := Handoff{Userid: uid, NextWireID: 7, RC4In: stream.Export()}
+			if tc.resume {
+				stream.Crypt(boot) // 重连沿用已经推进的下行流。
+			}
+			handoff.RC4Out = stream.Export()
+			if err := storage.SaveHandoff(ctx, token, handoff, time.Hour); err != nil {
 				t.Fatal(err)
 			}
 
@@ -153,7 +181,7 @@ func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) 
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			if _, err := conn.Write(buildTestAuthPacket(token, false)); err != nil {
+			if _, err := conn.Write(buildTestAuthPacket(token, tc.resume)); err != nil {
 				t.Fatal(err)
 			}
 			_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
@@ -163,6 +191,13 @@ func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) 
 			}
 			if string(greet) != proto.GreetingUUID {
 				t.Fatalf("问候不符: %q", greet)
+			}
+			var releaseWriter func()
+			if tc.queued {
+				// OPEN 之后才登记写者。在此卡住登记，让隧道按顺序处理 DATA 和 CLOSE。
+				rtSrv.writerMu.Lock()
+				releaseWriter = sync.OnceFunc(rtSrv.writerMu.Unlock)
+				defer releaseWriter()
 			}
 			if _, err := conn.Write(proto.BuildFrame(0, 1, []byte("<hermes></hermes>"))); err != nil {
 				t.Fatal(err)
@@ -181,37 +216,63 @@ func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) 
 			case <-time.After(3 * time.Second):
 				t.Fatal("未收到主服 OPEN")
 			}
-			// 等网关注册写者并完成所有权认领。
-			deadline := time.Now().Add(2 * time.Second)
-			for time.Now().Before(deadline) {
-				if rtSrv.ownsToken(token, sid) {
-					break
+			sess := rtSrv.byID(sid)
+			if sess == nil || sess.resumed != tc.resume {
+				t.Fatal("网关未按预期建立或恢复会话")
+			}
+			nextWireID := uint64(1)
+			if tc.resume {
+				nextWireID = handoff.NextWireID
+			}
+			if tc.data != nil {
+				if err := tunConn.WriteRecord(tunnel.TypeData, sid, tc.data); err != nil {
+					t.Fatal(err)
 				}
-				time.Sleep(10 * time.Millisecond)
+				if !tc.queued {
+					// 先从真实 TCP 连接读到完整下行帧，再让主服发 CLOSE。
+					want := proto.BuildFrame(0, nextWireID, stream.Crypt(tc.data))
+					first := make([]byte, len(want))
+					if _, err := io.ReadFull(conn, first); err != nil || !bytes.Equal(first, want) {
+						t.Fatalf("关闭前的下行帧不符: %v", err)
+					}
+					nextWireID++
+				}
 			}
-
-			payload := []byte(reason)
-			notice := proto.BuildRequestEnvelope(9, 24, 27, []byte("private notice"))
-			if reason == "ban_notice" {
-				payload = append([]byte(tunnel.BanNoticePrefix), notice...)
-				_ = conn.SetReadDeadline(time.Now().Add(12 * time.Second))
+			timeout := 3 * time.Second
+			if tc.wantNotice {
+				timeout = 12 * time.Second
 			}
-			if err := tunConn.WriteRecord(tunnel.TypeClose, sid, payload); err != nil {
+			start := time.Now()
+			_ = conn.SetReadDeadline(start.Add(timeout))
+			if err := tunConn.WriteRecord(tunnel.TypeClose, sid, []byte(tc.reason)); err != nil {
 				t.Fatalf("写隧道 CLOSE 失败: %v", err)
+			}
+			if tc.queued {
+				select {
+				case <-sess.done:
+				case <-time.After(2 * time.Second):
+					t.Fatal("隧道未处理强制关闭")
+				}
+				if len(sess.outCh) != 1 || sess.framesSent.Load() != 0 {
+					t.Fatal("引导包应仍在队列中且尚未写出")
+				}
+				releaseWriter()
 			}
 
 			got, err := io.ReadAll(conn)
 			if err != nil {
-				t.Fatalf("读客户端关闭帧失败: %v", err)
+				t.Fatalf("未按时关闭连接: 已收到 %d 字节, err=%v", len(got), err)
 			}
-			if reason == "ban_notice" {
+			if tc.wantNotice {
 				frame, err := proto.ParseFrame(got)
-				if err != nil || frame == nil || frame.FrameType != 0 || frame.WireID != 1 {
+				if err != nil || frame == nil || frame.FrameType != 0 || frame.WireID != nextWireID {
 					t.Fatalf("封禁通知帧异常: %v %v", frame, err)
 				}
-				stream, err := proto.NewRC4([]byte(token))
-				if err != nil || !bytes.Equal(stream.Crypt(frame.Payload), notice) {
-					t.Fatalf("通知未正确送达: %v", err)
+				if !bytes.Equal(stream.Crypt(frame.Payload), notice) {
+					t.Fatal("通知未正确送达")
+				}
+				if time.Since(start) < 7*time.Second {
+					t.Fatal("未留出封禁提示的阅读时间")
 				}
 				got = got[len(frame.Raw):]
 			}
@@ -226,7 +287,7 @@ func TestGatewayTerminalCloseSendsHermesCloseFrameAndDropsHandoff(t *testing.T) 
 				t.Fatal(err)
 			}
 			if h != nil {
-				t.Fatalf("强制踢出(%s)后不应保留 handoff: %+v", reason, h)
+				t.Fatalf("强制踢出(%s)后不应保留 handoff: %+v", tc.name, h)
 			}
 		})
 	}
