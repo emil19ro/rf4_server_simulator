@@ -228,7 +228,11 @@ func TestConsumableRestoreMedicineClassification(t *testing.T) {
 	if kind, ok := consumableRestoreForItem("pill_pack"); !ok || kind != "medicine" {
 		t.Fatalf("pill_pack 应归药品类: kind=%q ok=%v", kind, ok)
 	}
-	for _, itemID := range []string{"aroma_garlic", "dough_garlic", "ff_garlic", "boils_hvz_dg12"} {
+	// 食品店的大蒜（品类 26）可食用，与同名的饵料香精和大蒜面团分开。
+	if kind, ok := consumableRestoreForItem("ff_garlic"); !ok || kind != "food" {
+		t.Fatalf("食品大蒜应归食品类: kind=%q ok=%v", kind, ok)
+	}
+	for _, itemID := range []string{"aroma_garlic", "dough_garlic", "box_ff_garlic_10", "boils_hvz_dg12"} {
 		if _, ok := consumableRestoreForItem(itemID); ok {
 			t.Fatalf("%s 是饵料香料/面团，不应进消耗品恢复表", itemID)
 		}
