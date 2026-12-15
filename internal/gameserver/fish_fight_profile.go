@@ -96,6 +96,32 @@ func fishFightArchetypeFor(species string) fishFightArchetype {
 	}
 }
 
+// tuneFightManeuver 是模拟服的动作调校。只改动作权重、时长和游速，保留
+// 抓包池的张力比例与阶段优先级。客户端选段和水层条件见
+// docs/analysis-fish-fight-physics-fish-ai-2026-11-07.md §1.2、§1.4。
+func tuneFightManeuver(species, pool string, baseTension float64, row *[19]float64) {
+	switch {
+	case species == "n.pike" && pool == "n.pike":
+		switch row[0] {
+		case 306:
+			// 仅近水面可用，客户端将时长乘 0.01，洗鳃持续约 0.12～0.24 秒。
+			row[1], row[2], row[3] = 0.4, 12, 24
+		case 305:
+			row[1] = 0.08
+		}
+	case (species == "chartus_kuoriius" || species == "a_char") && pool == "e.chub" && row[0] == 302:
+		// 借池的三种下潜按张力区间区分。把部分短潜权重转给跨过基准
+		// 张力的中档段，以低游速持续对抗；保留弱短潜和强冲刺。
+		if row[9] < baseTension {
+			row[1] -= 0.20
+		} else if row[8] < baseTension {
+			row[1] += 0.20
+			row[2], row[3] = 2.5, 5
+			row[4], row[5] = 0.2, 0.45
+		}
+	}
+}
+
 // fightPhaseTensionScale / fightPhaseDurationScale 是 3166958 之前的分阶段
 // 节奏表；legacy 模式或 fight_phase_scales A/B 开启时叠加到官方曲线。
 func fightPhaseTensionScale(stage uint32) float64 {

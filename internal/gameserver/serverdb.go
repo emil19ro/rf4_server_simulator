@@ -110,7 +110,7 @@ func (s *Server) loadFightCurves() {
 }
 
 // buildFightCurves 构造 27.f21 曲线池：鱼种池缺省借同习性池，张力列按
-// pull/池基准 uniform 缩放，其余列保持池原值（官方口径，见 spec）。
+// pull/池基准 uniform 缩放，少数鱼种单独调整动作节奏。
 func (s *Server) buildFightCurves(species string, pull float64) *proto.Value {
 	return s.buildFightCurvesWithProfile(species, pull,
 		s.fishFightProfileFor(&RolledFish{Species: species}))
@@ -164,7 +164,7 @@ func (s *Server) fightCurveDebugFor(species string, pull float64) (pool string, 
 }
 
 func (s *Server) buildFightCurvesWithProfile(species string, pull float64, profile fishFightProfile) *proto.Value {
-	_, rows := s.fightCurvePoolFor(species)
+	pool, rows := s.fightCurvePoolFor(species)
 
 	out := proto.Args(proto.S("27"))
 	if len(rows) == 0 {
@@ -173,6 +173,7 @@ func (s *Server) buildFightCurvesWithProfile(species string, pull float64, profi
 	selected := make([][19]float64, 0, len(rows))
 	if s.tunableF("fight_curves_fixture", 0) != 0 {
 		selected = append(selected, knownRealFightCurveRows()...)
+		pool = "" // 对照报文保持原样
 	} else {
 		selected = rows
 	}
@@ -192,6 +193,8 @@ func (s *Server) buildFightCurvesWithProfile(species string, pull float64, profi
 		curveTensionScale = 1
 	}
 	for _, r := range selected {
+		// r 是数组副本，鱼种调整不能写回共享池。
+		tuneFightManeuver(species, pool, baseTension, &r)
 		items := map[int]*proto.Value{0: proto.U32(uint32(r[0]))}
 		stage := uint32(r[0])
 		phaseTension, phaseDuration := 1.0, 1.0
