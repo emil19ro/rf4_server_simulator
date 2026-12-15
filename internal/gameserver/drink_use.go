@@ -1,7 +1,6 @@
 package gameserver
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -25,19 +24,6 @@ type drinkUseReceipt struct {
 	ExpectResponse bool
 	Body           []byte
 	CreatedAt      int64 `json:"created_at"`
-}
-
-// currentConditionForUseTx 读消耗品生效前的状态行（与经济事务同连接）。
-// 行不存在时 ok=false，表示按协议默认值处理：交给 applyConsumableRestoreTx 建行。
-func currentConditionForUseTx(ctx context.Context, tx *sql.Tx, uid int64) (store.PlayerCondition, bool, error) {
-	cur, err := store.EnsurePlayerConditionTx(ctx, tx, uid)
-	if err != nil {
-		return store.PlayerCondition{}, false, err
-	}
-	if cur == nil {
-		return store.PlayerCondition{}, false, nil
-	}
-	return *cur, true, nil
 }
 
 // useAlcoholDrink 将扣物、酒兴/消耗品恢复和业务回执一起提交；其它物品沿用原处理器。
@@ -154,25 +140,20 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 		return fail("饮品数量无效，请刷新背包")
 	}
 
-	if isConsumable {
-		cur, ok, err := currentConditionForUseTx(cctx, tx, uid)
+	// 同一事务中先判饱，再扣物或写入酒兴。药品独立按健康值判断。
+	// 已成功请求的重放已在前面返回原回执，不会因本次吃饱被误拒。
+	if cond.Enabled {
+		cur, err := store.EnsurePlayerConditionTx(cctx, tx, uid)
 		if err != nil {
 			return failed(err)
 		}
-		if ok && !consumableRestoreChanges(cur, restoreKind, cond) {
-			// 该消耗品推不动它负责的状态条：扣物只会白白损失一份物品。
-			// 主食类（食品、以及以饱食为主的可可）在饱食度已满时仍回官服结果码 55
-			// 显示「已吃饱」（satiety-full-reject 的既有语义）；其余
-			// （咖啡精力与饱食都满/茶舒适满/药品满血）落回通用 4/8 handler，
-			// 物品原样保留、客户端不显示扣物。
-			// 咖啡虽回饱食度，但份量非主食口径，不参与「已吃饱」拒绝：
-			// 饱食已满而精力未满时照常扣物，饱食被钳在上限。
+		if restoreKind != "medicine" && cur.Secondary >= foodSatietyFullThreshold {
 			_ = tx.Rollback()
-			if cur.Secondary >= foodSatietyFullThreshold &&
-				(restoreKind == "food" || restoreKind == "cocoa") {
-				ctx.ReplyOperationResult(operationResultPlayerFull)
-				return nil, true
-			}
+			ctx.ReplyOperationResult(operationResultPlayerFull)
+			return nil, true
+		}
+		if isConsumable && !consumableRestoreChanges(*cur, restoreKind, cond) {
+			// 例如舒适度已满时喝茶，维持原背包快照，不白扣一份。
 			return nil, false
 		}
 	}

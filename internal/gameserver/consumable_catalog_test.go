@@ -4,6 +4,7 @@ import (
 	"math"
 	"testing"
 
+	"rf4server/internal/proto"
 	"rf4server/internal/store"
 )
 
@@ -31,6 +32,7 @@ func TestConsumableCatalogUse(t *testing.T) {
 	if err := rows.Err(); err != nil || len(ids) == 0 {
 		t.Fatalf("读取食品、饮品目录: n=%d err=%v", len(ids), err)
 	}
+	sess, received := progressNotificationSession(t, s, 77)
 	for i, id := range ids {
 		t.Run(id, func(t *testing.T) {
 			setConditionForUse(t, s, store.PlayerCondition{Primary: .50, Secondary: .30, Comfort: .10})
@@ -63,7 +65,16 @@ func TestConsumableCatalogUse(t *testing.T) {
 					satiety = .55
 				}
 			}
+			// 吃饱时即使精力或舒适度偏低，也不能继续消耗食物、热饮或酒。
+			if pushes != 0 {
+				setSatiety(t, s, 1)
+				full := drinkUseTestCtx(t, s, uint32(len(ids)+i+1), item.GUID, 0)
+				assertPlayerFull(t, full, hItemUse)
+				drinkUseTestQty(t, s, item.GUID, item.Qty, 0)
+				setSatiety(t, s, .30)
+			}
 			ctx := drinkUseTestCtx(t, s, uint32(i+1), item.GUID, 0)
+			ctx.Sess = sess
 			body, ok := hItemUse(ctx)
 			if !ok || len(body) == 0 || len(ctx.afterResponse) != pushes {
 				t.Errorf("4/8 handled=%v body=%d pushes=%d want=%d", ok, len(body), len(ctx.afterResponse), pushes)
@@ -82,6 +93,29 @@ func TestConsumableCatalogUse(t *testing.T) {
 				}
 			}
 			drinkUseTestQty(t, s, item.GUID, qty, 0)
+			if pushes != 2 {
+				return
+			}
+			for _, send := range ctx.afterResponse {
+				send()
+			}
+			batch := progressNotificationBatch(t, sess, received)
+			if n := progressNotificationCount(batch, 2); n != 1 {
+				t.Fatalf("食用后应收到一次 2/2，实收 %d", n)
+			}
+			for _, env := range batch {
+				if env.Main != 2 || env.Sub != 2 {
+					continue
+				}
+				v, _, err := proto.DecodeValue(env.Body, 0, s.Table())
+				if err != nil || v.ArgItem(0) == nil || v.ArgItem(0).TypeID != 308 {
+					t.Fatalf("状态推送无效: %v", err)
+				}
+				// 保活会按经过的整秒推进环境温度，允许少量自然漂移。
+				if f3 := f32Field(v.ArgItem(0), 3); math.Abs(float64(f3)-comfort) > .001 {
+					t.Errorf("客户端体温条 f3=%v，期望 %v", f3, comfort)
+				}
+			}
 		})
 	}
 }

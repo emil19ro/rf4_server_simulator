@@ -676,6 +676,10 @@ func hKitchenEat(ctx *Ctx) ([]byte, bool) {
 		}
 	}
 	next := srv.currentPlayerCondition(cctx, uid)
+	if next.Secondary >= foodSatietyFullThreshold {
+		ctx.ReplyOperationResult(operationResultPlayerFull)
+		return nil, true
+	}
 	next.Secondary = 1.0
 	next.UpdatedTS = float64(time.Now().Unix())
 	if err := srv.DB.UpsertPlayerCondition(cctx, next); err != nil {

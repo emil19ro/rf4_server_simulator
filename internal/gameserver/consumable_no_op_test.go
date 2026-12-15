@@ -35,20 +35,6 @@ func setConditionForUse(t *testing.T, s *Server, c store.PlayerCondition) {
 	}
 }
 
-// 精力与饱食度都已顶满时喝咖啡：落回通用 handler，罐子保留。
-func TestCoffeeAtBothCapsIsNotConsumed(t *testing.T) {
-	t.Parallel()
-	s := newDrinkUseTestServer(t)
-	// 精力硬上限 1.0、饱食度 1.0：两条都被钳回去，属于"推不动"。
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 1.0, Secondary: 1.0, Comfort: 0.10})
-	coffee := drinkUseTestItem(t, s, "big_coffee", 1, 0)
-	ctx := drinkUseTestCtx(t, s, 70, coffee.GUID, 0)
-	if body, handled := s.useAlcoholDrink(ctx); handled || body != nil {
-		t.Fatalf("两条都顶满时咖啡应落回通用 handler: handled=%v body=%d", handled, len(body))
-	}
-	drinkUseTestQty(t, s, coffee.GUID, 1, 0)
-}
-
 // 精力停在自然恢复上限 0.85 时喝咖啡：应补满到 1.0 并扣物。
 // 这是官服口径的关键差异——0.85 是自然恢复封顶，不是上限，
 // 最后 15% 正是靠回精力饮料补上的。
@@ -90,28 +76,6 @@ func TestCoffeeRestoresSatietyWhenEnergyCapped(t *testing.T) {
 	}
 	if row.Primary != 1.0 {
 		t.Fatalf("精力已在硬上限，不应越界: %v", row.Primary)
-	}
-}
-
-// 饱食已满但精力未满时喝咖啡：精力分量仍生效，照常扣物，饱食钳在 1.0 不越界。
-func TestCoffeeStillEffectiveViaEnergyWhenSatietyFull(t *testing.T) {
-	t.Parallel()
-	s := newDrinkUseTestServer(t)
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 0.50, Secondary: 1.0, Comfort: 0.10})
-	coffee := drinkUseTestItem(t, s, "big_coffee", 1, 0)
-	if body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 78, coffee.GUID, 0)); !handled || len(body) == 0 {
-		t.Fatalf("饱食满但精力未满时咖啡应生效: handled=%v body=%d", handled, len(body))
-	}
-	drinkUseTestGone(t, s, coffee.GUID)
-	row, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if math.Abs(row.Primary-0.65) > 1e-9 {
-		t.Fatalf("咖啡应恢复精力 0.50+0.15: %v", row.Primary)
-	}
-	if row.Secondary != 1.0 {
-		t.Fatalf("饱食已满时不应越界: %+v", row)
 	}
 }
 
@@ -163,59 +127,14 @@ func TestMedicineNotBlockedByFullSatiety(t *testing.T) {
 	}
 }
 
-// 饱食度满时喝茶：茶只碰舒适度，同样不能被「已吃饱」拦住；f3 0.10+0.30=0.40。
-func TestTeaNotBlockedByFullSatiety(t *testing.T) {
-	t.Parallel()
-	s := newDrinkUseTestServer(t)
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 1.0, Secondary: 1.0, Comfort: 0.10})
-	tea := drinkUseTestItem(t, s, "ab_tea_can", 1, 0)
-	if body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 73, tea.GUID, 0)); !handled || len(body) == 0 {
-		t.Fatalf("饱食满时茶仍应生效: handled=%v body=%d", handled, len(body))
-	}
-	drinkUseTestGone(t, s, tea.GUID)
-	row, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if math.Abs(row.Comfort-0.40) > 1e-9 {
-		t.Fatalf("茶应恢复舒适度 0.10+0.30: %v", row.Comfort)
-	}
-	if row.Secondary != 1.0 || row.Primary != 1.0 {
-		t.Fatalf("茶不应动饱食/精力: %+v", row)
-	}
-}
-
-// 饱食度满时喝可可：饱食分量推不动，但精力分量仍生效，属于「有变化」，
-// 所以照常扣物并回精力（精力 0.50+0.05=0.55）。
-func TestCocoaStillEffectiveViaEnergyWhenSatietyFull(t *testing.T) {
-	t.Parallel()
-	s := newDrinkUseTestServer(t)
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 0.50, Secondary: 1.0, Comfort: 0.10})
-	cocoa := drinkUseTestItem(t, s, "food_cacao", 1, 0)
-	if body, handled := s.useAlcoholDrink(drinkUseTestCtx(t, s, 74, cocoa.GUID, 0)); !handled || len(body) == 0 {
-		t.Fatalf("饱食满但精力未满时可可应生效: handled=%v body=%d", handled, len(body))
-	}
-	drinkUseTestGone(t, s, cocoa.GUID)
-	row, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if math.Abs(row.Primary-0.55) > 1e-9 {
-		t.Fatalf("可可应恢复精力 0.50+0.05: %v", row.Primary)
-	}
-	if row.Secondary != 1.0 {
-		t.Fatalf("饱食已满时不应越界: %+v", row)
-	}
-}
-
 // hItemUse 层：无效果时落回通用 handler 后仍要回出合法包体，
 // 且客户端能正常解码（走的是所有普通物品同一条 args(61)+800 快照路径）。
 func TestItemUseFallsBackWithValidBodyWhenNoEffect(t *testing.T) {
 	t.Parallel()
 	s := newDrinkUseTestServer(t)
-	setConditionForUse(t, s, store.PlayerCondition{Primary: 1.0, Secondary: 1.0, Comfort: 0.10})
-	coffee := drinkUseTestItem(t, s, "big_coffee", 1, 0)
-	ctx := drinkUseTestCtx(t, s, 75, coffee.GUID, 0)
+	setConditionForUse(t, s, store.PlayerCondition{Primary: 1.0, Secondary: 0.50, Comfort: 1.0})
+	tea := drinkUseTestItem(t, s, "ab_tea_can", 1, 0)
+	ctx := drinkUseTestCtx(t, s, 75, tea.GUID, 0)
 	body, handled := hItemUse(ctx)
 	if !handled {
 		t.Fatal("4/8 必须被处理（落回通用 handler）")
@@ -230,7 +149,7 @@ func TestItemUseFallsBackWithValidBodyWhenNoEffect(t *testing.T) {
 	if _, _, err := proto.DecodeValue(body, 0, s.Table()); err != nil {
 		t.Fatalf("通用 handler 包体解码失败: %v", err)
 	}
-	drinkUseTestQty(t, s, coffee.GUID, 1, 0)
+	drinkUseTestQty(t, s, tea.GUID, 1, 0)
 }
 
 // 自然恢复的天花板是 EnergyRegenCap，不是硬上限 EnergyMax。
