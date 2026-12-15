@@ -35,11 +35,10 @@ func (s *Server) releaseCatchOnce(ctx context.Context, uid int64, fishGUID strin
 		return result, nil, false, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, `UPDATE kv SET v=v WHERE k=?`, key); err != nil {
+	if err := store.KVLockTx(ctx, tx, key); err != nil {
 		return result, nil, false, err
 	}
-	var raw string
-	if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&raw); err == nil {
+	if raw, _, err := store.KVGetTx(ctx, tx, key); err == nil {
 		if err := json.Unmarshal([]byte(raw), &result); err != nil {
 			return result, nil, true, err
 		}
@@ -81,7 +80,7 @@ func (s *Server) releaseCatchOnce(ctx context.Context, uid int64, fishGUID strin
 	if err != nil {
 		return result, nil, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(k,v) VALUES(?,?)`, key, string(encoded)); err != nil {
+	if err := store.KVInsertTx(ctx, tx, key, string(encoded)); err != nil {
 		return result, nil, false, err
 	}
 	// 成就 911 的计数源：放生不改 catch_log.source（只有入护才把同一行抬成

@@ -161,8 +161,7 @@ func PlayerDeletionTombstoned(ctx context.Context, tx *sql.Tx, uid int64) (bool,
 
 // clearPlayerDeletionTombstone 在重新登录建号前清墓碑。
 func clearPlayerDeletionTombstone(ctx context.Context, tx *sql.Tx, uid int64) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE k=?`, PlayerDeletedKey(uid))
-	return err
+	return KVDeleteTx(ctx, tx, PlayerDeletedKey(uid))
 }
 
 // playerDeleteDirectTables 是按 uid 列直接清理的玩家表。顺序有依赖：

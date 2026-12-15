@@ -50,8 +50,7 @@ func loadShortcutBindings(ctx context.Context, tx *sql.Tx, uid int64) (map[int64
 		return nil, err
 	}
 	_ = rows.Close()
-	var raw string
-	err = tx.QueryRowContext(ctx, "SELECT v FROM kv WHERE k=?", shortcutAliasKey(uid)).Scan(&raw)
+	raw, _, err := KVGetTx(ctx, tx, shortcutAliasKey(uid))
 	if err == sql.ErrNoRows {
 		return bindings, nil
 	}
@@ -112,13 +111,21 @@ func SaveShortcutsTx(ctx context.Context, tx *sql.Tx, uid int64, bindings map[in
 		}
 	}
 	if len(aliases) == 0 {
-		_, err := tx.ExecContext(ctx, "DELETE FROM kv WHERE k=?", shortcutAliasKey(uid))
-		return err
+		return KVDeleteTx(ctx, tx, shortcutAliasKey(uid))
 	}
 	raw, err := json.Marshal(aliases)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v", shortcutAliasKey(uid), string(raw))
+	return KVSetTx(ctx, tx, shortcutAliasKey(uid), string(raw))
+}
+
+// RedirectShortcutAliasesTx 在删除旧物品前将其快捷栏别名指向保留的物品。
+func RedirectShortcutAliasesTx(ctx context.Context, tx *sql.Tx, uid int64, oldGUID, newGUID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE kv SET v=(
+				SELECT json_group_object(key, CASE WHEN value=? THEN ? ELSE value END)
+				FROM json_each(kv.v))
+				WHERE k=? AND EXISTS(SELECT 1 FROM json_each(kv.v) WHERE value=?)`,
+		oldGUID, newGUID, shortcutAliasKey(uid), oldGUID)
 	return err
 }

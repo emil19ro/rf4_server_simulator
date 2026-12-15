@@ -14,6 +14,7 @@ import (
 	"fmt"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 func hTradingCardSell(ctx *Ctx) ([]byte, bool) {
@@ -40,13 +41,12 @@ func hTradingCardSell(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(c, `UPDATE kv SET v=v WHERE k=?`, receiptKey); err != nil {
+	if err := store.KVLockTx(c, tx, receiptKey); err != nil {
 		ctx.Log.Warn("卡片出售写锁失败", "err", err)
 		ctx.ReplyFailure("System.IO.IOException", "卡片出售失败，请重试")
 		return nil, true
 	}
-	var raw string
-	if err := tx.QueryRowContext(c, `SELECT v FROM kv WHERE k=?`, receiptKey).Scan(&raw); err == nil {
+	if raw, _, err := store.KVGetTx(c, tx, receiptKey); err == nil {
 		var receipt cardAlbumReceipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil || receipt.RequestSHA != sha {
 			ctx.Log.Warn("卡片出售回执不匹配", "err", err)
@@ -114,7 +114,7 @@ func hTradingCardSell(ctx *Ctx) ([]byte, bool) {
 		ctx.ReplyFailure("System.IO.IOException", "卡片出售失败，请重试")
 		return nil, true
 	}
-	if _, err := tx.ExecContext(c, `INSERT INTO kv(k,v) VALUES(?,?)`, receiptKey, string(receipt)); err != nil {
+	if err := store.KVInsertTx(c, tx, receiptKey, string(receipt)); err != nil {
 		ctx.Log.Warn("卡片出售写回执失败", "err", err)
 		ctx.ReplyFailure("System.IO.IOException", "卡片出售失败，请重试")
 		return nil, true

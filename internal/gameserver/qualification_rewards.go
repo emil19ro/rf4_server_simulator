@@ -160,8 +160,7 @@ func (s *Server) grantQualificationCup(ctx context.Context, uid, branch int64, c
 		return nil
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		qualificationCupKey(uid, branch), "granted")
+	res, err := store.KVInsertIgnoreTx(ctx, tx, qualificationCupKey(uid, branch), "granted")
 	if err != nil {
 		s.log.Warn("资格奖杯幂等键写入失败", "uid", uid, "branch", branch, "err", err)
 		return nil

@@ -56,8 +56,7 @@ var defaultLootBoxDefs = []lootBoxDef{
 // lootBoxDefs 读当前生效的礼包表：优先 kv.loot_box_defs，解析失败用内置兜底。
 func (s *Server) lootBoxDefs(ctx context.Context) []lootBoxDef {
 	if s.DB != nil {
-		var raw string
-		if err := s.DB.SQL.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, lootBoxDefsKVKey).Scan(&raw); err == nil && raw != "" {
+		if raw, _, err := s.DB.KVGet(ctx, lootBoxDefsKVKey); err == nil && raw != "" {
 			var defs []lootBoxDef
 			if json.Unmarshal([]byte(raw), &defs) == nil {
 				return defs

@@ -98,11 +98,10 @@ func (s *Server) changeTradingCardAlbum(ctx *Ctx, deckKey, deckGUID, cardGUID st
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(c, `UPDATE kv SET v=v WHERE k=?`, receiptKey); err != nil {
+	if err := store.KVLockTx(c, tx, receiptKey); err != nil {
 		return nil, err
 	}
-	var raw string
-	if err := tx.QueryRowContext(c, `SELECT v FROM kv WHERE k=?`, receiptKey).Scan(&raw); err == nil {
+	if raw, _, err := store.KVGetTx(c, tx, receiptKey); err == nil {
 		var receipt cardAlbumReceipt
 		if err := json.Unmarshal([]byte(raw), &receipt); err != nil {
 			return nil, err
@@ -233,7 +232,7 @@ func (s *Server) changeTradingCardAlbum(ctx *Ctx, deckKey, deckGUID, cardGUID st
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(c, `INSERT INTO kv(k,v) VALUES(?,?)`, receiptKey, string(receipt)); err != nil {
+	if err := store.KVInsertTx(c, tx, receiptKey, string(receipt)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {

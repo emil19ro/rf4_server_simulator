@@ -62,9 +62,7 @@ var (
 // tackleAidDefs 读当前生效的备用渔具表：优先 kv.tackle_aid_defs，缺失或解析失败用内置兜底。
 func (s *Server) tackleAidDefs(ctx context.Context) []tackleAidDef {
 	if s.DB != nil {
-		var raw string
-		if err := s.DB.SQL.QueryRowContext(ctx,
-			`SELECT v FROM kv WHERE k=?`, tackleAidKVKey).Scan(&raw); err == nil && raw != "" {
+		if raw, _, err := s.DB.KVGet(ctx, tackleAidKVKey); err == nil && raw != "" {
 			var defs []tackleAidDef
 			if json.Unmarshal([]byte(raw), &defs) == nil && len(defs) > 0 {
 				return defs
@@ -151,9 +149,7 @@ func hTackleAid(ctx *Ctx) ([]byte, bool) {
 	// 客户端世界时钟按 24 倍速推进，1 游戏日 = 60 分钟现实时间，因此用真实时间做冷却；
 	// 按真实时间记录，重登不会刷新（否则重登就能再领一次）。
 	dayKey := fmt.Sprintf("tackle_aid_last:%d:%s", ctx.Sess.Userid, kind)
-	var lastUnix int64
-	if err := srv.DB.SQL.QueryRowContext(cctx,
-		`SELECT v FROM kv WHERE k=?`, dayKey).Scan(&lastUnix); err == nil && lastUnix > 0 {
+	if lastUnix, err := srv.DB.KVGetInt64(cctx, dayKey); err == nil && lastUnix > 0 {
 		if elapsed := time.Since(time.Unix(lastUnix, 0)); elapsed < tackleAidCooldown {
 			ctx.Log.Info("备用渔具本游戏日已领取", "place", place, "kind", kind,
 				"elapsed_min", int(elapsed.Minutes()), "cooldown_min", int(tackleAidCooldown.Minutes()))
@@ -163,9 +159,7 @@ func hTackleAid(ctx *Ctx) ([]byte, bool) {
 	}
 	granted := srv.grantTackleAid(cctx, ctx, ctx.Sess.Userid, items)
 	if granted > 0 {
-		_, _ = srv.DB.SQL.ExecContext(cctx,
-			`INSERT INTO kv(k, v) VALUES(?, ?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-			dayKey, strconv.FormatInt(time.Now().Unix(), 10))
+		_ = srv.DB.SetTackleAidTime(cctx, dayKey, strconv.FormatInt(time.Now().Unix(), 10))
 	}
 	ctx.Log.Info("备用渔具已发放", "place", place, "kind", name, "granted", granted,
 		"total", len(items))

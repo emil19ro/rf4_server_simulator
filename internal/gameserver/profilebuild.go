@@ -196,8 +196,7 @@ func (s *Server) bumpCareerCounterOnce(ctx context.Context, uid int64, key, mark
 		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx,
-		`INSERT INTO kv(k,v) VALUES(?,'1') ON CONFLICT(k) DO NOTHING`, markerKey)
+	res, err := store.KVInsertMarkerTx(ctx, tx, markerKey)
 	if err != nil {
 		return false, err
 	}

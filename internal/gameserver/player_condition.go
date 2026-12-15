@@ -667,8 +667,7 @@ func hKitchenEat(ctx *Ctx) ([]byte, bool) {
 	// 冷却中回官服结果码 16，客户端弹 kOperationResult_FoodAidAvailableOnceADay 文案。
 	gameDay := gameDayNumberAt(time.Now())
 	key := fmt.Sprintf(conditionFreeMealKV, uid)
-	var last string
-	if err := srv.DB.SQL.QueryRowContext(cctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&last); err == nil {
+	if last, _, err := srv.DB.KVGet(cctx, key); err == nil {
 		if lastDay, perr := strconv.ParseInt(last, 10, 64); perr == nil && lastDay == gameDay {
 			ctx.Log.Info("免费餐本游戏日已用，拒绝", "uid", uid, "game_day", gameDay)
 			ctx.ReplyOperationResult(operationResultFoodAidOnceADay)
@@ -687,9 +686,7 @@ func hKitchenEat(ctx *Ctx) ([]byte, bool) {
 		ctx.ReplyFailure("System.InvalidOperationException", "进食未完成，请重试")
 		return nil, true
 	}
-	if _, err := srv.DB.SQL.ExecContext(cctx, `
-		INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		key, strconv.FormatInt(gameDay, 10)); err != nil {
+	if err := srv.DB.SetFreeMealDay(cctx, key, strconv.FormatInt(gameDay, 10)); err != nil {
 		ctx.Log.Warn("免费餐冷却戳写入失败", "uid", uid, "err", err)
 	}
 	if kitchen := argFirstStr(ctx.Tree); kitchen != "" {

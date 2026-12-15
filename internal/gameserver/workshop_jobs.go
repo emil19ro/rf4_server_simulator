@@ -47,7 +47,7 @@ func workshopResultKey(uid int64, guid string) string {
 // 21/1 一次查出在修装备，避免逐件查询或加载整份完工快照。
 func (s *Session) workshopKeys(ctx context.Context) (map[string]bool, error) {
 	prefix := workshopKey(s.Userid, "")
-	rows, err := s.Srv.DB.SQL.QueryContext(ctx, "SELECT k FROM kv WHERE k GLOB ?", prefix+"*")
+	rows, err := s.Srv.DB.KVKeysGlob(ctx, prefix+"*")
 	if err != nil {
 		return nil, err
 	}
@@ -256,12 +256,12 @@ func queueWorkshop(c *Ctx, row, result *store.Item, perf *store.ReelPerformance,
 		return nil, false
 	}
 	// 唯一键同时拦截不同 call_id 并发提交；插入失败时连同扣费一起回滚。
-	if _, err = tx.ExecContext(ctx, "INSERT INTO kv(k,v) VALUES(?,?)", workshopKey(s.Userid, row.GUID), string(raw)); err != nil {
+	if err = store.KVInsertTx(ctx, tx, workshopKey(s.Userid, row.GUID), string(raw)); err != nil {
 		c.Log.Warn("工坊登记工单失败", "err", err)
 		return nil, false
 	}
 	// 同一装备再次送修时，不再把它放进上一单的完工列表。
-	if _, err = tx.ExecContext(ctx, "DELETE FROM kv WHERE k=?", workshopResultKey(s.Userid, row.GUID)); err != nil {
+	if err = store.KVDeleteTx(ctx, tx, workshopResultKey(s.Userid, row.GUID)); err != nil {
 		return nil, false
 	}
 	if err = tx.Commit(); err != nil {
@@ -282,7 +282,7 @@ func (s *Session) tickWorkshop(now time.Time) {
 	}
 	ctx := s.pushCtx()
 	db := s.Srv.DB
-	rows, err := db.SQL.QueryContext(ctx, "SELECT v FROM kv WHERE k GLOB ?", workshopKey(s.Userid, "*"))
+	rows, err := db.KVValuesGlob(ctx, workshopKey(s.Userid, "*"))
 	if err != nil {
 		s.log.Warn("工坊查询工单失败", "err", err)
 		return
@@ -331,7 +331,7 @@ func (s *Session) finishWorkshop(ctx context.Context, job workshopJob, raw strin
 	}
 	defer tx.Rollback()
 	// 只消费检查过的那一单，避免旧会话误删新订单。
-	res, err := tx.ExecContext(ctx, "DELETE FROM kv WHERE k=? AND v=?", workshopKey(s.Userid, job.GUID), raw)
+	res, err := store.KVDeleteIfValueTx(ctx, tx, workshopKey(s.Userid, job.GUID), raw)
 	if err != nil {
 		return err
 	}
@@ -368,7 +368,7 @@ func (s *Session) finishWorkshop(ctx context.Context, job workshopJob, raw strin
 		}
 		// 只登记提示，不复制装备。Due 随每次送修递增，旧响应不能清除下一单。
 		result := fmt.Sprintf("%s:%d", storeID, job.Due)
-		if _, err = tx.ExecContext(ctx, "INSERT INTO kv(k,v) VALUES(?,?)", workshopResultKey(s.Userid, job.GUID), result); err != nil {
+		if err = store.KVInsertTx(ctx, tx, workshopResultKey(s.Userid, job.GUID), result); err != nil {
 			return err
 		}
 	}

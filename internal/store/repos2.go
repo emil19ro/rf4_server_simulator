@@ -1016,24 +1016,6 @@ func (d *DB) TunableList(ctx context.Context) (map[string]string, error) {
 	return out, rows.Err()
 }
 
-// KVGet / KVSet 共享键值（在线会话统计等）。
-func (d *DB) KVGet(ctx context.Context, key string) (string, bool, error) {
-	var v string
-	err := d.SQL.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&v)
-	if err != nil {
-		return "", false, err
-	}
-	return v, true, nil
-}
-
-// KVSet 写共享键值。
-func (d *DB) KVSet(ctx context.Context, key, value string) error {
-	_, err := d.SQL.ExecContext(ctx, `
-		INSERT INTO kv(k, v) VALUES(?,?) ON CONFLICT (k) DO UPDATE SET v=?`,
-		key, value, value)
-	return err
-}
-
 // playSecondsKeyPrefix 是玩家累计在线秒数在 kv 表里的键前缀。
 // 用 kv 而不是给 profile 加列：不动表结构、不需要迁移。
 const playSecondsKeyPrefix = "play_seconds:"

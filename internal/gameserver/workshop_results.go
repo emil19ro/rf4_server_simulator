@@ -28,7 +28,7 @@ func hWorkshopRedeem(c *Ctx) ([]byte, bool) {
 	ctx := s.pushCtx()
 	db := s.Srv.DB
 	prefix := workshopResultKey(s.Userid, "")
-	rows, err := db.SQL.QueryContext(ctx, "SELECT k,v FROM kv WHERE k GLOB ? ORDER BY k", prefix+"*")
+	rows, err := db.KVEntriesGlob(ctx, prefix+"*")
 	if err != nil {
 		return nil, false
 	}
@@ -76,7 +76,7 @@ func hWorkshopRedeem(c *Ctx) ([]byte, bool) {
 			}
 			ctx := s.pushCtx()
 			for _, n := range notices {
-				if _, err := db.SQL.ExecContext(ctx, "DELETE FROM kv WHERE k=? AND v=?", n.key, n.value); err != nil {
+				if _, err := db.KVDeleteIfValue(ctx, n.key, n.value); err != nil {
 					s.log.Warn("清理工坊完工提示失败", "err", err)
 				}
 			}

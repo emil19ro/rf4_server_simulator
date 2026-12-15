@@ -2,12 +2,12 @@ package gameserver
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 
 	"rf4server/internal/i18n"
+	"rf4server/internal/store"
 )
 
 const gearAssistantUID int64 = 2147483646
@@ -16,11 +16,7 @@ func overloadProtectionKey(uid int64) string {
 	return fmt.Sprintf("gear-assistant:overload-protection:%d", uid)
 }
 
-type overloadProtectionReader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func readOverloadProtection(ctx context.Context, db overloadProtectionReader, uid int64) (bool, error) {
+func readOverloadProtection(ctx context.Context, db store.KVReader, uid int64) (bool, error) {
 	return readKVFlag(ctx, db, overloadProtectionKey(uid))
 }
 
@@ -325,7 +321,7 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 		if next {
 			value = "1"
 		}
-		_, err = tx.ExecContext(c, `INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, key, value)
+		err = store.KVSetTx(c, tx, key, value)
 	}
 	if err == nil {
 		mailID, err = insertContactReply(c, tx, uid, gearAssistantUID, reply)

@@ -583,8 +583,7 @@ func (d *DB) SaveCompetitionResultsOnce(
 
 	first := false
 	if markerKey != "" {
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO kv(k,v) VALUES(?,'1') ON CONFLICT(k) DO NOTHING`, markerKey)
+		res, err := KVInsertMarkerTx(ctx, tx, markerKey)
 		if err != nil {
 			return false, err
 		}

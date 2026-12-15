@@ -20,9 +20,7 @@ func saveLureHookPositionsTx(ctx context.Context, tx *sql.Tx, guid string, posit
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		lureHookPositionsKey+guid, string(b))
-	return err
+	return store.KVSetTx(ctx, tx, lureHookPositionsKey+guid, string(b))
 }
 
 // Reconcile by GUID, not compact array index. Unknown legacy positions cannot
@@ -33,8 +31,7 @@ func loadLureHookPositionsTx(ctx context.Context, tx *sql.Tx, lure *store.Item, 
 		return nil, err
 	}
 	cfgs, _ := defAttrs(def)[lureHooksAttr].([]any)
-	var raw string
-	err = tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, lureHookPositionsKey+lure.GUID).Scan(&raw)
+	raw, _, err := store.KVGetTx(ctx, tx, lureHookPositionsKey+lure.GUID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}

@@ -55,12 +55,11 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 	}
 	defer tx.Rollback()
 	// 先取写锁，避免读取快照后再升级锁失败。
-	if _, err := tx.ExecContext(cctx, `UPDATE kv SET v=v WHERE k=?`, receiptKey); err != nil {
+	if err := store.KVLockTx(cctx, tx, receiptKey); err != nil {
 		return failed(err)
 	}
 
-	var saved string
-	err = tx.QueryRowContext(cctx, `SELECT v FROM kv WHERE k=?`, receiptKey).Scan(&saved)
+	saved, _, err := store.KVGetTx(cctx, tx, receiptKey)
 	if err == nil {
 		var receipt drinkUseReceipt
 		if err := json.Unmarshal([]byte(saved), &receipt); err != nil {
@@ -189,7 +188,7 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return failed(err)
 	}
-	if _, err := tx.ExecContext(cctx, `INSERT INTO kv(k,v) VALUES(?,?)`, receiptKey, string(receipt)); err != nil {
+	if err := store.KVInsertTx(cctx, tx, receiptKey, string(receipt)); err != nil {
 		return failed(err)
 	}
 	if err := tx.Commit(); err != nil {

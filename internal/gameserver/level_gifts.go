@@ -309,8 +309,7 @@ func (s *Server) grantLevelUpGift(ctx context.Context, uid, level, skillCat int6
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		levelGiftKey(uid, level), "granted")
+	res, err := store.KVInsertIgnoreTx(ctx, tx, levelGiftKey(uid, level), "granted")
 	if err != nil {
 		return nil, err
 	}

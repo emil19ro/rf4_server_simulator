@@ -281,7 +281,7 @@ func (s *Server) saveStorePurchaseTx(c context.Context, tx *sql.Tx, uid int64, s
 		return err
 	}
 	for _, row := range rows {
-		if _, err := tx.ExecContext(c, `INSERT INTO kv(k,v) VALUES(?,?)`, storePurchaseKey(uid, row.GUID), string(data)); err != nil {
+		if err := store.KVInsertTx(c, tx, storePurchaseKey(uid, row.GUID), string(data)); err != nil {
 			return err
 		}
 	}
@@ -320,11 +320,10 @@ func (s *Server) returnStorePurchase(ctx *Ctx) ([]byte, bool) {
 		return fail(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(c, `UPDATE kv SET v=v WHERE k=?`, receiptKey); err != nil {
+	if err := store.KVLockTx(c, tx, receiptKey); err != nil {
 		return fail(err)
 	}
-	var saved string
-	if err := tx.QueryRowContext(c, `SELECT v FROM kv WHERE k=?`, receiptKey).Scan(&saved); err == nil {
+	if saved, _, err := store.KVGetTx(c, tx, receiptKey); err == nil {
 		var r storeReturnReceipt
 		if err := json.Unmarshal([]byte(saved), &r); err != nil {
 			return fail(err)
@@ -336,8 +335,8 @@ func (s *Server) returnStorePurchase(ctx *Ctx) ([]byte, bool) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fail(err)
 	}
-	var raw string
-	if err := tx.QueryRowContext(c, `SELECT v FROM kv WHERE k=?`, storePurchaseKey(uid, guid)).Scan(&raw); err != nil {
+	raw, _, err := store.KVGetTx(c, tx, storePurchaseKey(uid, guid))
+	if err != nil {
 		return fail(err)
 	}
 	var purchase storePurchase
@@ -409,7 +408,7 @@ func (s *Server) returnStorePurchase(ctx *Ctx) ([]byte, bool) {
 		return fail(err)
 	}
 	for _, g := range guids {
-		if _, err := tx.ExecContext(c, `DELETE FROM kv WHERE k=?`, storePurchaseKey(uid, g)); err != nil {
+		if err := store.KVDeleteTx(c, tx, storePurchaseKey(uid, g)); err != nil {
 			return fail(err)
 		}
 	}
@@ -421,7 +420,7 @@ func (s *Server) returnStorePurchase(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := tx.ExecContext(c, `INSERT INTO kv(k,v) VALUES(?,?)`, receiptKey, string(rawReceipt)); err != nil {
+	if err := store.KVInsertTx(c, tx, receiptKey, string(rawReceipt)); err != nil {
 		return fail(err)
 	}
 	if err := tx.Commit(); err != nil {

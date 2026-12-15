@@ -317,8 +317,7 @@ func (s *Server) grantEventStageGift(ctx context.Context, uid int64, plan *event
 		return nil, nil
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		eventStageGiftKey(uid, plan.Branch, plan.Stage), "granted")
+	res, err := store.KVInsertIgnoreTx(ctx, tx, eventStageGiftKey(uid, plan.Branch, plan.Stage), "granted")
 	if err != nil {
 		s.log.Warn("阶段礼物幂等键写入失败", "uid", uid, "err", err)
 		return nil, nil

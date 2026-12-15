@@ -281,9 +281,7 @@ func (d *DB) AddSkillBonusTx(ctx context.Context, tx *sql.Tx, uid, delta int64) 
 		return 0, err
 	}
 	next := cur + delta
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		skillBonusKey(uid), strconv.FormatInt(next, 10)); err != nil {
+	if err := KVSetTx(ctx, tx, skillBonusKey(uid), strconv.FormatInt(next, 10)); err != nil {
 		return 0, err
 	}
 	return next, nil
@@ -291,8 +289,7 @@ func (d *DB) AddSkillBonusTx(ctx context.Context, tx *sql.Tx, uid, delta int64) 
 
 // skillBonusTx 事务内读当前偏移（无记录视为 0）。
 func (d *DB) skillBonusTx(ctx context.Context, tx *sql.Tx, uid int64) (int64, error) {
-	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, skillBonusKey(uid)).Scan(&raw)
+	raw, _, err := KVGetTx(ctx, tx, skillBonusKey(uid))
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}

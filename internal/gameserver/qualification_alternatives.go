@@ -30,8 +30,7 @@ func countQualificationAlternativesTx(ctx context.Context, tx *sql.Tx, uid int64
 		Alternate []store.QualificationFish `json:"alternate"`
 	}
 	key := fmt.Sprintf("qualification-alternatives:%d:%d", uid, rule.ID)
-	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&raw)
+	raw, _, err := store.KVGetTx(ctx, tx, key)
 	switch err {
 	case nil:
 		if err := json.Unmarshal([]byte(raw), &progress); err != nil {
@@ -62,7 +61,7 @@ func countQualificationAlternativesTx(ctx context.Context, tx *sql.Tx, uid int64
 	if err != nil {
 		return nil, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, key, string(encoded)); err != nil {
+	if err := store.KVSetTx(ctx, tx, key, string(encoded)); err != nil {
 		return nil, false, err
 	}
 	visible := progress.Primary

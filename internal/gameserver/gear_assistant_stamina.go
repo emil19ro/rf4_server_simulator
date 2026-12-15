@@ -25,6 +25,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"rf4server/internal/store"
 )
 
 const (
@@ -45,9 +47,8 @@ func staminaReportKey(uid int64) string {
 }
 
 // readKVFlag 读取 kv 里的 "0"/"1" 布尔开关，供满红不爆与耐力播报共用。
-func readKVFlag(ctx context.Context, db overloadProtectionReader, key string) (bool, error) {
-	var raw string
-	err := db.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&raw)
+func readKVFlag(ctx context.Context, db store.KVReader, key string) (bool, error) {
+	raw, _, err := store.KVGetFrom(ctx, db, key)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

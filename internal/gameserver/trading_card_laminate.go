@@ -234,8 +234,7 @@ func hTradingCardLaminate(ctx *Ctx) ([]byte, bool) {
 	// 「集齐后可以塑封，获得一个免费技能点和一尊纪念雕像」）。按卡册**实例**
 	// 打 kv 标记，标记与加点同事务：重放、并发、解封再塑封都不会重复加。
 	pointGranted := false
-	if res, perr := tx.ExecContext(c, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		"deck-laminate-point:"+deckGUID, "1"); perr != nil {
+	if res, perr := store.KVInsertIgnoreTx(c, tx, "deck-laminate-point:"+deckGUID, "1"); perr != nil {
 		ctx.ReplyFailure("System.IO.IOException", "卡册塑封失败，请重试")
 		return nil, true
 	} else if n, aerr := res.RowsAffected(); aerr != nil {
@@ -503,8 +502,7 @@ func (s *Server) grantDeckLaminatePoint(ctx context.Context, uid int64, deckGUID
 		return false, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		deckLaminatePointKey(deckGUID), "1")
+	res, err := store.KVInsertIgnoreTx(ctx, tx, deckLaminatePointKey(deckGUID), "1")
 	if err != nil {
 		return false, err
 	}

@@ -2320,9 +2320,7 @@ func mergePremiumBundleDefs(base, override []premiumBundleDef) []premiumBundleDe
 // 未覆盖的档位继续使用内置项；kv 缺失或解析失败时只用内置清单。
 func (s *Server) bundleDefs(ctx context.Context) []premiumBundleDef {
 	if s.DB != nil {
-		var raw string
-		if err := s.DB.SQL.QueryRowContext(ctx,
-			`SELECT v FROM kv WHERE k=?`, bundleDefsKVKey).Scan(&raw); err == nil && raw != "" {
+		if raw, _, err := s.DB.KVGet(ctx, bundleDefsKVKey); err == nil && raw != "" {
 			var defs []premiumBundleDef
 			if json.Unmarshal([]byte(raw), &defs) == nil && len(defs) > 0 {
 				return mergePremiumBundleDefs(defaultPremiumBundleDefs, defs)
@@ -2446,9 +2444,7 @@ func samePremiumBundleItems(a, b []premiumBundleItem) bool {
 // bundlePurchasedPrice 在事务外预读购买标记：返回已购档价与是否存在。
 // 已购玩家重试时跳过附赠物品构造，配置漂移不应把幂等返回变成业务错误。
 func (s *Server) bundlePurchasedPrice(ctx context.Context, uid int64, place string) (int64, bool, error) {
-	var v string
-	err := s.DB.SQL.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
-		bundlePurchaseKey(uid, place)).Scan(&v)
+	v, _, err := s.DB.KVGet(ctx, bundlePurchaseKey(uid, place))
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -2460,9 +2456,7 @@ func (s *Server) bundlePurchasedPrice(ctx context.Context, uid int64, place stri
 
 // bundlePurchasedPriceTx 在买断事务内复核该地图已购档价。
 func bundlePurchasedPriceTx(ctx context.Context, tx *sql.Tx, uid int64, place string) (int64, bool, error) {
-	var v string
-	err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`,
-		bundlePurchaseKey(uid, place)).Scan(&v)
+	v, _, err := store.KVGetTx(ctx, tx, bundlePurchaseKey(uid, place))
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, false, nil
 	}
@@ -2474,10 +2468,7 @@ func bundlePurchasedPriceTx(ctx context.Context, tx *sql.Tx, uid int64, place st
 
 // markBundlePurchasedTx 在买断事务内记录该地图已购买捆绑包及档价，和扣款/发奖一起提交。
 func markBundlePurchasedTx(ctx context.Context, tx *sql.Tx, uid int64, place string, price int64) error {
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`,
-		bundlePurchaseKey(uid, place), strconv.FormatInt(price, 10))
-	return err
+	return store.KVSetTx(ctx, tx, bundlePurchaseKey(uid, place), strconv.FormatInt(price, 10))
 }
 
 var _ = context.Background

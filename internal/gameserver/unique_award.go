@@ -48,8 +48,7 @@ func (s *Server) issueUniqueAwardItem(ctx context.Context, opts uniqueAwardOpts)
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO kv(k,v) VALUES(?,?)`,
-		key, strconv.FormatInt(time.Now().Unix(), 10))
+	res, err := store.KVInsertIgnoreTx(ctx, tx, key, strconv.FormatInt(time.Now().Unix(), 10))
 	if err != nil {
 		return nil, err
 	}

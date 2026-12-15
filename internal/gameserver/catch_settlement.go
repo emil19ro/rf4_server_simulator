@@ -189,11 +189,10 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	}
 	defer tx.Rollback()
 	// 先取得写锁，同一尾鱼的并发请求只能有一次入账。
-	if _, err := tx.ExecContext(ctx, `UPDATE kv SET v=v WHERE k=?`, key); err != nil {
+	if err := store.KVLockTx(ctx, tx, key); err != nil {
 		return nil, err
 	}
-	var existing string
-	if err := tx.QueryRowContext(ctx, `SELECT v FROM kv WHERE k=?`, key).Scan(&existing); err == nil {
+	if existing, _, err := store.KVGetTx(ctx, tx, key); err == nil {
 		return decodeReceipt(existing)
 	} else if err != sql.ErrNoRows {
 		return nil, err
@@ -318,7 +317,7 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	if err != nil {
 		return nil, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO kv(k,v) VALUES(?,?)`, key, string(raw)); err != nil {
+	if err := store.KVInsertTx(ctx, tx, key, string(raw)); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
