@@ -223,6 +223,18 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 		if err != nil {
 			return err
 		}
+		if name == "migrations/00124_verify_catch_points.sql" {
+			// 复用已发布的原始渔获，不能拿玩家库中可能已拖动过的点作基准。
+			seed, err := migrationsFS.ReadFile("migrations/00117_fish_paint_seed.sql")
+			if err != nil {
+				return err
+			}
+			_, values, ok := strings.Cut(string(seed), "INSERT OR IGNORE INTO fish_paint(")
+			if !ok || !strings.Contains(string(body), "-- seed:00117") {
+				return fmt.Errorf("迁移 %s: 缺少内置鱼群数据", name)
+			}
+			body = []byte(strings.Replace(string(body), "-- seed:00117", "INSERT INTO original_paint("+values, 1))
+		}
 		if name == "migrations/00055_catch_tackle_cat.sql" {
 			// 该列可能已由早期分支编号建过（分支库曾用 00054 登记过同名列）。
 			// ALTER TABLE ADD COLUMN 不支持 IF NOT EXISTS，重复执行会报 duplicate

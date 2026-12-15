@@ -149,13 +149,12 @@ func (s *Server) filterQueryWater(ctx context.Context, loc string, g *fishQueryR
 		samples[ix*g.height+iz] = 1
 		found = true
 	}
-	if len(water) > 0 {
-		for _, c := range water {
-			if c.Depth > 0 {
-				mark((float64(c.GX)+0.5)*paint.CellM, (float64(c.GZ)+0.5)*paint.CellM)
-			}
+	for _, c := range water {
+		if c.Depth > 0 {
+			mark((float64(c.GX)+0.5)*paint.CellM, (float64(c.GZ)+0.5)*paint.CellM)
 		}
-	} else {
+	}
+	if !found {
 		rows, err := s.DB.ListFishPaint(ctx, loc)
 		if err != nil {
 			return err
@@ -165,8 +164,9 @@ func (s *Server) filterQueryWater(ctx context.Context, loc string, g *fishQueryR
 				continue
 			}
 			for _, pt := range p.FixedPoints {
-				if pt.Source == "catch_table" && pt.Active && !pt.Dormant && pt.XPresent && pt.ZPresent {
-					mark(pt.X, pt.Z)
+				// 切换热点开关不会重写 JSON 中的 Active，按当前开关和热点几何判断。
+				if x, z, ok := pt.CatchPosition(); ok && !pt.Dormant && pt.Radius > 0 {
+					mark(x, z)
 				}
 			}
 		}

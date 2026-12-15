@@ -775,3 +775,38 @@ func TestRecomputeGroupSharedClampsSharedRadius(t *testing.T) {
 		t.Fatalf("复制共享点半径应夹到地图半宽 8，实得 %+v", d.sharedPointWrites[1])
 	}
 }
+
+func TestCatchPointSaveKeepsOnlyUnmovedEvidence(t *testing.T) {
+	old := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20, Enabled: true, ZoneEnabled: true}
+	if err := json.Unmarshal([]byte(`[
+		{"source":"catch_table","x":1122.7315327143374,"z":999.9604037562412,"radius":16},
+		{"source":"catch_table","x":809.3,"z":341.3,"radius":16}
+	]`), &old.FixedPoints); err != nil {
+		t.Fatal(err)
+	}
+	old.NormalizeFixedPoints()
+	if old.FixedPoints[0].Z != 1000 {
+		t.Fatal("生产热点应继续按 0.1 米取整")
+	}
+	d := &testDeps{paintRows: []FishPaint{old}}
+	req := old
+	req.FixedPoints = nil
+	// 模拟旧编辑器保存：顺序变化，第一个点被拖动，第二个只调整半径和站位。
+	if err := json.Unmarshal([]byte(`[
+		{"source":"catch_table","x":142,"z":205,"radius":16},
+		{"source":"catch_table","x":1122.7,"z":1000,"radius":12,"px":99,"pz":101}
+	]`), &req.FixedPoints); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := NewService(d).SavePaint(t.Context(), &req, "test"); err != nil {
+		t.Fatal(err)
+	}
+	var saved []FixedPoint
+	if err := json.Unmarshal([]byte(req.FixedPointsJSON()), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 2 || saved[0].Source != "manual" || saved[1].Source != "catch_table" ||
+		saved[1].X != 1122.7315327143374 || saved[1].Z != 999.9604037562412 || saved[1].Radius != 12 || saved[1].PX != 99 || saved[1].PZ != 101 {
+		t.Fatalf("保存后落点来源或精度错误: %+v", saved)
+	}
+}

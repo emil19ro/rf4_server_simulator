@@ -147,7 +147,8 @@ func (sv *Service) ExportFishBundle(ctx context.Context, loc string) (map[string
 		Rows:       rows,
 		Boosts:     map[string]FishBoost{},
 	}
-	for _, p := range rows {
+	for i, p := range rows {
+		bundle.Rows[i].FixedPoints = p.persistedFixedPoints()
 		boost, source, ok := sv.Deps.FishBoostFor(ctx, loc, p.FishKey)
 		if ok && boost > 0 && !math.IsNaN(boost) && !math.IsInf(boost, 0) {
 			bundle.Boosts[p.FishKey] = FishBoost{Boost: boost, Source: source}
@@ -203,7 +204,7 @@ func (sv *Service) ExportWaterBundle(ctx context.Context, loc string) (map[strin
 }
 
 // ImportFishBundle 用导出的 JSON 覆盖当前地图的鱼群配置。
-// 文件的 loc 只作来源记录；实际写入目标恒为调用方传进来的当前地图。
+// 目标恒为调用方传入的地图。仅同图、同鱼种的已有渔获可以保留来源。
 func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, actor string) (map[string]any, error) {
 	if b == nil {
 		return nil, bad("参数错误：空配置")
@@ -221,10 +222,25 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 	if len(b.Rows) > maxBundleRows {
 		return nil, bad("鱼种条目超过上限 " + strconv.Itoa(maxBundleRows))
 	}
+	old := make(map[string][]FixedPoint)
+	if strings.TrimSpace(b.Loc) == loc {
+		rows, err := sv.Deps.ListFishPaint(ctx, loc)
+		if err != nil {
+			return nil, failed(err)
+		}
+		for _, row := range rows {
+			old[row.FishKey] = row.FixedPoints
+		}
+	}
 	limit := PaintWeightCap
 	seen := make(map[string]bool, len(b.Rows))
 	for i := range b.Rows {
 		p := &b.Rows[i]
+		previous := old[strings.TrimSpace(p.FishKey)]
+		if source := strings.TrimSpace(p.Loc); source != "" && source != loc {
+			previous = nil
+		}
+		reconcileCatchPositions(p.FixedPoints, previous)
 		p.Loc = loc
 		p.Enabled = true
 		p.NormalizeFixedPoints()

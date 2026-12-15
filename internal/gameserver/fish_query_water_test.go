@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -12,7 +13,68 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"rf4server/internal/ecology/paint"
+	"rf4server/internal/store"
 )
+
+// 整图导入走真实 SQLite 替换和查询，省略后台界面、审计与推送。
+type queryBundleDeps struct {
+	paint.Deps
+	db *store.DB
+}
+
+func (d queryBundleDeps) ListFishPaint(ctx context.Context, loc string) ([]paint.FishPaint, error) {
+	return d.db.ListFishPaint(ctx, loc)
+}
+func (d queryBundleDeps) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []paint.FishPaint, boosts map[string]paint.FishBoost, who string) error {
+	return d.db.ReplaceFishPaintLoc(ctx, loc, rows, boosts, who)
+}
+func (d queryBundleDeps) ListFishWaterCells(ctx context.Context, loc string) ([]paint.WaterCell, error) {
+	return d.db.ListFishWaterCells(ctx, loc)
+}
+func (queryBundleDeps) FishExists(context.Context, string) (bool, error)            { return true, nil }
+func (queryBundleDeps) MapHalfWidthM(context.Context, string) (float64, bool)       { return 0, false }
+func (queryBundleDeps) Audit(context.Context, string, string, string, string) error { return nil }
+func (queryBundleDeps) QueuePush(context.Context, string) error                     { return nil }
+
+func TestFishQueryWaterAfterBundleImport(t *testing.T) {
+	s, db := seedBaitWeightTest(t)
+	sv := paint.NewService(queryBundleDeps{db: db})
+	const loc = "rules-test"
+	for _, tc := range []struct {
+		name, source string
+		x            float64
+		wantWater    bool
+	}{
+		{"同图旧包取整", loc, 160, true},
+		{"同图手改", loc, 220, false},
+		{"跨图同坐标", "other", 159.96, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_paint(loc,fish_key,zone_enabled,zone_fixed_points_json)
+				VALUES(?, 'fixture', 1, '[{"source":"catch_table","x":159.96,"z":239.96,"radius":8}]')`, loc); err != nil {
+				t.Fatal(err)
+			}
+			b := paint.FishBundle{Format: paint.FishBundleFormat, Version: paint.BundleVersion, Loc: tc.source,
+				Rows: []paint.FishPaint{{FishKey: "fixture", Mode: "global", Weight: 10, ZoneEnabled: true,
+					FixedPoints: []paint.FixedPoint{{Source: "catch_table", X: tc.x, Z: 240, XPresent: true, ZPresent: true, Radius: 10}}}}}
+			if _, err := sv.ImportFishBundle(t.Context(), &b, loc, "test"); err != nil {
+				t.Fatal(err)
+			}
+			g, err := newFishQueryRegions(loc, fishQueryRegionScene{Size: 320}, time.Time{}, true, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := s.filterQueryWater(t.Context(), loc, g); err != nil {
+				t.Fatal(err)
+			}
+			if g.waterFiltered != tc.wantWater || tc.wantWater && (len(g.cells) != 1 || g.cells[0] != [2]float64{120, 200}) {
+				t.Fatalf("导入后水域筛选错误: filtered=%v, cells=%v", g.waterFiltered, g.cells)
+			}
+		})
+	}
+}
 
 func waterGridForTest(g *fishQueryRegions) *fishQueryWaterGrid {
 	return &fishQueryWaterGrid{Bounds: append([]float64(nil), g.worldBounds[:]...), MinX: g.minCellX, MinZ: g.minCellZ,
@@ -305,7 +367,20 @@ func TestFishQueryFallbackWaterSources(t *testing.T) {
 	if got := formatFishQueryReply("拟鲤", query()); !strings.Contains(got, "水域数据不足") || strings.Contains(got, "上限不含") {
 		t.Errorf("无水域依据时仍推荐位置: %s", got)
 	}
-	if _, err := db.SQL.Exec(`INSERT INTO fish_paint(loc,fish_key,enabled,zone_enabled,zone_fixed_points_json) VALUES('rules-test','fixture',1,1,'[{"active":true,"source":"catch_table","x":142,"z":205,"px":130,"pz":190},{"active":true,"source":"catch_table","x":-9000,"z":205},{"active":true,"source":"manual","x":490,"z":45}]')`); err != nil {
+	// 开关切换后持久化的 active 可能过期。只有第一个点具备有效的渔获落点和热点几何。
+	if _, err := db.SQL.Exec(`INSERT INTO fish_paint(loc,fish_key,enabled,zone_enabled,zone_fixed_points_json) VALUES
+		('rules-test','fixture',1,1,'[
+			{"active":false,"source":"catch_table","radius":8,"x":142,"z":205,"px":130,"pz":190},
+			{"active":true,"source":"catch_table","radius":8,"x":222,"z":205,"dormant":true},
+			{"active":true,"source":"catch_table","radius":0,"x":302,"z":205},
+			{"active":true,"source":"catch_table","radius":8,"x":-9000,"z":205},
+			{"active":true,"source":"catch_table","radius":8,"x":382},
+			{"source":"catch_table","radius":8,"x":null,"z":205},
+			{"source":"catch_table","radius":8,"x":142,"z":null},
+			{"active":true,"source":"manual","radius":8,"x":490,"z":45}
+		]'),
+		('rules-test','disabled',0,1,'[{"active":true,"source":"catch_table","radius":8,"x":462,"z":205}]'),
+		('rules-test','zone-off',1,0,'[{"active":true,"source":"catch_table","radius":8,"x":542,"z":205}]')`); err != nil {
 		t.Fatal(err)
 	}
 	check := func(x, z float64) {
@@ -321,7 +396,29 @@ func TestFishQueryFallbackWaterSources(t *testing.T) {
 		}
 	}
 	check(24, 40)
-	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth) VALUES('rules-test',51,36,'river',2),('rules-test',50,60,'pond',0)`); err != nil {
+	// 证据按未舍入的 X/Z 分格。显式的 0 合法，null 或缺轴则不算落点。
+	for _, tc := range []struct {
+		coords string
+		x, z   float64
+	}{
+		{`"x":159.96,"z":239.96`, 24, 40},
+		{`"x":0,"z":205`, 0, 40},
+		{`"x":142,"z":0`, 24, 0},
+		{`"x":142,"z":205`, 24, 40},
+	} {
+		raw := `[{"source":"catch_table","radius":8,` + tc.coords + `}]`
+		if _, err := db.SQL.Exec(`UPDATE fish_paint SET zone_fixed_points_json=? WHERE loc='rules-test' AND fish_key='fixture'`, raw); err != nil {
+			t.Fatal(err)
+		}
+		check(tc.x, tc.z)
+	}
+	// 深度为零或中心越界的标记不能阻止回退；存在有效标记后则只用标记。
+	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth) VALUES
+		('rules-test',50,60,'pond',0),('rules-test',-900,36,'river',2)`); err != nil {
+		t.Fatal(err)
+	}
+	check(24, 40)
+	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth) VALUES('rules-test',51,36,'river',2)`); err != nil {
 		t.Fatal(err)
 	}
 	check(80, 56)

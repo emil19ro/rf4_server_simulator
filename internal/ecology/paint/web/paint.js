@@ -735,7 +735,10 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
       const dx = round1(wx) - p.wx, dz = round1(wz) - p.wz;
       for (const i of ids) {
         const q = S.editPoints[i];
-        if (q) { q.wx = round1(q.wx + dx); q.wz = round1(q.wz + dz); }
+        if (!q) continue;
+        const x = round1(q.wx + dx), z = round1(q.wz + dz);
+        if (q.source === 'catch_table' && (x !== q.wx || z !== q.wz)) q.source = 'manual';
+        q.wx = x; q.wz = z;
       }
     }
     drawActive();

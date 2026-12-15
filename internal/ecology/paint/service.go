@@ -586,6 +586,31 @@ func (sv *Service) warnHotspotWater(ctx context.Context, p *FishPaint) []string 
 	return []string{"热点中心落在已涂水域之外（不影响保存）: " + formatPoints(outside)}
 }
 
+// 编辑器只传 0.1 米精度的热点中心。按位置匹配旧记录，不能按数组下标匹配，
+// 因为删除、重排和批量拖动都会改变下标。半径和玩家站位不影响渔获来源。
+func reconcileCatchPositions(points, old []FixedPoint) {
+	positions := make(map[[2]float64][][2]float64)
+	for _, fp := range old {
+		if x, z, ok := fp.CatchPosition(); ok {
+			key := [2]float64{roundCoord(x), roundCoord(z)}
+			positions[key] = append(positions[key], [2]float64{x, z})
+		}
+	}
+	for i := range points {
+		fp := &points[i]
+		if strings.TrimSpace(fp.Source) != "catch_table" {
+			continue
+		}
+		key := [2]float64{roundCoord(fp.X), roundCoord(fp.Z)}
+		matches := positions[key]
+		if len(matches) == 0 || !fp.XPresent || !fp.ZPresent {
+			fp.Source, fp.catchXZ = "manual", nil
+			continue
+		}
+		fp.catchXZ, positions[key] = &matches[0], matches[1:]
+	}
+}
+
 // SavePaint 保存一条鱼的鱼群设置，并按分组规则同步同科鱼的活跃区模式与固定点位。
 // 除落库外还做三件兼容期保护：
 //  1. 水深活动带/偏爱水深为空时回填库内旧值，全新鱼按本图活跃水层换算默认值；
@@ -605,6 +630,11 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 		return nil, nil, bad("未知鱼种: " + p.FishKey)
 	}
 	old := sv.findPaint(ctx, p.Loc, p.FishKey)
+	var previous []FixedPoint
+	if old != nil {
+		previous = old.FixedPoints
+	}
+	reconcileCatchPositions(p.FixedPoints, previous)
 	var warnings []SaveWarning
 	// 水纹全图查询一次，供本鱼预算归一与两次同科重算共用（海图 94830 格，避免逐成员重查）。
 	cells, cellsErr := sv.Deps.ListFishWaterCells(ctx, p.Loc)
@@ -1165,6 +1195,7 @@ func (sv *Service) SetFixedPoints(ctx context.Context, loc, fishKey string, poin
 	}
 	// 显式标记本次提供了固定点字段（哪怕 accepted 为空）：store 见到它不再用
 	// 库内旧点回填，空数组才能真正清空热点几何。
+	reconcileCatchPositions(accepted, p.FixedPoints)
 	p.FixedPoints = accepted
 	p.FixedPointsProvided = true
 	p.NormalizeFixedPoints()

@@ -97,10 +97,12 @@ type FixedPoint struct {
 	// 不用 omitempty：0 是合法世界坐标，省掉会让读取方拿到 undefined 误回退格中心。
 	X float64 `json:"x"`
 	Z float64 `json:"z"`
-	// XPresent/ZPresent 记录原始 JSON 里是否带 x/z 字段，仅用于区分
+	// XPresent/ZPresent 记录原始 JSON 里是否带非空的 x/z 数值，用于区分
 	// 「显式写的 0」与「旧数据缺坐标」。不参与序列化、不落库。
 	XPresent bool `json:"-"`
 	ZPresent bool `json:"-"`
+	// 渔获证据使用记录时的原始落点。X/Z 仍按生产热点的 0.1 米精度归一。
+	catchXZ *[2]float64
 	// PX/PZ 是算出这个落饵点的玩家站位（世界米），缺省时省略。
 	PX float64 `json:"px,omitempty"`
 	PZ float64 `json:"pz,omitempty"`
@@ -110,22 +112,36 @@ type FixedPoint struct {
 	Dormant bool `json:"dormant,omitempty"`
 }
 
-// UnmarshalJSON 在常规解析之外记录 x/z 字段是否出现：0 是合法坐标，
-// 必须能区分「显式写了 0」与「旧数据压根没有 x/z」。别名类型避免递归调用本方法。
+// UnmarshalJSON 通过指针区分合法的零坐标与缺失、null。别名类型避免递归。
 func (fp *FixedPoint) UnmarshalJSON(data []byte) error {
 	type plain FixedPoint
-	var p plain
+	var p struct {
+		plain
+		X *float64 `json:"x"`
+		Z *float64 `json:"z"`
+	}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return err
 	}
-	*fp = FixedPoint(p)
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return err
+	*fp = FixedPoint(p.plain)
+	if p.X != nil {
+		fp.X, fp.XPresent = *p.X, true
 	}
-	_, fp.XPresent = fields["x"]
-	_, fp.ZPresent = fields["z"]
+	if p.Z != nil {
+		fp.Z, fp.ZPresent = *p.Z, true
+	}
 	return nil
+}
+
+// CatchPosition 只返回有明确数值的渔获落点，不把回推的格心当作实测坐标。
+func (fp FixedPoint) CatchPosition() (x, z float64, ok bool) {
+	if fp.Source != "catch_table" || !fp.XPresent || !fp.ZPresent {
+		return 0, 0, false
+	}
+	if fp.catchXZ != nil {
+		return fp.catchXZ[0], fp.catchXZ[1], true
+	}
+	return fp.X, fp.Z, true
 }
 
 // FishBoost 是随鱼群配置导出的单鱼热点倍率。
@@ -208,6 +224,10 @@ func (p *FishPaint) NormalizeFixedPoints() {
 	}
 	out := make([]FixedPoint, 0, len(p.FixedPoints))
 	for _, fp := range p.FixedPoints {
+		fp.Source = strings.TrimSpace(fp.Source)
+		if fp.Source == "catch_table" && fp.catchXZ == nil && fp.XPresent && fp.ZPresent {
+			fp.catchXZ = &[2]float64{fp.X, fp.Z}
+		}
 		// 只在字段确实缺失时逐轴回推，0 是合法坐标不能被搬走。
 		if !fp.XPresent && fp.X == 0 {
 			fp.X = (float64(fp.GX) + 0.5) * CellM
@@ -222,7 +242,6 @@ func (p *FishPaint) NormalizeFixedPoints() {
 		fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
 		fp.GX = int(math.Floor(fp.X / CellM))
 		fp.GZ = int(math.Floor(fp.Z / CellM))
-		fp.Source = strings.TrimSpace(fp.Source)
 		switch fp.Shape {
 		case "lure", "round":
 		default:
@@ -281,12 +300,23 @@ func (p *FishPaint) DedupFixedPoints(preserve ...map[string]int) {
 	p.FixedPoints = out
 }
 
+// persistedFixedPoints 给数据库和整图文件还原渔获原值，不改变编辑器及生产热点几何。
+func (p FishPaint) persistedFixedPoints() []FixedPoint {
+	points := append([]FixedPoint{}, p.FixedPoints...)
+	for i := range points {
+		fp := &points[i]
+		if x, z, ok := fp.CatchPosition(); ok && roundCoord(x) == roundCoord(fp.X) && roundCoord(z) == roundCoord(fp.Z) {
+			fp.X, fp.Z = x, z
+		} else if fp.Source == "catch_table" {
+			fp.Source = "manual" // 缺轴的历史点在归一后也不能成为新证据
+		}
+	}
+	return points
+}
+
 // FixedPointsJSON 供落库使用；空返回 "[]" 以便读侧区分「没存过」与「明确为空」。
 func (p FishPaint) FixedPointsJSON() string {
-	if len(p.FixedPoints) == 0 {
-		return "[]"
-	}
-	b, _ := json.Marshal(p.FixedPoints)
+	b, _ := json.Marshal(p.persistedFixedPoints())
 	return string(b)
 }
 
