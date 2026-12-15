@@ -19,7 +19,7 @@ OFCL 仓库 Release/Preview
         ↓
 rf4ss 的 build-release.sh / build-preview.sh
         │  通过 OFCL_RELEASE_TOKEN 下载上面的包
-        │  解压并把 bin/launcher.exe、bin/join.exe、bin/join-config-key.exe
+        │  解压并把 bin/launcher.exe、bin/RF4 开源版启动器.exe、bin/join-config-key.exe
         │  嵌进服务端 stage
         ↓
 rf4_server_simulator-<version>-windows-amd64.zip   ← 用户下载这个
@@ -42,7 +42,7 @@ rf4ss 仓库，不要手工把两个仓库的文件混在一个目录里发出�
 
 | 事项 | OFCL | rf4ss |
 | --- | --- | --- |
-| `launcher.exe` / `join.exe` / `join-config-key.exe` | 构建 | 只嵌入 |
+| `launcher.exe` / `RF4 开源版启动器.exe` / `join-config-key.exe` | 构建 | 只嵌入 |
 | 服务端程序（`seed`/`gameserver`/`gateway`/`admin`） | 不构建 | 构建 |
 | `bin/join.json` 与 `certs/join-config.key` 的生成 | 不生成 | 生成 |
 | 数据迁移保护 | 冷启动前备份 `data/`，库损坏时清理旁路、重试并回滚；调用 `seed.exe` 执行迁移 | 实现迁移与静态导入 |
@@ -60,7 +60,7 @@ rf4ss 仓库，不要手工把两个仓库的文件混在一个目录里发出�
 ```text
 rf4_server_simulator-<version>-windows-amd64/
 ├── 启动服务器.cmd              ← 服务端入口，启动 bin\launcher.exe
-├── 加入服务器.cmd              ← 玩家入口，启动 bin\join.exe
+├── 加入服务器.cmd              ← 玩家入口，启动 bin\RF4 开源版启动器.exe
 ├── 快速开始.txt                ← 面向用户的操作指引（含红线）
 ├── 发布说明.md                 ← 本版本的发布说明
 ├── config.yaml                 ← 发布流水线由 config.example.yaml 派生（发布必需）
@@ -81,7 +81,7 @@ rf4_server_simulator-<version>-windows-amd64/
 │   ├── gateway.exe             ← 登录 + 实时连接（443 / 9341）
 │   ├── admin.exe               ← 管理后台
 │   ├── launcher.exe            ← OFCL：进程监督 + 控制中心(9500)
-│   ├── join.exe                ← OFCL：登录并启动游戏
+│   ├── RF4 开源版启动器.exe                ← OFCL：登录并启动游戏
 │   ├── join-config-key.exe     ← OFCL：从私钥导出配置公钥
 │   └── join.json               ← 本机服务端可信配置（发布时生成，不要改）
 ├── certs/
@@ -118,8 +118,8 @@ rf4_server_simulator-<version>-windows-amd64/
 | `bin/join.json` | `tools/stage_ofcl_package.py`（由上面私钥推出公钥） | **必须有** | **禁止** |
 | `data/` 及 `-wal`/`-shm`、`data/backups/` | `seed`、各进程与 launcher 数据保护 | **不能有**（脚本只拒 `rf4server.db`/`*.db-wal`/`*.db-shm`，`backups/` 需人工确认） | **禁止**（玩家存档、账号与迁移快照） |
 | `logs/` | 各进程启动后自建 | **不能有**（脚本不检查，人工确认） | **禁止**（含本机路径与报错细节） |
-| `bin/.rf4-join/` | `join.exe` 运行时缓存 | **不能有** | **禁止** |
-| `%LOCALAPPDATA%\rf4-join\` | `join.exe` 登录凭据（`login.bin`、证书缓存） | 不在包内 | 与本机用户绑定，不随包 |
+| `bin/.rf4-join/` | `RF4 开源版启动器.exe` 运行时缓存 | **不能有** | **禁止** |
+| `%LOCALAPPDATA%\rf4-join\` | `RF4 开源版启动器.exe` 登录凭据（`login.bin`、证书缓存） | 不在包内 | 与本机用户绑定，不随包 |
 
 一句话：**官方流水线产物可以整包转发；你自己启动过、改过任何配置或密钥的目录，
 只能自己留着。**
@@ -134,7 +134,7 @@ rf4_server_simulator-<version>-windows-amd64/
 
 正确做法是分发官方 Release 产物，不要分发自己跑过的目录——**这是唯一可靠的防线**。
 
-`join.exe` 的登录令牌与证书只写本机用户缓存（主落点为
+`RF4 开源版启动器.exe` 的登录令牌与证书只写本机用户缓存（主落点为
 `%LOCALAPPDATA%\rf4-join\`），凭据目录候选**不包含** `exe/.rf4-join`。启动时会
 清理旧版残留在可执行文件目录里的登录凭据，OFCL 打包脚本也会在打包前后清
 `.rf4-join`。这层防护降低误分发风险，但不改变下面的红线：运行过的完整目录仍然
@@ -276,7 +276,7 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 [ ] 包内没有 data/（含 backups/）、没有 logs/、没有 bin/.rf4-join/
 [ ] 包内没有 rf4server.db / *.db-wal / *.db-shm（脚本会拒，但有则先查为什么）
 [ ] bin/ 下服务端程序（seed/gameserver/gateway/admin）齐全
-[ ] 包内没有 OFCL 的 launcher.exe/join.exe/join-config-key.exe 之外多余的客户端工具
+[ ] 包内没有 OFCL 的 launcher.exe/RF4 开源版启动器.exe/join-config-key.exe 之外多余的客户端工具
 [ ] 快速开始.txt 存在且包含红线章节
 [ ] server_data/static.sqlite3 是本版本自带的
 [ ] version.json 的版本与 git tag / 通道一致

@@ -12,7 +12,8 @@ import sys
 import zipfile
 
 
-OFCL_FILES = ("launcher.exe", "join.exe", "join-config-key.exe")
+JOIN_EXE = "RF4 开源版启动器.exe"
+OFCL_FILES = ("launcher.exe", JOIN_EXE, "join-config-key.exe")
 OPTIONAL_DOCS = {
     "README.md": "README-OFCL.md",
     "LICENSE": "LICENSE-OFCL",
@@ -29,6 +30,9 @@ def _member_for(zf, name):
         if not member.endswith(("/", "\\"))
         and PurePosixPath(member.replace("\\", "/")).parts[-2:] == suffix.parts
     ]
+    # Older OFCL releases used join.exe. Always stage the current filename.
+    if not matches and name == JOIN_EXE:
+        return _member_for(zf, "join.exe")
     if len(matches) != 1:
         raise ValueError(f"OFCL package must contain exactly one bin/{name}")
     return matches[0]
@@ -198,19 +202,17 @@ def _write_json(path, value):
 
 def join_entrypoint_bytes():
     return (
-        b"@echo off\r\n"
-        b"setlocal\r\n"
-        b"chcp 65001 >nul\r\n"
-        b'cd /d "%~dp0"\r\n'
-        b'if not exist "bin\\join.exe" (\r\n'
-        b"  echo [\xe9\x94\x99\xe8\xaf\xaf] \xe6\x89\xbe\xe4\xb8\x8d\xe5\x88\xb0 bin\\join.exe"
-        b"\xef\xbc\x8c\xe8\xaf\xb7\xe7\xa1\xae\xe8\xae\xa4\xe5\xb7\xb2\xe5\xae\x8c\xe6\x95\xb4"
-        b"\xe8\xa7\xa3\xe5\x8e\x8b Windows \xe5\x8f\x91\xe5\xb8\x83\xe5\x8c\x85\xe3\x80\x82\r\n"
-        b"  pause\r\n"
-        b"  exit /b 1\r\n"
-        b")\r\n"
-        b'start "" "bin\\join.exe"\r\n'
-    )
+        "@echo off\r\n"
+        "setlocal\r\n"
+        "chcp 65001 >nul\r\n"
+        'cd /d "%~dp0"\r\n'
+        f'if not exist "bin\\{JOIN_EXE}" (\r\n'
+        f"  echo [错误] 找不到 bin\\{JOIN_EXE}，请确认已完整解压 Windows 发布包。\r\n"
+        "  pause\r\n"
+        "  exit /b 1\r\n"
+        ")\r\n"
+        f'start "" "bin\\{JOIN_EXE}"\r\n'
+    ).encode("utf-8")
 
 
 def stage(package, target):

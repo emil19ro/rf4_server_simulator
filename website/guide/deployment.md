@@ -15,7 +15,7 @@ description: Windows、Docker 与源码部署
 2. 完整解压，不要直接在压缩包内运行。
 3. 阅读包内 `快速开始.txt`；它是该版本唯一的新手操作顺序。
 4. 运行 `启动服务器.cmd` 或 `bin\launcher.exe`，打开 `http://127.0.0.1:9500/` 并等待服务就绪。
-5. 运行 `加入服务器.cmd` 或 `bin\join.exe` 登录并启动游戏。本地默认使用 `127.0.0.1:443` 和 `player` / `player123`。
+5. 运行 `加入服务器.cmd` 或 `bin\RF4 开源版启动器.exe` 登录并启动游戏。本地默认使用 `127.0.0.1:443` 和 `player` / `player123`。
 
 ## Docker Compose
 

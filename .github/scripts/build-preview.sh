@@ -180,7 +180,7 @@ if find "${STAGE}" -type f \( -name 'rf4server.db' -o -name '*.db-wal' -o -name 
   exit 1
 fi
 
-(cd "${DIST}" && zip -qr "${ASSET_NAME}" "${PACKAGE_NAME}")
+(cd "${DIST}" && python3 -m zipfile -c "${ASSET_NAME}" "${PACKAGE_NAME}")
 ASSET_SHA256="$(sha256sum "${ASSET_PATH}" | awk '{print $1}')"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then

@@ -13,7 +13,7 @@ Choose the Windows bundle for normal play, Docker for an isolated runtime, or a 
 2. Extract the full archive.
 3. Read the included `快速开始.txt`; it is the authoritative first-run sequence for that package.
 4. Run `启动服务器.cmd` or `bin\launcher.exe`, open `http://127.0.0.1:9500/`, and wait for the services to become ready.
-5. Run `加入服务器.cmd` or `bin\join.exe` to sign in and launch the game. Local play defaults to `127.0.0.1:443` with `player` / `player123`.
+5. Run `加入服务器.cmd` or `bin\RF4 开源版启动器.exe` to sign in and launch the game. Local play defaults to `127.0.0.1:443` with `player` / `player123`.
 
 ## Docker Compose
 

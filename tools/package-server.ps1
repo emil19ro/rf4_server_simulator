@@ -223,7 +223,7 @@ if ($OFCLZip) {
     }
     & python (Join-Path $root 'tools\stage_ofcl_package.py') $ofclFull $OutDir
     if ($LASTEXITCODE -ne 0) { Fail "embed OFCL failed (exit $LASTEXITCODE)" }
-    Write-OK 'OFCL client embedded (launcher.exe / join.exe / join-config-key.exe / bin\join.json)'
+    Write-OK 'OFCL client embedded (launcher.exe / RF4 开源版启动器.exe / join-config-key.exe / bin\join.json)'
 }
 
 # ---- 可选打包 ----

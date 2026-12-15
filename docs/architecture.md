@@ -77,4 +77,4 @@ internal/admin                      管理 API + 内嵌 SPA
 docs/                               部署、实现、玩法与开发资料
 ```
 
-完整发布包中的 `bin/launcher.exe`、`bin/join.exe` 和 `bin/join-config-key.exe` 来自 OFCL Release/Preview，不在本仓库维护第二份源码。
+完整发布包中的 `bin/launcher.exe`、`bin/RF4 开源版启动器.exe` 和 `bin/join-config-key.exe` 来自 OFCL Release/Preview，不在本仓库维护第二份源码。

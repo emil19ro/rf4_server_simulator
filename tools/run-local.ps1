@@ -16,13 +16,13 @@
 #
 # 为什么需要这一步：两个仓库各自只产出一半，单独拿任何一个都跑不起来。
 #   - 本仓库 build.ps1 只产 seed/gameserver/gateway/admin，没有 launcher.exe；
-#   - OFCL 只产 launcher.exe/join.exe/join-config-key.exe，没有服务端；
+#   - OFCL 只产 launcher.exe/RF4 开源版启动器.exe/join-config-key.exe，没有服务端；
 #   - 官方发布包就是「把 OFCL 包嵌进 rf4ss 包」（tools/stage_ofcl_package.py），
 #     本脚本复用同一条装配路径与同一个布局，不另造一套。
 #
 # 产物布局（与官方完整包一致）：
 #   <OutDir>\bin\seed.exe gameserver.exe gateway.exe admin.exe
-#   <OutDir>\bin\launcher.exe join.exe join-config-key.exe join.json
+#   <OutDir>\bin\launcher.exe RF4 开源版启动器.exe join-config-key.exe join.json
 #   <OutDir>\config.yaml data\ logs\ server_data\ certs\join-config.key
 #
 # 装完之后运行 <OutDir>\bin\launcher.exe，或本脚本加 -Run。
@@ -113,7 +113,7 @@ if ($NoBuild) { $packageArgs += '-NoBuild' }
 if ($LASTEXITCODE -ne 0) { Fail '装配失败' }
 
 foreach ($rel in @('bin\seed.exe', 'bin\gameserver.exe', 'bin\gateway.exe', 'bin\admin.exe',
-                   'bin\launcher.exe', 'bin\join.exe', 'server_data\static.sqlite3')) {
+                   'bin\launcher.exe', 'bin\RF4 开源版启动器.exe', 'server_data\static.sqlite3')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutDir $rel))) { Fail "装配结果缺少 $rel" }
 }
 Write-OK '布局正确（服务端和客户端都在 bin\）'
@@ -199,7 +199,7 @@ if ($PortOffset -ne 0) {
 Write-Host "    http://127.0.0.1:$panelPort" -ForegroundColor Gray
 Write-Host ''
 Write-Host '  加入服务器（首次需要管理员权限改 hosts 和装证书）：' -ForegroundColor Gray
-Write-Host "    $OutDir\bin\join.exe" -ForegroundColor Gray
+Write-Host "    $OutDir\bin\RF4 开源版启动器.exe" -ForegroundColor Gray
 Write-Host ''
 Write-Host '  管理后台：admin / admin123（改 config.yaml 的 admin.* 生效）' -ForegroundColor Gray
 Write-Host ''

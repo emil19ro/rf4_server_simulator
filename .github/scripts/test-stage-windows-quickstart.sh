@@ -44,7 +44,7 @@ check_case() {
   grep -Fq "发布包必需，勿删" "${quickstart}"
   grep -Fq "不要分享 data" "${quickstart}"
   grep -Fq "先复制再启动新版" "${quickstart}"
-  grep -Fq "bin\join.exe" "${quickstart}"
+  grep -Fq "bin\RF4 开源版启动器.exe" "${quickstart}"
   grep -Fq "http://127.0.0.1:9500/admin/" "${quickstart}"
   grep -Fq "rf4_x64.exe" "${quickstart}"
   grep -Fq 'if not exist "bin\launcher.exe"' "${launcher_cmd}"

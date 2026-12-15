@@ -33,7 +33,7 @@ The standard Windows bundle starts and supervises:
 3. `gateway` handles login, realtime sessions, frames, encryption, and keepalive.
 4. `admin` provides the administration API and embedded interface.
 
-The local control center defaults to `http://127.0.0.1:9500/`. After the services are ready, use `加入服务器.cmd` (`bin\join.exe`) to sign in and launch the game; `启动服务器.cmd` only manages the server and admin interface.
+The local control center defaults to `http://127.0.0.1:9500/`. After the services are ready, use `加入服务器.cmd` (`bin\RF4 开源版启动器.exe`) to sign in and launch the game; `启动服务器.cmd` only manages the server and admin interface.
 
 ## Continue reading
 

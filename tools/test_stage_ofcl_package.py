@@ -40,21 +40,21 @@ EXPECTED_JOIN_ENTRYPOINT = (
     "setlocal\r\n"
     "chcp 65001 >nul\r\n"
     'cd /d "%~dp0"\r\n'
-    'if not exist "bin\\join.exe" (\r\n'
-    "  echo [错误] 找不到 bin\\join.exe，请确认已完整解压 Windows 发布包。\r\n"
+    'if not exist "bin\\RF4 开源版启动器.exe" (\r\n'
+    "  echo [错误] 找不到 bin\\RF4 开源版启动器.exe，请确认已完整解压 Windows 发布包。\r\n"
     "  pause\r\n"
     "  exit /b 1\r\n"
     ")\r\n"
-    'start "" "bin\\join.exe"\r\n'
+    'start "" "bin\\RF4 开源版启动器.exe"\r\n'
 ).encode("utf-8")
 
 
-def make_package(path, root="OFCL-preview", separator="/"):
+def make_package(path, root="OFCL-preview", separator="/", join_name="RF4 开源版启动器.exe"):
     prefix = f"{root}{separator}" if root else ""
     with zipfile.ZipFile(path, "w") as archive:
         for name, body in {
             "launcher.exe": b"launcher",
-            "join.exe": b"join",
+            join_name: b"join",
             "join-config-key.exe": b"join-key",
         }.items():
             archive.writestr(f"{prefix}bin{separator}{name}", body)
@@ -66,6 +66,18 @@ def make_package(path, root="OFCL-preview", separator="/"):
 
 
 class StageOFCLPackageTest(unittest.TestCase):
+    def test_legacy_join_is_renamed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp) / "old.zip"
+            target = Path(tmp) / "server"
+            make_package(package, join_name="join.exe")
+            stage(package, target)
+            self.assertEqual((target / "bin" / "RF4 开源版启动器.exe").read_bytes(), b"join")
+            self.assertFalse((target / "bin" / "join.exe").exists())
+            manifest = json.loads((target / "ofcl-package.json").read_text(encoding="utf-8"))
+            self.assertIn("bin/RF4 开源版启动器.exe", manifest["entrypoints"])
+            self.assertNotIn("bin/join.exe", manifest["entrypoints"])
+
     def test_stages_client_and_trust_material(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -80,7 +92,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=False):
                 stage(package, target)
 
-            for name in ("launcher.exe", "join.exe", "join-config-key.exe"):
+            for name in ("launcher.exe", "RF4 开源版启动器.exe", "join-config-key.exe"):
                 self.assertTrue((target / "bin" / name).is_file())
             self.assertTrue((target / "bin" / "join.json").is_file())
             self.assertTrue((target / "certs" / "join-config.key").is_file())
@@ -135,7 +147,7 @@ class StageOFCLPackageTest(unittest.TestCase):
             root = Path(tmp)
             package = root / "broken.zip"
             with zipfile.ZipFile(package, "w") as archive:
-                archive.writestr("OFCL-preview/bin/join.exe", b"join")
+                archive.writestr("OFCL-preview/bin/RF4 开源版启动器.exe", b"join")
 
             with self.assertRaisesRegex(ValueError, "launcher.exe"):
                 stage(package, root / "server")
@@ -207,7 +219,7 @@ class KeyDerivationBranchTest(unittest.TestCase):
                 base64.b64encode(_ed25519_public_from_seed(seed)).decode("ascii"),
             )
             # 客户端文件照常嵌入，无 openssl 不影响布局。
-            for name in ("launcher.exe", "join.exe", "join-config-key.exe"):
+            for name in ("launcher.exe", "RF4 开源版启动器.exe", "join-config-key.exe"):
                 self.assertTrue((target / "bin" / name).is_file())
 
     def test_pure_python_path_is_stable_across_reruns(self):
