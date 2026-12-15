@@ -5,8 +5,6 @@ import (
 	"math"
 	"net/http"
 	"sort"
-	"strconv"
-	"strings"
 	"time"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -177,181 +175,43 @@ func hotspotBestBait(fishName, dietJSON string, allBaits []baitCatalogEntry, ev 
 // handleHotspotCatchExpect GET /api/fish/hotspot-catch-expect?loc=&gx=&gz=&fish_key=[&bait=]
 // fish_key 与 bait 至少给一个：传鱼种走鱼种视角，否则按鱼饵视角（可用 bait 覆盖）。
 func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request) {
-	loc := strings.TrimSpace(r.URL.Query().Get("loc"))
-	fishKey := strings.TrimSpace(r.URL.Query().Get("fish_key"))
-	baitID := strings.TrimSpace(r.URL.Query().Get("bait"))
-	gx, e1 := strconv.Atoi(r.URL.Query().Get("gx"))
-	gz, e2 := strconv.Atoi(r.URL.Query().Get("gz"))
-	if loc == "" || e1 != nil || e2 != nil || (fishKey == "" && baitID == "") {
-		httpError(w, 400, "参数错误：需要 loc、gx、gz，以及 fish_key 或 bait 之一")
+	q, msg := parseFishPointQuery(r.URL.Query(), pointCatchExpect)
+	if msg != "" {
+		httpError(w, 400, msg)
 		return
 	}
+	gx, gz, fishKey, baitID := q.gx, q.gz, q.fishKey, q.baitID
 	view := "bait"
 	if fishKey != "" {
 		view = "fish"
 	}
-	if gx < -paint.FishCellAbsMax || gx > paint.FishCellAbsMax || gz < -paint.FishCellAbsMax || gz > paint.FishCellAbsMax {
-		httpError(w, 400, "格子坐标超出合理范围")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
 	defer cancel()
 
-	tunables, _ := s.db.TunableList(ctx)
-	zoneOn := strings.TrimSpace(tunables["fish_active_zone_enabled"]) == "1"
-	ecologyOn := strings.TrimSpace(tunables["fish_ecology_enabled"]) == "1"
-	denomFloor := 0.0
-	if strings.TrimSpace(tunables["bait_first_denom_floor_enabled"]) == "1" {
-		denomFloor = baitDropClamp(baitDropFloat(tunables["bait_first_denom_floor"], 124), 1, 100000)
-	}
-
-	roster, err := s.db.LocRoster(ctx, loc)
-	if err != nil || len(roster) == 0 {
+	point := s.loadFishPointContext(ctx, q)
+	if point == nil {
 		httpError(w, 500, "读取本图鱼种名册失败")
 		return
 	}
-	names := map[string]string{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,COALESCE(fish_zh,'') FROM loc_wiki_fish WHERE loc=?`, loc); e == nil {
-		for rows.Next() {
-			var k, n string
-			if rows.Scan(&k, &n) == nil {
-				names[k] = n
-			}
-		}
-		rows.Close()
-	}
-	paints := map[string]paint.FishPaint{}
-	if all, e := s.db.ListFishPaint(ctx, loc); e == nil {
-		for _, p := range all {
-			paints[p.FishKey] = p
-		}
-	}
-	overrides, _ := s.db.FishWeightOverrides(ctx, loc)
-	ecology := map[string]baitDropEcology{}
-	if rows, e := s.db.SQL.QueryContext(ctx,
-		`SELECT fish_key,COALESCE(diet_json,'{}'),COALESCE(diel_curve,''),COALESCE(diel_mask,0),COALESCE(enabled,0) FROM fish_ecology`); e == nil {
-		for rows.Next() {
-			var key, diet, curve string
-			var mask int64
-			var enabled int
-			if rows.Scan(&key, &diet, &curve, &mask, &enabled) == nil {
-				ecology[key] = baitDropEcology{enabled: enabled == 1, dietJSON: diet, dielCurve: curve, dielMask: mask}
-			}
-		}
-		rows.Close()
-	}
-	boostByFish := s.ecologyPaintBoosts(ctx, loc, tunables["fish_hotspot_boost_base"])
-	// 水纹整表只查一次：热点预算与查询格水深共用同一份结果。
-	water, waterErr := s.db.ListFishWaterCells(ctx, loc)
-
-	// 逐格独立计算：查询格就是目标格，不再挪到「最近的热点格」。
-	// 该格是否命中某鱼的热点/活动区直接决定底权重与零和因子，点不同格结果不同。
+	tunables, roster, names, ecology := point.tunables, point.roster, point.names, point.ecology
 	cell := [2]int{gx, gz}
 	x, z, exactPoint := fishInfoDropPoint(r, gx, gz)
-	depth, depthKnown := 0.0, false
-	if waterErr == nil {
-		for _, c := range water {
-			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = c.Depth, c.Depth > 0
-				break
-			}
-		}
-	}
-
-	// 每条鱼在本点的热点折算因子与底权重（不含昼夜），逐小时只需再乘昼夜系数。
-	type expectBase struct {
-		weight float64 // 本格基准权重（手涂后、热点前），只作分子
-		factor float64 // 热点零和折算因子
-	}
-	bases := map[string]expectBase{}
-	denomKeys := make([]string, 0, len(roster))
-	denomWts := make([]float64, 0, len(roster))
+	weights, denomBase := point.computeWeights(x, z)
+	bases := make(map[string]fishPointWeight, len(weights))
 	zoneCells, hotspotFishCount := 0, 0
 	cellInHotspot, cellFactor := false, 1.0
-	for _, rr := range roster {
-		key := rr.FishKey
-		base := rr.Catches
-		if ov, ok := overrides[key]; ok {
-			if ov.Enabled && ov.Weight > 0 {
-				base = ov.Weight
-			} else {
-				base = 0
-			}
+	for _, row := range weights {
+		bases[row.key] = row
+		if row.inHotspot {
+			hotspotFishCount++
 		}
-		p, hasPaint := paints[key]
-		if hasPaint {
-			if pw := paint.WeightAt(p, depthKnown, depth); pw >= 0 {
-				base = pw
-			}
+		if row.key == fishKey && row.hotspotApplied {
+			zoneCells = activeHotspotCount(point.paints[row.key])
+			cellInHotspot, cellFactor = row.inHotspot, row.factor
 		}
-		if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
-			continue
-		}
-		// 分母基准取手涂后的基准权重，不进热点折算，与判鱼共用同一求和函数。
-		denomKeys = append(denomKeys, key)
-		denomWts = append(denomWts, base)
-		factor := 1.0
-		if zoneOn && hasPaint && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
-			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
-			boost := boostByFish[key]
-			if boost <= 0 {
-				boost = diagnosticBoostFallback(p)
-			}
-			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
-				inHot := fishInfoHotspotHit(p, x, z)
-				if inHot {
-					factor = hf
-					hotspotFishCount++
-				} else {
-					factor = cf
-				}
-				if key == fishKey {
-					zoneCells = activeHotspotCount(p)
-					cellInHotspot, cellFactor = inHot, factor
-				}
-			}
-		}
-		bases[key] = expectBase{weight: base, factor: factor}
 	}
 
-	// 证据/官服占比与鱼情浮框同口径。
-	evidence := map[string][]baitDropEvidence{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,bait_id,tier,evidence FROM companion_bait_fish`); e == nil {
-		for rows.Next() {
-			var fish, bait string
-			var tier, ev int
-			if rows.Scan(&fish, &bait, &tier, &ev) == nil {
-				evidence[fish] = append(evidence[fish], baitDropEvidence{bait: bait, tier: tier, ev: ev})
-			}
-		}
-		rows.Close()
-	}
-	official := map[string]map[string]float64{}
-	if rows, e := s.db.SQL.QueryContext(ctx,
-		`SELECT fish_key,bait_id,COUNT(*) FROM rf4records_catch WHERE fish_key<>'' AND bait_id<>'' GROUP BY fish_key,bait_id`); e == nil {
-		for rows.Next() {
-			var fish, bait string
-			var n float64
-			if rows.Scan(&fish, &bait, &n) == nil {
-				if official[fish] == nil {
-					official[fish] = map[string]float64{}
-				}
-				official[fish][gameserver.ExportedCanonicalBaitID(bait)] = n
-			}
-		}
-		rows.Close()
-	}
-	for _, byBait := range official {
-		total := 0.0
-		for _, n := range byBait {
-			total += n
-		}
-		if total > 0 {
-			for bait := range byBait {
-				byBait[bait] = byBait[bait] / total * 100
-			}
-		}
-	}
+	evidence, official, _ := s.loadBaitEvidence(ctx)
 
 	fishName := names[fishKey]
 	if fishName == "" {
@@ -462,10 +322,10 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		res.HotspotCount = hotspotFishCount
 		res.CellInHotspot = hotspotFishCount > 0
 	}
-	if p, ok := paints[fishKey]; ok && view == "fish" {
-		total, hotSum, minCold := fishInfoHotspotBudget(p, water)
+	if p, ok := point.paints[fishKey]; ok && view == "fish" {
+		total, hotSum, minCold := fishInfoHotspotBudget(p, point.water)
 		if hotSum > 0 && total > hotSum {
-			configured := boostByFish[fishKey]
+			configured := point.boostByFish[fishKey]
 			if configured <= 0 {
 				configured = diagnosticBoostFallback(p)
 			}
@@ -509,16 +369,6 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 	accumulate := func(vs map[string]hotspotExpectVerdict, targetKey string) (day, night hotspotCatchSegment) {
 		for hour := 0; hour < 24; hour++ {
 			unix := gameserver.ExportedWorldUnixForHour(hour)
-			// 分母与判鱼共用同一求和函数：手涂后在场鱼基准权重直接相加；
-			// 昼夜只在分子按 dielOf 作用一次，热点折算也只在分子。
-			dielOf := func(key string) float64 {
-				if !ecologyOn {
-					return 1
-				}
-				row := ecology[key]
-				return gameserver.ExportedFishDielWeight(key, int64(hour), row.dielCurve, row.dielMask)
-			}
-			denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
 			cands := make([]hotspotExpectCandidate, 0, len(roster))
 			for _, rr := range roster {
 				key := rr.FishKey
@@ -526,8 +376,8 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				if !ok {
 					continue
 				}
-				w := b.weight * b.factor * dielOf(key)
-				if !(w > 0) || math.IsNaN(w) || math.IsInf(w, 0) {
+				w := point.realWeight(b, int64(hour))
+				if w <= 0 {
 					continue
 				}
 				v := vs[key]
@@ -536,7 +386,7 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 				}
 				cands = append(cands, hotspotExpectCandidate{key: key, share: w * v.strength, tier: v.tier})
 			}
-			denom := baitDropDenom(denomBase, denomFloor)
+			denom := baitDropDenom(denomBase, point.denomFloor)
 			if !(denom > 0) || len(cands) == 0 {
 				continue
 			}

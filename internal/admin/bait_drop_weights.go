@@ -232,204 +232,25 @@ func baitDropEvaluate(fishName string, cand baitCatalogEntry, ev []baitDropEvide
 // bait 留空表示「点位鱼情」视角：不做食性过滤，返回本格全部在场鱼及真实权重
 // （tier=4、TierName=在场鱼、Weight=真实权重、Share=该鱼在分母中的占比）。
 func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
-	loc := strings.TrimSpace(r.URL.Query().Get("loc"))
-	baitID := strings.TrimSpace(r.URL.Query().Get("bait"))
-	gx, err1 := strconv.Atoi(r.URL.Query().Get("gx"))
-	gz, err2 := strconv.Atoi(r.URL.Query().Get("gz"))
+	q, msg := parseFishPointQuery(r.URL.Query(), pointBaitDrop)
+	if msg != "" {
+		httpError(w, 400, msg)
+		return
+	}
+	loc, gx, gz, baitID := q.loc, q.gx, q.gz, q.baitID
 	cat, _ := strconv.ParseInt(r.URL.Query().Get("cat"), 10, 64)
 	sub, _ := strconv.ParseInt(r.URL.Query().Get("sub"), 10, 64)
-	if loc == "" || err1 != nil || err2 != nil {
-		httpError(w, 400, "参数错误：需要 loc、gx、gz")
-		return
-	}
-	if gx < -paint.FishCellAbsMax || gx > paint.FishCellAbsMax || gz < -paint.FishCellAbsMax || gz > paint.FishCellAbsMax {
-		httpError(w, 400, "格子坐标超出合理范围")
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
 
-	tunables, _ := s.db.TunableList(ctx)
-	denomFloor := 0.0
-	if strings.TrimSpace(tunables["bait_first_denom_floor_enabled"]) == "1" {
-		denomFloor = baitDropClamp(baitDropFloat(tunables["bait_first_denom_floor"], 124), 1, 100000)
-	}
-	zoneOn := strings.TrimSpace(tunables["fish_active_zone_enabled"]) == "1"
-	ecologyOn := strings.TrimSpace(tunables["fish_ecology_enabled"]) == "1"
-	hour := gameserver.ExportedWorldHour(time.Now().Unix())
-
-	roster, err := s.db.LocRoster(ctx, loc)
-	if err != nil || len(roster) == 0 {
+	point := s.loadFishPointContext(ctx, q)
+	if point == nil {
 		httpError(w, 500, "读取本图鱼种名册失败")
 		return
 	}
-	names := map[string]string{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,COALESCE(fish_zh,'') FROM loc_wiki_fish WHERE loc=?`, loc); e == nil {
-		for rows.Next() {
-			var k, n string
-			if rows.Scan(&k, &n) == nil {
-				names[k] = n
-			}
-		}
-		rows.Close()
-	}
-
-	paints := map[string]paint.FishPaint{}
-	if all, e := s.db.ListFishPaint(ctx, loc); e == nil {
-		for _, p := range all {
-			paints[p.FishKey] = p
-		}
-	}
-	overrides, _ := s.db.FishWeightOverrides(ctx, loc)
-
-	// 落点水深只取编辑器手涂格；没涂水域的图按深度未知处理（全域鱼不受影响）。
-	depth := 0.0
-	depthKnown := false
-	if water, e := s.db.ListFishWaterCells(ctx, loc); e == nil {
-		for _, c := range water {
-			if c.GX == gx && c.GZ == gz {
-				depth, depthKnown = c.Depth, c.Depth > 0
-				break
-			}
-		}
-	}
-
-	ecology := map[string]baitDropEcology{}
-	if rows, e := s.db.SQL.QueryContext(ctx,
-		`SELECT fish_key,COALESCE(diet_json,'{}'),COALESCE(diel_curve,''),COALESCE(diel_mask,0),COALESCE(enabled,0) FROM fish_ecology`); e == nil {
-		for rows.Next() {
-			var key, diet, curve string
-			var mask int64
-			var enabled int
-			if rows.Scan(&key, &diet, &curve, &mask, &enabled) == nil {
-				ecology[key] = baitDropEcology{enabled: enabled == 1, dietJSON: diet, dielCurve: curve, dielMask: mask}
-			}
-		}
-		rows.Close()
-	}
-
-	// 聚团强度真源按 (水域,鱼种) 读；默认行按全局基础值÷昼夜四项和。
-	boostByFish := s.ecologyPaintBoosts(ctx, loc, tunables["fish_hotspot_boost_base"])
-	// 水纹整表只查一次：落点水深与热点预算共用同一份结果。
-	water, _ := s.db.ListFishWaterCells(ctx, loc)
-
-	// 生态化权重链（与判鱼 bait_first_roll.go 同序）：
-	//   点位基础权重（roster/override/paint）→ 激活热点（固定点几何）零和聚团 → 环境咬钩意愿。
-	// suppress / inhibit / 污染池已废弃。
 	x, z, exactPoint := fishInfoDropPoint(r, gx, gz)
-	// denomBase 为本格在场鱼基础权重之和（手涂后、热点前），与判鱼共用同一求和函数。
-	dielOf := func(key string) float64 {
-		if !ecologyOn {
-			return 1
-		}
-		row := ecology[key]
-		return gameserver.ExportedFishDielWeight(key, hour, row.dielCurve, row.dielMask)
-	}
-	denomKeys := make([]string, 0, len(roster))
-	denomWts := make([]float64, 0, len(roster))
-	// 三档权重口径：baseW 纸面；hotW = baseW × 热点因子；realW = hotW × 昼夜。
-	baseWeights := make(map[string]float64, len(roster))
-	hotWeights := make(map[string]float64, len(roster))
-	realWeights := make(map[string]float64, len(roster))
-	hotspotFactor := map[string]float64{}
-	hotspotActive := map[string]bool{}
-	for _, r := range roster {
-		key := r.FishKey
-		baseW := r.Catches
-		if ov, ok := overrides[key]; ok {
-			if ov.Enabled && ov.Weight > 0 {
-				baseW = ov.Weight
-			} else {
-				baseW = 0
-			}
-		}
-		p, hasPaint := paints[key]
-		if hasPaint {
-			if pw := paint.WeightAt(p, depthKnown, depth); pw >= 0 {
-				baseW = pw
-			}
-		}
-		if baseW <= 0 || math.IsNaN(baseW) || math.IsInf(baseW, 0) {
-			continue
-		}
-
-		// 热点零和折算：口径与判鱼一致——面积预算 + 落点是否在激活固定点内。
-		if zoneOn && hasPaint && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
-			total, hotSum, minCold := fishInfoHotspotBudget(p, water)
-			boost := boostByFish[key]
-			if boost <= 0 {
-				boost = diagnosticBoostFallback(p)
-			}
-			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
-				// 「热点区」标记只表示当前落点真的命中这条鱼的激活热点，
-				// 不能拿「这条鱼配了热点」冒充——否则点地图上任何位置都全鱼带标记。
-				inHot := fishInfoHotspotHit(p, x, z)
-				if inHot {
-					hotspotFactor[key] = hf
-				} else {
-					hotspotFactor[key] = cf
-				}
-				hotspotActive[key] = inHot
-			}
-		}
-		// 分母收在场鱼的基准权重（热点前），与判鱼 baitFirstPointDenominator 同源；
-		// 热点零和只进分子 realW，p>1 由抽鱼链 clamp 兜底，不靠放大分母压占比例。
-		denomKeys = append(denomKeys, key)
-		denomWts = append(denomWts, baseW)
-		hotW := baseW
-		if f, ok := hotspotFactor[key]; ok {
-			hotW = baseW * f
-		}
-		realW := hotW * dielOf(key)
-		baseWeights[key] = baseW
-		hotWeights[key] = hotW
-		if realW > 0 && !math.IsNaN(realW) && !math.IsInf(realW, 0) {
-			realWeights[key] = realW
-		}
-	}
-	denomBase := gameserver.ExportedBaitFirstDenomSum(denomKeys, denomWts)
-
-	// companion 证据与官服渔获占比共同决定好/中/差档，顺序与 baitFirstTier 一致。
-	evidence := map[string][]baitDropEvidence{}
-	if rows, e := s.db.SQL.QueryContext(ctx, `SELECT fish_key,bait_id,tier,evidence FROM companion_bait_fish`); e == nil {
-		for rows.Next() {
-			var fish, bait string
-			var tier, ev int
-			if rows.Scan(&fish, &bait, &tier, &ev) == nil {
-				evidence[fish] = append(evidence[fish], baitDropEvidence{bait: bait, tier: tier, ev: ev})
-			}
-		}
-		rows.Close()
-	}
-	official := map[string]map[string]float64{}
-	if rows, e := s.db.SQL.QueryContext(ctx,
-		`SELECT fish_key,bait_id,COUNT(*) FROM rf4records_catch WHERE fish_key<>'' AND bait_id<>'' GROUP BY fish_key,bait_id`); e == nil {
-		for rows.Next() {
-			var fish, bait string
-			var n float64
-			if rows.Scan(&fish, &bait, &n) == nil {
-				if official[fish] == nil {
-					official[fish] = map[string]float64{}
-				}
-				official[fish][gameserver.ExportedCanonicalBaitID(bait)] = n
-			}
-		}
-		rows.Close()
-	}
-	// 占比分母用该鱼全部有效纪录，避免只按返回行归一化。
-	totals := map[string]float64{}
-	for fish, byBait := range official {
-		total := 0.0
-		for _, n := range byBait {
-			total += n
-		}
-		if total > 0 {
-			for bait := range byBait {
-				byBait[bait] = byBait[bait] / total * 100
-			}
-		}
-		totals[fish] = total
-	}
+	weights, denomBase := point.computeWeights(x, z)
+	evidence, official, _ := s.loadBaitEvidence(ctx)
 
 	allBaits, _ := s.loadBaitCatalog(ctx)
 	candidates := make([]baitCatalogEntry, 0, 1)
@@ -477,29 +298,23 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	rows := make([]baitDropWeightRow, 0, len(roster))
+	rows := make([]baitDropWeightRow, 0, len(weights))
 	presentWeight := 0.0 // 点位上所有会出现的鱼的真实权重合计（含不吃这款饵的鱼）
-	for _, r := range roster {
-		key := r.FishKey
-		// 真实权重已在上面算好（热点 × 昼夜）；这里只再叠食性强度。
-		realW, exists := realWeights[key]
-		if !exists {
-			continue
-		}
-		eco := ecology[key]
-		active := hotspotActive[key]
-		baseW := baseWeights[key]
-		hotW := hotWeights[key]
+	for _, row := range weights {
+		key := row.key
+		realW := row.realW
 		if realW <= 0 {
 			continue
 		}
+		eco := point.ecology[key]
+		active, baseW, hotW := row.inHotspot, row.baseW, row.hotW
 		// 分母取样在食性判定之前：鱼都在场，不吃饵的鱼也要撑大分母。
 		presentWeight += realW
 
 		// 未选饵的点位鱼情：直接给真实权重，不做食性过滤。
 		if baitID == "" {
 			rows = append(rows, baitDropWeightRow{
-				FishKey: key, FishName: names[key], Tier: 4, TierName: "在场鱼",
+				FishKey: key, FishName: point.names[key], Tier: 4, TierName: "在场鱼",
 				BaseWeight: baseW, HotspotWeight: hotW, RealWeight: realW, Weight: realW,
 				Active: active, Reason: "本格在场鱼（未选饵）",
 			})
@@ -510,7 +325,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 		carnivore := gameserver.ExportedCarnivoreByDiet(eco.dietJSON)
 		for _, cand := range candidates {
 			tier, strength, reason := baitDropEvaluate(
-				names[key], cand, evidence[key], official[key], eco.dietJSON, carnivore)
+				point.names[key], cand, evidence[key], official[key], eco.dietJSON, carnivore)
 			effective := realW
 			if tier == baitDropTierBlocked || strength <= 0 {
 				effective = 0
@@ -523,7 +338,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		rows = append(rows, baitDropWeightRow{
-			FishKey: key, FishName: names[key], Tier: bestTier, TierName: baitDropTierName(bestTier),
+			FishKey: key, FishName: point.names[key], Tier: bestTier, TierName: baitDropTierName(bestTier),
 			BaseWeight: baseW, HotspotWeight: hotW, RealWeight: bestWeight, Weight: bestWeight,
 			Active: active, Reason: bestReason,
 		})
@@ -537,7 +352,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 			totalWeight += row.Weight
 		}
 	}
-	denom := baitDropDenom(denomBase, denomFloor)
+	denom := baitDropDenom(denomBase, point.denomFloor)
 	if denom > 0 {
 		for i := range rows {
 			rows[i].Share = rows[i].Weight / denom * 100
@@ -556,8 +371,8 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "wx": x, "wz": z, "point_source": fishInfoPointSource(exactPoint),
 		"bait": baitID, "bait_name": baitName,
-		"hour": hour, "zone_on": zoneOn,
-		"denom_floor": denomFloor, "denom": denom, "denom_base": denomBase,
+		"hour": point.hour, "zone_on": point.zoneOn,
+		"denom_floor": point.denomFloor, "denom": denom, "denom_base": denomBase,
 		"present_weight": presentWeight, "total_weight": totalWeight,
 		"rows": rows,
 	})
