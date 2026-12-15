@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"bytes"
 	"fmt"
 	"strings"
 	"testing"
@@ -85,6 +86,61 @@ func TestTelescopicRetrieveReloadsBaitBeforeNextCast(t *testing.T) {
 	}
 }
 
+func TestBottomBaitRemovalRefreshesEmptyHook(t *testing.T) {
+	for _, nibble := range []bool{false, true} {
+		t.Run(fmt.Sprintf("nibble=%t", nibble), func(t *testing.T) {
+			s, _ := newRigTestServer(t)
+			sess, peer := newTunnelProbe(t, s)
+			rod := baitTestRod(t, s)
+			hook := mountHookForBaitTest(t, s, rod, 0)
+			_, bait := baitTestMount(t, s, rod, "worm_01", 1, 350)
+			st := s.selectFishingRod(sess.Userid, rod)
+			st.mu.Lock()
+			st.CastActive, st.InWater, st.RigType = true, true, 12
+			st.mu.Unlock()
+			fish := &RolledFish{FishGUID: newFishGUID(), HookGUID: hook, BaitsKnown: true, BaitGUIDs: bait}
+			consume := s.consumeHookedBait
+			if nibble {
+				consume = s.consumeNibbleBait
+			}
+			if err := consume(sess, fish, rod); err != nil {
+				t.Fatal(err)
+			}
+			checkEmpty := func(tree *proto.Value) {
+				t.Helper()
+				comps := rigCompsOf(tree.Field(5).Val)
+				if _, _, ok := rigCompKeyForGUID(comps, hook); !ok || len(rigCompKeysOfCategory(comps, catBait)) != 0 {
+					t.Fatalf("底钓竿应保留钩并清空饵位: %+v", comps)
+				}
+			}
+			// 水中掉饵时先解除竿对旧饵的引用，再移除对应子物品。
+			empty := awaitRodModelPush(t, peer, rod, 0)
+			checkEmpty(empty)
+			removed := awaitPushEnvelope(t, peer)
+			if removed.Main != 4 || removed.Sub != 21 {
+				t.Fatalf("缺少旧饵移除推送，收到 %d/%d", removed.Main, removed.Sub)
+			}
+			want, err := proto.EncodeValue(proto.Args524(proto.GuidArr([]string{bait})), sess.Table())
+			if err != nil || !bytes.Equal(removed.Body, want) {
+				t.Fatalf("4/21 应只移除旧饵 %s: %x, %v", bait, removed.Body, err)
+			}
+
+			// 没有库存补挂，收竿后仍需让 HUD 接受最新的空钩快照。
+			retrieve := &Ctx{Sess: sess, Main: 14, Sub: 4, Log: logging.Discard()}
+			if body, ok := hFishingEnd(retrieve); !ok || len(body) == 0 {
+				t.Fatal("空竿收回失败")
+			}
+			if len(retrieve.afterResponse) == 0 {
+				t.Fatal("缺少收竿回包后的空钩刷新")
+			}
+			for _, callback := range retrieve.afterResponse {
+				callback()
+			}
+			checkEmpty(awaitRodModelPush(t, peer, rod, treeCreatedVersion(t, empty)))
+		})
+	}
+}
+
 func TestRetrievePushesReplacementBaitAndRod(t *testing.T) {
 	s, db := newRigTestServer(t)
 	rodGUID := baitTestRod(t, s)
@@ -143,14 +199,28 @@ func TestRetrievePushesReplacementBaitAndRod(t *testing.T) {
 		if !strings.Contains(guids, rod.GUID) || !strings.Contains(guids, groups[0].baitGUIDs[0]) {
 			t.Fatalf("replacement push omitted rod or bait: %s", guids)
 		}
+		last := tree.Items[len(tree.Items)-1]
+		if last.Class != "cnolibojkao" || last.Fields[fieldIdxByCS(last.Class, csGUID)].GuidHex() != rod.GUID {
+			t.Fatal("应先同步补挂的饵实例，最后更新引用它的竿")
+		}
+		mounted := groups[0].baitGUIDs[0]
+		if _, _, ok := rigCompKeyForGUID(rigCompsOf(last.Field(5).Val), mounted); !ok {
+			t.Fatal("竿树未引用新挂载的饵")
+		}
 		var sourceTree *proto.Value
+		var sawMounted bool
 		for _, item := range tree.Items {
 			if item.Kind == proto.KindObj && item.Class == before.WireClass {
-				if guid := item.Field(fieldIdxByCS(before.WireClass, csGUID)); guid.Hex == source {
+				switch item.Field(fieldIdxByCS(before.WireClass, csGUID)).Hex {
+				case source:
 					sourceTree = item
-					break
+				case mounted:
+					sawMounted = true
 				}
 			}
+		}
+		if !sawMounted {
+			t.Fatal("补挂推送缺少新饵实例")
 		}
 		if sourceTree == nil {
 			t.Fatal("replacement push omitted source stack")

@@ -707,9 +707,16 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	if gearGUID != "" {
 		if change, rerr := s.reloadBaitForCast(cctx, uid, gearGUID); rerr != nil {
 			ctx.Log.Warn("收竿后补饵失败", "rod", shortGUID(gearGUID), "err", rerr)
-		} else if len(change.Updated) > 0 || len(change.Removed) > 0 {
-			sess := ctx.Sess
-			ctx.AfterResponse(func() { sess.pushBaitChange(change) })
+		} else {
+			if len(change.Updated) > 0 || len(change.Removed) > 0 {
+				sess := ctx.Sess
+				ctx.AfterResponse(func() { sess.pushBaitChange(change) })
+			}
+			// 水中扣饵的竿树可能已被客户端缓存。没有备用饵时也要在
+			// 收竿后发更高版本的实际钓组，让 HUD 清掉旧饵图标。
+			if change.unfilledHook && !containsGUID(change.Updated, gearGUID) {
+				s.pushRodModelRefresh(ctx, gearGUID)
+			}
 		}
 	}
 	return body, true

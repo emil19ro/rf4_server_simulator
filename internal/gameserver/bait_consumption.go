@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -14,8 +15,9 @@ import (
 )
 
 type baitChange struct {
-	Updated []string `json:"updated,omitempty"`
-	Removed []string `json:"removed,omitempty"`
+	unfilledHook bool     // 补挂时有有效空饵位但库存不足；只供收竿后刷新，不写扣饵回执。
+	Updated      []string `json:"updated,omitempty"`
+	Removed      []string `json:"removed,omitempty"`
 	// Groundbait 是本次入水被消耗的窝料/食笼/PVA 份数，用于把它们记进落点格子。
 	Groundbait []groundbaitUse `json:"groundbait,omitempty"`
 }
@@ -774,6 +776,15 @@ func (s *Session) pushBaitChange(change baitChange) {
 	s.Push4_22ItemGUIDs(change.Updated)
 }
 
+// pushHookBaitChange 先让客户端从竿的 f5 解除旧饵引用，再删除饵实例。
+// 补挂来源堆的删除再新增仍由 pushBaitChange 处理，顺序与这里相反。
+func (s *Session) pushHookBaitChange(change baitChange) {
+	s.Push4_22ItemGUIDs(change.Updated)
+	if len(change.Removed) > 0 {
+		s.Push4_21(change.Removed)
+	}
+}
+
 func (s *Server) pushBaitedFish(sess *Session, f *RolledFish, rod string, rigType int64) bool {
 	hook := f.HookGUID
 	if hook == "" {
@@ -795,7 +806,7 @@ func (s *Server) consumeHookedBait(sess *Session, f *RolledFish, rod string) err
 	if err != nil {
 		return err
 	}
-	sess.pushBaitChange(change)
+	sess.pushHookBaitChange(change)
 	return nil
 }
 
@@ -810,7 +821,7 @@ func (s *Server) consumeNibbleBait(sess *Session, f *RolledFish, rod string) err
 	if err != nil {
 		return err
 	}
-	sess.pushBaitChange(change)
+	sess.pushHookBaitChange(change)
 	return nil
 }
 
@@ -968,6 +979,7 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 		if err != nil {
 			return out, err
 		}
+		refilled := false
 		for _, guid := range candidates {
 			row, err := s.DB.GetItemByGUID(ctx, guid)
 			if err != nil {
@@ -994,6 +1006,7 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 				return out, err
 			}
 			out.Updated = append(out.Updated, rod, guid, result.MountedGUID)
+			refilled = true
 			// 客户端只按「新增/移除」更新背包计数，直接推同 guid 的数量变化会被忽略，
 			// 表现为钩上补了饵但背包数量不变。先移除来源栈再随更新段重新加入，
 			// 强制客户端丢弃本地旧栈并采用新数量（与船票租用状态的刷新方式一致）。
@@ -1003,6 +1016,14 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 			out.Removed = append(out.Removed, result.RemovedGUIDs...)
 			break
 		}
+		if !refilled {
+			out.unfilledHook = true
+		}
+	}
+	// 先下发所有新饵实例，再让竿引用它们。多钩和同时补窝料时竿只发一次。
+	if containsGUID(out.Updated, rod) {
+		out.Updated = slices.DeleteFunc(out.Updated, func(g string) bool { return g == rod })
+		out.Updated = append(out.Updated, rod)
 	}
 	return out, nil
 }
