@@ -710,9 +710,9 @@ const (
 	groundbaitAffUnavailable
 )
 
-// groundbaitAffKey 是逐鱼种亲和的缓存键：同一锅食性向量对同一条鱼的契合度
-// 与天气无关，一次判鱼里每格每鱼种只算一次。
+// 逐图查询会复用缓存，同一鱼种在不同水域可能有不同的图鉴名和覆盖。
 type groundbaitAffKey struct {
+	loc     string
 	dietSig string
 	fishKey string
 }
@@ -778,7 +778,7 @@ func (s *Server) groundbaitAffinityFallback(st groundbaitSpotState, fishKey stri
 // cachedGroundbaitAffinity 在一次判鱼会话里复用「这锅料 x 这条鱼」的契合度。
 func (s *Server) cachedGroundbaitAffinity(ctx context.Context, c fishRollContext,
 	dietSig string, diet map[string]float64, fishKey string) (groundbaitAffinityRow, int) {
-	key := groundbaitAffKey{dietSig: dietSig, fishKey: fishKey}
+	key := groundbaitAffKey{loc: c.loc, dietSig: dietSig, fishKey: fishKey}
 	cache := rollCache(c)
 	if cache != nil {
 		cache.mu.Lock()
@@ -820,26 +820,40 @@ func (s *Server) groundbaitAffinityNow(ctx context.Context, c fishRollContext,
 
 // groundbaitRuleVote 攻略吃饵表这一票：这条鱼在攻略里接受哪些食性族，以及
 // 攻略到底有没有收录它（没收录就不能只凭生态表判它是掠食者）。
-// 同一来源先用生态档案名，再用全局名。全局名的覆盖也优先于档案名的内置规则。
+// 覆盖与钩饵一样按本湖图鉴名选取，内置食谱仍优先用生态档案名。
 func (s *Server) groundbaitRuleVote(ctx context.Context, c fishRollContext, fishKey string) (map[string]bool, bool) {
-	names := make([]string, 0, 2)
-	source := groundbaitFishName(fishKey)
-	if source != "" {
-		names = append(names, source)
+	var overrides map[string]baitOverrideEntry
+	if s.tunableF("fish_bait_rules_enabled", 0) == 1 {
+		overrides = s.baitOverrides(ctx)
 	}
-	if roster, ok := s.cachedFishNames(ctx, c); ok {
-		if global := roster.global[fishKey]; global != "" && global != source {
-			names = append(names, global)
+	source := groundbaitFishName(fishKey)
+	// 没有覆盖且档案名已命中时，不必为每次判鱼加载整份名册。
+	if len(overrides) == 0 {
+		if rule, ok := lookupFishBaitRule(source); ok {
+			return groundbaitAcceptedFamilies(rule), true
 		}
 	}
-	if len(names) == 0 {
-		return nil, false
+
+	overrideName, global := source, ""
+	if names, ok := s.cachedFishNames(ctx, c); ok {
+		global = names.global[fishKey]
+		if len(overrides) > 0 {
+			statLoc := s.cachedResolveStatLoc(ctx, c, c.loc)
+			if name := names.at(statLoc, fishKey); name != "" {
+				overrideName = name
+			}
+		}
 	}
-	if rule, _, ok := s.lookupOverrideOrBuiltinRule(ctx, names, names); ok {
+	if rule, _, ok := lookupOverrideOrBuiltinRule(overrides, overrideName, source); ok {
 		return groundbaitAcceptedFamilies(rule), true
 	}
+	if global != "" && global != source {
+		if rule, ok := lookupFishBaitRule(global); ok {
+			return groundbaitAcceptedFamilies(rule), true
+		}
+	}
 	// 严格清单只补窝料的食性票，不受钩饵 bait_exact_only 开关影响。
-	for _, name := range names {
+	for _, name := range []string{source, global} {
 		if rule, ok := lookupStrictFishBaitRule(name); ok {
 			return groundbaitAcceptedFamilies(rule), true
 		}
