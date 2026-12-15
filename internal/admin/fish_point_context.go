@@ -57,20 +57,20 @@ func parseFishPointQuery(values url.Values, endpoint fishPointEndpoint) (fishPoi
 }
 
 type fishPointContext struct {
-	tunables          map[string]string
-	denomFloor        float64
-	zoneOn, ecologyOn bool
-	forecast          bool
-	hour              int64
-	roster            []*store.FishRosterRow
-	names             map[string]string
-	paints            map[string]paint.FishPaint
-	overrides         map[string]store.FishWeightOverride
-	depth             float64
-	depthKnown        bool
-	ecology           map[string]baitDropEcology
-	boostByFish       map[string]float64
-	water             []paint.WaterCell
+	tunables    map[string]string
+	denomFloor  float64
+	ecologyOn   bool
+	forecast    bool
+	hour        int64
+	roster      []*store.FishRosterRow
+	names       map[string]string
+	paints      map[string]paint.FishPaint
+	overrides   map[string]store.FishWeightOverride
+	depth       float64
+	depthKnown  bool
+	ecology     map[string]baitDropEcology
+	boostByFish map[string]float64
+	water       []paint.WaterCell
 }
 
 // 只有名册读取失败或为空时返回 nil。其余数据沿用各自的缺省值。
@@ -80,7 +80,6 @@ func (s *Server) loadFishPointContext(ctx context.Context, q fishPointQuery) *fi
 	enabled := gameserver.ExportedTunableFloat(tunables["bait_first_denom_floor_enabled"], 0) == 1
 	raw := gameserver.ExportedTunableFloat(tunables["bait_first_denom_floor"], 124)
 	denomFloor := baitfirst.ResolveDenomFloor(enabled, raw)
-	zoneOn := strings.TrimSpace(tunables["fish_active_zone_enabled"]) == "1"
 	ecologyOn := strings.TrimSpace(tunables["fish_ecology_enabled"]) == "1"
 	forecast := q.endpoint == pointCatchExpect
 	var hour int64
@@ -140,7 +139,7 @@ func (s *Server) loadFishPointContext(ctx context.Context, q fishPointQuery) *fi
 		depth, depthKnown = fishPointDepth(water, q.gx, q.gz)
 	}
 	return &fishPointContext{
-		tunables: tunables, denomFloor: denomFloor, zoneOn: zoneOn, ecologyOn: ecologyOn,
+		tunables: tunables, denomFloor: denomFloor, ecologyOn: ecologyOn,
 		forecast: forecast, hour: hour,
 		roster: roster, names: names, paints: paints, overrides: overrides,
 		depth: depth, depthKnown: depthKnown, ecology: ecology, boostByFish: boostByFish, water: water,
@@ -198,11 +197,11 @@ func (pt *fishPointContext) computeWeights(x, z float64) ([]fishPointWeight, flo
 			continue
 		}
 		row := fishPointWeight{key: key, baseW: baseW, factor: 1}
-		if pt.zoneOn && hasPaint && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
+		if hasPaint && p.Enabled && p.ZoneEnabled && paint.ActiveHotspotArea(p.EffectiveHotspots()) > 0 {
 			total, hotSum, minCold := fishInfoHotspotBudget(p, pt.water)
 			boost := pt.boostByFish[key]
 			if boost <= 0 {
-				boost = diagnosticBoostFallback(p)
+				boost = diagnosticBoostFallback(p, pt.tunables["fish_hotspot_boost_base"], pt.ecology[key].dielCurve)
 			}
 			if hf, cf, active := baitfirst.ClusterRedistributeWithFloor(total, hotSum, minCold, boost); active {
 				row.hotspotApplied = true

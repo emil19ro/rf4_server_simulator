@@ -3,6 +3,7 @@ package gameserver
 import (
 	"context"
 	"math"
+	"time"
 
 	"rf4server/internal/ecology/baitfirst"
 	"rf4server/internal/ecology/paint"
@@ -46,6 +47,16 @@ func hotspotHitXY(p paint.FishPaint, wx, wz float64) bool {
 	return false
 }
 
+// hotspotActivityWithWater 用已取好的水域格算活动区口径，不查库。
+func hotspotActivityWithWater(p paint.FishPaint, water []paint.WaterCell) hotspotActivity {
+	w := float64(p.Weight)
+	return hotspotActivity{
+		total:   w * paint.FishActivityArea(&p, water),
+		hot:     w * paint.ActiveHotspotArea(p.EffectiveHotspots()),
+		minCold: w,
+	}
+}
+
 // hotspotActivityOf 用面积口径算活动区权重和 S、热点权重和 Sh、非热点最低权重 minCold：
 //   - S = 基础权重 × 活动区面积（深度带/全域下水域格面积）；
 //   - Sh = 基础权重 × 激活热点几何并集面积（含同科临时点）；
@@ -53,16 +64,86 @@ func hotspotHitXY(p paint.FishPaint, wx, wz float64) bool {
 //
 // 与后台诊断 fishInfoHotspotBudget 逐字同口径，避免判鱼与展示分叉。
 func (s *Server) hotspotActivityOf(ctx context.Context, loc string, p paint.FishPaint) hotspotActivity {
-	w := float64(p.Weight)
-	var water []paint.WaterCell
-	if s.DB != nil {
-		water, _ = s.DB.ListFishWaterCells(ctx, loc)
+	water, err := s.fishWaterFor(ctx, loc)
+	if err != nil {
+		water = nil
 	}
-	return hotspotActivity{
-		total:   w * paint.FishActivityArea(&p, water),
-		hot:     w * paint.ActiveHotspotArea(p.EffectiveHotspots()),
-		minCold: w,
+	return hotspotActivityWithWater(p, water)
+}
+
+const fishWaterCacheTTL = fishPaintCacheTTL
+
+// fishWaterFor 按水域取水域格（TTL 缓存，与 fishPaint 缓存同生命周期），
+// 避免逐鱼、逐候选点重复扫描整张地图；与 fishPaint 缓存一起失效。
+// 读库失败返回 error，由调用方整轮跳过热点折算（不把失败当作空水域）。
+func (s *Server) fishWaterFor(ctx context.Context, loc string) ([]paint.WaterCell, error) {
+	if s.DB == nil || loc == "" {
+		return nil, nil
 	}
+	s.fishWaterMu.RLock()
+	if s.fishWaterCache != nil && time.Since(s.fishWaterAt) < fishWaterCacheTTL {
+		if w, ok := s.fishWaterCache[loc]; ok {
+			s.fishWaterMu.RUnlock()
+			return w, nil
+		}
+	}
+	s.fishWaterMu.RUnlock()
+
+	s.fishWaterMu.Lock()
+	defer s.fishWaterMu.Unlock()
+	if s.fishWaterCache == nil || time.Since(s.fishWaterAt) >= fishWaterCacheTTL {
+		s.fishWaterCache = make(map[string][]paint.WaterCell)
+		s.fishWaterAt = time.Now()
+	}
+	if w, ok := s.fishWaterCache[loc]; ok {
+		return w, nil
+	}
+	w, err := s.DB.ListFishWaterCells(ctx, loc)
+	if err != nil {
+		return nil, err
+	}
+	s.fishWaterCache[loc] = w
+	return w, nil
+}
+
+// hotspotActivityFor 取（或算一次）指定鱼的活动区口径缓存：水域与活动区面积都随
+// fishPaint 缓存同生命周期失效，同一轮判鱼/同一查询的多次重试不再重复扫描整图。
+func (s *Server) hotspotActivityFor(loc, key string, p paint.FishPaint, water []paint.WaterCell) hotspotActivity {
+	s.fishHotspotMu.RLock()
+	if s.fishHotspotAct != nil && time.Since(s.fishHotspotAt) < fishWaterCacheTTL {
+		if m := s.fishHotspotAct[loc]; m != nil {
+			if a, ok := m[key]; ok {
+				s.fishHotspotMu.RUnlock()
+				return a
+			}
+		}
+	}
+	s.fishHotspotMu.RUnlock()
+
+	act := hotspotActivityWithWater(p, water)
+	s.fishHotspotMu.Lock()
+	if s.fishHotspotAct == nil || time.Since(s.fishHotspotAt) >= fishWaterCacheTTL {
+		s.fishHotspotAct = make(map[string]map[string]hotspotActivity)
+		s.fishHotspotAt = time.Now()
+	}
+	if s.fishHotspotAct[loc] == nil {
+		s.fishHotspotAct[loc] = make(map[string]hotspotActivity)
+	}
+	s.fishHotspotAct[loc][key] = act
+	s.fishHotspotMu.Unlock()
+	return act
+}
+
+// invalidateFishHotspotCaches 清掉水域格与活动区面积缓存（与 fishPaint 同源失效）。
+func (s *Server) invalidateFishHotspotCaches() {
+	s.fishWaterMu.Lock()
+	s.fishWaterCache = nil
+	s.fishWaterAt = time.Time{}
+	s.fishWaterMu.Unlock()
+	s.fishHotspotMu.Lock()
+	s.fishHotspotAct = nil
+	s.fishHotspotAt = time.Time{}
+	s.fishHotspotMu.Unlock()
 }
 
 // applyFishHotspot 把落点按固定点热点几何零和折算进本点位候选：
@@ -72,10 +153,12 @@ func (s *Server) applyFishHotspot(ctx context.Context, statLoc string, keys []st
 	if !c.hasPos || math.IsNaN(c.x) || math.IsNaN(c.z) || statLoc == "" {
 		return
 	}
-	if s.tunableF("fish_active_zone_enabled", 0) != 1 {
+	paints := s.fishPaintFor(ctx, statLoc)
+	water, waterErr := s.fishWaterFor(ctx, statLoc)
+	if waterErr != nil {
+		s.log.Warn("读取水域标记失败，本轮跳过热点折算", "loc", statLoc, "err", waterErr)
 		return
 	}
-	paints := s.fishPaintFor(ctx, statLoc)
 
 	for i, key := range keys {
 		if wts[i] <= 0 || math.IsNaN(wts[i]) || math.IsInf(wts[i], 0) {
@@ -85,7 +168,7 @@ func (s *Server) applyFishHotspot(ctx context.Context, statLoc string, keys []st
 		if !ok || !p.ZoneEnabled || paint.ActiveHotspotArea(p.EffectiveHotspots()) <= 0 {
 			continue
 		}
-		act := s.hotspotActivityOf(ctx, statLoc, p)
+		act := s.hotspotActivityFor(statLoc, key, p, water)
 		boost, _, hasBoost := s.fishActiveBoostFor(ctx, statLoc, key)
 		if !hasBoost || boost <= 0 || math.IsNaN(boost) || math.IsInf(boost, 0) {
 			boost = baitfirst.DefaultBoostBase

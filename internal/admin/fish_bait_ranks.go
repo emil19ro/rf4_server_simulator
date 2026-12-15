@@ -165,7 +165,7 @@ func (s *Server) handleFishBaitRanks(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "wx": x, "wz": z, "point_source": fishInfoPointSource(exactPoint),
 		"fish_key": fishKey, "fish_name": fishName,
-		"hour": point.hour, "zone_on": point.zoneOn, "active": targetActive,
+		"hour": point.hour, "active": targetActive,
 		"denom_floor": point.denomFloor, "denom": denom, "denom_base": denomBase,
 		"point_weight": targetBase, "present_weight": presentWeight,
 		"total": total, "truncated_per_tier": fishBaitRankMax,

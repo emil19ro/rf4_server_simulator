@@ -136,11 +136,12 @@ func fishInfoActiveHotspotCount(p paint.FishPaint) int {
 
 func (s *Server) ecologyPaintBoosts(ctx context.Context, loc, baseRaw string) map[string]float64 {
 	out := map[string]float64{}
-	// 默认倍率 = 该鱼稀有度档位基础值（极其罕见 6 / 罕见 8 / 普通 tunable 默认 15）
-	// ÷ 昼夜四项和；手改行读库里的值。baseRaw 非法/非正由 BoostBaseForRarity 回落到 15。
+	// 有效倍率真源与判鱼一致：fish_active_boost.boost 是已物化值（含逐鱼手改基础值/手动档位），
+	// 有行直接读库；缺行时按档位基础值（极其罕见 6 / 罕见 8 / 普通 tunable 默认 15）
+	// ÷ 该鱼昼夜四项和回退。
 	base := baitDropFloat(baseRaw, baitfirst.DefaultBoostBase)
 	rows, err := s.db.SQL.QueryContext(ctx, `
-		SELECT p.fish_key,p.weight,COALESCE(b.boost,0),COALESCE(b.source,''),COALESCE(e.diel_curve,''),COALESCE(b.rarity_override,0)
+		SELECT p.fish_key,p.weight,COALESCE(b.boost,0),COALESCE(b.rarity_override,0),COALESCE(e.diel_curve,'')
 		  FROM fish_paint p
 		  LEFT JOIN fish_active_boost b ON b.loc=p.loc AND b.fish_key=p.fish_key
 		  LEFT JOIN fish_ecology e ON e.fish_key=p.fish_key
@@ -150,19 +151,20 @@ func (s *Server) ecologyPaintBoosts(ctx context.Context, loc, baseRaw string) ma
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var key, source, curve string
+		var key, curve string
 		var weight, stored float64
 		var override int64
-		if rows.Scan(&key, &weight, &stored, &source, &curve, &override) != nil {
+		if rows.Scan(&key, &weight, &stored, &override, &curve) != nil {
 			continue
 		}
 		var boost float64
-		if override > 0 {
-			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(override, base), baitfirst.DielCurveSum(curve))
-		} else if source == "" || strings.HasPrefix(source, "fish_config_all") {
-			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForWeight(weight, base), baitfirst.DielCurveSum(curve))
-		} else {
+		switch {
+		case stored > 0 && !math.IsNaN(stored) && !math.IsInf(stored, 0):
 			boost = stored
+		case override > 0:
+			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForRarity(override, base), baitfirst.DielCurveSum(curve))
+		default:
+			boost = baitfirst.DefaultHotspotBoost(baitfirst.BoostBaseForWeight(weight, base), baitfirst.DielCurveSum(curve))
 		}
 		if boost > 0 {
 			out[key] = boost
@@ -172,10 +174,11 @@ func (s *Server) ecologyPaintBoosts(ctx context.Context, loc, baseRaw string) ma
 }
 
 // diagnosticBoostFallback 与判鱼侧 fishActiveBoostDefault 同口径：
-// 档位基础值（按鱼基础权重取 6/8/15）÷ 全天四项和 4，两位小数收敛。
-func diagnosticBoostFallback(p paint.FishPaint) float64 {
+// 档位基础值（按鱼基础权重取 6/8/可调普通档）÷ 该鱼昼夜四项和，两位小数收敛。
+func diagnosticBoostFallback(p paint.FishPaint, baseRaw, dielCurve string) float64 {
+	base := baitDropFloat(baseRaw, baitfirst.DefaultBoostBase)
 	return baitfirst.DefaultHotspotBoost(
-		baitfirst.BoostBaseForWeight(float64(p.Weight), baitfirst.DefaultBoostBase), 4)
+		baitfirst.BoostBaseForWeight(float64(p.Weight), base), baitfirst.DielCurveSum(dielCurve))
 }
 
 // baitDropDenom 与判鱼共用一个概率分母口径：权重合计不足下限就按下限算。
@@ -359,7 +362,7 @@ func (s *Server) handleBaitDropWeights(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{
 		"loc": loc, "gx": gx, "gz": gz, "wx": x, "wz": z, "point_source": fishInfoPointSource(exactPoint),
 		"bait": baitID, "bait_name": baitName,
-		"hour": point.hour, "zone_on": point.zoneOn,
+		"hour":        point.hour,
 		"denom_floor": point.denomFloor, "denom": denom, "denom_base": denomBase,
 		"present_weight": presentWeight, "total_weight": totalWeight,
 		"rows": rows,

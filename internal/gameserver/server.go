@@ -111,9 +111,16 @@ type Server struct {
 	fishZoneAt    time.Time
 
 	// 生态编辑器缓存：手涂权重、饵证据表与倍率真源。
-	fishPaintMu       sync.RWMutex
-	fishPaintCache    map[string]map[string]store.FishPaint
-	fishPaintAt       time.Time
+	fishPaintMu    sync.RWMutex
+	fishPaintCache map[string]map[string]store.FishPaint
+	fishPaintAt    time.Time
+	// 水域格与热点活动区缓存（与 fishPaint 缓存同生命周期）：避免逐鱼/逐候选点重复扫整图。
+	fishWaterMu       sync.RWMutex
+	fishWaterCache    map[string][]store.WaterCell
+	fishWaterAt       time.Time
+	fishHotspotMu     sync.RWMutex
+	fishHotspotAct    map[string]map[string]hotspotActivity
+	fishHotspotAt     time.Time
 	fishBoostMu       sync.RWMutex
 	fishBoostCache    map[string]map[string]store.FishActiveBoost
 	fishBoostAt       time.Time

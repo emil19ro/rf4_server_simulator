@@ -46,7 +46,7 @@ func TestFishPointEndpoints(t *testing.T) {
             ('Spot','spot','Unknown','',140,'2026-01-01')`,
 		`INSERT OR REPLACE INTO tunables(key,value) VALUES
             ('bait_first_denom_floor_enabled',' 1 '),('bait_first_denom_floor',' 80 '),
-            ('fish_active_zone_enabled',' 1 '),('fish_ecology_enabled',' 1 '),
+            ('fish_ecology_enabled',' 1 '),
             ('fish_hotspot_boost_base','8'),('bite_pace_enabled','1')`,
 		`INSERT INTO item_def(numeric_id,item_id,category,attrs_json) VALUES
             (999901,'worm',27,'{"fopbhlmkcpe":6}'),(999902,'craft_bait_dough_garlic',27,'{"fopbhlmkcpe":8}'),

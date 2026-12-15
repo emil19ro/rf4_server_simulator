@@ -1200,6 +1200,9 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		s.tunMu.Lock()
 		s.tunCache = nil // 强制下次读取刷新
 		s.tunMu.Unlock()
+		// 缺行倍率回退依赖 fish_hotspot_boost_base；基础值变更后必须清掉判鱼侧缓存，
+		// 否则后台直读新值、判鱼侧继续使用旧倍率最长约 30 秒。
+		s.invalidateFishActiveBoosts()
 		if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
 			s.log.Warn("鱼种生态缓存刷新失败", "err", err)
 		}

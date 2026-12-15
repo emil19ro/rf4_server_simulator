@@ -1728,7 +1728,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			return nil
 		}
 	}
-	if s.tunableF("fish_active_zone_enabled", 0) == 1 && c.forcedSpecies == "" {
+	if c.forcedSpecies == "" {
 		s.applyFishHotspot(cctx, statLoc, keys, wts, c)
 	}
 	interests := map[string]float64{}

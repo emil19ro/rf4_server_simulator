@@ -207,7 +207,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
     // 鱼情浮框：view=cell 点位全部鱼 / bait 该饵的鱼 / fish 该鱼的适口饵排名。
     // wx/wz 是鼠标落饵点的真实世界坐标（米），判鱼热点命中用它们；gx/gz 只用于水深查询。
     inspect: { open: false, gx: 0, gz: 0, wx: null, wz: null, view: 'cell', bait: '', baitName: '', fishKey: '', fishName: '',
-      cat: 0, sub: 0, rows: [], loading: false, hour: 0, zoneOn: false, denomFloor: 0, denom: 0, denomBase: 0,
+      cat: 0, sub: 0, rows: [], loading: false, hour: 0, denomFloor: 0, denom: 0, denomBase: 0,
       presentWeight: 0, totalWeight: 0, pointWeight: 0, total: 0, active: false,
       expect: null, expectSeq: 0, expectError: '', expectOpen: true, helpOpen: false,
       listCollapsed: false, pos: null, drag: null },
@@ -1561,7 +1561,6 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       const d = await apiRead(url + q.toString());
       ins.rows = d.rows || [];
       ins.hour = Number(d.hour) || 0;
-      ins.zoneOn = !!d.zone_on;
       ins.active = !!d.active;
       ins.denomFloor = Number(d.denom_floor) || 0;
       ins.denom = Number(d.denom) || 0;
@@ -2689,8 +2688,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       );
     };
 
-    // 「热点区（生态聚团）」全局开关面板已从 UI 移除：这些 tunable 的读写接口与
-    // 数据库口径保持不变，编辑器不再暴露这一残留区块。
+    // 热点总开关 fish_active_zone_enabled 已删除（见 00120 迁移）：热点折算现在默认生效；
+    // 鱼级 zone_enabled 仍保留，编辑器不再暴露这个全局开关。
 
     function toggleFish(key) {
       if (S.sel.has(key)) { S.sel.delete(key); if (S.active === key) S.active = S.sel.size ? [...S.sel][S.sel.size - 1] : null; }

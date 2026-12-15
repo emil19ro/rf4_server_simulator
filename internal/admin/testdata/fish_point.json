@@ -18,8 +18,7 @@
     ],
     "total_weight": 53.25,
     "wx": 4,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "bait": {
     "bait": "dough_garlic",
@@ -40,8 +39,7 @@
     ],
     "total_weight": 7.825,
     "wx": 12,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "series": {
     "bait": "__series__",
@@ -62,8 +60,7 @@
     ],
     "total_weight": 43.95,
     "wx": 4,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "depth": {
     "bait": "",
@@ -83,8 +80,7 @@
     ],
     "total_weight": 13.25,
     "wx": 28,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "ranks": {
     "active": true,
@@ -108,8 +104,7 @@
     "total": 3,
     "truncated_per_tier": 80,
     "wx": 12,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "ranks_exact": {
     "active": true,
@@ -133,8 +128,7 @@
     "total": 3,
     "truncated_per_tier": 80,
     "wx": 4.5,
-    "wz": 4,
-    "zone_on": true
+    "wz": 4
   },
   "fish_hot": {
     "ok": true,

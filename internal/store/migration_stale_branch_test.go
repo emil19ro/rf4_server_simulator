@@ -40,8 +40,9 @@ func TestMigrateRetiresStaleBranchRowBlockingTripState(t *testing.T) {
 // TestMigrateKeepsUnrelatedBranchRowInPlace 验证只有真的挡住待应用编号的旧登记行才退役：
 // 没有冲突的编号必须原地保留，不然等于篡改别人的迁移历史。
 func TestMigrateKeepsUnrelatedBranchRowInPlace(t *testing.T) {
+	// 占位号取 00900，远离主线迁移号段（主线已用到 00120），避免与真实迁移撞号。
 	db := openCatchHistoryDBAtVersion(t, 33)
-	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(120,'migrations/00120_some_branch_feature.sql',0)`); err != nil {
+	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(900,'migrations/00900_some_branch_feature.sql',0)`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -49,7 +50,7 @@ func TestMigrateKeepsUnrelatedBranchRowInPlace(t *testing.T) {
 		t.Fatalf("无冲突的旧分支登记不该影响迁移: %v", err)
 	}
 	assertCount(t, db,
-		`SELECT COUNT(*) FROM schema_migrations WHERE version=120 AND name='migrations/00120_some_branch_feature.sql'`, 1)
+		`SELECT COUNT(*) FROM schema_migrations WHERE version=900 AND name='migrations/00900_some_branch_feature.sql'`, 1)
 	assertCount(t, db,
 		`SELECT COUNT(*) FROM schema_migrations WHERE name LIKE 'retired/%'`, 0)
 }

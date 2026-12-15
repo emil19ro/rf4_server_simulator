@@ -321,12 +321,16 @@ func (s *Server) handleHotspotCatchExpect(w http.ResponseWriter, r *http.Request
 		res.HotspotCount = hotspotFishCount
 		res.CellInHotspot = hotspotFishCount > 0
 	}
-	if p, ok := point.paints[fishKey]; ok && view == "fish" {
+	// 有效倍率只在目标鱼真正参与热点折算时上报：hotspotApplied 由 computeWeights
+	// 按 p.Enabled && p.ZoneEnabled && 有效热点面积 决定，与判鱼链同源。
+	// 禁用/关闭热点的画笔即使配置了固定点与倍率，也不得上报 effective_boost，
+	// 否则会与同一响应里的 cell_factor=1 / zone_cells=0 自相矛盾。
+	if p, ok := point.paints[fishKey]; ok && view == "fish" && bases[fishKey].hotspotApplied {
 		total, hotSum, minCold := fishInfoHotspotBudget(p, point.water)
 		if hotSum > 0 && total > hotSum {
 			configured := point.boostByFish[fishKey]
 			if configured <= 0 {
-				configured = diagnosticBoostFallback(p)
+				configured = diagnosticBoostFallback(p, point.tunables["fish_hotspot_boost_base"], point.ecology[fishKey].dielCurve)
 			}
 			res.EffectiveBoost = math.Round(math.Min(configured, baitfirst.ClusterMaxBoost(total, hotSum, minCold))*100) / 100
 		}

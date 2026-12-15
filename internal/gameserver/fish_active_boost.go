@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"math"
 	"time"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -45,6 +46,12 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 			}
 			_ = rows.Close()
 		}
+		// 缺行回退与 store.defaultBoostTx / 后台诊断同源：普通档基础值取 tunable（默认 15），
+		// 不能写死编译期常量，否则改过 fish_hotspot_boost_base 的库两侧倍率不一致。
+		commonBase := s.tunableF("fish_hotspot_boost_base", baitfirst.DefaultBoostBase)
+		if commonBase <= 0 || math.IsNaN(commonBase) || math.IsInf(commonBase, 0) {
+			commonBase = baitfirst.DefaultBoostBase
+		}
 		paintRows, paintErr := s.DB.SQL.QueryContext(ctx, `
 			SELECT p.loc,p.fish_key,p.weight,COALESCE(e.diel_curve,'')
 			  FROM fish_paint p
@@ -63,7 +70,7 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 				} else {
 					all[loc] = make(map[string]store.FishActiveBoost)
 				}
-				boost, rarity := fishActiveBoostDefault(weight, dielCurve)
+				boost, rarity := fishActiveBoostDefault(weight, dielCurve, commonBase)
 				all[loc][fishKey] = store.FishActiveBoost{
 					Loc: loc, FishKey: fishKey, Boost: boost, RarityClass: rarity,
 				}
@@ -79,12 +86,12 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 	return 0, 0, false
 }
 
-// fishActiveBoostDefault 按档位基础值（6/8/15）÷ 昼夜四项和算缺省倍率，
+// fishActiveBoostDefault 按档位基础值（6/8/可调普通档 commonBase）÷ 昼夜四项和算缺省倍率，
 // 与 store 的 defaultBoostTx 同口径，不走旧 HotspotBoostFor 入口。
-func fishActiveBoostDefault(weight float64, dielCurve string) (boost float64, rarityClass int64) {
+func fishActiveBoostDefault(weight float64, dielCurve string, commonBase float64) (boost float64, rarityClass int64) {
 	rarityClass = baitfirst.RarityClassForWeight(weight)
 	boost = baitfirst.DefaultHotspotBoost(
-		baitfirst.BoostBaseForRarity(rarityClass, baitfirst.DefaultBoostBase),
+		baitfirst.BoostBaseForRarity(rarityClass, commonBase),
 		baitfirst.DielCurveSum(dielCurve))
 	return boost, rarityClass
 }

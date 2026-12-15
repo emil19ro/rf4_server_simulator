@@ -89,8 +89,10 @@
 ## 迁移
 
 - `00114_water_depth_real.sql`：`fish_water_mask.depth` 改 `REAL`。
-- `00116_drop_old_paint_model.sql`：删旧列、删 `fish_active_zone` 表、清旧 tunable 行；
-  保留 `fish_active_zone_enabled` 总开关。
+- `00116_drop_old_paint_model.sql`：删旧列、删 `fish_active_zone` 表、清旧 tunable 行。
 - `00117_fish_paint_seed.sql`：内置 `fish_paint` 611 行鱼群设置与热点（`INSERT OR IGNORE`）。
+- `00120_drop_fish_active_zone_enabled.sql`：删除 `fish_active_zone_enabled`（热点总开关）行。
+  该开关默认 0 且 UI 入口已移除，导致未手工改过的库热点折算静默失效；删除后
+  判鱼链与三个诊断接口改为无条件走固定点热点折算（保留 `forcedSpecies` 与鱼级 `zone_enabled` 守卫）。
 - `00121_fish_water_mask_seed.sql`：内置 `fish_water_mask` 17 张水域 108,732 格（按水域整图补齐，
   已有水域标记的水域不动）；挪威海暂不内置（海图前端隐藏，鱼按深度区域出鱼、无热点数据）。

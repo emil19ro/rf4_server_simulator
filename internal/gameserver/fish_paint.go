@@ -53,6 +53,7 @@ func (s *Server) fishPaintFor(ctx context.Context, loc string) map[string]store.
 	}
 	s.fishPaintCache = m
 	s.fishPaintAt = time.Now()
+	s.invalidateFishHotspotCaches()
 	return m[loc]
 }
 
@@ -60,6 +61,7 @@ func (s *Server) invalidateFishPaint() {
 	s.fishPaintMu.Lock()
 	s.fishPaintCache = nil
 	s.fishPaintMu.Unlock()
+	s.invalidateFishHotspotCaches()
 }
 
 // fishPaintWeightFor 返回鱼群设置层对指定鱼在当前落点的权重系数：
