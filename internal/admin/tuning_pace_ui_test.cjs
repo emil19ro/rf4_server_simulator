@@ -89,3 +89,25 @@ test('tuning exposes configurable happy hour daily minutes',async()=>{
   await context.close();
  }finally{await browser.close()}
 });
+
+test('workshop instant repair defaults off and saves both directions',async()=>{
+ const browser=await chromium.launch({headless:true,executablePath:process.env.RF4_TEST_BROWSER});
+ try{
+  for(const initial of ['0','1']){
+   const context=await browser.newContext({viewport:{width:1280,height:900}});
+   await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
+   const page=await context.newPage(), posts=[];
+   mockRoute(page,initial==='0'?{}:{workshop_instant_repair:'1'},posts);
+   await page.goto('http://127.0.0.1:19216/#tuning/gameplay');
+   const input=page.locator('#pg-wear input[id^=f_workshop_instant_repair_]');
+   await input.waitFor({state:'attached',timeout:5000});
+   assert.equal(await input.isChecked(),initial==='1');
+   await input.locator('..').click();
+   const saved=page.waitForResponse(r=>r.url().endsWith('/api/tunables')&&r.request().method()==='POST',{timeout:5000});
+   await page.getByRole('button',{name:'保存修改',exact:true}).click();
+   await saved;
+   assert.deepEqual(posts,[{key:'workshop_instant_repair',value:initial==='0'?'1':'0'}]);
+   await context.close();
+  }
+ }finally{await browser.close()}
+});

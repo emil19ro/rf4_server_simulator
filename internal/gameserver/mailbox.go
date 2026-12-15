@@ -1315,6 +1315,12 @@ func (s *Server) execAdminCmd(cmd *AdminCommand) {
 		}
 		s.log.Info("管理指令：成就推送探针", "uid", cmd.UID, "variant", variant,
 			"ach_id", achID, "notify_type", cmd.NotifyType, "targets", len(targets), "sent", sent)
+	case "workshop_complete", "workshop_refund":
+		for _, sess := range s.sessionsForUID(cmd.UID) {
+			for _, guid := range cmd.GUIDs {
+				sess.notifyWorkshop(ctx, guid, cmd.ItemID, cmd.Op == "workshop_refund")
+			}
+		}
 	case "refresh_player":
 		for _, sess := range s.sessionsForUID(cmd.UID) {
 			sess.Push2_1()

@@ -39,6 +39,7 @@ var expectedBoolTunableKeys = []string{
 	"sonar_echo",
 	"bite_watchdog_enabled",
 	"lure_spit_chat",
+	"workshop_instant_repair",
 }
 
 func TestBoolTunableKeysCoverExpectedSwitches(t *testing.T) {

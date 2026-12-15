@@ -1016,6 +1016,8 @@
  "admin.tuning.hint": "聊天提示",
  "admin.tuning.hint_2": "钓鱼时在聊天栏里显示的提示。",
  "admin.tuning.hint_3": "中鱼时提示鱼种和重量",
+ "admin.tuning.instant_repair": "工坊秒修复",
+ "admin.tuning.instant_repair_help": "保存开启后，全服在修装备立即完工，包括离线玩家的装备。新订单照常收费，无需等待。关闭后只恢复后续订单的工期。",
  "admin.tuning.lure_spit_chat": "叼住吐出播报",
  "admin.tuning.lure_spit_chat_help": "路亚鱼叼住饵又吐出（咬饵未咬钩）时补一条吐饵提示；默认关闭，保持官方静默。开启后只多这条播报，文案与真脱钩区分（不冒充跑鱼），不计脱钩数、不触发大鱼脱钩补偿。",
  "admin.tuning.max": "好饵等待上限（饵效控速）",

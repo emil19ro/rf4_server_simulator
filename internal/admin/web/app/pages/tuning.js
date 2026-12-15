@@ -83,6 +83,7 @@ const G = {
   wear: {
     title: t('admin.tuning.t1181'), desc: t('admin.tuning.t1182'),
     main: [
+      ['workshop_instant_repair', t('admin.tuning.instant_repair'), t('admin.tuning.instant_repair_help'), 0, 'bool'],
       ['electric_locked_multiplier', t('admin.tuning.t1183'), t('admin.tuning.t1184'), 3, 'float', t('admin.tuning.t1064')],
       ['electric_motor_kg_per_power', t('admin.tuning.t1186'), t('admin.tuning.unit'), 1, 'float'],
     ],

@@ -836,6 +836,12 @@ func tunableUpsert(ctx context.Context, q dbtx, query string, key *string, value
 	return err
 }
 
+// TunableSetTx 将开关与它触发的业务变更一起提交。
+func (d *DB) TunableSetTx(ctx context.Context, tx *sql.Tx, key, value, updatedBy string) error {
+	return tunableUpsert(ctx, tx, tunableSingleSQL, &key, value, updatedBy,
+		float64(time.Now().Unix()), float64(time.Now().Unix()))
+}
+
 // TunableSet 写参数。插入和冲突更新分别取时。
 func (d *DB) TunableSet(ctx context.Context, key, value, updatedBy string) error {
 	return tunableUpsert(ctx, d.SQL, tunableSingleSQL, &key, value, updatedBy,

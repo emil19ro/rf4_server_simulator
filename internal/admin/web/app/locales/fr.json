@@ -1016,6 +1016,8 @@
  "admin.tuning.hint": "Messages du chat",
  "admin.tuning.hint_2": "Messages affichés dans le chat pendant la pêche.",
  "admin.tuning.hint_3": "Afficher l'espèce et le poids lors d'une touche",
+ "admin.tuning.instant_repair": "Réparations instantanées à l’atelier",
+ "admin.tuning.instant_repair_help": "L’activation termine toutes les réparations en cours, y compris celles des joueurs hors ligne. Les nouvelles commandes sont immédiates au tarif habituel. La désactivation rétablit le délai uniquement pour les commandes suivantes.",
  "admin.tuning.lure_spit_chat": "Message quand le poisson recrache le leurre",
  "admin.tuning.lure_spit_chat_help": "Affiche un message de recrache quand un poisson recrache le leurre sans avoir jamais été ferré ; désactivé par défaut, comme le silence officiel. L'activation n'ajoute que ce message, dont le texte distingue la recrache d'un décrochage : les décrochages et la compensation gros poisson restent inchangés.",
  "admin.tuning.max": "Attente maximale, bon appât (régulation par efficacité de l'appât)",

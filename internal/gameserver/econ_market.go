@@ -1119,8 +1119,17 @@ func hWorkshopDiag(ctx *Ctx) ([]byte, bool) {
 			return nil, false
 		}
 		rates := book.rates(row.ItemID, workshopMultiplier(ctx))
+		instant, err := workshopInstant(cctx, srv.DB.SQL)
+		if err != nil {
+			return nil, false
+		}
 		for _, p := range srv.repairPartsOf(cctx, row) {
 			jobs := srv.partAlternatives(cctx, row.ItemID, p, rates)
+			if instant {
+				for _, offer := range jobs {
+					offer.Fields[3].Num = ptrU64(0)
+				}
+			}
 			if len(jobs) == 0 {
 				continue
 			}

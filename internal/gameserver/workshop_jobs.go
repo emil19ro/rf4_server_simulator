@@ -110,7 +110,11 @@ func (s *Server) workshopStoreID(uid int64, requested string) string {
 	if _, ok := repairStoreDefs[requested]; ok {
 		return requested
 	}
-	level := s.currentLevel(uid)
+	return workshopForLevel(s.currentLevel(uid))
+}
+
+func workshopForLevel(level string) string {
+	repairMultiplierOnce.Do(loadRepairMultipliers)
 	var fallback string
 	for id, def := range repairStoreDefs {
 		if def.MapKey == level && len(def.Brands) == 0 && (fallback == "" || id < fallback) {
@@ -239,6 +243,12 @@ func queueWorkshop(c *Ctx, row, result *store.Item, perf *store.ReelPerformance,
 	if !ok {
 		return nil, false
 	}
+	// ItemToTree 要读静态库和背包，单连接事务内不能调用。预先编码两种回执，
+	// 在扣费的写事务内以开关的实际值决定返回哪一种。
+	completed, ok := workshopCurrentItem(c, result, nil, played)
+	if !ok {
+		return nil, false
+	}
 	raw, err := json.Marshal(job)
 	if err != nil {
 		return nil, false
@@ -264,13 +274,29 @@ func queueWorkshop(c *Ctx, row, result *store.Item, perf *store.ReelPerformance,
 	if err = store.KVDeleteTx(ctx, tx, workshopResultKey(s.Userid, row.GUID)); err != nil {
 		return nil, false
 	}
+	instant, err := workshopInstant(ctx, tx)
+	if err != nil {
+		return nil, false
+	}
+	if instant {
+		done, refunded, err := finishWorkshopTx(ctx, s.Srv.DB, tx, s.Userid, job, string(raw), job.WorkshopID)
+		if err != nil || !done || refunded {
+			return nil, false
+		}
+		body = completed
+		seconds = 0
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, false
 	}
 	c.Log.Info("工坊已接单", "guid", shortGUID(row.GUID), "parts", lines, "online_seconds", seconds, "silver", silver, "gold", gold)
 	c.AfterResponse(func() {
 		s.Push2_1() // 档案及按新基准计算的 4/22 在修物品
-		s.workshopProgress(job.ItemID, seconds)
+		if instant {
+			s.notifyWorkshop(ctx, row.GUID, job.ItemID, false)
+		} else {
+			s.workshopProgress(job.ItemID, seconds)
+		}
 	})
 	return body, true
 }
@@ -330,58 +356,72 @@ func (s *Session) finishWorkshop(ctx context.Context, job workshopJob, raw strin
 		return err
 	}
 	defer tx.Rollback()
-	// 只消费检查过的那一单，避免旧会话误删新订单。
-	res, err := store.KVDeleteIfValueTx(ctx, tx, workshopKey(s.Userid, job.GUID), raw)
-	if err != nil {
+	done, refund, err := finishWorkshopTx(ctx, db, tx, s.Userid, job, raw, storeID)
+	if err != nil || !done {
 		return err
-	}
-	if n, err := res.RowsAffected(); err != nil || n == 0 {
-		return err
-	}
-	row, err := getOwnedItemTx(ctx, tx, s.Userid, job.GUID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	refund := row == nil || workshopOriginal(row) != job.Original
-	if refund {
-		if err = applyWalletTx(ctx, tx, s.Userid, job.Silver, job.Gold, "workshop_refund", "", job.GUID, ""); err != nil {
-			return err
-		}
-	} else {
-		fields, err := FieldsFromJSON(job.Fields)
-		if err != nil {
-			return err
-		}
-		bumpCreatedTicks(fields, row.WireClass)
-		row.FieldsJSON, err = FieldsToJSON(fields)
-		if err != nil {
-			return err
-		}
-		row.Durability = job.Durability
-		if err = db.UpdateItemFieldsTx(ctx, tx, row.GUID, row.FieldsJSON, row.Qty, row.Durability, row.Workmanship, row.RigGUID); err != nil {
-			return err
-		}
-		if job.Performance != nil {
-			if err = db.UpsertReelPerformanceTx(ctx, tx, *job.Performance); err != nil {
-				return err
-			}
-		}
-		// 只登记提示，不复制装备。Due 随每次送修递增，旧响应不能清除下一单。
-		result := fmt.Sprintf("%s:%d", storeID, job.Due)
-		if err = store.KVInsertTx(ctx, tx, workshopResultKey(s.Userid, job.GUID), result); err != nil {
-			return err
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.log.Info("工坊工单结束", "guid", shortGUID(job.GUID), "refunded", refund)
-	if s.closed.Load() || s.tunnel == nil {
-		return nil
+	s.notifyWorkshop(ctx, job.GUID, job.ItemID, refund)
+	return nil
+}
+
+// 已付款工单的唯一结算入口。过期的保活快照不触发退款或重复通知。
+func finishWorkshopTx(ctx context.Context, db *store.DB, tx *sql.Tx, uid int64, job workshopJob, raw, storeID string) (done, refund bool, err error) {
+	// 只消费检查过的那一单，避免旧会话误删新订单。
+	res, err := store.KVDeleteIfValueTx(ctx, tx, workshopKey(uid, job.GUID), raw)
+	if err != nil {
+		return false, false, err
 	}
-	name := s.Srv.chatItemName(ctx, job.ItemID)
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, false, err
+	}
+	row, err := getOwnedItemTx(ctx, tx, uid, job.GUID)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, false, err
+	}
+	refund = row == nil || workshopOriginal(row) != job.Original
 	if refund {
-		if row != nil {
+		if err = applyWalletTx(ctx, tx, uid, job.Silver, job.Gold, "workshop_refund", "", job.GUID, ""); err != nil {
+			return false, false, err
+		}
+	} else {
+		fields, err := FieldsFromJSON(job.Fields)
+		if err != nil {
+			return false, false, err
+		}
+		bumpCreatedTicks(fields, row.WireClass)
+		row.FieldsJSON, err = FieldsToJSON(fields)
+		if err != nil {
+			return false, false, err
+		}
+		row.Durability = job.Durability
+		if err = db.UpdateItemFieldsTx(ctx, tx, row.GUID, row.FieldsJSON, row.Qty, row.Durability, row.Workmanship, row.RigGUID); err != nil {
+			return false, false, err
+		}
+		if job.Performance != nil {
+			if err = db.UpsertReelPerformanceTx(ctx, tx, *job.Performance); err != nil {
+				return false, false, err
+			}
+		}
+		// 只登记提示，不复制装备。同秒可连续秒修，用每次完工的版本区分提示，避免旧响应清除下一单。
+		result := fmt.Sprintf("%s:%d", storeID, netTicksNow())
+		if err = store.KVInsertTx(ctx, tx, workshopResultKey(uid, job.GUID), result); err != nil {
+			return false, false, err
+		}
+	}
+	return true, refund, nil
+}
+
+func (s *Session) notifyWorkshop(ctx context.Context, guid, itemID string, refund bool) {
+	s.log.Info("工坊工单结束", "guid", shortGUID(guid), "refunded", refund)
+	if s.closed.Load() || s.tunnel == nil {
+		return
+	}
+	name := s.Srv.chatItemName(ctx, itemID)
+	if refund {
+		if row, err := s.Srv.DB.GetItemByGUID(ctx, guid); err == nil && row != nil && row.UID == s.Userid {
 			if tree, err := s.Srv.ItemToTree(ctx, row); err == nil {
 				bumpCreatedTicks(tree.Fields, tree.Class)
 				s.Push4_22Trees([]*proto.Value{tree})
@@ -390,8 +430,7 @@ func (s *Session) finishWorkshop(ctx context.Context, job workshopJob, raw strin
 		s.Push2_1()
 		s.pushSystemChat(fmt.Sprintf(s.Srv.chatText("workshop.refunded"), name))
 	} else {
-		s.Push4_22ItemGUIDs([]string{job.GUID})
+		s.Push4_22ItemGUIDs([]string{guid})
 		s.pushSystemChat(fmt.Sprintf(s.Srv.chatText("workshop.complete"), name))
 	}
-	return nil
 }

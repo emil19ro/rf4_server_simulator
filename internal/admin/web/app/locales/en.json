@@ -1016,6 +1016,8 @@
  "admin.tuning.hint": "Chat notices",
  "admin.tuning.hint_2": "Notices shown in chat while fishing.",
  "admin.tuning.hint_3": "Announce species and weight when a fish is hooked",
+ "admin.tuning.instant_repair": "Instant workshop repairs",
+ "admin.tuning.instant_repair_help": "Enabling this completes all pending repairs, including those for offline players. New orders finish instantly at the usual price. Disabling it restores wait times for future orders only.",
  "admin.tuning.lure_spit_chat": "Chat when a fish spits the lure",
  "admin.tuning.lure_spit_chat_help": "Post a lure-spit line when a lure fish mouths the bait and spits it out without ever being hooked; off by default, matching the official silence. It adds only this line, worded as a spit rather than a lost fish: escapes and big-fish compensation stay unchanged.",
  "admin.tuning.max": "Good-bait upper wait (bait-paced)",

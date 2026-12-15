@@ -578,6 +578,7 @@ var boolTunableKeys = map[string]bool{
 	"sonar_echo":                      true,
 	"bite_watchdog_enabled":           true,
 	"lure_spit_chat":                  true,
+	gameserver.WorkshopInstantKey:     true,
 }
 
 func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
@@ -713,12 +714,24 @@ func (s *Server) handleTunableSet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.db.TunableSet(r.Context(), req.Key, req.Value, adminOf(r)); err != nil {
-		httpError(w, 500, err)
-		return
-	}
 	aw := adminWrite{admin: adminOf(r)}
-	aw.markBusinessApplied()
+	if req.Key == gameserver.WorkshopInstantKey {
+		aw.exec(func(ctx context.Context, tx *sql.Tx) error {
+			if err := s.db.TunableSetTx(ctx, tx, req.Key, req.Value, aw.admin); err != nil {
+				return err
+			}
+			if req.Value == "1" {
+				return gameserver.CompletePendingWorkshopTx(ctx, s.db, tx)
+			}
+			return nil
+		})
+	} else {
+		if err := s.db.TunableSet(r.Context(), req.Key, req.Value, adminOf(r)); err != nil {
+			httpError(w, 500, err)
+			return
+		}
+		aw.markBusinessApplied()
+	}
 	aw.audit("tunable", req.Key, req.Value)
 	// 两个限时活动互斥：开启任一个自动关闭另一个。5012 同时出现阶段 5/6 时
 	// 客户端只显示新年入口，周年面板会变成不可达。
