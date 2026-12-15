@@ -330,10 +330,15 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item, 
 		return nil, false, err
 	}
 	if merge && countableCategories[def.Category] {
-		row, err := scanTxItem(tx.QueryRowContext(ctx, `SELECT `+txItemCols+`
-			FROM item WHERE uid=? AND container=? AND item_id=?
-			ORDER BY slot, created_ts, guid LIMIT 1`,
-			prepared.UID, prepared.Container, prepared.ItemID))
+		query := `SELECT ` + txItemCols + ` FROM item WHERE uid=? AND container=? AND item_id=?`
+		args := []any{prepared.UID, prepared.Container, prepared.ItemID}
+		if prepared.ItemID == "crushed_boils" {
+			// 同一通用定义下，125.f0 区分原料。无来源的旧堆只能与无来源物品合并。
+			query += ` AND COALESCE(json_extract(fields_json,'$[0].v'),'') =
+				COALESCE(json_extract(?,'$[0].v'),'')`
+			args = append(args, prepared.FieldsJSON)
+		}
+		row, err := scanTxItem(tx.QueryRowContext(ctx, query+` ORDER BY slot, created_ts, guid LIMIT 1`, args...))
 		if err == nil {
 			fields, err := FieldsFromJSON(row.FieldsJSON)
 			if err != nil {

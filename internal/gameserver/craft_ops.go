@@ -779,9 +779,23 @@ func hCraft(ctx *Ctx) ([]byte, bool) {
 	// usedMats 记下本次真的扣掉了哪些原料 item_id（不是槽里的需求 id）。
 	// 自制窝料的产物没有独立 item_id，只能按实例把用料记下来。
 	usedMats := []string{}
+	var crushedSources []string
 	var pvaFeed *proto.Value
 	var pvaFeedGUID string
 	consumeMaterial := func(row *store.Item, qty int64) (int64, error) {
+		if producedRow.TypeID == 120 && row.ItemID == "crushed_boils" {
+			fields, err := FieldsFromJSON(row.FieldsJSON)
+			if err != nil {
+				return 0, err
+			}
+			source := ""
+			if len(fields) > 0 && fields[0].Str != nil {
+				source = *fields[0].Str
+			}
+			if !containsStr(crushedSources, source) {
+				crushedSources = append(crushedSources, source)
+			}
+		}
 		if producedRow.TypeID == 145 && row.TypeID == 120 {
 			if pvaFeedGUID != "" && pvaFeedGUID != row.GUID {
 				return 0, errors.New("PVA 制作必须使用同一份干混合配方")
@@ -1067,6 +1081,16 @@ func hCraft(ctx *Ctx) ([]byte, bool) {
 				return fail("材料槽选中的不是沸粒",
 					"item", row.ItemID, "slot", mat.Species, "guid", shortGUID(mat.GUID))
 			}
+			// 125.f0 与窝料添加剂 122.f1 共用名称键。以实际扣料的实例为准。
+			fields, err := FieldsFromJSON(producedRow.FieldsJSON)
+			if err != nil || len(fields) == 0 || fields[0].Op != "STR" {
+				return fail("碎饵名称字段无效", "err", err)
+			}
+			fields[0].Str = proto.S(row.ItemID)
+			producedRow.FieldsJSON, err = FieldsToJSON(fields)
+			if err != nil {
+				return fail("碎饵来源写入失败", "err", err)
+			}
 			got, cerr := consumeItemQtyTx(cctx, tx, row, need)
 			if cerr != nil {
 				return fail("扣材料失败", "item", row.ItemID, "err", cerr)
@@ -1083,6 +1107,11 @@ func hCraft(ctx *Ctx) ([]byte, bool) {
 
 	if err := setItemName(producedRow, req.Name); err != nil {
 		return fail("自定义名称写入失败", "err", err)
+	}
+	if len(crushedSources) > 0 {
+		if err := saveCrushedFeedIngredients(cctx, tx, producedRow, usedMats, crushedSources); err != nil {
+			return fail("窝料碎饵来源写入失败", "err", err)
+		}
 	}
 	if err := srv.savePVARecipeTx(cctx, tx, producedRow, pvaFeed, usedMats); err != nil {
 		return fail("PVA 配方保存失败", "err", err)
@@ -1885,11 +1914,9 @@ func (s *Server) craftProducedTree(ctx context.Context, row *store.Item, produce
 	if err != nil {
 		return nil, err
 	}
-	idx := stackQtyFieldIdx(row.WireClass)
-	if idx < 0 || idx >= len(fields) {
+	if !setStackCountFields(row.WireClass, fields, producedQty) {
 		return nil, fmt.Errorf("物品 %s 没有数量字段", row.ItemID)
 	}
-	fields[idx].Num = ptrU64(uint64(producedQty))
 	fj, err := FieldsToJSON(fields)
 	if err != nil {
 		return nil, err
