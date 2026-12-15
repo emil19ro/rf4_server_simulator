@@ -59,6 +59,12 @@ func parseMailIDArg(raw string) int64 {
 	return v
 }
 
+// 19/7 会把当前页的助手回复移出未读集合。连续翻页时按上页末尾的
+// 邮件 ID 续读，避免在缩短后的列表上再次跳过已读行。只缓存游标，不缓存正文。
+type mailPageCursor struct {
+	nextOffset, lastID int64
+}
+
 // hMailList 19/6：guidarr（分页 offset/limit）。
 func hMailList(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
@@ -76,20 +82,37 @@ func hMailList(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return nil, false
 	}
+	const cursorKey = "mail.page"
+	start := offset
+	if v, ok := ctx.Sess.GetState(cursorKey); ok && offset > 0 {
+		if prev, ok := v.(mailPageCursor); ok && prev.nextOffset == offset {
+			start = 0
+			for start < int64(len(mails)) && mails[start].ID >= prev.lastID {
+				start++
+			}
+		}
+	}
 	var guids []string
+	var lastID int64
 	for i, m := range mails {
-		if int64(i) < offset {
+		if int64(i) < start {
 			continue
 		}
 		if limit >= 0 && int64(len(guids)) >= limit {
 			break
 		}
+		lastID = m.ID
 		guids = append(guids, mailIDToGUID(m.ID))
 	}
 	body, err := proto.EncodeValue(proto.GuidArr(guids), ctx.Sess.Table())
 	if err != nil {
 		return nil, false
 	}
+	next := mailPageCursor{}
+	if limit > 0 && int64(len(guids)) == limit {
+		next = mailPageCursor{nextOffset: offset + limit, lastID: lastID}
+	}
+	ctx.Sess.SetState(cursorKey, next)
 	return body, true
 }
 
@@ -166,8 +189,8 @@ func (s *Server) notifyMail(ctx context.Context, uid, id int64) {
 
 // isAssistantReply 报告这封邮件是否为虚拟助手（查鱼/钓具）的未读纯文本回复。
 //
-// 助手回复没有附件、也没有推送，客户端只在个人消息里打开查看；读取详情就是
-// 玩家已读的唯一信号，因此 19/7 命中即置读。带附件或附件快照的助手邮件
+// 19/10 只通知新回复，不能据此判断玩家已读。仅在 19/7 读取详情后置读。
+// 带附件或附件快照的助手邮件
 // （例如手工塞进去的礼包）保持未读，仍由 19/3 领取事务在入包后置读，
 // 避免读一眼详情就把还没领的附件藏掉。
 func isAssistantReply(m *store.MailRow) bool {

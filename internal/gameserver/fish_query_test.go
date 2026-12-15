@@ -422,3 +422,44 @@ func TestFishQueryReplyReadOnDetail(t *testing.T) {
 		}
 	}
 }
+
+func TestFishQueryLegacyUnreadPages(t *testing.T) {
+	const uid = 1000001
+	env := newDLineTestEnv(t, uid)
+	insert := func(sender int64) string {
+		t.Helper()
+		id, err := env.db.MailInsert(t.Context(), uid, sender, 0, "旧存档回复", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return mailIDToGUID(id)
+	}
+	old := []string{insert(fishQueryContactUID), insert(fishQueryContactUID), insert(fishQueryContactUID), insert(fishQueryContactUID), insert(fishQueryContactUID)}
+	player := insert(uid + 1)
+	page := func(offset uint32, want ...string) {
+		t.Helper()
+		list := env.invoke(t, 19, 6, proto.Args524(proto.U32(offset), proto.U32(2)))
+		if len(list.Items) != len(want) {
+			t.Fatalf("offset=%d got %d want %d", offset, len(list.Items), len(want))
+		}
+		for i, g := range want {
+			if list.Items[i].Hex != g {
+				t.Fatalf("offset=%d got %s want %s", offset, list.Items[i].Hex, g)
+			}
+		}
+		env.invoke(t, 19, 7, proto.Args524(proto.GuidArr(want)))
+	}
+	page(0, player, old[4])
+	page(2, old[3], old[2])
+	newReply := insert(fishQueryContactUID)
+	page(4, old[1], old[0])
+	info := env.invoke(t, 19, 5, proto.Args524())
+	if info.Fields[0].U32() != 2 {
+		t.Fatalf("未读数应只含玩家邮件和新增回复: %v", info)
+	}
+	page(0, newReply, player)
+	all, err := env.db.MailList(t.Context(), uid, false)
+	if err != nil || len(all) != 7 {
+		t.Fatalf("旧存档邮件丢失: %d %v", len(all), err)
+	}
+}
