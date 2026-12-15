@@ -95,7 +95,7 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 		row, err := srv.DB.GetItemByGUID(cctx, g)
 		if err != nil {
 			if !errors.Is(err, sql.ErrNoRows) {
-				ctx.Log.Warn("4/9 读取物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+				ctx.Log.Warn("4/9 读取物品失败", "guid", shortGUID(g), "cmd", "4/9", "err", err)
 			}
 			continue
 		}
@@ -104,13 +104,13 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
 		if ferr != nil {
-			ctx.Log.Warn("4/9 字段解析失败", "guid", guidShort(row.GUID), "err", ferr)
+			ctx.Log.Warn("4/9 字段解析失败", "guid", shortGUID(row.GUID), "err", ferr)
 			continue
 		}
 		before, after, truncated, ok := setItemMarks(fields, row.WireClass, flag, op)
 		if !ok {
 			if after == itemMarkMask {
-				ctx.Log.Warn("4/9 标记位结果为 u16 null 哨兵，拒绝写回", "guid", guidShort(row.GUID))
+				ctx.Log.Warn("4/9 标记位结果为 u16 null 哨兵，拒绝写回", "guid", shortGUID(row.GUID))
 			}
 			continue // 该类没有标记位字段，或结果无法在线协议中表示
 		}
@@ -124,16 +124,16 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 		}
 		fj, jerr := FieldsToJSON(fields)
 		if jerr != nil {
-			ctx.Log.Warn("4/9 标记位序列化失败", "guid", guidShort(row.GUID), "err", jerr)
+			ctx.Log.Warn("4/9 标记位序列化失败", "guid", shortGUID(row.GUID), "err", jerr)
 			continue
 		}
 		if uerr := srv.DB.UpdateItemFields(cctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); uerr != nil {
-			ctx.Log.Warn("4/9 标记位落库失败", "guid", guidShort(row.GUID), "err", uerr)
+			ctx.Log.Warn("4/9 标记位落库失败", "guid", shortGUID(row.GUID), "err", uerr)
 			continue
 		}
 		if truncated {
 			// 只有写库成功后才记录已截断，避免日志与库状态矛盾。
-			ctx.Log.Warn("4/9 存量标记位超出 u16，已截断写回", "guid", guidShort(row.GUID))
+			ctx.Log.Warn("4/9 存量标记位超出 u16，已截断写回", "guid", shortGUID(row.GUID))
 		}
 		changed++
 		pushGuids = append(pushGuids, row.GUID)
@@ -145,34 +145,34 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 	for _, g := range pushGuids {
 		row, err := srv.DB.GetItemByGUID(cctx, g)
 		if err != nil {
-			ctx.Log.Warn("4/9 推送重读物品失败", "guid", guidShort(g), "cmd", "4/9", "err", err)
+			ctx.Log.Warn("4/9 推送重读物品失败", "guid", shortGUID(g), "cmd", "4/9", "err", err)
 			continue
 		}
 		if row == nil {
-			ctx.Log.Warn("4/9 推送重读物品不存在", "guid", guidShort(g), "cmd", "4/9")
+			ctx.Log.Warn("4/9 推送重读物品不存在", "guid", shortGUID(g), "cmd", "4/9")
 			continue
 		}
 		if row.UID != ctx.Sess.Userid {
-			ctx.Log.Warn("4/9 推送重读物品归属不一致", "guid", guidShort(g), "cmd", "4/9",
+			ctx.Log.Warn("4/9 推送重读物品归属不一致", "guid", shortGUID(g), "cmd", "4/9",
 				"uid", row.UID, "session_uid", ctx.Sess.Userid)
 			continue
 		}
 		tree, terr := srv.ItemToTree(cctx, row)
 		if terr != nil {
-			ctx.Log.Warn("4/9 构建推送物品树失败", "guid", guidShort(row.GUID), "cmd", "4/22", "err", terr)
+			ctx.Log.Warn("4/9 构建推送物品树失败", "guid", shortGUID(row.GUID), "cmd", "4/22", "err", terr)
 			continue
 		}
 		if tree == nil {
-			ctx.Log.Warn("4/9 构建推送物品树为空", "guid", guidShort(row.GUID), "cmd", "4/22")
+			ctx.Log.Warn("4/9 构建推送物品树为空", "guid", shortGUID(row.GUID), "cmd", "4/22")
 			continue
 		}
 		del := ctx.Sess.Push(4, 21, proto.Args524(proto.GuidArr([]string{row.GUID})))
 		add := ctx.Sess.Push(4, 22, proto.Args(proto.S("61"), tree))
 		if del == 0 {
-			ctx.Log.Warn("4/9 推送 4/21 失败", "guid", guidShort(row.GUID), "cmd", "4/21")
+			ctx.Log.Warn("4/9 推送 4/21 失败", "guid", shortGUID(row.GUID), "cmd", "4/21")
 		}
 		if add == 0 {
-			ctx.Log.Warn("4/9 推送 4/22 失败", "guid", guidShort(row.GUID), "cmd", "4/22")
+			ctx.Log.Warn("4/9 推送 4/22 失败", "guid", shortGUID(row.GUID), "cmd", "4/22")
 		}
 		if del != 0 && add != 0 {
 			pushed++
@@ -303,7 +303,7 @@ func hItemSetSlot(ctx *Ctx) ([]byte, bool) {
 	cctx := ctx.Sess.pushCtx()
 	row, err := srv.DB.GetItemByGUID(cctx, guid)
 	if err != nil || row == nil || row.UID != ctx.Sess.Userid {
-		ctx.Log.Info("4/10 物品不存在，忽略", "guid", guidShort(guid))
+		ctx.Log.Info("4/10 物品不存在，忽略", "guid", shortGUID(guid))
 		return nil, true
 	}
 	// 纸地图 + container=0 是缩放上报的实证形态：两份 pcap 的 4/10 均为
@@ -313,7 +313,7 @@ func hItemSetSlot(ctx *Ctx) ([]byte, bool) {
 		// 缩放档位缺失时按约定忽略，不写库、不落到放槽逻辑（否则会
 		// 把 container=0/slot=0 的无效绑定写进 container_slot）。
 		if len(ints) < 2 {
-			ctx.Log.Info("4/10 纸地图缩放上报参数不足，忽略", "guid", guidShort(guid))
+			ctx.Log.Info("4/10 纸地图缩放上报参数不足，忽略", "guid", shortGUID(guid))
 			return nil, true
 		}
 		// 客户端冷启动从 wire field0 读回缩放，故写 field0 而非 slot 列。
@@ -360,7 +360,7 @@ func hItemSetSlot(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("4/10 提交事务失败", "err", err)
 		return nil, true
 	}
-	ctx.Log.Info("4/10 绑定", "guid", guidShort(guid), "container", container, "slot", slot)
+	ctx.Log.Info("4/10 绑定", "guid", shortGUID(guid), "container", container, "slot", slot)
 	return nil, true // fire-and-forget，不返回响应
 }
 
@@ -408,15 +408,8 @@ func (s *Server) setPaperMapZoom(ctx *Ctx, cctx context.Context, row *store.Item
 		ctx.Log.Warn("4/10 缩放：落库失败", "err", err)
 		return nil, true
 	}
-	ctx.Log.Info("4/10 小地图缩放已持久化", "guid", guidShort(row.GUID), "scale", scale)
+	ctx.Log.Info("4/10 小地图缩放已持久化", "guid", shortGUID(row.GUID), "scale", scale)
 	return nil, true // fire-and-forget
-}
-
-func guidShort(g string) string {
-	if len(g) > 8 {
-		return g[:8]
-	}
-	return g
 }
 
 // ---------------------------------------------------------------------------

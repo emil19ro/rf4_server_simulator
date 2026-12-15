@@ -182,16 +182,6 @@ func (d *groundbaitDefs) affinityOf(itemID, fishKey string) (groundbaitAffinityR
 	return row, ok
 }
 
-func groundbaitClamp(x, lo, hi float64) float64 {
-	if x < lo {
-		return lo
-	}
-	if x > hi {
-		return hi
-	}
-	return x
-}
-
 // groundbaitEnabled 总开关。关掉之后判鱼流程与加这套系统之前完全一致。
 func (s *Server) groundbaitEnabled() bool {
 	return s.DB != nil && s.tunableF("groundbait_enabled", 0) == 1
@@ -208,7 +198,7 @@ func (s *Server) groundbaitAffinityValue(appetite float64) float64 {
 	if appetite <= floor {
 		return 0
 	}
-	return math.Pow(groundbaitClamp((appetite-floor)/(ceil-floor), 0, 1), groundbaitSatExponent)
+	return math.Pow(clampFloat((appetite-floor)/(ceil-floor), 0, 1), groundbaitSatExponent)
 }
 
 // groundbaitCell 落点转 5 米网格桶。
@@ -484,7 +474,7 @@ func (s *Server) groundbaitSpotAt(ctx context.Context, uid int64, loc string, x,
 			deadRows = append(deadRows, id)
 			continue
 		}
-		ratio := groundbaitClamp(remain/hours, 0, 1)
+		ratio := clampFloat(remain/hours, 0, 1)
 		fall := 1.0
 		unknown := hasPosRow == 0
 		if !hasPos {
@@ -605,7 +595,7 @@ func (s *Server) groundbaitOverdoseP(units float64) float64 {
 	if units <= from || step <= 0 {
 		return 1
 	}
-	return groundbaitClamp(1-step*(units-from), 0, 1)
+	return clampFloat(1-step*(units-from), 0, 1)
 }
 
 // groundbaitDiffuseFall 落点未知投放的衰减系数。弹弓与手抛只上报距离、不上报坐标，
@@ -613,7 +603,7 @@ func (s *Server) groundbaitOverdoseP(units float64) float64 {
 // 与其让这份窝凭空失效，不如让它按衰减系数继续生效（实测：同一钓点打窝后抛竿，
 // 本格 0 批 + 落点未知 1 批，全靠这条通道生效）。缺省 0.40，调 0 即只认同格。
 func (s *Server) groundbaitDiffuseFall() float64 {
-	return groundbaitClamp(s.tunableF("groundbait_diffuse_fall", 0.40), 0, 1)
+	return clampFloat(s.tunableF("groundbait_diffuse_fall", 0.40), 0, 1)
 }
 
 // groundbaitRangeWeight 按离窝料真实落点的距离计算圆形窝效。
@@ -652,18 +642,18 @@ func (s *Server) groundbaitGates(ctx context.Context, c fishRollContext, fishKey
 	}
 	water := fishWaterConditionsFor(p, c)
 	_, hour := worldDayAndHour(c.now.Unix())
-	layer := groundbaitClamp(s.fishLayerWeightProfile(p, c), 0.05, 1)
-	diel := groundbaitClamp(fishDielWeight(p, hour), 0.05, 1)
+	layer := clampFloat(s.fishLayerWeightProfile(p, c), 0.05, 1)
+	diel := clampFloat(fishDielWeight(p, hour), 0.05, 1)
 	if c.baitFirst {
 		// 饵优先候选链用中性 diel，昼夜由 baitFirstDielWeight 乘进真实权重。
 		diel = 1
 	}
-	season := groundbaitClamp(fishSeasonWeight(p, water.Season), 0.05, 1)
-	rarity := groundbaitClamp(1-0.12*float64(p.Rarity), 0.4, 1)
+	season := clampFloat(fishSeasonWeight(p, water.Season), 0.05, 1)
+	rarity := clampFloat(1-0.12*float64(p.Rarity), 0.4, 1)
 	substrate := 1.0
 	if c.spotEnv.Known {
 		if prefs := fishEcologyJSONMap(p.SubstrateJSON); len(prefs) > 0 {
-			substrate = groundbaitClamp(0.85+prefs[c.spotEnv.Substrate]*0.18, 0.7, 1)
+			substrate = clampFloat(0.85+prefs[c.spotEnv.Substrate]*0.18, 0.7, 1)
 		}
 	}
 	flow := 1.0
@@ -673,17 +663,17 @@ func (s *Server) groundbaitGates(ctx context.Context, c fishRollContext, fishKey
 		}
 		flow = 1 + (hold-1)*0.30 - math.Max(0, c.spotEnv.Current-0.25)*(1.25-hold*0.35)*0.9
 	}
-	hard := groundbaitClamp(layer*diel*season*rarity*substrate*flow, 0.05, 1)
+	hard := clampFloat(layer*diel*season*rarity*substrate*flow, 0.05, 1)
 
 	tol := math.Max(2.2, (p.TempMaxC-p.TempMinC)/2)
 	z := (water.WaterTempC - p.TempPrefC) / tol
 	temp := 0.55 + 0.45*math.Exp(-0.5*z*z)
 	cold := 1.0
 	if water.WaterTempC < 10 {
-		cold = groundbaitClamp(0.55+(water.WaterTempC/10)*0.45, 0.55, 1)
+		cold = clampFloat(0.55+(water.WaterTempC/10)*0.45, 0.55, 1)
 	}
-	clarity := groundbaitClamp(1-math.Abs(p.ClarityPref-water.Clarity)*0.16, 0.05, 1)
-	soft := groundbaitClamp(temp*cold*clarity, 0.05, 1)
+	clarity := clampFloat(1-math.Abs(p.ClarityPref-water.Clarity)*0.16, 0.05, 1)
+	soft := clampFloat(temp*cold*clarity, 0.05, 1)
 	return hard, soft
 }
 
@@ -704,10 +694,10 @@ func (s *Server) groundbaitSpeciesMultiplier(ctx context.Context, c fishRollCont
 	beta := s.tunableF("groundbait_soft_beta", 0.45)
 	softened := soft
 	if beta > 0 {
-		beta = groundbaitClamp(beta*S*a, 0, softMax)
+		beta = clampFloat(beta*S*a, 0, softMax)
 		softened = 1 + (soft-1)*(1-beta)
 	}
-	m := 1 + gain*S*a*(1+specialGain*spec)*math.Sqrt(hard*groundbaitClamp(softened, 0.05, 1))
+	m := 1 + gain*S*a*(1+specialGain*spec)*math.Sqrt(hard*clampFloat(softened, 0.05, 1))
 	m = math.Min(cap, m)
 	return 1 + (m-1)*P
 }
@@ -732,7 +722,7 @@ type groundbaitAffKey struct {
 // 余量时不给专食加成，免得原料微调 0.52 对 0.49 就把一整批鱼的加成换来换去。
 // 缺省 0.08 卡在十款具名商品的最小主力余量（0.11）之下，标定集不受影响。
 func (s *Server) groundbaitSpecialMargin() float64 {
-	return groundbaitClamp(s.tunableF("groundbait_special_margin", 0.08), 0, 1)
+	return clampFloat(s.tunableF("groundbait_special_margin", 0.08), 0, 1)
 }
 
 // groundbaitAffinityForRoll 给出这个窝格对某条鱼的契合度 A 与专食性。
