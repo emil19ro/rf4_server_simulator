@@ -845,22 +845,8 @@ func (s *Server) BackfillRigProjections(ctx context.Context) (int, error) {
 	if s.DB == nil {
 		return 0, fmt.Errorf("数据库未连接")
 	}
-	rows, err := s.DB.SQL.QueryContext(ctx,
-		`SELECT guid FROM item WHERE wire_class=?`, "cnolibojkao")
+	guids, err := s.scanItemsByWireClass(ctx, "cnolibojkao")
 	if err != nil {
-		return 0, err
-	}
-	var guids []string
-	for rows.Next() {
-		var g string
-		if err := rows.Scan(&g); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		guids = append(guids, g)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 	done := 0
