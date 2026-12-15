@@ -881,11 +881,11 @@ func (s *Server) reconcileRigProjection(ctx context.Context, rodGUID string, col
 	if err != nil {
 		return err
 	}
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, row.WireClass)
+	if field == nil {
 		return nil // 非竿容器：由调用方走各自旧投影逻辑
 	}
-	stored := fields[idx].Val
+	stored := field.Val
 	name, rigType, _ := rigIdentity(stored)
 	comps := rigCompsOf(stored)
 	// 旧档里 rig57 的天然饵被写成 350（客户端饵位是 300–302），先归一索引再
@@ -895,11 +895,11 @@ func (s *Server) reconcileRigProjection(ctx context.Context, rodGUID string, col
 		changed = true
 	}
 	if changed {
-		depth := rigDepthOf(stored, defaultDepthFor(name, rigType))
-		fields[idx].Val = buildRig153Like(stored, name, rigType, comps, depth, rigClipOf(stored))
+		depth := rigF5Depth(stored, name, rigType)
+		field.Val = rigF5Rebuild(stored, name, rigType, comps, depth, rigClipOf(stored))
 		s.saveItemFields(ctx, row, fields)
 	}
-	return s.DB.ReplaceRigComponents(ctx, rodGUID, rigProjection(row.WireClass, fields, fields[idx].Val))
+	return s.DB.ReplaceRigComponents(ctx, rodGUID, rigProjection(row.WireClass, fields, field.Val))
 }
 
 // rigProjection derives every slot from the rod snapshot, including its dedicated reel and line fields.
@@ -1819,8 +1819,8 @@ func (s *Server) mutateRodRig(ctx context.Context, rodGUID string, slot *int64, 
 		return false
 	}
 	// 按字段名查找钓组对象，不能假定固定字段位置。
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, row.WireClass)
+	if field == nil {
 		return false // 不是竿类（无钓组字段）：不动它
 	}
 
@@ -1843,20 +1843,13 @@ func (s *Server) mutateRodRig(ctx context.Context, rodGUID string, slot *int64, 
 		}
 	}
 
-	stored := fields[idx].Val
+	stored := field.Val
 	if stored == nil || stored.Kind != proto.KindObj {
 		stored = nil
 	}
 	comps := rigCompsOf(stored)
-	name, curType, typeOK := rigIdentity(stored)
-	if !typeOK {
-		// f5 缺失时按竿型派生默认钓组。
-		curType = s.defaultRigTypeForRod(ctx, row.ItemID)
-		if name == "" {
-			name = rigNameForType(curType)
-		}
-	}
-	curDepth := rigDepthOf(stored, defaultDepthFor(name, curType))
+	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	curDepth := rigF5Depth(stored, name, curType)
 	originalType := curType
 
 	if slot != nil {
@@ -1934,8 +1927,8 @@ func (s *Server) mutateRodRig(ctx context.Context, rodGUID string, slot *int64, 
 		}
 	}
 
-	fields[idx].Op = "VAL"
-	fields[idx].Val = buildRig153Like(stored, name, curType, comps, curDepth, rigClipOf(stored))
+	field.Op = "VAL"
+	field.Val = rigF5Rebuild(stored, name, curType, comps, curDepth, rigClipOf(stored))
 	s.saveItemFields(ctx, row, fields)
 	_ = s.reconcileRigProjection(ctx, rodGUID, collect...)
 	if curType != originalType {
@@ -1957,8 +1950,8 @@ func (s *Server) rigItemDeleteComponentAt(ctx context.Context, rodGUID string, s
 	if err != nil {
 		return false
 	}
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, row.WireClass)
+	if field == nil {
 		return false
 	}
 	if special, ok := categorySlotField[slot]; ok {
@@ -1975,23 +1968,17 @@ func (s *Server) rigItemDeleteComponentAt(ctx context.Context, rodGUID string, s
 		_ = s.reconcileRigProjection(ctx, rodGUID, collect...)
 		return true
 	}
-	stored := fields[idx].Val
+	stored := field.Val
 	comps := rigCompsOf(stored)
 	key := rigCompKey(slot, ordinal)
 	if _, ok := comps[key]; !ok {
 		return false
 	}
 	delete(comps, key)
-	name, curType, typeOK := rigIdentity(stored)
-	if !typeOK {
-		curType = s.defaultRigTypeForRod(ctx, row.ItemID)
-		if name == "" {
-			name = rigNameForType(curType)
-		}
-	}
-	depth := rigDepthOf(stored, defaultDepthFor(name, curType))
-	fields[idx].Op = "VAL"
-	fields[idx].Val = buildRig153Like(stored, name, curType, comps, depth, rigClipOf(stored))
+	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	depth := rigF5Depth(stored, name, curType)
+	field.Op = "VAL"
+	field.Val = rigF5Rebuild(stored, name, curType, comps, depth, rigClipOf(stored))
 	s.saveItemFields(ctx, row, fields)
 	_ = s.reconcileRigProjection(ctx, rodGUID, collect...)
 	return true
@@ -2157,12 +2144,12 @@ func (s *Server) detachPaternosterBranchAtomic(ctx context.Context, parentGUID s
 		s.log.Warn("级联拆卸解析竿字段失败", "parent", shortGUID(parentGUID), "err", err)
 		return nil, true
 	}
-	idx := fieldIdxByCS(parent.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, parent.WireClass)
+	if field == nil {
 		s.log.Warn("级联拆卸竿缺少钓组字段", "parent", shortGUID(parentGUID))
 		return nil, true
 	}
-	stored := fields[idx].Val
+	stored := field.Val
 	txComps := rigCompsOf(stored)
 	out := make([]*rigDetachResult, 0, len(specs))
 	for _, spec := range specs {
@@ -2202,20 +2189,16 @@ func (s *Server) detachPaternosterBranchAtomic(ctx context.Context, parentGUID s
 		out = append(out, res)
 	}
 
-	name, rigType, typeOK := rigIdentity(stored)
-	if !typeOK {
-		rigType = s.defaultRigTypeForRod(ctx, parent.ItemID)
-		name = rigNameForType(rigType)
-	}
-	fields[idx].Op = "VAL"
-	fields[idx].Val = buildRig153Like(stored, name, rigType, txComps,
-		rigDepthOf(stored, defaultDepthFor(name, rigType)), rigClipOf(stored))
+	name, rigType := s.resolveRigIdentityForWrite(ctx, stored, parent.ItemID, replaceRigName)
+	field.Op = "VAL"
+	field.Val = rigF5Rebuild(stored, name, rigType, txComps,
+		rigF5Depth(stored, name, rigType), rigClipOf(stored))
 	if err := updateItemFieldsTx(ctx, s.DB, tx, parent, fields); err != nil {
 		s.log.Warn("级联拆卸写回竿失败", "parent", shortGUID(parentGUID), "err", err)
 		return nil, true
 	}
 	if err := s.DB.ReplaceRigComponentsTx(ctx, tx, parentGUID,
-		rigProjection(parent.WireClass, fields, fields[idx].Val)); err != nil {
+		rigProjection(parent.WireClass, fields, field.Val)); err != nil {
 		s.log.Warn("级联拆卸重建投影失败", "parent", shortGUID(parentGUID), "err", err)
 		return nil, true
 	}
@@ -2746,7 +2729,7 @@ func (s *Server) liveRig153(ctx context.Context, row *store.Item, storedF5 *prot
 			}
 		}
 	}
-	depth := rigDepthOf(storedF5, defaultDepthFor(name, curType))
+	depth := rigF5Depth(storedF5, name, curType)
 	if name == rigNameLure || (curType != 0 && curType == rigTypeLure) {
 		depth = 0 // 路亚钓组没有钓棚深度
 	}
@@ -2754,7 +2737,7 @@ func (s *Server) liveRig153(ctx context.Context, row *store.Item, storedF5 *prot
 	if saved, ok := s.savedReelClipM(ctx, row.GUID); ok {
 		clipM = saved
 	}
-	return buildRig153Like(storedF5, name, curType, comps, depth, clipM)
+	return rigF5Rebuild(storedF5, name, curType, comps, depth, clipM)
 }
 
 // buildRigObject 构造当前钓组的 157 对象。

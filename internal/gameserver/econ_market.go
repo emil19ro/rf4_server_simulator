@@ -1981,25 +1981,19 @@ func (s *Server) rodRigSetClipRow(ctx context.Context, row *store.Item, clipM in
 	if err != nil {
 		return false
 	}
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, row.WireClass)
+	if field == nil {
 		return false
 	}
-	stored := fields[idx].Val
+	stored := field.Val
 	if stored == nil || stored.Kind != proto.KindObj {
 		stored = nil
 	}
 	comps := rigCompsOf(stored)
-	name, curType, ok := rigIdentity(stored)
-	if !ok {
-		curType = s.defaultRigTypeForRod(ctx, row.ItemID)
-		if name == "" {
-			name = rigNameForType(curType)
-		}
-	}
-	depth := rigDepthOf(stored, defaultDepthFor(name, curType))
-	fields[idx].Op = "VAL"
-	fields[idx].Val = buildRig153Like(stored, name, curType, comps, depth, clipM)
+	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	depth := rigF5Depth(stored, name, curType)
+	field.Op = "VAL"
+	field.Val = rigF5Rebuild(stored, name, curType, comps, depth, clipM)
 	s.saveItemFields(ctx, row, fields)
 	return true
 }
@@ -2041,24 +2035,18 @@ func (s *Server) rodRigSetDepthRow(ctx context.Context, row *store.Item, depthCM
 	if err != nil {
 		return false
 	}
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) {
+	field := rigF5Field(fields, row.WireClass)
+	if field == nil {
 		return false // 不是竿类（无钓组字段）：不动它
 	}
-	stored := fields[idx].Val
+	stored := field.Val
 	if stored == nil || stored.Kind != proto.KindObj {
 		stored = nil
 	}
 	comps := rigCompsOf(stored)
-	name, curType, typeOK := rigIdentity(stored)
-	if !typeOK {
-		curType = s.defaultRigTypeForRod(ctx, row.ItemID)
-		if name == "" {
-			name = rigNameForType(curType)
-		}
-	}
-	fields[idx].Op = "VAL"
-	fields[idx].Val = buildRig153Like(stored, name, curType, comps, depthCM, rigClipOf(stored))
+	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	field.Op = "VAL"
+	field.Val = rigF5Rebuild(stored, name, curType, comps, depthCM, rigClipOf(stored))
 	return s.saveItemFields(ctx, row, fields) == nil
 }
 

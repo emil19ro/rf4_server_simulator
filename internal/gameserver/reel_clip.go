@@ -88,6 +88,51 @@ func buildRig153Like(src *proto.Value, name string, rigType int64, comps map[int
 	return out
 }
 
+// rigF5Field 定位竿实例上的可写钓组字段。调用方决定是否设置 Op、何时落库及刷新投影。
+func rigF5Field(fields []proto.Field, wireClass string) *proto.Field {
+	idx := fieldIdxByCS(wireClass, csRigObject)
+	if idx < 0 || idx >= len(fields) {
+		return nil
+	}
+	return &fields[idx]
+}
+
+type rigNameFallback int
+
+const (
+	keepRigNameIfPresent rigNameFallback = iota
+	replaceRigName
+)
+
+// resolveRigIdentityForWrite 仅在缺少类型时查竿定义。断件、断线和级联拆卸同时重置名称。
+func (s *Server) resolveRigIdentityForWrite(ctx context.Context, stored *proto.Value, itemID string, fallback rigNameFallback) (string, int64) {
+	name, rt, ok := rigIdentity(stored)
+	if !ok {
+		rt = s.defaultRigTypeForRod(ctx, itemID)
+		if fallback == replaceRigName || name == "" {
+			name = rigNameForType(rt)
+		}
+	}
+	return name, rt
+}
+
+func rigF5Depth(stored *proto.Value, name string, rigType int64) int64 {
+	return rigDepthOf(stored, defaultDepthFor(name, rigType))
+}
+
+// rigF5Rebuild 使用调用方选定的名称、类型、组件、深度和轮管卡重建 f5。
+// 沿用 Like 的空名回退、原样深度、轮管卡限幅和 f8/f9 联动。仅从有效对象
+// 继承已有的 f6/f7 和挂饵设置，nil 或非对象按无模板处理。
+func rigF5Rebuild(stored *proto.Value, name string, rigType int64, comps map[int64]rigComp, depth, clipM int64) *proto.Value {
+	return buildRig153Like(stored, name, rigType, comps, depth, clipM)
+}
+
+// rebuildBaitRigF5 扣饵、按钩排序和补饵都沿用原始类型，缺深度时固定取 100。
+func rebuildBaitRigF5(field *proto.Field, name string, rigType int64, comps map[int64]rigComp) {
+	stored := field.Val
+	field.Val = rigF5Rebuild(stored, name, rigType, comps, rigDepthOf(stored, 100), rigClipOf(stored))
+}
+
 // copyRigReelSettings 保留实例 f5 已保存的摩擦档位 f6 和收线速度 f7。
 // 15 只是新建竿的出厂默认；14/2、4/22 重建钓组时如果照抄默认值，
 // 17/14、17/15 保存的玩家设定会在下一次下发时被冲掉。

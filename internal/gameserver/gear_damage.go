@@ -765,15 +765,11 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 		}
 	}
 	if detached || len(removed) > 0 {
-		name, rigType, typeOK := rigIdentity(stored)
-		if !typeOK {
-			rigType = s.defaultRigTypeForRod(ctx, rod.ItemID)
-			name = rigNameForType(rigType)
-		}
-		depth := rigDepthOf(stored, defaultDepthFor(name, rigType))
-		if idx := fieldIdxByCS(rod.WireClass, csRigObject); idx >= 0 && idx < len(rodFields) {
-			rodFields[idx].Op = "VAL"
-			rodFields[idx].Val = buildRig153Like(stored, name, rigType, comps, depth, rigClipOf(stored))
+		name, rigType := s.resolveRigIdentityForWrite(ctx, stored, rod.ItemID, replaceRigName)
+		depth := rigF5Depth(stored, name, rigType)
+		if field := rigF5Field(rodFields, rod.WireClass); field != nil {
+			field.Op = "VAL"
+			field.Val = rigF5Rebuild(stored, name, rigType, comps, depth, rigClipOf(stored))
 		}
 		if err := updateItemFieldsTx(ctx, s.DB, tx, rod, rodFields); err != nil {
 			return nil, err
@@ -1469,15 +1465,11 @@ func (s *Server) lineLossTx(ctx context.Context, uid int64, rodGUID, brokenGUID 
 	if lineRow != nil && afterLength <= 0 {
 		deleteRigCategory(comps, catLine)
 	}
-	name, rigType, typeOK := rigIdentity(stored)
-	if !typeOK {
-		rigType = s.defaultRigTypeForRod(ctx, rod.ItemID)
-		name = rigNameForType(rigType)
-	}
-	depth := rigDepthOf(stored, defaultDepthFor(name, rigType))
-	if idx := fieldIdxByCS(rod.WireClass, csRigObject); idx >= 0 && idx < len(rodFields) {
-		rodFields[idx].Op = "VAL"
-		rodFields[idx].Val = buildRig153Like(stored, name, rigType, comps, depth, rigClipOf(stored))
+	name, rigType := s.resolveRigIdentityForWrite(ctx, stored, rod.ItemID, replaceRigName)
+	depth := rigF5Depth(stored, name, rigType)
+	if field := rigF5Field(rodFields, rod.WireClass); field != nil {
+		field.Op = "VAL"
+		field.Val = rigF5Rebuild(stored, name, rigType, comps, depth, rigClipOf(stored))
 	}
 	if err := updateItemFieldsTx(ctx, s.DB, tx, rod, rodFields); err != nil {
 		return nil, err

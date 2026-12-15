@@ -753,11 +753,11 @@ func removeConsumedRigReferenceTx(ctx context.Context, db *store.DB, tx *sql.Tx,
 	if err != nil {
 		return err
 	}
-	idx := fieldIdxByCS(parent.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+	field := rigF5Field(fields, parent.WireClass)
+	if field == nil || field.Val == nil {
 		return nil
 	}
-	f5 := fields[idx].Val
+	f5 := field.Val
 	comps := rigCompsOf(f5)
 	key, _, exists := rigCompKeyForGUID(comps, guid)
 	if !exists {
@@ -765,7 +765,7 @@ func removeConsumedRigReferenceTx(ctx context.Context, db *store.DB, tx *sql.Tx,
 	}
 	delete(comps, key)
 	name, rt, _ := rigIdentity(f5)
-	fields[idx].Val = buildRig153Like(f5, name, rt, comps, rigDepthOf(f5, 100), rigClipOf(f5))
+	rebuildBaitRigF5(field, name, rt, comps)
 	return updateItemFieldsTx(ctx, db, tx, parent, fields)
 }
 
@@ -1069,17 +1069,17 @@ func (s *Server) orderBaitsByHook(ctx context.Context, uid int64, rod string) er
 	if err != nil {
 		return err
 	}
-	idx := fieldIdxByCS(parent.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+	field := rigF5Field(fields, parent.WireClass)
+	if field == nil || field.Val == nil {
 		return fmt.Errorf("钓组字段无效")
 	}
-	f5 := fields[idx].Val
+	f5 := field.Val
 	name, rt, _ := rigIdentity(f5)
-	fields[idx].Val = buildRig153Like(f5, name, rt, comps, rigDepthOf(f5, 100), rigClipOf(f5))
+	rebuildBaitRigF5(field, name, rt, comps)
 	if err := updateItemFieldsTx(ctx, s.DB, tx, parent, fields); err != nil {
 		return err
 	}
-	components := rigProjection(parent.WireClass, fields, fields[idx].Val)
+	components := rigProjection(parent.WireClass, fields, field.Val)
 	if err := s.DB.ReplaceRigComponentsTx(ctx, tx, rod, components); err != nil {
 		return err
 	}

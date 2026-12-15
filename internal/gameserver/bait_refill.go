@@ -193,11 +193,11 @@ func (s *Server) reloadSlotBait(ctx context.Context, uid int64, rodGUID string) 
 		if err != nil {
 			return baitChange{}, err
 		}
-		idx := fieldIdxByCS(owner.WireClass, csRigObject)
-		if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+		field := rigF5Field(fields, owner.WireClass)
+		if field == nil || field.Val == nil {
 			return baitChange{}, fmt.Errorf("补饵父对象缺少钓组")
 		}
-		f5 := fields[idx].Val
+		f5 := field.Val
 		name, rt, _ := rigIdentity(f5)
 		comps := rigCompsOf(f5)
 		occupied := false
@@ -295,11 +295,11 @@ func (s *Server) reloadSlotBait(ctx context.Context, uid int64, rodGUID string) 
 			slot.Ordinal++
 		}
 		comps[rigCompKey(slot.Category, slot.Ordinal)] = slot
-		fields[idx].Val = buildRig153Like(f5, name, rt, comps, rigDepthOf(f5, 100), rigClipOf(f5))
+		rebuildBaitRigF5(field, name, rt, comps)
 		if err := updateItemFieldsTx(ctx, s.DB, tx, owner, fields); err != nil {
 			return baitChange{}, err
 		}
-		projection := rigProjection(owner.WireClass, fields, fields[idx].Val)
+		projection := rigProjection(owner.WireClass, fields, field.Val)
 		if err := s.DB.ReplaceRigComponentsTx(ctx, tx, owner.GUID, projection); err != nil {
 			return baitChange{}, err
 		}
