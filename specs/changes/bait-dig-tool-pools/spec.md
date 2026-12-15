@@ -91,7 +91,7 @@ Status: done
 
 - 不改官服权重（尚未取得）、不改熟练度成长（每次 +0.1、上限 100）、不改精力消耗
   `bait_dig_energy_cost`、不改单种数量（1~3，熟练度 20/60 各一次加成）。
-- 不改 `craft_ops.go` 里不可达的 `shovelBaitDrops` / `rollShovelBaitLoot`（见 Further Notes；后续已随旧挖饵链路删除）。
+- 本次饵池调整未改动 `craft_ops.go` 中的 `shovelBaitDrops` / `rollShovelBaitLoot`，两者后续已随旧挖饵链路删除。
 - 不实现 33 条剩余留空成就（竿型/轮型、成分等级、制作历史等，均缺运行期数据）。
 
 ## Further Notes

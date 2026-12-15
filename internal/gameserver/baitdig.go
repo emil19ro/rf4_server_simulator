@@ -5,6 +5,7 @@ package gameserver
 // - 熟练度：技能大类 4（捕获鱼饵）
 // - 产物：普通 item 行，复用现有可堆叠物品机制
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"math"
@@ -212,8 +213,7 @@ func rollBaitDigLoot(tool string, mastery float64, rng func(int) int) []baitDigD
 	return out
 }
 
-// tryBaitDig 只处理 9/3 中包含本号铲子/长柄勺的请求。
-// 返回 handled=false 时，hCraftMine2 继续走作者原有的分解逻辑。
+// tryBaitDig 识别 9/3 中本号的挖饵工具。查询失败时不能把未识别的工具交给分解。
 func (s *Server) tryBaitDig(ctx *Ctx) ([]byte, bool) {
 	guids := uniqueStrings(deepGUIDs(ctx.Tree))
 	if len(guids) == 0 {
@@ -223,7 +223,10 @@ func (s *Server) tryBaitDig(ctx *Ctx) ([]byte, bool) {
 	var tool *store.Item
 	for _, guid := range guids {
 		row, err := s.DB.GetItemByGUID(cctx, guid)
-		if err != nil || row == nil || row.UID != ctx.Sess.Userid {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return s.replyBaitDigFailed(ctx, "读取挖饵工具失败: "+err.Error()), true
+		}
+		if row == nil || row.UID != ctx.Sess.Userid {
 			continue
 		}
 		if isBaitDigTool(row.ItemID) {
