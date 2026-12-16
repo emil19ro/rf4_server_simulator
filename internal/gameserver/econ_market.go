@@ -1214,18 +1214,83 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		return nil, false
 	}
 	cctx := ctx.Sess.pushCtx()
-	tree := ctx.Tree
-	if tree == nil || tree.Kind != proto.KindArgs || len(tree.Items) < 2 {
+	req := parseWorkshopOrder(ctx.Tree)
+	if req == nil {
 		return nil, false
+	}
+
+	row, err := srv.DB.GetItemByGUID(cctx, req.itemGUID)
+	if err != nil || row == nil || row.UID != ctx.Sess.Userid {
+		return nil, false
+	}
+	if pending, err := ctx.Sess.workshopPending(ctx, row.GUID); err != nil {
+		ctx.Log.Warn("工坊读取工单失败", "err", err)
+		return nil, false
+	} else if pending {
+		return workshopCurrentItem(ctx, row, nil, 0)
+	}
+	parts := srv.loadWorkshopOrderParts(cctx, row)
+	if parts == nil {
+		return nil, false
+	}
+	totals := srv.applyWorkshopOrders(ctx, cctx, row, parts, req, preview)
+	if totals == nil {
+		return nil, false
+	}
+	if !totals.finishWorkshopQuote(ctx, row, parts, preview, req.useGold) {
+		return nil, false
+	}
+	costSilver, costGold := totals.silver, totals.gold
+	if !preview && !req.useGold && totals.wholeItemRepair && costSilver == 0 {
+		// 同型号零件已无需修复时返回持久化的装备快照，不提交零金额交易。
+		// 客户端仍按装备对象解析该响应，不能退回通用空列表。
+		out, err := srv.ItemToTree(cctx, row)
+		if err != nil {
+			return nil, false
+		}
+		body, err := proto.EncodeValue(out, ctx.Sess.Table())
+		return body, err == nil
+	}
+	if !preview {
+		if !srv.checkWorkshopPayment(ctx, cctx, req, costSilver, costGold) {
+			return nil, false
+		}
+	}
+
+	snapshot, preparedPerf := srv.buildWorkshopSnapshot(ctx, cctx, row, parts, totals.bodyRepair, preview)
+	if snapshot == nil {
+		return nil, false
+	}
+	if preview {
+		out, err := srv.ItemToTree(cctx, snapshot)
+		if err != nil {
+			return nil, false
+		}
+		body, err := proto.EncodeValue(out, ctx.Sess.Table())
+		return body, err == nil
+	}
+	return queueWorkshop(ctx, row, snapshot, preparedPerf, len(req.orders), costSilver, costGold, req.useGold)
+}
+
+type workshopOrderInput struct {
+	itemGUID   string
+	orders     []partOrder
+	useGold    bool
+	clientCost int64
+}
+
+func parseWorkshopOrder(tree *proto.Value) *workshopOrderInput {
+	if tree == nil || tree.Kind != proto.KindArgs || len(tree.Items) < 2 {
+		return nil
 	}
 	body := tree.Items[1]
 	if body == nil || body.Kind != proto.KindObj || body.FieldCount() < 2 {
-		return nil, false
+		return nil
 	}
 	gf := body.Field(0)
 	itemGUID := gf.GuidHex()
 	if itemGUID == "" {
-		return nil, false
+		return nil
 	}
 	var orders []partOrder
 	if lf := body.Field(1); lf.Val != nil && lf.Val.Kind == proto.KindArgs {
@@ -1236,7 +1301,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 			cf := it.Field(0)
 			// 竿坯无法维修或更换。预览和确认都在修改任何部件前拒绝整单。
 			if cf.U32() == uint32(reelPartCatRodBlank) {
-				return nil, false
+				return nil
 			}
 			sf := it.Field(1)
 			if sf.Str == nil || *sf.Str == "" {
@@ -1246,7 +1311,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		}
 	}
 	if len(orders) == 0 {
-		return nil, false
+		return nil
 	}
 	useGold := false
 	if of := body.Field(2); of.Num != nil {
@@ -1256,20 +1321,19 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	if cf := body.Field(3); cf.Num != nil {
 		clientCost = int64(cf.U64())
 	}
+	return &workshopOrderInput{itemGUID: itemGUID, orders: orders, useGold: useGold, clientCost: clientCost}
+}
 
-	row, err := srv.DB.GetItemByGUID(cctx, itemGUID)
-	if err != nil || row == nil || row.UID != ctx.Sess.Userid {
-		return nil, false
-	}
-	if pending, err := ctx.Sess.workshopPending(ctx, row.GUID); err != nil {
-		ctx.Log.Warn("工坊读取工单失败", "err", err)
-		return nil, false
-	} else if pending {
-		return workshopCurrentItem(ctx, row, nil, 0)
-	}
+type workshopOrderParts struct {
+	fields     []proto.Field
+	isReel     bool
+	conditions map[uint32]float64
+}
+
+func (srv *Server) loadWorkshopOrderParts(cctx context.Context, row *store.Item) *workshopOrderParts {
 	fields, ferr := FieldsFromJSON(row.FieldsJSON)
 	if ferr != nil {
-		return nil, false
+		return nil
 	}
 	itemDef, itemDefErr := srv.itemDefForRow(cctx, row)
 	isReel := itemDefErr == nil && itemDef != nil && itemDef.Category == gearCatReel
@@ -1277,12 +1341,24 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	for _, part := range srv.workshopParts(cctx, row, fields) {
 		conditions[part.Cat] = part.Cond
 	}
+	return &workshopOrderParts{fields: fields, isReel: isReel, conditions: conditions}
+}
 
+type workshopOrderTotals struct {
+	rates                    workshopRates
+	silver, gold             int64
+	hasRepair, bodyRepair    bool
+	hasPartOrder, allRepairs bool
+	wholeItemRepair          bool
+}
+
+func (srv *Server) applyWorkshopOrders(ctx *Ctx, cctx context.Context, row *store.Item, parts *workshopOrderParts, req *workshopOrderInput, preview bool) *workshopOrderTotals {
+	fields, isReel, conditions := parts.fields, parts.isReel, parts.conditions
 	silver, gold := int64(0), int64(0)
 	book, priceErr := srv.workshopPrices(cctx)
 	if priceErr != nil {
 		ctx.Log.Warn("工坊价目读取失败", "err", priceErr)
-		return nil, false
+		return nil
 	}
 	rates := book.rates(row.ItemID, workshopMultiplier(ctx))
 	changed := false
@@ -1290,7 +1366,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	bodyRepair := false
 	hasPartOrder := false
 	allRepairs := true
-	for _, o := range orders {
+	for _, o := range req.orders {
 		if isReel && o.Cat == uint32(gearCatReel) &&
 			(o.SysID == "" || strings.EqualFold(o.SysID, row.ItemID)) {
 			if !bodyRepair {
@@ -1328,7 +1404,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 				setReelChildDurability(ch, 1)
 				ps, _ := rates.line(installed, int64(o.Cat), old, true)
 				if old < 1 && ps <= 0 {
-					return nil, false
+					return nil
 				}
 				silver += ps
 				conditions[o.Cat] = 1
@@ -1336,7 +1412,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 			if isReel && o.Cat == uint32(reelPartCatWasher) {
 				def, derr := srv.DB.GetItemDefByItemID(cctx, installed)
 				if derr != nil || def == nil {
-					return nil, false
+					return nil
 				}
 				if _, present, idx := frictionWasherDrag(ch); present {
 					setWireFloat(ch.Fields, ch.Class, idx, itemDefF32(def, gearAttrDragMax)*row.Workmanship)
@@ -1351,7 +1427,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		allRepairs = false
 		def, derr := srv.DB.GetItemDefByItemID(cctx, o.SysID)
 		if derr != nil || def == nil || def.Category != int64(o.Cat) {
-			return nil, false
+			return nil
 		}
 		child, cerr := srv.buildPartInstance(cctx, row, o.SysID, fmt.Sprintf("part-%d", idx))
 		if cerr != nil || child == nil {
@@ -1379,92 +1455,97 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		}
 		fields[idx].Val = child
 		ps, pg := rates.line(o.SysID, def.Category, 1, false)
-		if (useGold && pg <= 0) || (!useGold && ps <= 0) {
-			return nil, false
+		if (req.useGold && pg <= 0) || (!req.useGold && ps <= 0) {
+			return nil
 		}
 		silver += ps
 		gold += pg
 		changed = true
 	}
 	if !changed {
-		return nil, false
+		return nil
 	}
-	if bodyRepair {
+	return &workshopOrderTotals{
+		rates: rates, silver: silver, gold: gold,
+		hasRepair: hasRepair, bodyRepair: bodyRepair,
+		hasPartOrder: hasPartOrder, allRepairs: allRepairs,
+	}
+}
+
+func (t *workshopOrderTotals) finishWorkshopQuote(ctx *Ctx, row *store.Item, parts *workshopOrderParts, preview, useGold bool) bool {
+	if t.bodyRepair {
 		// 本体行只在全部内件完好、仅本体掉耐久时出现。拒绝把本体修理与
 		// 内件订单组合，或在内件仍有磨损时直接恢复整轮耐久。
-		for cat, cond := range conditions {
+		for cat, cond := range parts.conditions {
 			if cat == uint32(gearCatReel) {
 				continue
 			}
-			if hasPartOrder || cond < 1 {
+			if t.hasPartOrder || cond < 1 {
 				ctx.Log.Warn("工坊修理：本体修理与未修内件冲突", "guid", shortGUID(row.GUID))
-				return nil, false
+				return false
 			}
 		}
 	}
-	if !preview && useGold && hasRepair {
+	if !preview && useGold && t.hasRepair {
 		ctx.Log.Warn("工坊修理：同型号修理仅支持银币支付", "guid", shortGUID(row.GUID))
-		return nil, false
+		return false
 	}
-	wholeItemRepair := bodyRepair || (hasPartOrder && allRepairs)
-	if bodyRepair && isReel {
+	t.wholeItemRepair = t.bodyRepair || (t.hasPartOrder && t.allRepairs)
+	if t.bodyRepair && parts.isReel {
 		// 内部零件都满、只有本体掉耐久：只收本体这一格的钱。
-		ps, _ := rates.line(row.ItemID, gearCatReel, row.Durability, true)
-		silver += ps
-		gold = 0
+		ps, _ := t.rates.line(row.ItemID, gearCatReel, row.Durability, true)
+		t.silver += ps
+		t.gold = 0
 	}
-	costSilver, costGold := silver, gold
-	if !preview && !useGold && wholeItemRepair && costSilver == 0 {
-		// 同型号零件已无需修复时返回持久化的装备快照，不提交零金额交易。
-		// 客户端仍按装备对象解析该响应，不能退回通用空列表。
-		out, err := srv.ItemToTree(cctx, row)
-		if err != nil {
-			return nil, false
+	return true
+}
+
+func (srv *Server) checkWorkshopPayment(ctx *Ctx, cctx context.Context, req *workshopOrderInput, costSilver, costGold int64) bool {
+	itemGUID, orders, useGold, clientCost := req.itemGUID, req.orders, req.useGold, req.clientCost
+	if useGold {
+		if costGold <= 0 {
+			ctx.Log.Warn("工坊换件：金币价格为 0，拒绝零金额交易", "item", shortGUID(itemGUID))
+			return false
 		}
-		body, err := proto.EncodeValue(out, ctx.Sess.Table())
-		return body, err == nil
+	} else if costSilver <= 0 {
+		ctx.Log.Warn("工坊换件：银币价格为 0，拒绝零金额交易", "item", shortGUID(itemGUID))
+		return false
 	}
-	if !preview {
+	// 客户端报价只作诊断：实际扣费始终使用服务端价格，客户端无法通过伪造
+	// f3 压价。客户端合计与服务端价不一致（旧件赎买、耗材、请求级费用等）
+	// 时记日志但不拒绝订单，避免把可用功能挡在报价校验上。
+	if clientCost > 0 {
+		quotedCost := costSilver
 		if useGold {
-			if costGold <= 0 {
-				ctx.Log.Warn("工坊换件：金币价格为 0，拒绝零金额交易", "item", shortGUID(itemGUID))
-				return nil, false
-			}
-		} else if costSilver <= 0 {
-			ctx.Log.Warn("工坊换件：银币价格为 0，拒绝零金额交易", "item", shortGUID(itemGUID))
-			return nil, false
+			quotedCost = costGold
 		}
-		// 客户端报价只作诊断：实际扣费始终使用服务端价格，客户端无法通过伪造
-		// f3 压价。客户端合计与服务端价不一致（旧件赎买、耗材、请求级费用等）
-		// 时记日志但不拒绝订单，避免把可用功能挡在报价校验上。
-		if clientCost > 0 {
-			quotedCost := costSilver
-			if useGold {
-				quotedCost = costGold
-			}
-			if !workshopQuoteMatches(clientCost, quotedCost) {
-				ctx.Log.Warn("工坊换件：客户端报价与服务端不一致，按服务端价格结算",
-					"item", shortGUID(itemGUID),
-					"client", clientCost, "server", quotedCost, "gold", useGold,
-					"orders", workshopOrderSummary(orders))
-			}
-		}
-		p, perr := srv.DB.EnsureProfile(cctx, ctx.Sess.Userid)
-		if perr != nil {
-			return nil, false
-		}
-		if useGold {
-			if p.Gold < costGold {
-				ctx.Log.Info("工坊换件：金币不足", "balance", p.Gold, "cost", costGold)
-				return nil, false
-			}
-		} else {
-			if p.Silver < costSilver {
-				ctx.Log.Info("工坊换件：银币不足", "balance", p.Silver, "cost", costSilver)
-				return nil, false
-			}
+		if !workshopQuoteMatches(clientCost, quotedCost) {
+			ctx.Log.Warn("工坊换件：客户端报价与服务端不一致，按服务端价格结算",
+				"item", shortGUID(itemGUID),
+				"client", clientCost, "server", quotedCost, "gold", useGold,
+				"orders", workshopOrderSummary(orders))
 		}
 	}
+	p, perr := srv.DB.EnsureProfile(cctx, ctx.Sess.Userid)
+	if perr != nil {
+		return false
+	}
+	if useGold {
+		if p.Gold < costGold {
+			ctx.Log.Info("工坊换件：金币不足", "balance", p.Gold, "cost", costGold)
+			return false
+		}
+	} else {
+		if p.Silver < costSilver {
+			ctx.Log.Info("工坊换件：银币不足", "balance", p.Silver, "cost", costSilver)
+			return false
+		}
+	}
+	return true
+}
+
+func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *store.Item, parts *workshopOrderParts, bodyRepair, preview bool) (*store.Item, *store.ReelPerformance) {
+	fields, isReel := parts.fields, parts.isReel
 	// 版本戳必须严格递增，否则客户端会忽略更新后的物品树，工作坊停在转圈状态。
 	if row.WireClass == "cnolibojkao" {
 		srv.appendFactoryPartsToRig(cctx, proto.Obj(row.WireClass, uint32(row.TypeID), fields...))
@@ -1474,7 +1555,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	}
 	fj, jerr := FieldsToJSON(fields)
 	if jerr != nil {
-		return nil, false
+		return nil, nil
 	}
 	// Use the updated parts when normalizing the snapshot before persistence.
 	snapshot := *row
@@ -1482,7 +1563,7 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	if row.WireClass == "dgjinoebdop" && srv.canonicalizeReelStrength(cctx, &snapshot, fields) {
 		fj, jerr = FieldsToJSON(fields)
 		if jerr != nil {
-			return nil, false
+			return nil, nil
 		}
 	}
 	snapshot.FieldsJSON = fj
@@ -1508,18 +1589,10 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 		preparedPerf, perfErr = srv.buildReelPerformance(cctx, &snapshot)
 		if perfErr != nil {
 			ctx.Log.Warn("工坊换件：轮子物理参数计算失败", "guid", shortGUID(row.GUID), "err", perfErr)
-			return nil, false
+			return nil, nil
 		}
 	}
-	if preview {
-		out, err := srv.ItemToTree(cctx, &snapshot)
-		if err != nil {
-			return nil, false
-		}
-		body, err := proto.EncodeValue(out, ctx.Sess.Table())
-		return body, err == nil
-	}
-	return queueWorkshop(ctx, row, &snapshot, preparedPerf, len(orders), costSilver, costGold, useGold)
+	return &snapshot, preparedPerf
 }
 
 // hWorkshopRepair 构造 21/3 银币修理或 21/4 金币修理处理器。
