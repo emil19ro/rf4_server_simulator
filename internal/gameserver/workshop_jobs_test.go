@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql"
 	"encoding/json"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +99,97 @@ func timedOrderFixture(t *testing.T) (*Ctx, *store.Item) {
 		t.Fatal(err)
 	}
 	return &Ctx{Sess: s, Main: 21, Sub: 4, Tree: snapshotWorkshopRequestPart(reel.GUID, 52, gear, 0), Log: logging.Discard()}, reel
+}
+
+func TestWorkshopOrderMixedLinesKeepSlotOrder(t *testing.T) {
+	c, row := timedOrderFixture(t)
+	srv := c.Sess.Srv
+	c.Tree = workshopOrderRequest(row.GUID,
+		workshopOrderLine(reelPartCatOil, "tama_reel_oil"),
+		workshopOrderLine(reelPartCatOil, ""),
+		workshopOrderLine(9999, "missing_slot"),
+		workshopOrderLine(reelPartCatOil, "blg_reel_oil"),
+	)
+	lines := c.Tree.Items[1].Fields[1].Val
+	lines.Items = append(lines.Items, nil, proto.U32(1), proto.Obj("gcllbdkgkna", 0))
+
+	body, ok := hWorkshopOrder(c)
+	tree, _, err := proto.DecodeValue(body, 0, c.Sess.Table())
+	if !ok || err != nil {
+		t.Fatalf("换件确认失败: %v", err)
+	}
+	// 缺槽位的行仍计入工期，空型号和格式错误的行在解析时跳过。
+	checkWorkshopTimer(t, tree, 360)
+	raw, found, err := srv.DB.KVGet(t.Context(), workshopKey(row.UID, row.GUID))
+	var job workshopJob
+	if err != nil || !found || json.Unmarshal([]byte(raw), &job) != nil {
+		t.Fatalf("读取工单失败: %v", err)
+	}
+	_, oil := snapshotPart(t, srv, snapshotFields(t, job.Fields), reelPartCatOil)
+	rates := testWorkshopRates(t, srv, row.ItemID)
+	first, _ := rates.base("tama_reel_oil", reelPartCatOil)
+	last, _ := rates.base("blg_reel_oil", reelPartCatOil)
+	if oil.ItemID != "blg_reel_oil" || job.Silver != first+last || job.Gold != 0 {
+		t.Fatalf("同槽位应依次计费并保留最后型号: %s, 银币 %d, 金币 %d", oil.ItemID, job.Silver, job.Gold)
+	}
+}
+
+func TestWorkshopOrderReplacementBalanceBoundary(t *testing.T) {
+	for _, currency := range []string{"银币", "金币"} {
+		t.Run(currency, func(t *testing.T) {
+			c, row := timedOrderFixture(t)
+			db := c.Sess.Srv.DB
+			ctx := t.Context()
+			const oil = "tama_reel_oil"
+			silver, gold := testWorkshopRates(t, c.Sess.Srv, row.ItemID).base(oil, reelPartCatOil)
+			useGold := currency == "金币"
+			c.Tree = snapshotWorkshopRequestPartPayment(row.GUID, uint32(reelPartCatOil), oil, 999999, useGold)
+			var logs bytes.Buffer
+			c.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			shortSilver, shortGold := silver, gold
+			if useGold {
+				shortGold--
+			} else {
+				shortSilver--
+			}
+			if err := db.UpdateBalance(ctx, row.UID, shortSilver, shortGold, 0); err != nil {
+				t.Fatal(err)
+			}
+			if body, ok := hWorkshopOrder(c); ok || body != nil || len(c.afterResponse) != 0 {
+				t.Fatal("余额不足仍返回响应或安排推送")
+			}
+			quote := strings.Index(logs.String(), "工坊换件：客户端报价与服务端不一致，按服务端价格结算")
+			if quote < 0 || strings.Index(logs.String(), "工坊换件："+currency+"不足") <= quote {
+				t.Fatalf("应先诊断报价，再报告余额不足: %s", logs.String())
+			}
+			p, err := db.GetProfile(ctx, row.UID)
+			if err != nil || p.Silver != shortSilver || p.Gold != shortGold {
+				t.Fatalf("余额不足时钱包变化: %v", err)
+			}
+			if fresh := mustItem(t, db, row.GUID); fresh.FieldsJSON != row.FieldsJSON || fresh.Durability != row.Durability {
+				t.Fatal("余额不足时装备变化")
+			}
+			if _, _, err := db.KVGet(ctx, workshopKey(row.UID, row.GUID)); err != sql.ErrNoRows {
+				t.Fatalf("余额不足时工单查询应返回 ErrNoRows: %v", err)
+			}
+
+			if err := db.UpdateBalance(ctx, row.UID, silver, gold, 0); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := hWorkshopOrder(c); !ok || len(c.afterResponse) != 1 {
+				t.Fatal("余额恰好足够时应接单并安排推送")
+			}
+			if useGold {
+				gold = 0
+			} else {
+				silver = 0
+			}
+			p, err = db.GetProfile(ctx, row.UID)
+			if err != nil || p.Silver != silver || p.Gold != gold {
+				t.Fatalf("应仅扣完所选货币: 期望银币 %d 金币 %d, err=%v", silver, gold, err)
+			}
+		})
+	}
 }
 
 func TestWorkshopOnlineTime(t *testing.T) {
