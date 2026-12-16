@@ -420,6 +420,10 @@ func (d *DB) DeleteAccountTx(ctx context.Context, tx *sql.Tx, userid int64, targ
 	if err != nil {
 		return nil, err
 	}
+	// 游戏地区偏好跟随账号生命周期，但键不能使用 :uid 形式，否则删档会误删它。
+	if _, err := tx.ExecContext(ctx, `DELETE FROM kv WHERE k=?`, "game-locale/"+strconv.FormatInt(userid, 10)); err != nil {
+		return nil, err
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM gw_account WHERE userid=?`, userid); err != nil {
 		return nil, err
 	}

@@ -145,6 +145,74 @@ func TestAccountGameLocaleLaunchAndReconnect(t *testing.T) {
 	}
 }
 
+func TestGameLocaleFollowsAccountLifecycle(t *testing.T) {
+	srv, db := startJoinTestGateway(t)
+	ctx := context.Background()
+	create := func(name string) store.Account {
+		t.Helper()
+		acc, err := db.CreateAccount(ctx, store.AccountInput{
+			Username: name, PasswordSHA1: sha1Hex("test-password"), CreatedBy: "admin",
+		}, 1000001)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return *acc
+	}
+	setRegion := func(uid int64) {
+		t.Helper()
+		if err := NewSQLiteStore(db, nil).SetGameLocale(ctx, uid, gameLocale{"ru-RU", "RU"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	loginRegion := func(name, want string) {
+		t.Helper()
+		uid, raw := postLoginXML(t, srv.Addr(), "/login.php", nil, url.Values{
+			"login": {name}, "password": {sha1Hex("test-password")},
+			"locale": {"zh-CN"}, "region": {"CN"},
+		})
+		var reply struct {
+			Region string `xml:"region"`
+		}
+		if uid <= 0 || xml.Unmarshal([]byte(raw), &reply) != nil || reply.Region != want {
+			t.Fatalf("%s login region=%q want %q", name, reply.Region, want)
+		}
+	}
+
+	t.Run("profile deletion keeps account preference", func(t *testing.T) {
+		acc := create("locale-profile-delete")
+		setRegion(acc.Userid)
+		if _, err := db.DeletePlayerProfile(ctx, acc.Userid); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.EnsureLoginProfile(ctx, acc.Userid); err != nil {
+			t.Fatal(err)
+		}
+		loginRegion(acc.Username, "RU")
+	})
+
+	t.Run("account deletion clears preference before rebind", func(t *testing.T) {
+		acc := create("locale-account-delete")
+		setRegion(acc.Userid)
+		profile, err := db.GetProfile(ctx, acc.Userid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.DeleteAccount(ctx, acc.Userid); err != nil {
+			t.Fatal(err)
+		}
+		if pref, err := NewSQLiteStore(db, nil).GameLocale(ctx, acc.Userid); err != nil || pref.Region != "" {
+			t.Fatalf("account preference survived deletion: %+v %v", pref, err)
+		}
+		const rebound = "locale-account-rebound"
+		if _, err := db.BindAccount(ctx, acc.Userid, profile.InstanceID, store.AccountInput{
+			Username: rebound, PasswordSHA1: sha1Hex("test-password"), CreatedBy: "admin",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		loginRegion(rebound, "CN")
+	})
+}
+
 func TestLegacyGameLocaleHints(t *testing.T) {
 	srv, _ := startJoinTestGateway(t)
 	for _, tc := range []struct{ locale, region, want string }{

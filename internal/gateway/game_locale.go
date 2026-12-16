@@ -55,7 +55,9 @@ func clientLocale(locale, region string) gameLocale {
 }
 
 func localeKey(uid int64) string {
-	return "game-locale:" + strconv.FormatInt(uid, 10)
+	// 用 / 而不是 :，避免删档的 %:<uid> 通配规则误删账号偏好。
+	// 账号删除事务会显式清理该键，防止同 UID 补绑时继承旧账号选择。
+	return "game-locale/" + strconv.FormatInt(uid, 10)
 }
 
 func (s *SQLiteStore) GameLocale(ctx context.Context, uid int64) (gameLocale, error) {
