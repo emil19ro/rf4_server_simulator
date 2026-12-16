@@ -318,6 +318,44 @@ func TestSplitMountSemantics(t *testing.T) {
 	}
 }
 
+func TestSplitMountWithoutSourceField(t *testing.T) {
+	for _, tc := range []struct {
+		id       string
+		category int64
+	}{
+		{"snap_n_swivel_40048", 14},
+		{"flpsinker_30149", 29},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			s, db := newRigTestServer(t)
+			ctx := t.Context()
+			rod := baitTestRod(t, s)
+			src := splitTestItem(t, s, tc.id, 1)
+			if fieldIdxByCS(src.WireClass, csSplitSource) >= 0 {
+				t.Fatal("测试物品不应声明来源堆字段")
+			}
+			s.setStackCount(ctx, src, 3)
+			runRodSet(t, s, newProbeSess(s), rod, src.GUID, 0)
+
+			stock := mustItem(t, db, src.GUID)
+			if stock.Container != "backpack" || stock.Qty != 2 || s.stackCountOf(ctx, stock) != 2 {
+				t.Fatal("来源堆应留在背包且剩两件")
+			}
+			guid, err := db.GetItemGUIDByRigSlot(ctx, rod, tc.category)
+			if err != nil || !validRigGUID(guid) || guid == src.GUID {
+				t.Fatalf("挂装投影缺少独立子件，err=%v", err)
+			}
+			if comp := s.storedRigComponents(ctx, rod)[rigCompKey(tc.category, 0)]; comp.GUID != guid {
+				t.Fatal("竿 f5 与投影不一致")
+			}
+			child := mustItem(t, db, guid)
+			if child.Qty != 1 || child.Container != "rig" || child.RigGUID != rod || rigStoredGUID(t, child, csGUID) != guid || rigStoredGUID(t, child, csParent) != rod || splitSourceGUID(child) != "" {
+				t.Fatal("子件数量、标识或挂装归属有误")
+			}
+		})
+	}
+}
+
 func TestSplitLineKeepsLength(t *testing.T) {
 	s, db := newRigTestServer(t)
 	rod := baitTestRod(t, s)

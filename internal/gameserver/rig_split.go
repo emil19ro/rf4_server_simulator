@@ -178,6 +178,10 @@ func (s *Server) createMountedChildTx(ctx context.Context, tx *sql.Tx, src *stor
 	}
 	for cs, value := range map[string]string{csGUID: child.GUID, csSplitSource: source} {
 		idx := fieldIdxByCS(src.WireClass, cs)
+		// 转环、沉子等计件类没有来源堆字段。已声明的字段仍须校验快照布局。
+		if cs == csSplitSource && idx < 0 {
+			continue
+		}
 		if idx < 0 || idx >= len(fields) || (fields[idx].Op != "GUID16" && fields[idx].Op != "OPTGUID") {
 			return nil, fmt.Errorf("子件缺少字段 %s", cs)
 		}
