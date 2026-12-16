@@ -28,6 +28,7 @@ func seedEventGiftCoffee(t *testing.T, srv *Server, db *store.DB, uid, qty int64
 }
 
 func TestEventStageGiftDuplicateStacks(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name              string
 		initial           int64
@@ -81,6 +82,7 @@ func TestEventStageGiftDuplicateStacks(t *testing.T) {
 }
 
 func TestEventStageGiftOverflowRollback(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	uid := newProbeSess(srv).Userid
@@ -137,6 +139,7 @@ func assertEventGiftCoffeeTree(t *testing.T, items *proto.Value, guid string, qt
 }
 
 func TestEventStageGiftDuplicateSettlement(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	sess := newProbeSess(srv)
@@ -182,6 +185,7 @@ func TestEventStageGiftDuplicateSettlement(t *testing.T) {
 }
 
 func TestEventStageGiftDuplicateSnapshotAndChat(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	uid := newProbeSess(srv).Userid
@@ -215,6 +219,7 @@ func TestEventStageGiftDuplicateSnapshotAndChat(t *testing.T) {
 }
 
 func TestEventStageGiftMultipleNamesChat(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		config string

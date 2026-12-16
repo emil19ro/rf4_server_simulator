@@ -37,6 +37,12 @@ func (s *Server) attachDB(db *store.DB, log *slog.Logger) {
 	if err := db.RecomputeAutoFishActiveBoosts(context.Background()); err != nil {
 		s.log.Warn("自动热点倍率重算失败", "err", err)
 	}
+	s.loadAfterEcology()
+}
+
+// loadAfterEcology 在生态档案、热点倍率就绪后，加载本实例的缓存与技能效果。
+func (s *Server) loadAfterEcology() {
+	db := s.DB
 	if err := s.reloadFishEcologyCache(context.Background()); err != nil {
 		s.log.Warn("鱼种生态缓存加载失败", "err", err)
 	}

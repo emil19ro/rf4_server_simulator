@@ -29,6 +29,7 @@ func checkWorkshopHours(t *testing.T, c *Ctx, guid string, want uint32) {
 }
 
 func TestWorkshopInstantPayment(t *testing.T) {
+	t.Parallel()
 	c, row := timedOrderFixture(t)
 	ctx := t.Context()
 	s := c.Sess
@@ -99,6 +100,7 @@ func TestWorkshopInstantPayment(t *testing.T) {
 }
 
 func TestWorkshopInstantReplayRefreshesCurrentState(t *testing.T) {
+	t.Parallel()
 	for _, instant := range []bool{false, true} {
 		name := "计时订单切换秒修"
 		if instant {
@@ -199,6 +201,7 @@ func TestWorkshopInstantReplayRefreshesCurrentState(t *testing.T) {
 }
 
 func TestWorkshopInstantPending(t *testing.T) {
+	t.Parallel()
 	c, row := timedOrderFixture(t)
 	s := c.Sess
 	db := s.Srv.DB

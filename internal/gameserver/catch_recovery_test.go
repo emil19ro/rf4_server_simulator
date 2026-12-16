@@ -136,7 +136,7 @@ func TestCompletedCatchNormalChoiceAndReconnectAutoKeep(t *testing.T) {
 
 func TestCompletedCatchRestartAutoKeepsOriginalTimestamp(t *testing.T) {
 	t.Parallel()
-	srv, db := newDetachTestServer(t)
+	srv, db := rigServerWithDB(openItemTestDB(t), "detach")
 	sess := recoveryLogin(t, srv, 811)
 	saved, xp := completedRecoveryFish(t, srv, sess)
 	var receipt catchReceipt

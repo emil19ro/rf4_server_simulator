@@ -224,7 +224,7 @@ func TestAchievement904ReplayDoesNotAddStreak(t *testing.T) {
 // 计数读取失败不能当成 0：写入已把连续数推到 5，但这次判定必须跳过并留下 warn，
 // 否则玩家会静默漏解锁，且日志里看不出原因。
 func TestAchievement904CountFaultSkipsEvaluation(t *testing.T) {
-	s, baseDB := newRigTestServer(t)
+	s, baseDB := rigServerWithDB(openItemTestDB(t), "rig")
 	fault := errors.New("注入：读取 catch_streak 失败")
 	db := openRareCountFaultDB(t, baseDB.Path, fault)
 	s.SetDB(db)

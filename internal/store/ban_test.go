@@ -7,6 +7,7 @@ import (
 )
 
 func TestBanMigrationAndExpiry(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 119)
 	ctx := t.Context()
 	if _, err := db.SQL.Exec(`INSERT INTO profile(uid,name,banned) VALUES(43,'old',1);
@@ -47,6 +48,7 @@ func TestBanMigrationAndExpiry(t *testing.T) {
 }
 
 func TestBanNoticeMigrationRollbackAndRetry(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 122)
 	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_notice BEFORE INSERT ON schema_migrations WHEN NEW.version=123 BEGIN SELECT RAISE(ABORT,'test'); END;`); err != nil {
 		t.Fatal(err)
@@ -67,6 +69,7 @@ func TestBanNoticeMigrationRollbackAndRetry(t *testing.T) {
 }
 
 func TestBanMigrationFromPreviousBranchNumbers(t *testing.T) {
+	t.Parallel()
 	// 两版封禁分支分别占用过 118/119 和 120/121，原列及提示摘要须保留。
 	for _, base := range []int64{117, 119} {
 		t.Run(fmt.Sprintf("v%d", base), func(t *testing.T) {
@@ -98,6 +101,7 @@ func TestBanMigrationFromPreviousBranchNumbers(t *testing.T) {
 }
 
 func TestBanRollbackForLegacySeed(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 119)
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)

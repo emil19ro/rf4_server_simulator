@@ -10,7 +10,9 @@ func (s *Server) weatherFishActivity(species string, c fishRollContext) float64 
 	if s.tunableF("fish_weather_enabled", 0) != 1 {
 		return 1
 	}
-	p := s.cachedFishEcology(s.dbCtx(), c, species)
+	ctx, cancel := newDBContext()
+	p := s.cachedFishEcology(ctx, c, species)
+	cancel()
 	water := fishWaterConditionsFor(p, c)
 	tolerance := math.Max(2.2, (p.TempMaxC-p.TempMinC)/2)
 	z := (water.WaterTempC - p.TempPrefC) / tolerance

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -206,6 +207,20 @@ func TestSeedStarterBundleRollsBackOnLateFailure(t *testing.T) {
 }
 
 var openMigratedTestDB = testdb.New(Open)
+
+var cloneStaticTestDB = testdb.New(func(path string) (*DB, error) {
+	return OpenWithStatic(path, filepath.Join("..", "..", "server_data", "static.sqlite3"))
+})
+
+func openStaticTestDB(t *testing.T) *DB {
+	t.Helper()
+	db := cloneStaticTestDB(t)
+	// 模板只包含主库数据，连接上的静态表写保护需要逐个启用。
+	if err := db.EnableStaticReadOnly(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
 
 func openIntegrityTestDB(t *testing.T) *DB {
 	t.Helper()

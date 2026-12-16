@@ -71,6 +71,7 @@ func buyReturnTestRod(t *testing.T, s *Server, db *store.DB, uid int64) *store.I
 }
 
 func TestStoreReturnFourShopsBothCurrenciesAndReplay(t *testing.T) {
+	t.Parallel()
 	for _, shop := range []string{"fishing_store_01", "tool_store_01", "beluga_store_01", "zeiman_store_01"} {
 		for _, gold := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/gold=%t", shop, gold), func(t *testing.T) {
@@ -130,6 +131,7 @@ func TestStoreReturnFourShopsBothCurrenciesAndReplay(t *testing.T) {
 }
 
 func TestStoreReturnRejectsModifiedForeignAndWrongShop(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"quantity", "durability", "workmanship", "mounted", "storage", "wrong_store", "foreign", "receipt_failure", "wallet_failure", "delete_failure"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db := newEconomyTxTestServer(t)
@@ -190,6 +192,7 @@ func TestStoreReturnRejectsModifiedForeignAndWrongShop(t *testing.T) {
 }
 
 func TestStoreReturnKeepsExistingStackAndRefundsEachPurchase(t *testing.T) {
+	t.Parallel()
 	s, db := newEconomyTxTestServer(t)
 	const uid = int64(4503)
 	seedEconomyItemDef(t, db, 991003, "stack_hook", 12)
@@ -219,6 +222,7 @@ func TestStoreReturnKeepsExistingStackAndRefundsEachPurchase(t *testing.T) {
 }
 
 func TestRecoverStorePurchasesOnlyUntouchedUniqueItems(t *testing.T) {
+	t.Parallel()
 	for _, mode := range []string{"untouched", "used", "ambiguous"} {
 		t.Run(mode, func(t *testing.T) {
 			s, db := newEconomyTxTestServer(t)
@@ -256,6 +260,7 @@ func TestRecoverStorePurchasesOnlyUntouchedUniqueItems(t *testing.T) {
 }
 
 func TestStoreReturnBundleRefundsOnceAndPreservesUnrelatedStack(t *testing.T) {
+	t.Parallel()
 	s, db := newEconomyTxTestServer(t)
 	const uid = int64(4505)
 	const bundleID = "return_bundle"
@@ -296,6 +301,7 @@ func TestStoreReturnBundleRefundsOnceAndPreservesUnrelatedStack(t *testing.T) {
 }
 
 func TestStoreReturnEnforces48HourWindow(t *testing.T) {
+	t.Parallel()
 	s, db := newEconomyTxTestServer(t)
 	const uid = int64(4506)
 	seedEconomyItemDef(t, db, 991006, "window_float", 28)
@@ -355,6 +361,7 @@ func TestStoreReturnEnforces48HourWindow(t *testing.T) {
 }
 
 func TestStoreReturnRejectsNonReturnableCategories(t *testing.T) {
+	t.Parallel()
 	for _, category := range []int64{18, 19, 27} {
 		t.Run(fmt.Sprintf("category_%d", category), func(t *testing.T) {
 			s, db := newEconomyTxTestServer(t)
@@ -388,6 +395,7 @@ func TestStoreReturnRejectsNonReturnableCategories(t *testing.T) {
 }
 
 func TestStoreReturnRodAllowsFactoryProjectionAndCleansRig(t *testing.T) {
+	t.Parallel()
 	s, db := newEconomyTxTestServer(t)
 	const uid = int64(4508)
 	row := buyReturnTestRod(t, s, db, uid)
@@ -432,6 +440,7 @@ func TestStoreReturnRodAllowsFactoryProjectionAndCleansRig(t *testing.T) {
 }
 
 func TestStoreReturnRodRejectsPlayerAddedProjection(t *testing.T) {
+	t.Parallel()
 	s, db := newEconomyTxTestServer(t)
 	const uid = int64(4509)
 	row := buyReturnTestRod(t, s, db, uid)

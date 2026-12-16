@@ -16,7 +16,7 @@ func refillFixture(t *testing.T, fish bool, quantity int64) (*Server, string, st
 		s, _, rod, lure = marineAttractantRig(t, "pilkr_10212_90340", 50)
 		id = "fish_pieces"
 	} else {
-		s, _ = newRigTestServer(t)
+		s, _ = rigServerWithDB(openItemTestDB(t), "rig")
 		rod = baitTestRod(t, s)
 		baitTestMount(t, s, rod, "feeder_30037", 1, 200)
 		mountHookForBaitTest(t, s, rod, 0)

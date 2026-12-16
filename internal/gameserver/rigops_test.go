@@ -7,6 +7,7 @@ package gameserver
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
 	"rf4server/internal/config"
@@ -19,8 +20,19 @@ import (
 // newRigTestServer 创建测试服务器并导入 item_def 静态数据。
 func newRigTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	db := openItemTestDB(t)
-	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "rig"}}, logging.Discard(), nil)
+	return preparedRigServer(openRigTestDB(t), "rig")
+}
+
+func preparedRigServer(db *store.DB, psk string) (*Server, *store.DB) {
+	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: psk}}, logging.Discard(), nil)
+	srv.DB = db
+	srv.loadFightCurves()
+	srv.loadAfterEcology()
+	return srv, db
+}
+
+func rigServerWithDB(db *store.DB, psk string) (*Server, *store.DB) {
+	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: psk}}, logging.Discard(), nil)
 	srv.SetDB(db)
 	return srv, db
 }
@@ -28,10 +40,9 @@ func newRigTestServer(t *testing.T) (*Server, *store.DB) {
 // newStaticRigTestServer 复用只读静态资料库，适合只写玩家表的钓组/装备用例。
 func newStaticRigTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	db := openStaticTestDB(t)
-	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "rig"}}, logging.Discard(), nil)
-	srv.SetDB(db)
-	return srv, db
+	path := filepath.Join(t.TempDir(), "rig.db")
+	seedTestDBFile(t, path, testDBRigStatic)
+	return preparedRigServer(openStaticDBAtPath(t, path), "rig")
 }
 
 // rigRequestTree 构造请求树，并走与 dispatch 相同的编码解码路径。

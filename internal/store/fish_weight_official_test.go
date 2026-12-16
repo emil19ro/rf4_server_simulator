@@ -2,27 +2,13 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
-
-func openFishWeightTestDB(t *testing.T) *DB {
-	t.Helper()
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "fish-weight.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
 
 // 每个水域的权重行必须与该水域名册一一对应：既不能少（少一条鱼就少一种可能），
 // 也不能多（多出来的鱼会被判鱼逻辑追加进候选池，等于该水域凭空出现本地没有的鱼）。
 func TestFishWeightOverrideMatchesRoster(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	var locs, overridden int
 	if err := db.SQL.QueryRowContext(ctx,
@@ -59,7 +45,7 @@ func TestFishWeightOverrideMatchesRoster(t *testing.T) {
 
 // 权重是图内相对值：正数、且每图最大值归一为 100。
 func TestFishWeightOverrideNormalizedPerWater(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	var invalid int
 	if err := db.SQL.QueryRowContext(ctx,
@@ -95,7 +81,7 @@ func TestFishWeightOverrideNormalizedPerWater(t *testing.T) {
 
 // 基础权重表必须与覆盖表同形（迁移 00072 首次建立时两者一致）。
 func TestFishWeightBaseMatchesOverride(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	var baseRows, ovRows int
 	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM fish_weight_base`).Scan(&baseRows); err != nil {
@@ -130,7 +116,7 @@ func TestFishWeightBaseMatchesOverride(t *testing.T) {
 
 // 保存鱼口设置会把整图行一起提交；未改动的周档行不能被管理员账号改写成“人工”。
 func TestAdminFishWeightSavePreservesOfficialRows(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	const loc = "克马羚诺也湖"
 	cfg, err := db.GetAdminFishConfig(ctx, loc)
@@ -182,7 +168,7 @@ func TestAdminFishWeightSavePreservesOfficialRows(t *testing.T) {
 
 // 重置某图时，运行时应回到周档统计基线；只有没有基线的旧库才回退静态渔获数。
 func TestResetAdminFishConfigRestoresOfficialBaseline(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	const loc = "克马羚诺也湖"
 	cfg, err := db.GetAdminFishConfig(ctx, loc)
@@ -226,7 +212,7 @@ func TestResetAdminFishConfigRestoresOfficialBaseline(t *testing.T) {
 
 // 迁移必须可重复执行：周档行数与数值不变。
 func TestFishWeightOverrideMigrationIsRepeatable(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	snapshot := func() map[[2]string]float64 {
 		rows, err := db.SQL.QueryContext(ctx,
@@ -272,7 +258,7 @@ func TestFishWeightOverrideMigrationIsRepeatable(t *testing.T) {
 // 因此每张图的权重都要做幂压缩，把「第一名占比 <= 20%、前三名 <= 52%」压到同一手感。
 // 这条测试锁住该上限，防止以后有人把压缩逻辑删掉退回原始占比。
 func TestFishWeightOverrideCapsConcentration(t *testing.T) {
-	db := openFishWeightTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	rows, err := db.SQL.QueryContext(ctx,
 		`SELECT loc, fish_key, weight FROM fish_weight_override ORDER BY loc, weight DESC`)

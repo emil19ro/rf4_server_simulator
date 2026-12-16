@@ -6,6 +6,7 @@ import (
 )
 
 func TestBaitRefillPrefersFullBundle(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		kind        string
 		mount, size int64
@@ -53,6 +54,7 @@ func TestBaitRefillPrefersFullBundle(t *testing.T) {
 }
 
 func TestMarineBaitRefillKeepsBranch(t *testing.T) {
+	t.Parallel()
 	for _, rt := range []int64{55, 56, 57} {
 		t.Run(rigNameForType(rt), func(t *testing.T) {
 			s, db := newStaticRigTestServer(t)
@@ -107,6 +109,7 @@ func TestMarineBaitRefillKeepsBranch(t *testing.T) {
 }
 
 func TestPaternosterRebaitWaitsForMissingStock(t *testing.T) {
+	t.Parallel()
 	s, db := newStaticRigTestServer(t)
 	ctx := t.Context()
 	rod := paternosterTestRod(t, s)
@@ -141,6 +144,7 @@ func TestPaternosterRebaitWaitsForMissingStock(t *testing.T) {
 }
 
 func TestPaternosterRebaitDoesNotReplaceNewLure(t *testing.T) {
+	t.Parallel()
 	s, db := newStaticRigTestServer(t)
 	ctx := t.Context()
 	rod := paternosterTestRod(t, s)
@@ -164,6 +168,7 @@ func TestPaternosterRebaitDoesNotReplaceNewLure(t *testing.T) {
 }
 
 func TestMarineLureBranchFollowsSlotIndex(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		rig      int64
 		hookBase int64
@@ -213,6 +218,7 @@ func TestMarineLureBranchFollowsSlotIndex(t *testing.T) {
 }
 
 func TestMarineEmbeddedLureHookWinsOverBranchOrdinal(t *testing.T) {
+	t.Parallel()
 	s, _ := newStaticRigTestServer(t)
 	ctx := t.Context()
 	rod, err := s.CreateItem(ctx, 1000001, "boatr_10222_SBH80_100", "backpack", 1)
@@ -245,6 +251,7 @@ func TestMarineEmbeddedLureHookWinsOverBranchOrdinal(t *testing.T) {
 }
 
 func TestMarineBottomBaitAndLureShareBranch(t *testing.T) {
+	t.Parallel()
 	for _, rig := range []int64{55, 56} {
 		t.Run(rigNameForType(rig), func(t *testing.T) {
 			s, _ := newStaticRigTestServer(t)
@@ -274,6 +281,7 @@ func TestMarineBottomBaitAndLureShareBranch(t *testing.T) {
 }
 
 func TestPaternosterHookSlotGummiUsesEmbeddedHook(t *testing.T) {
+	t.Parallel()
 	s, _ := newStaticRigTestServer(t)
 	ctx := t.Context()
 	rod := paternosterTestRod(t, s)

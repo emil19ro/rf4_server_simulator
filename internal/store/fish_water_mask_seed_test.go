@@ -41,6 +41,7 @@ func waterMaskDigest(t *testing.T, db *DB) (int, string) {
 
 // TestBuiltInWaterMaskSeed 锁定 00121 内置水域标记的规模、分类、深度范围与逐行摘要。
 func TestBuiltInWaterMaskSeed(t *testing.T) {
+	t.Parallel()
 	db := openIntegrityTestDB(t)
 	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732)
 	assertCount(t, db, `SELECT COUNT(DISTINCT loc) FROM fish_water_mask`, 17)
@@ -58,6 +59,7 @@ func TestBuiltInWaterMaskSeed(t *testing.T) {
 
 // TestBuiltInWaterMaskSeedSkipsExistingMap 已有水域标记的水域保持原样，空水域才补内置整图。
 func TestBuiltInWaterMaskSeedSkipsExistingMap(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 117)
 	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth,updated_ts)
 		VALUES('亚马河',7,7,'pond',3.5,999)`); err != nil {
@@ -77,6 +79,7 @@ func TestBuiltInWaterMaskSeedSkipsExistingMap(t *testing.T) {
 // TestBuiltInWaterMaskSeedRollsBackOnFailure 迁移登记失败时 00121 整批回滚：
 // 自定义水域格原样保留、不留下部分内置种子、不登记版本 121；去掉触发器后重试成功且重复迁移幂等。
 func TestBuiltInWaterMaskSeedRollsBackOnFailure(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 117)
 	if _, err := db.SQL.Exec(`INSERT INTO fish_water_mask(loc,gx,gz,kind,depth,updated_ts)
 		VALUES('亚马河',7,7,'pond',3.5,999);

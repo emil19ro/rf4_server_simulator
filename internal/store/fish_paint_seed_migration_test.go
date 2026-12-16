@@ -7,6 +7,7 @@ import (
 )
 
 func TestLegacyCatchPointMigration(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 117)
 	const old = `[
 		{"source":"catch_table","x":1122.7315327143374,"z":999.9604037562412,"radius":12,"px":9},
@@ -61,6 +62,7 @@ func TestLegacyCatchPointMigration(t *testing.T) {
 }
 
 func TestFishPaintSeedMigrationCounts(t *testing.T) {
+	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "fish-paint-seed.db"))
 	if err != nil {
 		t.Fatal(err)

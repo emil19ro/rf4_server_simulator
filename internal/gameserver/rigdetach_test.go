@@ -8,7 +8,6 @@ import (
 	"context"
 	"testing"
 
-	"rf4server/internal/config"
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -17,10 +16,7 @@ import (
 // newDetachTestServer 创建使用独立数据库的测试服务器。
 func newDetachTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	db := openItemTestDB(t)
-	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "detach"}}, logging.Discard(), nil)
-	srv.SetDB(db)
-	return srv, db
+	return preparedRigServer(openRigTestDB(t), "detach")
 }
 
 // detachRequestTree 编码并解码请求树，走与 dispatch 相同的解析路径。

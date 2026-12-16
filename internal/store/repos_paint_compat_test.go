@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"math"
-	"path/filepath"
 	"testing"
 
 	"rf4server/internal/ecology/paint"
@@ -11,21 +10,8 @@ import (
 
 // PR-4 存储口径：深度带与固定点几何在两条写路径上都不丢，判鱼/预算同源。
 
-func openPaintCompatDB(t *testing.T, name string) (*DB, context.Context) {
-	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db, context.Background()
-}
-
 func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
-	db, ctx := openPaintCompatDB(t, "compat-read.db")
+	db, ctx := openMigratedTestDB(t), context.Background()
 	// 隔离 00117 内置数据：本用例只验证自己写入的行（ListAllFishPaint 是全表读）。
 	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
 		t.Fatal(err)
@@ -54,7 +40,7 @@ func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
 }
 
 func TestSaveFishPaintKeepsDepthBandsAndFixedPoints(t *testing.T) {
-	db, ctx := openPaintCompatDB(t, "compat-upsert.db")
+	db, ctx := openMigratedTestDB(t), context.Background()
 	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff", Enabled: true,
 		DepthBands:  [][2]float64{{0.05, 5.0}},
 		FixedPoints: []paint.FixedPoint{{X: 12.5, Z: 34.5, Radius: 5, Shape: "round"}}}

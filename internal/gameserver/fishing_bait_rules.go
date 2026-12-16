@@ -551,7 +551,8 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 		return nil, nil
 	}
 	c := rollContext(contexts)
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	var baits []ruleBait
 	seen := map[string]bool{}
 	for _, id := range ids {

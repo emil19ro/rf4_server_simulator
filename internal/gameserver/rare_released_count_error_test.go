@@ -67,7 +67,7 @@ func openRareCountFaultDB(t *testing.T, path string, fault error) *store.DB {
 // 预置 9 条后再放生第 10 条稀有鱼，计数写入成功但读取失败时不能把 0 当成未达标，
 // 必须告警并跳过本次成就判定；下次放生仍有重新判定的机会。
 func TestRareReleasedCountFaultSkipsAchievementEvaluation(t *testing.T) {
-	s, baseDB := newRigTestServer(t)
+	s, baseDB := rigServerWithDB(openItemTestDB(t), "rig")
 	fault := errors.New("注入：读取 rare_released 失败")
 	db := openRareCountFaultDB(t, baseDB.Path, fault)
 	s.SetDB(db)

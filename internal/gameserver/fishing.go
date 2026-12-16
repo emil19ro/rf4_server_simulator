@@ -1627,11 +1627,14 @@ func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fi
 	gateBlocked := false
 	c.gateBlocked = &gateBlocked
 	if s.tunableF("fish_bait_rules_enabled", 0) == 1 {
-		if s.DB != nil && s.cachedResolveStatLoc(s.dbCtx(), c, loc) == "" {
-			return s.rollFishPoolsWithRules(loc, gearCapKg, bonus, c)
-		}
 		if s.DB == nil {
 			return nil
+		}
+		ctx, cancel := newDBContext()
+		statLoc := s.cachedResolveStatLoc(ctx, c, loc)
+		cancel()
+		if statLoc == "" {
+			return s.rollFishPoolsWithRules(loc, gearCapKg, bonus, c)
 		}
 		return s.rollFishFromDBWithRules(loc, bait, gearCapKg, bonus, c)
 	}
@@ -1643,7 +1646,10 @@ func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fi
 			return nil
 		}
 		// 已知水域的鱼群无法匹配时保持空竿。
-		if roster, err := s.cachedLocRoster(s.dbCtx(), c, s.cachedResolveStatLoc(s.dbCtx(), c, loc)); err == nil && len(roster) > 0 {
+		ctx, cancel := newDBContext()
+		roster, err := s.cachedLocRoster(ctx, c, s.cachedResolveStatLoc(ctx, c, loc))
+		cancel()
+		if err == nil && len(roster) > 0 {
 			return nil
 		}
 	}
@@ -1667,7 +1673,8 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	}
 	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
 	distribution := s.tunableF("fish_distribution_enabled", 0) == 1
-	cctx := s.dbCtx()
+	cctx, cancel := newDBContext()
+	defer cancel()
 	statLoc := s.cachedResolveStatLoc(cctx, c, loc)
 	if statLoc == "" {
 		return nil
@@ -2014,7 +2021,9 @@ func (s *Server) baitWeightModeForRoll(species string, baits []string, c fishRol
 			continue
 		}
 		seen[bait] = true
-		tier = max(tier, s.cachedBaitTiers(s.dbCtx(), c, bait)[species])
+		ctx, cancel := newDBContext()
+		tier = max(tier, s.cachedBaitTiers(ctx, c, bait)[species])
+		cancel()
 	}
 	if tier < 2 {
 		return 1
@@ -2351,7 +2360,9 @@ func (s *Server) rollFishPools(loc string) *RolledFish {
 func (s *Server) rollFishPoolsWithRules(loc string, gearCapKg float64, bonus fishingSkillBonus, contexts ...fishRollContext) *RolledFish {
 	c := rollContext(contexts)
 	c.loc, c.skill = loc, bonus
-	s.prepareFishRollRuntime(s.dbCtx(), &c, loc)
+	runtimeCtx, cancelRuntime := newDBContext()
+	s.prepareFishRollRuntime(runtimeCtx, &c, loc)
+	cancelRuntime()
 	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
 	pool := fishPools[loc]
 	if len(pool) == 0 {
@@ -2385,10 +2396,14 @@ func (s *Server) rollFishPoolsWithRules(loc string, gearCapKg float64, bonus fis
 	wts := make([]float64, len(pool))
 	for i, p := range pool {
 		keys[i] = p.species
-		wts[i] = s.fishBiteEnvironmentWeight(s.dbCtx(), p.species, c)
+		ctx, cancel := newDBContext()
+		wts[i] = s.fishBiteEnvironmentWeight(ctx, p.species, c)
+		cancel()
 	}
 	if gate := s.biteGateConfig(); gate.enabled {
-		keys, wts = s.applyBiteGates(s.dbCtx(), keys, wts, c, gate, "")
+		ctx, cancel := newDBContext()
+		keys, wts = s.applyBiteGates(ctx, keys, wts, c, gate, "")
+		cancel()
 		if len(keys) == 0 {
 			return nil
 		}
@@ -2478,7 +2493,8 @@ func (s *Server) rollFishPoolsWithRules(loc string, gearCapKg float64, bonus fis
 	// 备用池保留原有重量与判档方式，只补齐鱼猎记账和发鱼快照。
 	if s.huntStateEnabled() && c.uid > 0 {
 		defer s.lockHunt(c.uid)()
-		ctx := s.dbCtx()
+		ctx, cancel := newDBContext()
+		defer cancel()
 		h := s.huntForRoll(ctx, c)
 		ready := s.fishHuntReadiness(ctx, f.Species, c, h)
 		s.recordHuntBite(ctx, h)
@@ -2539,7 +2555,9 @@ func (s *Server) poolGrade(e fishPoolEntry, weightG int64) int64 {
 }
 
 func (s *Server) poolGradeForRoll(e fishPoolEntry, weightG int64, c fishRollContext) int64 {
-	return s.rollGradeForRoll(s.dbCtx(), e.species, weightG, c)
+	ctx, cancel := newDBContext()
+	defer cancel()
+	return s.rollGradeForRoll(ctx, e.species, weightG, c)
 }
 
 // newFishGUID 随机 16B hex，第 13 个 nibble 固定 '9'。

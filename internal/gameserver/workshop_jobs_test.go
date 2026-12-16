@@ -100,6 +100,7 @@ func timedOrderFixture(t *testing.T) (*Ctx, *store.Item) {
 }
 
 func TestWorkshopOnlineTime(t *testing.T) {
+	t.Parallel()
 	c, row := timedOrderFixture(t)
 	s := c.Sess
 	db := s.Srv.DB
@@ -157,6 +158,7 @@ func TestWorkshopOnlineTime(t *testing.T) {
 }
 
 func TestWorkshopTitanProfileClock(t *testing.T) {
+	t.Parallel()
 	// 14:16:08 下单后约 10 秒，截图显示 2391656:23。
 	// 旧值 = 世界分钟 + 120 - (档案 2880 + 4)，正确值为 1:56。
 	paidAt := time.Date(2026, 12, 13, 6, 16, 8, 0, time.UTC)
@@ -190,6 +192,7 @@ func TestWorkshopTitanProfileClock(t *testing.T) {
 }
 
 func TestWorkshopPendingListAndDiag(t *testing.T) {
+	t.Parallel()
 	c, row := timedOrderFixture(t)
 	if err := c.Sess.Srv.DB.SetItemDurability(t.Context(), row.GUID, 0); err != nil {
 		t.Fatal(err)
@@ -229,6 +232,7 @@ func TestWorkshopPendingListAndDiag(t *testing.T) {
 }
 
 func TestWorkshopMultiLineTime(t *testing.T) {
+	t.Parallel()
 	if workshopSeconds(12) != 3600 || workshopSeconds(13) != 3900 {
 		t.Fatal("工期不能在跨越一个游戏日时截断")
 	}
@@ -251,6 +255,7 @@ func TestWorkshopMultiLineTime(t *testing.T) {
 }
 
 func TestWorkshopFinishRetryAndConflict(t *testing.T) {
+	t.Parallel()
 	for _, conflict := range []bool{false, true} {
 		c, row := timedOrderFixture(t)
 		s := c.Sess

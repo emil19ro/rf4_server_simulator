@@ -6,6 +6,7 @@ import (
 )
 
 func TestCampfireAndCafeMigrateEmptyDatabase(t *testing.T) {
+	t.Parallel()
 	db, err := Open(filepath.Join(t.TempDir(), "empty.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -44,6 +45,7 @@ func TestCampfireAndCafeMigrateEmptyDatabase(t *testing.T) {
 }
 
 func TestCafe29UpgradePreservesSaveAndCampfireMigrationRollsBack(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 28)
 	ctx := t.Context()
 	if _, err := db.EnsureProfile(ctx, 1); err != nil {
@@ -120,6 +122,7 @@ func TestCafe29UpgradePreservesSaveAndCampfireMigrationRollsBack(t *testing.T) {
 }
 
 func TestUpstreamCampfire29KeepsStateWhenAddingCafe30(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 29)
 	ctx := t.Context()
 	// 上游没有咖啡厅迁移，移除夹具中的本地订单表以复现该版本。

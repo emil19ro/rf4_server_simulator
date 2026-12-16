@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -160,15 +159,7 @@ func TestShopCatalogStoreShelfPrecedenceAndCopies(t *testing.T) {
 }
 
 func TestTungusShopAdminAndPurchaseShelvesAgree(t *testing.T) {
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "tungus-admin.db"),
-		filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	ctx := t.Context()
 	if err := db.SetAdminShopOverride(ctx, "tungus_015", "tungus_bot", 0, 30, 0, "test"); err != nil {
 		t.Fatal(err)
@@ -382,15 +373,7 @@ func TestShopSupplementPricesRestockAndAdminStayAligned(t *testing.T) {
 }
 
 func TestAdminStoreBookShelvesByRegion(t *testing.T) {
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "shop-books.sqlite3"),
-		filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	all := []string{"seafish_book", "feeder_book", "float_fishing_book", "spinning_book"}
 	cases := []struct {
@@ -440,15 +423,7 @@ func TestAdminStoreBookShelvesByRegion(t *testing.T) {
 // 品牌落在 item_def.kind 列，通用品牌补齐（只比 brand 列）永远补不到。这里
 // 钉住逐店 shelf 解析结果，防止回退到 kind 1 食品模板。
 func TestCafeStoreShelfComesFromStoreDefinition(t *testing.T) {
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "cafe-shelf.db"),
-		filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	catalog, err := embeddedShopKindCatalog()
 	if err != nil {

@@ -63,7 +63,9 @@ func (s *Server) captureFishQuery(keys []string, weights []float64, interests ma
 }
 
 func (s *Server) fishQueryMinimumWeight(key string, grade int64, c fishRollContext) int64 {
-	lines := s.cachedSettleStatics(s.dbCtx(), c, key)
+	ctx, cancel := newDBContext()
+	defer cancel()
+	lines := s.cachedSettleStatics(ctx, c, key)
 	var result int64
 	for _, weight := range []int64{1, max(1, lines[0]), max(1, lines[1]), max(1, lines[2])} {
 		if gradeFromLines(&lines[0], &lines[1], &lines[2], weight) >= grade && (result == 0 || weight < result) {

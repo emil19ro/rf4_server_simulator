@@ -130,6 +130,8 @@ func TestFishDistributionAllStaticMapsAndRestart(t *testing.T) {
 		if len(maps) < 18 {
 			t.Fatalf("maps=%d", len(maps))
 		}
+		// 同一次启动、同一规则下的批量抽样共享静态资料；重启后丢弃。
+		caches := map[string]*fishingRollCache{"0": newFishingRollCache(), "1": newFishingRollCache()}
 		for alias, loc := range maps {
 			roster, err := db.LocRoster(context.Background(), loc)
 			if err != nil || len(roster) == 0 {
@@ -143,7 +145,7 @@ func TestFishDistributionAllStaticMapsAndRestart(t *testing.T) {
 				setBaitRuleSwitch(t, s, b)
 				produced := 0
 				for _, hour := range []int64{3, 12, 21} {
-					f := s.rollFishWithRules(alias, "worm_01", 0, neutralFishingSkillBonus(), fishRollContext{x: 100, z: 200, hasPos: true, now: time.Unix(worldDayEpochUnix+hour*150, 0)})
+					f := s.rollFishWithRules(alias, "worm_01", 0, neutralFishingSkillBonus(), fishRollContext{cache: caches[b], x: 100, z: 200, hasPos: true, now: time.Unix(worldDayEpochUnix+hour*150, 0)})
 					if f != nil {
 						produced++
 					}

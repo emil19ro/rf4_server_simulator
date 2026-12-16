@@ -291,7 +291,7 @@ func TestRigF5Damage(t *testing.T) {
 	for _, part := range []string{"hook", "line", "rod"} {
 		t.Run(part, func(t *testing.T) {
 			ctx := t.Context()
-			s, db := newRigTestServer(t)
+			s, db := rigServerWithDB(openItemTestDB(t), "rig")
 			rod := baitTestRod(t, s)
 			hook := mountHookForBaitTest(t, s, rod, 0)
 			src := goldenRigF5("legacy", 12, 0, 27, 17, 14, 4, 126,

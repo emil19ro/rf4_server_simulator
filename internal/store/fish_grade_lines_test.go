@@ -2,25 +2,11 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
-func openFishGradeTestDB(t *testing.T) *DB {
-	t.Helper()
-	db, err := OpenWithStatic(filepath.Join(t.TempDir(), "fish-grade.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db
-}
-
 func TestFishGradeLinesCoverEverySpecies(t *testing.T) {
-	db := openFishGradeTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	var count int
 	if err := db.SQL.QueryRowContext(ctx, `SELECT COUNT(*) FROM fish_grade_lines`).Scan(&count); err != nil {
@@ -65,7 +51,7 @@ func TestGradeLinesFallsBackToSpeciesWeight(t *testing.T) {
 }
 
 func TestGradeLinesUsesCompleteThreeColorData(t *testing.T) {
-	db := openFishGradeTestDB(t)
+	db := openStaticTestDB(t)
 	ctx := context.Background()
 	tests := []struct {
 		key  string

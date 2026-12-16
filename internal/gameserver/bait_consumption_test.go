@@ -45,7 +45,7 @@ func baitTestRod(t *testing.T, s *Server) string {
 
 func TestBaitConsumptionReserveReplayEmptyAndRestart(t *testing.T) {
 	t.Parallel()
-	s, db := newRigTestServer(t)
+	s, db := rigServerWithDB(openItemTestDB(t), "rig")
 	rod := baitTestRod(t, s)
 	// 补饵以钓组仍有钩为前提；无钩钓组的补饵请求按无效处理。
 	mountHookForBaitTest(t, s, rod, 0)

@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"math"
-	"path/filepath"
 	"testing"
 )
 
@@ -16,19 +15,6 @@ const (
 	legacyDepthBands  = `[[0.05,5.0]]`
 	legacySharedPoint = `[{"gx":2,"gz":3,"active":true,"x":20,"z":30,"radius":4,"shape":"round"}]`
 )
-
-func openLegacyCompatDB(t *testing.T, name string) (*DB, context.Context) {
-	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db, context.Background()
-}
 
 func seedLegacyPaintRow(t *testing.T, db *DB, ctx context.Context) {
 	t.Helper()
@@ -59,7 +45,7 @@ func assertLegacyColsKept(t *testing.T, p FishPaint) {
 }
 
 func TestSaveFishPaintBackfillsInvisibleCols(t *testing.T) {
-	db, ctx := openLegacyCompatDB(t, "legacy-save.db")
+	db, ctx := openMigratedTestDB(t), context.Background()
 	seedLegacyPaintRow(t, db, ctx)
 	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 41, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
@@ -73,7 +59,7 @@ func TestSaveFishPaintBackfillsInvisibleCols(t *testing.T) {
 }
 
 func TestReplaceFishPaintLocKeepsInvisibleCols(t *testing.T) {
-	db, ctx := openLegacyCompatDB(t, "legacy-import.db")
+	db, ctx := openMigratedTestDB(t), context.Background()
 	seedLegacyPaintRow(t, db, ctx)
 	rows := []FishPaint{{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 20, Color: "#fff", Enabled: true}}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, nil, "test"); err != nil {
@@ -109,7 +95,7 @@ func TestDropOldPaintColumnsNormalizesDeepMode(t *testing.T) {
 }
 
 func TestDropOldPaintColumnsMigration(t *testing.T) {
-	db, ctx := openLegacyCompatDB(t, "legacy-columns.db")
+	db, ctx := openMigratedTestDB(t), context.Background()
 	for _, col := range []string{"cells_json", "zone_cells_json", "zone_mode", "zone_points_json", "deep_min_m"} {
 		var n int
 		if err := db.SQL.QueryRowContext(ctx,
