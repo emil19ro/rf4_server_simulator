@@ -760,7 +760,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 		}
 		refill := cast || def.ItemID == "fish_pieces" && hookPositionsIn(rigType, originalSlots) <= 1
 		if refill {
-			if err := rememberBaitRefillTx(ctx, tx, parent, row, originalSlots); err != nil {
+			if err := s.rememberBaitRefillTx(ctx, tx, parent, row, originalSlots); err != nil {
 				return out, err
 			}
 		}
