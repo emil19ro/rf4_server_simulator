@@ -278,6 +278,12 @@ func (s *Server) baitHookAssignments(ctx context.Context, rod string, comps map[
 		}
 		return ""
 	}
+	naturalOrdinal := func(ordinal int64) string {
+		if row, ok := comps[rigCompKey(catHook, ordinal)]; ok {
+			return row.GUID
+		}
+		return ""
+	}
 	writeHook := func(bait, hook string) error {
 		if strings.EqualFold(explicit[bait], hook) {
 			return nil
@@ -369,14 +375,39 @@ func (s *Server) baitHookAssignments(ctx context.Context, rod string, comps map[
 	// 固定支线的钩、饵序号来自实际槽位。旧记录可能在数组紧缩时绑错钩，
 	// 即使只挂了部分支线，也能按槽位恢复；缺钩的支线不能借用其他钩。
 	if hasFixedMarineBaitSlots(rigType) {
-		for _, key := range keysByCat[catBait] {
-			bait := comps[key].GUID
-			take(bait, natural(key))
-			if err := writeHook(bait, assigned[bait]); err != nil {
-				return nil, err
+		for _, cat := range []int64{catBait, catLure} {
+			var pending []int64
+			for _, key := range keysByCat[cat] {
+				bait := comps[key].GUID
+				hook := ""
+				switch cat {
+				case catBait:
+					hook = natural(key)
+				case catLure:
+					if active := s.lureActiveHookGUID(ctx, bait); active != "" {
+						// 拟饵/弓角有出厂有效钩时优先使用自身钩；槽位映射只用于
+						// 没有自带钩的吸引成分和旧式拟饵。
+						hook = active
+					} else if branch, ok := fixedMarineBranchOrdinal(rigType, catLure, comps[key].Extra); ok {
+						hook = naturalOrdinal(branch)
+					} else if marineHookSlotLure(rigType, comps[key].Extra) {
+						hook = ""
+					} else {
+						pending = append(pending, key)
+						continue
+					}
+				}
+				// 同一海钓支线可以同时有天然饵和吸引成分，不能按“一个钩只能
+				// 关联一个饵实例”去重；used 只约束后续的旧结构兜底路径。
+				if hook != "" {
+					assigned[bait] = hook
+				}
+				if err := writeHook(bait, assigned[bait]); err != nil {
+					return nil, err
+				}
 			}
+			keysByCat[cat] = pending
 		}
-		keysByCat[catBait] = nil
 	}
 
 	// 中间态检测：装配是逐组件进行的，钩组件通常比饵晚装上。此时

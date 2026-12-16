@@ -162,3 +162,133 @@ func TestPaternosterRebaitDoesNotReplaceNewLure(t *testing.T) {
 		t.Fatalf("换拟饵后背包应剩 3 份，得到 %d", got)
 	}
 }
+
+func TestMarineLureBranchFollowsSlotIndex(t *testing.T) {
+	for _, tc := range []struct {
+		rig      int64
+		hookBase int64
+		lureBase int64
+		count    int
+	}{
+		{55, 250, 325, 2},
+		{56, 250, 325, 2},
+		{57, 250, 300, 3},
+	} {
+		t.Run(rigNameForType(tc.rig), func(t *testing.T) {
+			s, _ := newStaticRigTestServer(t)
+			ctx := t.Context()
+			rod, err := s.CreateItem(ctx, 1000001, "boatr_10222_SBH80_100", "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.rigSetType(ctx, 1000001, rod.GUID, tc.rig) {
+				t.Fatalf("切换钓组 %d 失败", tc.rig)
+			}
+			hooks := make(map[int64]string, tc.count)
+			for i := 0; i < tc.count; i++ {
+				extra := tc.hookBase + int64(i)
+				hooks[extra] = mountArmHook(t, s, rod.GUID, extra)
+			}
+			lures := make(map[int64]string, tc.count)
+			// 逆序安装，数组序号会与支线序号相反。
+			for i := tc.count - 1; i >= 0; i-- {
+				extra := tc.lureBase + int64(i)
+				lures[extra] = paternosterMountRet(t, s, rod.GUID, catLure, "color_bead_009", extra)
+				if active := s.lureActiveHookGUID(ctx, lures[extra]); active != "" {
+					t.Fatalf("测试吸引成分不应自带钩，槽位 %d 得到 %s", extra, active)
+				}
+			}
+			assignments, err := s.baitHookAssignments(ctx, rod.GUID, s.storedRigComponents(ctx, rod.GUID), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < tc.count; i++ {
+				extra := tc.lureBase + int64(i)
+				if got, want := assignments[lures[extra]], hooks[tc.hookBase+int64(i)]; got != want {
+					t.Fatalf("拟饵槽 %d 绑定钩 %s，期望 %s；assignments=%v", extra, got, want, assignments)
+				}
+			}
+		})
+	}
+}
+
+func TestMarineEmbeddedLureHookWinsOverBranchOrdinal(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	ctx := t.Context()
+	rod, err := s.CreateItem(ctx, 1000001, "boatr_10222_SBH80_100", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.rigSetType(ctx, 1000001, rod.GUID, 55) {
+		t.Fatal("切换双路由钓组失败")
+	}
+	external := []string{
+		mountArmHook(t, s, rod.GUID, 250),
+		mountArmHook(t, s, rod.GUID, 251),
+	}
+	lures := make(map[int64]string, 2)
+	for _, extra := range []int64{326, 325} {
+		lures[extra] = paternosterMountRet(t, s, rod.GUID, catLure, "spinnerbaits_1244", extra)
+		if active := s.lureActiveHookGUID(ctx, lures[extra]); active == "" || active == external[0] || active == external[1] {
+			t.Fatalf("槽位 %d 的拟饵需要独立出厂钩，得到 %s", extra, active)
+		}
+	}
+	assignments, err := s.baitHookAssignments(ctx, rod.GUID, s.storedRigComponents(ctx, rod.GUID), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for extra, lure := range lures {
+		if got, want := assignments[lure], s.lureActiveHookGUID(ctx, lure); got != want {
+			t.Fatalf("拟饵槽 %d 应保留出厂钩 %s，实际绑定 %s", extra, want, got)
+		}
+	}
+}
+
+func TestMarineBottomBaitAndLureShareBranch(t *testing.T) {
+	for _, rig := range []int64{55, 56} {
+		t.Run(rigNameForType(rig), func(t *testing.T) {
+			s, _ := newStaticRigTestServer(t)
+			ctx := t.Context()
+			rod, err := s.CreateItem(ctx, 1000001, "boatr_10222_SBH80_100", "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !s.rigSetType(ctx, 1000001, rod.GUID, rig) {
+				t.Fatalf("切换钓组 %d 失败", rig)
+			}
+			hooks := []string{
+				mountArmHook(t, s, rod.GUID, 250),
+				mountArmHook(t, s, rod.GUID, 251),
+			}
+			_, secondBait := baitTestMount(t, s, rod.GUID, "fb_squid", 4, 351)
+			secondLure := paternosterMountRet(t, s, rod.GUID, catLure, "color_bead_009", 326)
+			assignments, err := s.baitHookAssignments(ctx, rod.GUID, s.storedRigComponents(ctx, rod.GUID), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if assignments[secondBait] != hooks[1] || assignments[secondLure] != hooks[1] {
+				t.Fatalf("第二支线饵/拟饵应共同绑定 %s，assignments=%v", hooks[1], assignments)
+			}
+		})
+	}
+}
+
+func TestPaternosterHookSlotGummiUsesEmbeddedHook(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	ctx := t.Context()
+	rod := paternosterTestRod(t, s)
+	mountArmHook(t, s, rod, 250)
+	mountArmHook(t, s, rod, 252)
+	gummi := paternosterMountRet(t, s, rod, catLure, "gmh_20952_1", 251)
+	active := s.lureActiveHookGUID(ctx, gummi)
+	if active == "" {
+		t.Fatal("Gummi 没有有效的自带钩")
+	}
+	assignments, err := s.baitHookAssignments(ctx, rod, s.storedRigComponents(ctx, rod), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := assignments[gummi]; got != active {
+		t.Fatalf("钩位 251 的 Gummi 绑定 %s，期望自带有效钩 %s", got, active)
+	}
+}

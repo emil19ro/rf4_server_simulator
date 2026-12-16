@@ -248,6 +248,54 @@ func usesFixedSlotOrdinal(rigType, category int64) bool {
 	return false
 }
 
+// fixedMarineBranchOrdinal 返回海钓固定支线组件的支线序号。
+// 组件 ordinal 还要保证同一支线上的饵、拟饵和吸引成分互不覆盖，
+// 因此这里只用于钩饵关联，不能直接替代 rigCompKey 的组件序号。
+func fixedMarineBranchOrdinal(rigType, category, extra int64) (int64, bool) {
+	switch rigType {
+	case 55, 56:
+		switch category {
+		case catHook:
+			if extra >= 250 && extra <= 251 {
+				return extra - 250, true
+			}
+		case catBait:
+			if extra >= 350 && extra <= 351 {
+				return extra - 350, true
+			}
+		case catLure:
+			if extra >= 325 && extra <= 326 {
+				return extra - 325, true
+			}
+		}
+	case rigTypeMarinePaternoster:
+		switch category {
+		case catHook:
+			if extra >= 250 && extra <= 252 {
+				return extra - 250, true
+			}
+		case catBait:
+			if extra >= 300 && extra <= 302 {
+				return extra - 300, true
+			}
+		case catLure:
+			// 300–302 是「拟饵或海饵」，325–327 是吸引成分。
+			// 250–252 是钩位本身，由 Gummi 自带钩决定，不映射到兄弟支线。
+			if extra >= 300 && extra <= 302 {
+				return extra - 300, true
+			}
+			if extra >= 325 && extra <= 327 {
+				return extra - 325, true
+			}
+		}
+	}
+	return 0, false
+}
+
+func marineHookSlotLure(rigType, extra int64) bool {
+	return rigType == rigTypeMarinePaternoster && extra >= 250 && extra <= 252
+}
+
 // slotIndicesFor 返回指定钓组类型和品类对应的规范索引列表。
 // 模板声明的槽位优先；模板没声明饵位的钓组沿用 350/351 双饵约定。
 func slotIndicesFor(rigType, category int64) []int64 {
@@ -1517,6 +1565,21 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 
 	// 同品类多槽时由实例 f5 选择空闲序号；只有目标序号已占用时才替换现有组件。
 	ordinal, oldGUID := s.rigSetTarget(ctx, parentGUID, slot, itemGUID, extra)
+	hookOrdinal := ordinal
+	skipHookLink := false
+	directHook := ""
+	if slot == catLure {
+		rigType := s.rigTypeForWrite(ctx, parentGUID)
+		if hasFixedMarineBaitSlots(rigType) {
+			if active := s.lureActiveHookGUID(ctx, itemGUID); active != "" {
+				directHook = active
+			} else if branch, ok := fixedMarineBranchOrdinal(rigType, catLure, extra); ok {
+				hookOrdinal = branch
+			} else if marineHookSlotLure(rigType, extra) {
+				skipHookLink = true
+			}
+		}
+	}
 	oldHook := ""
 	if slot == catBait || slot == catLure {
 		oldHook, _ = s.DB.GetRodSetting(ctx, parentGUID, "bait_hook:"+oldGUID)
@@ -1586,7 +1649,16 @@ func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID stri
 	}
 
 	if slot == catBait || slot == catLure {
-		if err := s.rememberMountedBaitHook(ctx, parentGUID, itemGUID, oldHook, slot, ordinal); err != nil {
+		if directHook != "" {
+			if err := s.DB.UpsertRodSetting(ctx, parentGUID, "bait_hook:"+itemGUID, directHook); err != nil {
+				s.log.Warn("钩饵关联保存失败", "err", err)
+			}
+		} else if skipHookLink {
+			if _, err := s.DB.SQL.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`,
+				parentGUID, "bait_hook:"+itemGUID); err != nil {
+				s.log.Warn("钩饵关联清理失败", "err", err)
+			}
+		} else if err := s.rememberMountedBaitHook(ctx, parentGUID, itemGUID, oldHook, slot, hookOrdinal); err != nil {
 			s.log.Warn("钩饵关联保存失败", "err", err)
 		}
 	}
