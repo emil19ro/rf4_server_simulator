@@ -302,7 +302,10 @@ type lureHookMountPlan struct {
 // 旧钩返还规则见文件头：实例行退背包（f1）、原装出厂钩物化退包（f0）、
 // 恢复版出厂钩不退。
 func (s *Server) lureHookMount(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) *rigSetResult {
-	plan := s.lureHookMountPrepare(ctx, uid, lureGUID, hookGUID, extra)
+	plan, err := s.lureHookMountPrepare(ctx, uid, lureGUID, hookGUID, extra)
+	if err != nil {
+		return &rigSetResult{Rejected: true, Err: err}
+	}
 	if plan == nil {
 		return &rigSetResult{Rejected: true, UpdatedTrees: []*proto.Value{}}
 	}
@@ -310,35 +313,41 @@ func (s *Server) lureHookMount(ctx context.Context, uid int64, lureGUID, hookGUI
 }
 
 // lureHookMountPrepare 预检：池读快照上的归属/品类/损坏裁决，静态定义
-// 查询（钩槽封顶）与退包只读准备。任何裁决失败返回 nil。可变状态（钩行
+// 查询（钩槽封顶）与退包只读准备。业务拒绝返回 nil，读取失败返回错误。可变状态（钩行
 // 归属、拟饵数组）在此之后由 Commit 在事务内重验。
-func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) *lureHookMountPlan {
+func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) (*lureHookMountPlan, error) {
 	lureRow, err := s.DB.GetItemByGUID(ctx, lureGUID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
 	if err != nil || !isLureRow(lureRow) || lureRow.UID != uid {
 		s.log.Warn("拟饵换钩被拒：拟饵不属于当前玩家", "lure", shortGUID(lureGUID), "uid", uid)
-		return nil
+		return nil, nil
 	}
 	hookRow, err := s.DB.GetItemByGUID(ctx, hookGUID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
 	if err != nil || hookRow == nil || hookRow.UID != uid || hookRow.Container != "backpack" || hookRow.RigGUID != "" {
 		s.log.Warn("拟饵换钩被拒：鱼钩不属于当前玩家或不在背包", "hook", shortGUID(hookGUID), "uid", uid)
-		return nil
+		return nil, nil
 	}
 	if cat, ok := s.itemCategoryOf(ctx, hookRow); !ok || cat != catHook {
 		s.log.Warn("拟饵换钩被拒：不是鱼钩", "item", shortGUID(hookGUID), "cat", cat)
-		return nil
+		return nil, nil
 	}
 	if s.itemBrokenForMount(ctx, hookRow) {
 		s.log.Warn("拟饵换钩被拒：钩已损坏", "item", shortGUID(hookGUID))
-		return nil
+		return nil, nil
 	}
 
 	fields, err := FieldsFromJSON(lureRow.FieldsJSON)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	idx := lureHookFieldIndex(lureRow.WireClass)
 	if idx < 0 || idx >= len(fields) {
-		return nil
+		return nil, nil
 	}
 	list := fields[idx].Val
 	if list == nil || list.Kind != proto.KindArgs {
@@ -347,11 +356,11 @@ func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, 
 	items := append([]*proto.Value(nil), list.Items...)
 	positions, err := s.loadLureHookPositions(ctx, lureRow, items)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ordinal := lureHookStorageOrdinal(extra, positions, items)
 	if ordinal < 0 {
-		return nil
+		return nil, nil
 	}
 
 	// 追加（空饵重装/客户端陈旧行号）时以定义出厂钩槽数为上限。
@@ -360,12 +369,12 @@ func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, 
 	if ordinal >= len(items) {
 		def, derr := s.DB.GetItemDef(ctx, lureRow.NumericID)
 		if derr != nil || def == nil {
-			return nil
+			return nil, derr
 		}
 		cfgs, _ := defAttrs(def)["gpoaffnjbdo"].([]any)
 		if len(items) >= len(cfgs) {
 			s.log.Warn("拟饵装钩被拒：钩槽已满", "lure", shortGUID(lureGUID), "slots", len(cfgs))
-			return nil
+			return nil, nil
 		}
 		lureDefSlots = len(cfgs)
 	}
@@ -374,7 +383,7 @@ func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, 
 	// 避免 Prepare 后耐久/字段变化时把旧快照写进 f0。
 	tree, terr := s.itemTree(ctx, hookRow)
 	if terr != nil || tree == nil || tree.Kind != proto.KindObj {
-		return nil
+		return nil, terr
 	}
 
 	plan := &lureHookMountPlan{
@@ -388,18 +397,20 @@ func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, 
 		if prev, perr := s.DB.GetItemByGUID(ctx, plan.oldGUID); perr == nil && prev != nil {
 			plan.oldRowGUID = prev.GUID
 			plan.oldRow = prev
+		} else if perr != nil && perr != sql.ErrNoRows {
+			return nil, perr
 		} else if lureOriginalFactorySlot(lureGUID, plan.oldGUID) >= 0 {
 			prepared, ferr := s.prepareLureFactoryRefund(ctx, uid, items[ordinal])
 			if ferr != nil || prepared == nil {
 				// PR#339 评审 P2：识别为原装出厂钩但退包准备失败 → 整体
 				// 拒绝，钩不得从数组消失而无退包。
 				s.log.Warn("拟饵换钩被拒：出厂钩退包准备失败", "lure", shortGUID(lureGUID), "hook", shortGUID(plan.oldGUID))
-				return nil
+				return nil, ferr
 			}
 			plan.refundPrep = prepared
 		}
 	}
-	return plan
+	return plan, nil
 }
 
 // lureHookMountCommit 事务段：全部可变状态以 GetItemByGUIDTx 重读复验后
@@ -407,8 +418,9 @@ func (s *Server) lureHookMountPrepare(ctx context.Context, uid int64, lureGUID, 
 // 任何一步失败整体回滚，退包绝不脱离拟饵写回单独提交。
 func (s *Server) lureHookMountCommit(ctx context.Context, plan *lureHookMountPlan) *rigSetResult {
 	res := &rigSetResult{UpdatedTrees: []*proto.Value{}}
-	tx, txErr := beginEconomyTx(ctx, s.DB)
+	tx, txErr := beginRigTx(ctx, s.DB)
 	if txErr != nil {
+		res.Err = txErr
 		res.Rejected = true
 		return res
 	}
@@ -419,12 +431,16 @@ func (s *Server) lureHookMountCommit(ctx context.Context, plan *lureHookMountPla
 		return res
 	}
 	rejectErr := func(stage string, err error) *rigSetResult {
+		res.Err = fmt.Errorf("%s: %w", stage, err)
 		s.log.Warn("拟饵换钩被拒：事务失败", "lure", shortGUID(plan.lureGUID), "stage", stage, "err", err)
 		res.Rejected = true
 		return res
 	}
 
 	lureRow, err := s.DB.GetItemByGUIDTx(ctx, tx, plan.lureGUID)
+	if err != nil && err != sql.ErrNoRows {
+		return rejectErr("读取钩位物品", err)
+	}
 	if err != nil || !isLureRow(lureRow) || lureRow.UID != plan.uid {
 		return reject("拟饵状态已变化")
 	}
@@ -453,6 +469,9 @@ func (s *Server) lureHookMountCommit(ctx context.Context, plan *lureHookMountPla
 		return reject("钩槽已满")
 	}
 	hookRow, err := s.DB.GetItemByGUIDTx(ctx, tx, plan.hookGUID)
+	if err != nil && err != sql.ErrNoRows {
+		return rejectErr("读取钩位物品", err)
+	}
 	if err != nil || hookRow == nil || hookRow.UID != plan.uid {
 		return reject("新钩归属已变化")
 	}
@@ -498,20 +517,14 @@ func (s *Server) lureHookMountCommit(ctx context.Context, plan *lureHookMountPla
 		res.ReplacedGUID = oldGUID
 		if plan.oldRowGUID != "" {
 			oldRow, oerr := s.DB.GetItemByGUIDTx(ctx, tx, oldGUID)
+			if oerr != nil && oerr != sql.ErrNoRows {
+				return rejectErr("读取钩位物品", oerr)
+			}
 			if oerr != nil || oldRow == nil || oldRow.UID != plan.uid {
 				return reject("旧钩实例已被其他操作处理")
 			}
-			if err := s.DB.DetachReturnToBackpackTx(ctx, tx, oldGUID); err != nil {
-				return rejectErr("旧钩退回背包", err)
-			}
-			oldRow.RigGUID = ""
-			oldFields, ofErr := FieldsFromJSON(oldRow.FieldsJSON)
-			if ofErr != nil {
-				return rejectErr("解析旧钩字段", ofErr)
-			}
-			clearRigFieldsForBackpack(oldFields, oldRow.WireClass)
-			if err := updateItemFieldsTx(ctx, s.DB, tx, oldRow, oldFields); err != nil {
-				return rejectErr("旧钩字段写回", err)
+			if err := s.detachComponentToBackpackTx(ctx, tx, oldRow); err != nil {
+				return rejectErr("钩退回背包", err)
 			}
 		} else if plan.refundPrep != nil {
 			granted, _, err := grantPreparedItemTx(ctx, tx, plan.refundPrep, true)
@@ -588,32 +601,47 @@ type lureHookRemovePlan struct {
 // lureHookRemove 从拟饵钩位移除一颗钩（15/2）。
 // hookGUID 非空时按 GUID 定位，否则按 extra/活动钩定位。
 func (s *Server) lureHookRemove(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) *rigDetachResult {
-	plan := s.lureHookRemovePrepare(ctx, uid, lureGUID, hookGUID, extra)
-	if plan == nil {
-		return nil
+	res, err := s.removeLureHook(ctx, uid, lureGUID, hookGUID, extra)
+	if err != nil {
+		s.log.Warn("拟饵拆钩失败", "lure", shortGUID(lureGUID), "err", err)
 	}
-	return s.lureHookRemoveCommit(ctx, plan)
+	return res
+}
+
+func (s *Server) removeLureHook(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) (*rigDetachResult, error) {
+	plan, err := s.lureHookRemovePrepare(ctx, uid, lureGUID, hookGUID, extra)
+	if err != nil || plan == nil {
+		return nil, err
+	}
+	res := s.lureHookRemoveCommit(ctx, plan)
+	if res == nil {
+		return nil, fmt.Errorf("拟饵拆钩未提交")
+	}
+	return res, nil
 }
 
 // lureHookRemovePrepare 预检：池读快照上的归属裁决与退包只读准备。
-// 定位失败、钩不在拟饵上、退包准备失败一律返回 nil（拒绝）。
-func (s *Server) lureHookRemovePrepare(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) *lureHookRemovePlan {
+// 钩不在拟饵上时忽略陈旧请求，退包准备失败时返回错误。
+func (s *Server) lureHookRemovePrepare(ctx context.Context, uid int64, lureGUID, hookGUID string, extra int64) (*lureHookRemovePlan, error) {
 	lureRow, err := s.DB.GetItemByGUID(ctx, lureGUID)
+	if err != nil && err != sql.ErrNoRows {
+		return nil, err
+	}
 	if err != nil || !isLureRow(lureRow) || lureRow.UID != uid {
 		s.log.Warn("拟饵拆钩被拒：拟饵不属于当前玩家", "lure", shortGUID(lureGUID), "uid", uid)
-		return nil
+		return nil, nil
 	}
 	fields, err := FieldsFromJSON(lureRow.FieldsJSON)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	idx := lureHookFieldIndex(lureRow.WireClass)
 	if idx < 0 || idx >= len(fields) {
-		return nil
+		return nil, nil
 	}
 	list := fields[idx].Val
 	if list == nil || list.Kind != proto.KindArgs || len(list.Items) == 0 {
-		return nil
+		return nil, nil
 	}
 	items := list.Items
 	ordinal := -1
@@ -628,18 +656,18 @@ func (s *Server) lureHookRemovePrepare(ctx context.Context, uid int64, lureGUID,
 			// 钩不在拟饵上（客户端陈旧行控件最常见）：拒绝，绝不兜底
 			// 拆第一颗（2026-11-09 14:31 实测「卸载总是第一个槽」）。
 			s.log.Warn("拟饵拆钩被拒：钩不在该拟饵上", "lure", shortGUID(lureGUID), "hook", shortGUID(hookGUID))
-			return nil
+			return nil, nil
 		}
 	}
 	if ordinal < 0 {
 		positions, err := s.loadLureHookPositions(ctx, lureRow, items)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 		ordinal = lureHookStorageOrdinal(extra, positions, items)
 	}
 	if ordinal < 0 || ordinal >= len(items) {
-		return nil
+		return nil, nil
 	}
 
 	plan := &lureHookRemovePlan{
@@ -652,24 +680,26 @@ func (s *Server) lureHookRemovePrepare(ctx context.Context, uid int64, lureGUID,
 	if plan.removedGUID != "" {
 		if row, rerr := s.DB.GetItemByGUID(ctx, plan.removedGUID); rerr == nil && row != nil && row.UID == uid {
 			plan.removedRow = row
+		} else if rerr != nil && rerr != sql.ErrNoRows {
+			return nil, rerr
 		} else if lureOriginalFactorySlot(lureGUID, plan.removedGUID) >= 0 {
 			prepared, ferr := s.prepareLureFactoryRefund(ctx, uid, plan.removedTree)
 			if ferr != nil || prepared == nil {
 				// PR#339 评审 P2：识别为原装出厂钩但退包准备失败 → 整体
 				// 拒绝，钩不得从数组消失而无退包。
 				s.log.Warn("拟饵拆钩被拒：出厂钩退包准备失败", "lure", shortGUID(lureGUID), "hook", shortGUID(plan.removedGUID))
-				return nil
+				return nil, ferr
 			}
 			plan.refundPrep = prepared
 		}
 	}
-	return plan
+	return plan, nil
 }
 
 // lureHookRemoveCommit 事务段：可变状态全部以 GetItemByGUIDTx 重读复验，
 // 槽内容与预检不一致一律拒绝；任何一步失败整体回滚（写回失败绝不退包）。
 func (s *Server) lureHookRemoveCommit(ctx context.Context, plan *lureHookRemovePlan) *rigDetachResult {
-	tx, txErr := beginEconomyTx(ctx, s.DB)
+	tx, txErr := beginRigTx(ctx, s.DB)
 	if txErr != nil {
 		return nil
 	}
@@ -755,17 +785,8 @@ func (s *Server) lureHookRemoveCommit(ctx context.Context, plan *lureHookRemoveP
 			if rerr != nil || removedRow == nil || removedRow.UID != plan.uid {
 				return abort("卸下钩实例已被其他操作处理")
 			}
-			if err := s.DB.DetachReturnToBackpackTx(ctx, tx, plan.removedGUID); err != nil {
-				return abortErr("卸下钩退回背包", err)
-			}
-			removedRow.RigGUID = ""
-			removedFields, rfErr := FieldsFromJSON(removedRow.FieldsJSON)
-			if rfErr != nil {
-				return abortErr("解析卸下钩字段", rfErr)
-			}
-			clearRigFieldsForBackpack(removedFields, removedRow.WireClass)
-			if err := updateItemFieldsTx(ctx, s.DB, tx, removedRow, removedFields); err != nil {
-				return abortErr("卸下钩字段写回", err)
+			if err := s.detachComponentToBackpackTx(ctx, tx, removedRow); err != nil {
+				return abortErr("钩退回背包", err)
 			}
 		} else if plan.refundPrep != nil {
 			granted, _, err := grantPreparedItemTx(ctx, tx, plan.refundPrep, true)

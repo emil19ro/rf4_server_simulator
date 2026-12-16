@@ -127,7 +127,12 @@ func TestBaitConsumptionCombinationAndRollback(t *testing.T) {
 	if err := db.SetItemRigLink(t.Context(), b, rod, 27); err != nil {
 		t.Fatal(err)
 	}
-	s.rigComponentWriteAt(t.Context(), rod, 27, 1, b, 351)
+	comps := s.storedRigComponents(t.Context(), rod)
+	comps[rigCompKey(27, 1)] = rigComp{Category: 27, Ordinal: 1, GUID: b, Extra: 351}
+	seedRigF5(t, s, rod, buildRig153(rigNameForType(12), 12, comps, 100))
+	if err := s.reconcileRigProjection(t.Context(), rod); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := db.SQL.Exec(fmt.Sprintf(`CREATE TRIGGER fail_bait_delete BEFORE DELETE ON item WHEN old.guid='%s' BEGIN SELECT RAISE(ABORT,'test'); END`, b)); err != nil {
 		t.Fatal(err)
 	}

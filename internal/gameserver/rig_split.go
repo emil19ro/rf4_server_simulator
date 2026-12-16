@@ -10,20 +10,24 @@ import (
 	"rf4server/internal/store"
 )
 
-// mountStack 只处理计件物品。换装可能要先把旧子件并回同一堆，
+// mountStack 按 n 取用计件物品，n=0 时原件挂装。换装可能先把旧子件并回同一堆，
 // 所以退回、取用、父件引用和投影共用一个事务。
 func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID string, slot, extra, n int64, opts rigSetOpts) (*rigSetResult, error) {
-	hand := opts.HanditemFullStack && !opts.SplitStack
+	hand := n > 0 && opts.HanditemFullStack && !opts.SplitStack
 	one := hand && s.tunableF("handitem_load_one", 1) != 0
-	tx, err := beginEconomyTx(ctx, s.DB)
+	var limit int
+	if slot == catLure {
+		row, err := s.DB.GetItemByGUID(ctx, itemGUID)
+		if err != nil {
+			return nil, err
+		}
+		limit = int(s.baitMountComponentLimit(ctx, parentGUID, row))
+	}
+	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	// 先取写锁，再核对选槽依据并读取最新库存。空更新不触发物品行触发器。
-	if _, err := tx.ExecContext(ctx, "UPDATE item SET qty=qty WHERE 0"); err != nil {
-		return nil, err
-	}
 	current, err := getOwnedItemTx(ctx, tx, uid, parentGUID)
 	if err != nil {
 		return nil, err
@@ -44,6 +48,13 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 			rt = typ
 		}
 		comps = rigCompsOf(field.Val)
+		if _, special := categorySlotField[slot]; special {
+			for _, rc := range rigProjection(current.WireClass, fields, field.Val) {
+				if rc.Slot == slot {
+					comps[rigCompKey(slot, 0)] = rigComp{Category: slot, GUID: rc.GUID}
+				}
+			}
+		}
 	} else {
 		if fieldIdxByCS(current.WireClass, csRigObject) >= 0 {
 			return nil, fmt.Errorf("竿缺少钓组字段")
@@ -56,13 +67,19 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 			comps[rigCompKey(rc.Slot, rc.Ordinal)] = rigComp{Category: rc.Slot, Ordinal: rc.Ordinal, GUID: rc.GUID, Extra: rc.Extra}
 		}
 	}
-	ordinal, oldGUID := selectRigTarget(comps, rt, slot, itemGUID, extra, 0)
+	if len(uniqueIndices(slotIndicesFor(rt, slot))) >= 2 {
+		limit = 0
+	}
+	ordinal, oldGUID := selectRigTarget(comps, rt, slot, itemGUID, extra, limit)
 	res := &rigSetResult{}
 	var prev *rigReleased
 	if oldGUID != "" && oldGUID != itemGUID {
-		prev, err = s.releaseForMountTx(ctx, tx, current, oldGUID)
+		prev, err = s.releaseRigComponentTx(ctx, tx, current, oldGUID)
 		if err != nil {
 			return nil, err
+		}
+		if prev == nil && n > 0 {
+			return nil, fmt.Errorf("旧组件归属已变化")
 		}
 	}
 	src, err := getOwnedItemTx(ctx, tx, uid, itemGUID)
@@ -75,14 +92,19 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	if oldGUID != itemGUID && (src.Container != "backpack" || src.RigGUID != "") {
 		return nil, fmt.Errorf("来源堆已不在背包")
 	}
-	childFields, err := stackFields(src)
+	var childFields []proto.Field
+	if n > 0 {
+		childFields, err = stackFields(src)
+	} else {
+		childFields, err = FieldsFromJSON(src.FieldsJSON)
+	}
 	if err != nil {
 		return nil, err
 	}
 	var take int64
 	var source string
 	switch {
-	case oldGUID == itemGUID: // 已挂载子件重挂，不能再拆分。
+	case n == 0 || oldGUID == itemGUID: // 已挂载子件重挂，不能再拆分。
 	case hand:
 		take, source = materializeHanditemChild(src, one)
 	default:
@@ -103,7 +125,7 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 		}
 	}
 	comp := rigComp{Category: slot, Ordinal: ordinal, GUID: mounted.GUID, Extra: extra}
-	if err := s.saveStackMountTx(ctx, tx, current, def, fields, rt, comp, oldGUID, opts, res); err != nil {
+	if err := s.saveStackMountTx(ctx, tx, current, def, fields, rt, comp, mounted, oldGUID, opts, res); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -111,7 +133,8 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	}
 	res.MountedGUID = mounted.GUID
 	if err := s.stackMountSnapshot(ctx, res, prev, current, mounted, src, hand); err != nil {
-		return nil, fmt.Errorf("装配已提交，快照生成失败: %w", err)
+		// 已提交不能当作装配被拒，保留实际挂载的 GUID，不暴露不完整的增量。
+		return &rigSetResult{MountedGUID: mounted.GUID}, fmt.Errorf("装配已提交，快照生成失败: %w", err)
 	}
 	return res, nil
 }
@@ -228,53 +251,110 @@ func setMountFields(row *store.Item, fields []proto.Field, parent string, slot i
 	return nil
 }
 
-// 仅换装时使用。与普通卸载一样，来源仍可用时并回，否则整件退回。
-func (s *Server) releaseForMountTx(ctx context.Context, tx *sql.Tx, parent *store.Item, guid string) (*rigReleased, error) {
-	old, err := getOwnedItemTx(ctx, tx, parent.UID, guid)
+// releaseRigComponentTx 只处理可退还的组件。事务内重读，不能用调用者缓存的余量。
+func (s *Server) releaseRigComponentTx(ctx context.Context, tx *sql.Tx, parent *store.Item, guid string) (*rigReleased, error) {
+	old, err := getItemTx(ctx, tx, guid)
+	// 竿坯等物化件只有派生 GUID。旧档也可能保留已退包组件的引用。
+	// 清除这些引用时没有库存需要退回。
+	if err == sql.ErrNoRows || (err == nil && old.UID == parent.UID && old.Container == "backpack" && old.RigGUID == "") {
+		return nil, nil
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("读取组件 %s: %w", shortGUID(guid), err)
 	}
-	if old.Container != "rig" || old.RigGUID != parent.GUID {
-		return nil, fmt.Errorf("旧组件归属已变化")
+	if old.UID != parent.UID || old.Container != "rig" || old.RigGUID != parent.GUID {
+		return nil, fmt.Errorf("组件 %s 归属已变化", shortGUID(guid))
 	}
-	if source := splitSourceGUID(old); len(source) == 32 && source != guid {
-		src, err := getOwnedItemTx(ctx, tx, parent.UID, source)
-		if err != nil && err != sql.ErrNoRows {
-			return nil, err
-		}
-		if src != nil && src.NumericID == old.NumericID && src.Container == "backpack" && src.RigGUID == "" && src.Qty > 0 {
-			if _, err := stackFields(src); err != nil {
-				return nil, err
-			}
-			if _, err := stackFields(old); err != nil {
-				return nil, err
-			}
-			if err := s.setStackCountTx(ctx, tx, src, src.Qty+old.Qty); err != nil {
-				return nil, err
-			}
-			if err := expectOne(tx.ExecContext(ctx, "DELETE FROM item WHERE guid=?", guid)); err != nil {
-				return nil, err
-			}
-			if err := deleteMountRecipeTx(ctx, tx, guid); err != nil {
-				return nil, err
-			}
-			return &rigReleased{GUID: guid, SourceGUID: source}, nil
-		}
+	source, err := s.refundSplitChildTx(ctx, tx, old)
+	if err != nil {
+		return nil, fmt.Errorf("退回组件 %s: %w", shortGUID(guid), err)
+	}
+	if source != "" {
+		return &rigReleased{GUID: guid, SourceGUID: source}, nil
 	}
 	if err := s.detachComponentToBackpackTx(ctx, tx, old); err != nil {
-		return nil, err
-	}
-	var returned bool
-	if err := tx.QueryRowContext(ctx, "SELECT container='backpack' AND slot=0 AND rig_guid IS NULL FROM item WHERE guid=?", guid).Scan(&returned); err != nil {
-		return nil, err
-	}
-	if !returned {
-		return nil, fmt.Errorf("原组件未退回背包")
+		return nil, fmt.Errorf("组件 %s 退包: %w", shortGUID(guid), err)
 	}
 	return &rigReleased{GUID: guid, Returned: true}, nil
 }
 
-func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store.Item, def *store.ItemDef, fields []proto.Field, rt int64, comp rigComp, oldGUID string, opts rigSetOpts, res *rigSetResult) error {
+// 空来源、原堆已用完或已移出背包时独立退包。查询故障不能当作原堆不存在。
+func (s *Server) refundSplitChildTx(ctx context.Context, tx *sql.Tx, old *store.Item) (string, error) {
+	source := splitSourceGUID(old)
+	if len(source) != 32 || !validRigGUID(source) || source == old.GUID {
+		return "", nil
+	}
+	def, err := itemDefByNumericIDTx(ctx, tx, old.NumericID)
+	if err != nil {
+		return "", err
+	}
+	if !countableCategories[def.Category] {
+		return "", nil
+	}
+	src, err := getOwnedItemTx(ctx, tx, old.UID, source)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("读取来源 %s: %w", shortGUID(source), err)
+	}
+	if src.NumericID != old.NumericID || src.Container != "backpack" || src.RigGUID != "" || src.Qty <= 0 {
+		return "", nil
+	}
+	if _, err := stackFields(src); err != nil {
+		return "", err
+	}
+	if _, err := stackFields(old); err != nil {
+		return "", err
+	}
+	if old.Qty > bundleQuantityLimit(src.WireClass)-src.Qty {
+		return "", fmt.Errorf("来源数量溢出")
+	}
+	if err := s.setStackCountTx(ctx, tx, src, src.Qty+old.Qty); err != nil {
+		return "", fmt.Errorf("回填来源 %s: %w", shortGUID(source), err)
+	}
+	if err := expectOne(tx.ExecContext(ctx, "DELETE FROM item WHERE guid=?", old.GUID)); err != nil {
+		return "", fmt.Errorf("删除子件: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM container_slot WHERE guid=?", old.GUID); err != nil {
+		return "", err
+	}
+	var linked bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM container_slot WHERE guid=?)", old.GUID).Scan(&linked); err != nil {
+		return "", err
+	}
+	if linked {
+		return "", fmt.Errorf("子件容器引用未清理")
+	}
+	if err := deleteMountRecipeTx(ctx, tx, old.GUID); err != nil {
+		return "", fmt.Errorf("清理子件配方: %w", err)
+	}
+	return source, nil
+}
+
+// releaseTree 只在提交后读取最终数量，同一来源的多个子件不会推送中间值。
+func (s *Server) releaseTree(ctx context.Context, rel *rigReleased) error {
+	guid := rel.SourceGUID
+	if rel.Returned {
+		guid = rel.GUID
+	}
+	row, err := s.DB.GetItemByGUID(ctx, guid)
+	if err != nil {
+		return err
+	}
+	tree, err := s.itemTree(ctx, row)
+	if err != nil {
+		return err
+	}
+	if rel.Returned {
+		rel.ReturnTree = tree
+	} else {
+		rel.SourceTree = tree
+	}
+	return nil
+}
+
+func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store.Item, def *store.ItemDef, fields []proto.Field, rt int64, comp rigComp, mounted *store.Item, oldGUID string, opts rigSetOpts, res *rigSetResult) error {
 	var exists bool
 	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rig WHERE guid=?)", parent.GUID).Scan(&exists); err != nil {
 		return err
@@ -299,6 +379,17 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 		return expectOne(tx.ExecContext(ctx, `INSERT INTO rig_component(rig_guid,slot,ordinal,guid,extra) VALUES(?,?,?,?,?)
    ON CONFLICT(rig_guid,slot,ordinal) DO UPDATE SET guid=excluded.guid,extra=excluded.extra`, parent.GUID, comp.Category, comp.Ordinal, comp.GUID, comp.Extra))
 	}
+	e := &rigEdit{parent: parent, fields: fields, field: field, changed: true}
+	if special, ok := categorySlotField[comp.Category]; ok {
+		idx := fieldIdxByCS(parent.WireClass, special)
+		if idx < 0 || idx >= len(fields) {
+			return fmt.Errorf("竿缺少专用装配字段")
+		}
+		fields[idx] = proto.Field{Op: "OPTGUID", Hex: comp.GUID}
+		var err error
+		res.Released, err = s.saveRigEditTx(ctx, tx, e)
+		return err
+	}
 	stored := field.Val
 	name, _, _ := rigIdentity(stored)
 	if name == "" {
@@ -306,9 +397,7 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	}
 	depth := rigF5Depth(stored, name, rt)
 	comps := rigCompsOf(stored)
-	var displaced []string
-	release := func(guid string) { displaced = append(displaced, guid) }
-	placeRigComponent(comps, rt, comp, release)
+	placeRigComponent(comps, rt, comp, e.release)
 	if !rigTypeFitsInstalledComps(rt, comps) {
 		var explicit bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rod_setting WHERE guid=? AND key='rig_type_explicit' AND value='1')", parent.GUID).Scan(&explicit); err != nil {
@@ -328,50 +417,48 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	}
 	field.Op = "VAL"
 	field.Val = rigF5Rebuild(stored, name, rt, comps, depth, rigClipOf(stored))
-	// 按实际 f5 数组顺序重新取序号，和 reconcileRigProjection 保持一致。
-	comps = rigCompsOf(field.Val)
-	changed := normalizeBaitIndexes(rt, comps)
-	if dedupeRigSlots(rt, comps, release) || changed {
-		field.Val = rigF5Rebuild(field.Val, name, rt, comps, depth, rigClipOf(field.Val))
+	released, err := s.saveRigEditTx(ctx, tx, e)
+	if err != nil {
+		return err
 	}
-	for _, guid := range displaced {
-		if guid == comp.GUID {
+	for _, rel := range released {
+		if rel.GUID == comp.GUID {
 			return fmt.Errorf("新组件槽位冲突")
 		}
-		rel, err := s.releaseForMountTx(ctx, tx, parent, guid)
-		if err != nil {
-			return err
-		}
-		res.Released = append(res.Released, rel)
 	}
-	if err := updateItemFieldsTx(ctx, s.DB, tx, parent, fields); err != nil {
-		return err
-	}
-	if err := s.DB.ReplaceRigComponentsTx(ctx, tx, parent.GUID, rigProjection(parent.WireClass, fields, field.Val)); err != nil {
-		return err
-	}
-	if comp.Category != catBait {
+	res.Released = released
+	if comp.Category != catBait && comp.Category != catLure {
 		return nil
 	}
-	if !opts.KeepRebait {
-		key := fmt.Sprintf("rebait:%d", comp.Ordinal)
-		if _, err := tx.ExecContext(ctx, "DELETE FROM rod_setting WHERE guid=? AND key=?", parent.GUID, key); err != nil {
+	if comp.Category == catBait && !opts.KeepRebait {
+		if err := deleteRigSettingsTx(ctx, tx, parent.GUID, "key=?", fmt.Sprintf("rebait:%d", comp.Ordinal)); err != nil {
 			return err
-		}
-		var pending bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM rod_setting WHERE guid=? AND key=?)", parent.GUID, key).Scan(&pending); err != nil {
-			return err
-		}
-		if pending {
-			return fmt.Errorf("补饵记录未清理")
 		}
 	}
 	var oldHook string
-	err := tx.QueryRowContext(ctx, "SELECT value FROM rod_setting WHERE guid=? AND key=?", parent.GUID, "bait_hook:"+oldGUID).Scan(&oldHook)
+	err = tx.QueryRowContext(ctx, "SELECT value FROM rod_setting WHERE guid=? AND key=?", parent.GUID, "bait_hook:"+oldGUID).Scan(&oldHook)
 	if err != nil && err != sql.ErrNoRows {
 		return err
 	}
-	if hook := mountedBaitHook(rigCompsOf(field.Val), oldHook, comp.Ordinal); hook != "" {
+	ordinal := comp.Ordinal
+	var hook string
+	if comp.Category == catLure && hasFixedMarineBaitSlots(rt) {
+		hook, err = activeLureHook(ctx, tx, mounted)
+		if err != nil {
+			return err
+		}
+		if hook == "" {
+			if branch, ok := fixedMarineBranchOrdinal(rt, catLure, comp.Extra); ok {
+				ordinal = branch
+			} else if marineHookSlotLure(rt, comp.Extra) {
+				return deleteRigSettingsTx(ctx, tx, parent.GUID, "key=?", "bait_hook:"+comp.GUID)
+			}
+		}
+	}
+	if hook == "" {
+		hook = mountedBaitHook(rigCompsOf(field.Val), oldHook, ordinal)
+	}
+	if hook != "" {
 		return expectOne(tx.ExecContext(ctx, `INSERT INTO rod_setting(guid,key,value,updated_ts) VALUES(?,?,?,?)
    ON CONFLICT(guid,key) DO UPDATE SET value=excluded.value,updated_ts=excluded.updated_ts`, parent.GUID, "bait_hook:"+comp.GUID, hook, float64(time.Now().Unix())))
 	}
@@ -388,19 +475,8 @@ func (s *Server) stackMountSnapshot(ctx context.Context, res *rigSetResult, prev
 		return t
 	}
 	fill := func(rel *rigReleased) {
-		guid := rel.SourceGUID
-		if rel.Returned {
-			guid = rel.GUID
-		}
-		row, err := s.DB.GetItemByGUID(ctx, guid)
-		if err != nil {
+		if err := s.releaseTree(ctx, rel); err != nil {
 			snapshotErr = err
-			return
-		}
-		if rel.Returned {
-			rel.ReturnTree = tree(row)
-		} else {
-			rel.SourceTree = tree(row)
 		}
 	}
 	source := func() {

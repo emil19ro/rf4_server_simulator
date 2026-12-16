@@ -16,7 +16,8 @@ func (d *DB) DetachReturnToBackpack(ctx context.Context, guid string) error {
 	if guid == "" {
 		return nil
 	}
-	return detachReturnToBackpack(ctx, d.SQL, guid)
+	_, err := detachReturnToBackpack(ctx, d.SQL, guid)
+	return err
 }
 
 // DetachReturnToBackpackTx 是 DetachReturnToBackpack 的事务内版本，
@@ -25,13 +26,12 @@ func (d *DB) DetachReturnToBackpackTx(ctx context.Context, tx *sql.Tx, guid stri
 	if guid == "" {
 		return nil
 	}
-	return detachReturnToBackpack(ctx, tx, guid)
+	return requireItemWrite(detachReturnToBackpack(ctx, tx, guid))
 }
 
-func detachReturnToBackpack(ctx context.Context, q dbtx, guid string) error {
-	_, err := q.ExecContext(ctx,
+func detachReturnToBackpack(ctx context.Context, q dbtx, guid string) (sql.Result, error) {
+	return q.ExecContext(ctx,
 		`UPDATE item SET rig_guid=NULL, container='backpack', slot=0 WHERE guid=?`, guid)
-	return err
 }
 
 // DetachRestoreSourceStack 更新来源堆的数量。调用方负责同步物品字段中的

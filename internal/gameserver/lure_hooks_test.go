@@ -601,8 +601,8 @@ func TestLureHookMountUsesCommitTimeHookState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 250)
-	if plan == nil {
+	plan, prepErr := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 250)
+	if prepErr != nil || plan == nil {
 		t.Fatal("拟饵装钩预检失败")
 	}
 	if err := s.DB.SetItemDurability(t.Context(), hook.GUID, 0.25); err != nil {
@@ -635,8 +635,8 @@ func TestLureHookMountRejectsBrokenCommitState(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := lureHookItemGUID(lureTestHookSlots(t, s, lure.GUID), 0)
-	plan := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 250)
-	if plan == nil {
+	plan, prepErr := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 250)
+	if prepErr != nil || plan == nil {
 		t.Fatal("拟饵装钩预检失败")
 	}
 	if err := s.DB.SetItemDurability(t.Context(), hook.GUID, 0); err != nil {
@@ -922,8 +922,8 @@ func TestLureHookMountCommitRejectsStalePlan(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 预检：装 hook 到槽 1，替换出厂钩 factory1（快照记下要退包）。
-	plan := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 1)
-	if plan == nil || plan.oldGUID != factory1 {
+	plan, prepErr := s.lureHookMountPrepare(t.Context(), uid, lure.GUID, hook.GUID, 1)
+	if prepErr != nil || plan == nil || plan.oldGUID != factory1 {
 		t.Fatalf("预检应锁定槽 1 出厂钩，实得 %+v", plan)
 	}
 	// 交错：另一个请求先卸掉这颗出厂钩（退包 +1 已发生）。
@@ -966,8 +966,8 @@ func TestLureHookRemoveCommitRejectsStalePlan(t *testing.T) {
 	before := lureBackpackHookQty(t, s, uid, int64(wantNumeric))
 
 	// 预检：拆槽 0 出厂钩。
-	plan := s.lureHookRemovePrepare(t.Context(), uid, lure.GUID, factory0, 0)
-	if plan == nil || plan.removedGUID != factory0 {
+	plan, prepErr := s.lureHookRemovePrepare(t.Context(), uid, lure.GUID, factory0, 0)
+	if prepErr != nil || plan == nil || plan.removedGUID != factory0 {
 		t.Fatalf("预检应锁定槽 0，实得 %+v", plan)
 	}
 	// 交错：另一个请求先拆掉这颗钩（退包 +1 已发生）。

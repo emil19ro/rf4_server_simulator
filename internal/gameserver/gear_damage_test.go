@@ -1554,7 +1554,7 @@ func TestCutLineSplitChildRefreshesSourceStack(t *testing.T) {
 		t.Fatal(err)
 	}
 	rigType := int64(5)
-	if !srv.rigItemMutate(ctx, rod.GUID, nil, nil, &rigType) {
+	if _, err := srv.changeRigType(ctx, uid, rod.GUID, rigType, false); err != nil {
 		t.Fatal("设置钓组类型失败")
 	}
 	line, err := srv.CreateItem(ctx, uid, "mono_15095", "backpack", 1)

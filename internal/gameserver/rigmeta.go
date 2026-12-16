@@ -237,29 +237,34 @@ func (s *Server) lureActiveHookGUID(ctx context.Context, lureGUID string) string
 	if err != nil || row == nil {
 		return ""
 	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil || len(fields) == 0 {
-		return ""
+	hook, err := activeLureHook(ctx, s.DB.SQL, row)
+	if err != nil {
+		s.log.Warn("读取拟饵活动钩失败", "lure", shortGUID(lureGUID), "err", err)
 	}
-	if fields[0].Val == nil || fields[0].Val.Kind != proto.KindArgs {
-		return ""
+	return hook
+}
+
+func activeLureHook(ctx context.Context, q lureOrdinalQuerier, row *store.Item) (string, error) {
+	fields, err := FieldsFromJSON(row.FieldsJSON)
+	if err != nil {
+		return "", err
+	}
+	if len(fields) == 0 || fields[0].Val == nil || fields[0].Val.Kind != proto.KindArgs {
+		return "", nil
 	}
 	items := fields[0].Val.Items
-	if len(items) == 0 {
-		return ""
-	}
-	active, err := s.lureActiveOrdinal(ctx, row, len(items))
-	if err != nil {
-		s.log.Warn("读取拟饵活动钩下标失败", "lure", shortGUID(lureGUID), "err", err)
-	} else if g := lureHookItemGUID(items, active); g != "" {
-		return g
+	active, err := readLureActiveOrdinalFrom(ctx, q, row.GUID, len(items))
+	if err == nil {
+		if g := lureHookItemGUID(items, active); g != "" {
+			return g, nil
+		}
 	}
 	for i := range items {
 		if g := lureHookItemGUID(items, i); g != "" {
-			return g
+			return g, err
 		}
 	}
-	return ""
+	return "", err
 }
 
 // marineLureRig 海钓拟饵族（rig 50-54）。这族的主饵在 17 类拟饵槽；

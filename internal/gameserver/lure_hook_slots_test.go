@@ -343,8 +343,8 @@ func TestLureHookSlotsConcurrentMount(t *testing.T) {
 	guid := treeRootGUID(craftLureTestRequest(t, s, materials, true).Fields[1].Val.Items[0])
 	a := craftLureTestHook(t, s, "plug_hook_2", "triple_20124")
 	b := craftLureTestHook(t, s, "plug_hook_2", "triple_20125")
-	plan := s.lureHookMountPrepare(t.Context(), craftLureTestUID, guid, a.GUID, 1)
-	if plan == nil || s.lureHookMount(t.Context(), craftLureTestUID, guid, b.GUID, 1).Rejected {
+	plan, prepErr := s.lureHookMountPrepare(t.Context(), craftLureTestUID, guid, a.GUID, 1)
+	if prepErr != nil || plan == nil || s.lureHookMount(t.Context(), craftLureTestUID, guid, b.GUID, 1).Rejected {
 		t.Fatal("setup failed")
 	}
 	before, err := s.DB.ListItemsByContainers(t.Context(), craftLureTestUID, []string{"backpack", "rig"})

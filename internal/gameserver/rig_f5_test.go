@@ -258,13 +258,13 @@ func TestRigF5Assembly(t *testing.T) {
 	src.Fields[1].Num = nil
 	src.Fields[2].Val.Items = []*proto.Value{h}
 	before = seedRigF5(t, s, rod, src)
-	if !s.rigItemDeleteComponentAt(ctx, rod, catHook, 0) {
+	if s.rigRemoveComponentInstance(ctx, 1000001, rod, catHook, hook, 0) == nil {
 		t.Fatal("拆钩失败")
 	}
 	after = checkRigF5Write(t, s, before, goldenRigF5("legacy", 12, 100, 27, 17, 14, 4, 0xffffffff))
 	checkRigF5Projection(t, s, rod)
 	rt := int64(5)
-	if !s.mutateRodRig(ctx, rod, nil, nil, &rt, true) {
+	if _, err := s.changeRigType(ctx, 1000001, rod, rt, true); err != nil {
 		t.Fatal("换型失败")
 	}
 	checkRigF5Write(t, s, after, goldenRigF5("rig_Lure", 5, 0, 27, 17, 14, 4, 0xffffffff))
@@ -280,8 +280,8 @@ func TestRigF5Paternoster(t *testing.T) {
 	hook := paternosterMountRet(t, s, rod, catHook, "clas_20163", 250)
 	before := seedRigF5(t, s, rod, goldenRigF5("branch", 57, 122, 27, 17, 14, 4, 126,
 		rigCompObj(catLead, rigComp{GUID: lead, Extra: 150}), rigCompObj(catHook, rigComp{GUID: hook, Extra: 250})))
-	if out, ok := s.detachPaternosterBranchAtomic(t.Context(), rod, catLead, 0, 150, lead); !ok || len(out) != 2 {
-		t.Fatalf("拆支线: ok=%v out=%v", ok, out)
+	if out, err := s.detachRig(t.Context(), 1000001, rod, rigDetachRequest{slot: catLead, extra: 150, guid: lead}); err != nil || len(out) != 2 {
+		t.Fatalf("拆支线: err=%v out=%v", err, out)
 	}
 	checkRigF5Write(t, s, before, goldenRigF5("branch", 57, 122, 27, 17, 14, 4, 126))
 	checkRigF5Projection(t, s, rod)

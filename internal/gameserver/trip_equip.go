@@ -30,6 +30,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"strings"
 	"time"
 
@@ -206,13 +207,20 @@ func (s *Server) recallTripEquipment(ctx context.Context, uid int64, place strin
 	removed := make([]string, 0, len(grants))
 	for _, g := range grants {
 		row, err := s.DB.GetItemByGUID(ctx, g.GUID)
-		if err != nil || row == nil || row.UID != uid {
+		if err != nil && err != sql.ErrNoRows {
+			s.log.Warn("钓鱼游回收读取失败", "guid", shortGUID(g.GUID), "err", err)
+			continue
+		}
+		if row == nil || row.UID != uid {
 			removed = append(removed, g.GUID) // 物品已不存在（消耗/手动删除）
 			continue
 		}
 		if row.RigGUID != "" || row.Container == "rig" {
-			s.rigRemoveItemComponent(ctx, uid, row.RigGUID, row.GUID)
-			if row, err = s.DB.GetItemByGUID(ctx, row.GUID); err != nil || row == nil {
+			detached := s.rigRemoveItemComponent(ctx, uid, row.RigGUID, row.GUID)
+			if detached == nil {
+				continue
+			}
+			if detached.DeletedGUID == row.GUID {
 				removed = append(removed, g.GUID)
 				continue
 			}

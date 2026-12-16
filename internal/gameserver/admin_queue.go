@@ -284,12 +284,14 @@ func (s *Server) execAdminDeleteItem(ctx context.Context, cmd *AdminCommand) {
 			continue
 		}
 		if row.RigGUID != "" || row.Container == "rig" {
-			s.rigRemoveItemComponent(ctx, cmd.UID, row.RigGUID, guid)
-			row, _ = s.DB.GetItemByGUID(ctx, guid)
-		}
-		if row == nil || row.UID != cmd.UID {
-			deleted = append(deleted, guid)
-			continue
+			detached := s.rigRemoveItemComponent(ctx, cmd.UID, row.RigGUID, guid)
+			if detached == nil {
+				continue
+			}
+			if detached.DeletedGUID == guid {
+				deleted = append(deleted, guid)
+				continue
+			}
 		}
 		if err := s.DB.DeleteItemCascade(ctx, guid); err != nil {
 			s.log.Warn("管理指令：删除物品失败", "uid", cmd.UID, "guid", guid, "err", err)

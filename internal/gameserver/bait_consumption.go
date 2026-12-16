@@ -499,14 +499,6 @@ func (s *Server) baitHookAssignmentsForRig(ctx context.Context, rod string, comp
 // 饵后挂钩，此时 hookPositionsIn 只看到模板声明的 1 个钩位，兜底会把每条饵
 // 都写成同一个钩，等钩装到 4 个就变成"钩位=4 已挂饵钩位=1"。配不到序号就
 // 不写，交给 baitHookAssignments 在读时按结构配对补算。
-func (s *Server) rememberMountedBaitHook(ctx context.Context, rod, bait, previousHook string, category, ordinal int64) error {
-	hook := mountedBaitHook(s.storedRigComponents(ctx, rod), previousHook, ordinal)
-	if hook == "" {
-		return nil
-	}
-	return s.DB.UpsertRodSetting(ctx, rod, "bait_hook:"+bait, hook)
-}
-
 func mountedBaitHook(comps map[int64]rigComp, previousHook string, ordinal int64) string {
 	hook := ""
 	hooks := rigCompKeysOfCategory(comps, catHook)

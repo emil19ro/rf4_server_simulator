@@ -472,43 +472,17 @@ func breakReportMounted(ctx context.Context, db breakReportQueryer, rod *store.I
 // 拆分子实例（从背包大堆拆出的子件）不能在背包里再变成独立一堆，否则看起来
 // 像复制物品：这里把数量并回来源堆并删除子实例。
 
-// refundSplitChildTx 是 refundableSplitChild 的事务内版本。返回来源堆 GUID；
-// ok=false 表示不是可退款的拆分子实例，调用方按普通物品退回背包。
-func (s *Server) refundSplitChildTx(ctx context.Context, tx *sql.Tx, row *store.Item, qty int64) (string, bool, error) {
-	if row == nil {
-		return "", false, nil
-	}
-	srcGUID := splitSourceGUID(row)
-	if len(srcGUID) != 32 || srcGUID == row.GUID {
-		return "", false, nil
-	}
-	src, err := s.DB.GetItemByGUIDTx(ctx, tx, srcGUID)
-	if err != nil || src == nil {
-		return "", false, nil
-	}
-	// 来源堆必须仍属于同一玩家、同一物品号且留在背包，才允许并回。
-	if src.UID != row.UID || src.NumericID != row.NumericID ||
-		src.Container != "backpack" || src.RigGUID != "" || src.Qty <= 0 {
-		return "", false, nil
-	}
-	if qty < 1 {
-		qty = 1
-	}
-	if err := s.setStackCountTx(ctx, tx, src, stackCountTx(ctx, tx, src)+qty); err != nil {
-		return "", false, err
-	}
-	if err := s.DB.DeleteItemCascadeTx(ctx, tx, row.GUID); err != nil {
-		return "", false, err
-	}
-	return srcGUID, true, nil
-}
-
 // detachComponentToBackpackTx 把完好组件摘回背包：清钓组引用、落字段并清
 // rig_guid。拆分子实例不要走这里，先由 refundSplitChildTx 处理。
 func (s *Server) detachComponentToBackpackTx(ctx context.Context, tx *sql.Tx, row *store.Item) error {
 	fields, err := FieldsFromJSON(row.FieldsJSON)
 	if err != nil {
 		return err
+	}
+	for _, cs := range []string{csParent, csSplitSource} {
+		if i := fieldIdxByCS(row.WireClass, cs); i >= 0 && (i >= len(fields) || (fields[i].Op != "OPTGUID" && fields[i].Op != "GUID16")) {
+			return fmt.Errorf("退包字段 %s 无效", cs)
+		}
 	}
 	row.Container = "backpack"
 	row.Slot = 0
@@ -523,11 +497,11 @@ func (s *Server) detachComponentToBackpackTx(ctx context.Context, tx *sql.Tx, ro
 // detachOnBreakTx 断竿/断轮/断钩时把完好组件摘回背包；拆分子实例并回来源堆。
 // 返回需要刷新的来源堆 GUID（为空表示没有退款）。
 func (s *Server) detachOnBreakTx(ctx context.Context, tx *sql.Tx, uid int64, rodGUID string, row *store.Item, event, reason, brokenGUID string) (string, error) {
-	srcGUID, refunded, err := s.refundSplitChildTx(ctx, tx, row, baitQuantity(row))
+	srcGUID, err := s.refundSplitChildTx(ctx, tx, row)
 	if err != nil {
 		return "", err
 	}
-	if !refunded {
+	if srcGUID == "" {
 		if err := s.detachComponentToBackpackTx(ctx, tx, row); err != nil {
 			return "", err
 		}

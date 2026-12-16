@@ -154,7 +154,7 @@ func TestRigProjectionCanonicalExtraDropsGhosts(t *testing.T) {
 		t.Fatal(err)
 	}
 	rigType := int64(24)
-	if !srv.rigItemMutate(ctx, rod.GUID, nil, nil, &rigType) {
+	if _, err := srv.changeRigType(ctx, uid, rod.GUID, rigType, false); err != nil {
 		t.Fatal("触发 f5 投影重建失败")
 	}
 	rows, err := db.ListRigComponents(ctx, rod.GUID)

@@ -7,6 +7,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 )
 
@@ -232,15 +233,21 @@ func TestDedupeRigComponentsKeepsTargetValid(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 先把旧前导挂到竿容器下，模拟"已挂载后触发去重"的真实场景。
-	if err := srv.DB.SetItemRigLink(ctx, old.GUID, "10000000000000000000000000000000", 13); err != nil {
+	rod := baitTestRod(t, srv)
+	if err := srv.DB.SetItemRigLink(ctx, old.GUID, rod, 13); err != nil {
 		t.Fatal(err)
 	}
 	comps := map[int64]rigComp{
 		rigCompKey(13, 0): {Category: 13, Ordinal: 0, GUID: old.GUID, Extra: 150},
 		rigCompKey(13, 1): {Category: 13, Ordinal: 1, GUID: cur.GUID, Extra: 175},
 	}
-	var released []*rigReleased
-	srv.dedupeRigComponents(ctx, uid, "10000000000000000000000000000000", 50, comps, &released)
+	released, err := srv.editRig(ctx, rod, func(_ *sql.Tx, e *rigEdit) error {
+		dedupeRigSlots(50, comps, e.release)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, ok := comps[rigCompKey(13, 0)]; ok {
 		t.Fatalf("旧组件(extra 150)应被清理: %+v", comps)
 	}
