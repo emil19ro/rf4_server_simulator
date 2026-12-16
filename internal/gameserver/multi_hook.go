@@ -279,14 +279,13 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		if cc.paceOn && !s.paceHookBiteHits(ctx, cc, baits) {
 			continue
 		}
-		f := s.rollFishWithRules(loc, baits[0], capKg, bonus, cc)
+		f := s.rollFishForHook(loc, capKg, bonus, cc)
 		if f == nil {
 			continue
 		}
 		f.HookGUID = group.hookGUID
 		f.GearGUID = gearGUID
 		f.BaitGUIDs = strings.Join(group.baitGUIDs, " ")
-		f.BaitItem = baits[0]
 		f.BaitsKnown = true
 		// 同一杆、同一水层：咬口条件沿用主鱼快照，避免多算一次天气/船位。
 		f.HappyHour, f.HappyHourKnown = primary.HappyHour, primary.HappyHourKnown
@@ -298,7 +297,7 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		f.CastM = primary.CastM
 		f.IsNight = primary.IsNight
 		f.BiteUnix = primary.BiteUnix
-		f.QualBait = s.qualificationMountedBait(ctx, f.BaitGUIDs)
+		f.QualBait = s.qualificationMountedBait(ctx, f)
 		used[strings.ToLower(group.hookGUID)] = true
 		out = append(out, f)
 		outKg += float64(f.WeightG) / 1000

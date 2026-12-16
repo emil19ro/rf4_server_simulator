@@ -1507,15 +1507,44 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 			continue
 		}
 		c.hook = selected
-		f := s.rollFishWithRules(loc, baits[0], s.fishWeightCapKg(selected), bonus, c)
+		f := s.rollFishForHook(loc, s.fishWeightCapKg(selected), bonus, c)
 		if f != nil {
 			f.HookGUID = group.hookGUID
 			f.BaitGUIDs, f.BaitsKnown = strings.Join(group.baitGUIDs, " "), true
-			f.BaitItem = baits[0]
 			return f
 		}
 	}
 	return nil
+}
+
+// rollFishForHook 在已选钩位上判鱼。三明治只抽一次渔获归属，扣饵仍用整组 GUID。
+func (s *Server) rollFishForHook(loc string, capKg float64, bonus fishingSkillBonus, c fishRollContext) *RolledFish {
+	if len(c.baits) == 0 {
+		return nil
+	}
+	if len(c.baits) > 1 && !slices.ContainsFunc(c.baits, func(id string) bool {
+		b, ok := s.cachedBaitDefinition(s.dbCtx(), c, id)
+		return ok && b.category == catLure
+	}) {
+		c.baitScores = make(map[string]baitScores)
+	}
+	f := s.rollFishWithRules(loc, c.baits[0], capKg, bonus, c)
+	if f == nil {
+		return nil
+	}
+	scores := c.baitScores[f.Species]
+	switch {
+	case len(scores.ids) > 1:
+		f.BaitItem = weightedChoice(scores.ids, scores.weights)
+	case len(scores.ids) == 1:
+		f.BaitItem = scores.ids[0]
+	case c.baitScores != nil:
+		// 未启用饵效或没有任何偏好资料时，各槽等概率。
+		f.BaitItem = c.baits[rand.Intn(len(c.baits))]
+	default:
+		f.BaitItem = c.baits[0]
+	}
+	return f
 }
 
 // rollBaitsForGroup 返回某个钩位真正参与判鱼的饵。
@@ -1776,29 +1805,8 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 	// 把 <1 的倍率压得更低，才会改变鱼种占比。0 表示整层关闭。
 	prefScale := s.tunableF("bait_pref_scale", 1.0)
 	var tiers map[string]int64
-	var meta map[string]int64
 	if !strict && bait != "" && prefScale > 0 {
-		tiers = s.cachedBaitTiers(cctx, c, bait)
-		if tiers != nil {
-			meta = s.cachedCompanionEvidence(cctx, c)
-		}
-	}
-	baitHit := false
-	if tiers != nil {
-		for i, key := range keys {
-			t := tiers[key]
-			if t > 0 {
-				wts[i] *= baitPrefScale(companionTierMult(t), prefScale)
-				baitHit = true
-				continue
-			}
-			ev := meta[key]
-			cov := float64(ev) / 200.0
-			if cov > 1.0 {
-				cov = 1.0
-			}
-			wts[i] *= baitPrefScale(0.9-0.6*cov, prefScale)
-		}
+		tiers = s.applyCompanionBaitWeights(cctx, c, bait, keys, wts, prefScale)
 	}
 	// 生态发鱼：鱼种已在排咬钩时按候选表抽定，这里只保留该鱼种走体重/等级链。
 	if c.forcedSpecies != "" {
@@ -1897,7 +1905,7 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 			f.HuntStageKnown = true
 		}
 		s.applyHookBiteQuality(f, c.hook)
-		if baitHit {
+		if tiers[key] > 0 {
 			s.log.Info("roll_from_db 命中饵效", "鱼种", key, "重量", w, "tier", tiers[key])
 		}
 		// 咬钩落点审计：世界坐标 + 40m 网格 + 命中的区域名册（后台划区对账用）。
@@ -1915,6 +1923,46 @@ func (s *Server) rollFishFromDBWithRules(loc, bait string, gearCapKg float64, bo
 		return f
 	}
 	return nil
+}
+
+// 关闭食性规则时，组合饵按各鱼种的最高偏好档位调整鱼种权重。
+// 渔获归属仍按每份饵各自的倍率抽取，不能把组合倍率算给每个槽。
+func (s *Server) applyCompanionBaitWeights(ctx context.Context, c fishRollContext, bait string, keys []string, wts []float64, scale float64) map[string]int64 {
+	ids := []string{bait}
+	if c.baitScores != nil {
+		ids = c.baits
+	}
+	byBait := []map[string]int64{s.cachedBaitTiers(ctx, c, ids[0])}
+	for _, id := range ids[1:] {
+		byBait = append(byBait, s.cachedBaitTiers(ctx, c, id))
+	}
+	if !slices.ContainsFunc(byBait, func(tiers map[string]int64) bool { return len(tiers) > 0 }) {
+		return nil
+	}
+	meta := s.cachedCompanionEvidence(ctx, c)
+	best := byBait[0]
+	if len(ids) > 1 {
+		best = make(map[string]int64)
+	}
+	for i, key := range keys {
+		coverage := math.Min(1, float64(meta[key])/200)
+		unlisted := 0.9 - 0.6*coverage
+		var strongest float64
+		for j, id := range ids {
+			mult := unlisted
+			if tier := byBait[j][key]; tier > 0 {
+				if len(ids) > 1 {
+					best[key] = max(best[key], tier)
+				}
+				mult = companionTierMult(tier)
+			}
+			score := baitPrefScale(mult, scale)
+			c.recordBaitScore(key, id, score)
+			strongest = max(strongest, score)
+		}
+		wts[i] *= strongest
+	}
+	return best
 }
 
 // baitPrefScale 把饵效基础倍率按「饵料影响力」拉伸到与 1 的偏差方向。
@@ -3647,7 +3695,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		if !f.BaitsKnown {
 			f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(s.dbCtx(), st.GearGuid)
 		}
-		f.QualBait = s.qualificationMountedBait(s.dbCtx(), f.BaitGUIDs)
+		f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
 		st.Pending = f
 		st.PendingRepush = 0
 		gear, generation := st.GearGuid, st.castGeneration
@@ -3841,7 +3889,7 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	f.CastM = st.CastM
 	f.IsNight = worldIsNight(now.Unix())
 	f.BiteUnix = now.Unix()
-	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f.BaitGUIDs)
+	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()

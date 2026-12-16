@@ -531,6 +531,21 @@ func baitPreferredMultiplier(preferred int) float64 {
 	return 1 + math.Min(0.15, 0.05*float64(preferred-1))
 }
 
+type baitScores struct {
+	ids     []string
+	weights []float64
+}
+
+func (c fishRollContext) recordBaitScore(species, id string, score float64) {
+	if c.baitScores == nil || score <= 0 {
+		return
+	}
+	scores := c.baitScores[species]
+	scores.ids = append(scores.ids, id)
+	scores.weights = append(scores.weights, score)
+	c.baitScores[species] = scores
+}
+
 func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weights []float64, now time.Time, contexts ...fishRollContext) ([]string, []float64) {
 	if s.DB == nil {
 		return nil, nil
@@ -742,6 +757,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			if activeGroup != nil {
 				score *= rotationScoreMultiplier(activeGroup, b)
 			}
+			c.recordBaitScore(key, b.id, score)
 			best = math.Max(best, score)
 		}
 		if best <= 0 {

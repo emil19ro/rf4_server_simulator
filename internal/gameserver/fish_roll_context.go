@@ -22,6 +22,7 @@ type fishRollContext struct {
 	uid        int64
 	now        time.Time
 	baits      []string
+	baitScores map[string]baitScores // 单钩组合饵按鱼种保留单饵分数，判中后抽取归属。
 	lureBait   bool
 	forRig     bool
 	depthCM    int64

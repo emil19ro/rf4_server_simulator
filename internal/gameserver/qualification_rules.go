@@ -682,7 +682,7 @@ func qualificationHasGUID(fish []store.QualificationFish, guid string) bool {
 }
 
 // qualificationBait 是从咬钩挂载快照解析出的饵信息。
-// ID..SizeMM 是主饵（拟饵优先、天然饵取第一个），供既有规则判定；
+// ID..SizeMM 是主饵（拟饵优先、天然饵取本尾判中的饵），供既有规则判定；
 // Mounted 是钩上挂载的全部组件，供「仅含某种饵」的 only 判定。
 type qualificationBait struct {
 	ID       string
@@ -717,12 +717,12 @@ const (
 // qualificationMountedBait 从咬钩时的挂载快照解析饵信息。
 // 主饵仍是拟饵（17）优先、天然饵（27）兜底；Mounted 收集钩上全部组件，
 // 查不到定义的组件记为 mountedBaitUnknown，让 only 判定拒绝而不是静默忽略。
-func (s *Server) qualificationMountedBait(ctx context.Context, baitGUIDs string) qualificationBait {
+func (s *Server) qualificationMountedBait(ctx context.Context, fish *RolledFish) qualificationBait {
 	var natural qualificationBait
 	var lure qualificationBait
 	hasLure := false
 	var mounted []mountedBait
-	for _, guid := range strings.Fields(baitGUIDs) {
+	for _, guid := range strings.Fields(fish.BaitGUIDs) {
 		row, err := s.DB.GetItemByGUID(ctx, guid)
 		if err != nil || row == nil {
 			mounted = append(mounted, mountedBait{Cat: mountedBaitUnknown})
@@ -748,7 +748,7 @@ func (s *Server) qualificationMountedBait(ctx context.Context, baitGUIDs string)
 			class := itemDefInt(def, "fopbhlmkcpe")
 			sizeMM := itemDefF32(def, baitAttrSizeMM)
 			mounted = append(mounted, mountedBait{Cat: 27, Class: class, SizeMM: sizeMM})
-			if natural.ID == "" {
+			if natural.ID == "" || def.ItemID == fish.BaitItem {
 				natural = qualificationBait{
 					ID: def.ItemID, Cat: 27,
 					Class:  class,

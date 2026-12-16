@@ -173,7 +173,7 @@ func TestQualificationMountedBaitSnapshot(t *testing.T) {
 	maggot := mk("maggot")    // 27/饵型 2/12mm
 	spoon := mk("spoon_2211") // 品类 17 拟饵
 
-	bait := srv.qualificationMountedBait(ctx, strings.Join([]string{corn, maggot, missingGUID}, " "))
+	bait := srv.qualificationMountedBait(ctx, &RolledFish{BaitGUIDs: strings.Join([]string{corn, maggot, missingGUID}, " ")})
 	if bait.ID != "crn_cb_bfc" || bait.Cat != 27 || bait.Class != 10 || bait.SizeMM != 10 {
 		t.Fatalf("主饵应为首个天然饵玉米，实得 %+v", bait)
 	}
@@ -187,7 +187,7 @@ func TestQualificationMountedBaitSnapshot(t *testing.T) {
 	}
 
 	// 拟饵优先做主饵，但仍完整出现在组件快照里。
-	lureFirst := srv.qualificationMountedBait(ctx, strings.Join([]string{maggot, spoon}, " "))
+	lureFirst := srv.qualificationMountedBait(ctx, &RolledFish{BaitGUIDs: strings.Join([]string{maggot, spoon}, " ")})
 	if lureFirst.Cat != 17 || lureFirst.ID != "spoon_2211" {
 		t.Fatalf("拟饵应优先做主饵，实得 %+v", lureFirst)
 	}

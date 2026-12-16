@@ -79,7 +79,9 @@ func strictBaitScore(r fishBaitRule, baits []ruleBait, c fishRollContext, loc, k
 	preferred := 0
 	for _, b := range baits {
 		variation := fishVariation(fmt.Sprintf("%s/%s/%s/%d", loc, key, b.id, period))
-		best = math.Max(best, baitVariationScore(variation))
+		score := baitVariationScore(variation)
+		c.recordBaitScore(key, b.id, score)
+		best = math.Max(best, score)
 		preferred++
 	}
 	if best <= 0 {

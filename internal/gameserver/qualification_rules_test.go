@@ -1160,7 +1160,7 @@ func TestQualificationMountedBaitReadsLureType(t *testing.T) {
 		guid, sess.Userid, "plug_w_2369", 990002, "enikeammfen", 0, "rig", 0, 1, 1, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	bait := srv.qualificationMountedBait(context.Background(), guid)
+	bait := srv.qualificationMountedBait(context.Background(), &RolledFish{BaitGUIDs: guid})
 	if bait.Cat != 17 || bait.LureType != 5 {
 		t.Fatalf("挂载快照应解析出拟饵类型 5，实得 %+v", bait)
 	}
