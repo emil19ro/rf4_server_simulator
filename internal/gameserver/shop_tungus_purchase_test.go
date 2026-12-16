@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"bytes"
-	"path/filepath"
 	"testing"
 
 	"rf4server/internal/config"
@@ -15,15 +14,7 @@ const tungusShopTestUID int64 = 1000001
 
 func newTungusShopTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	db, err := store.OpenWithStatic(filepath.Join(t.TempDir(), "tungus-shop.db"),
-		filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	if _, err := db.EnsureProfile(t.Context(), tungusShopTestUID); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +52,7 @@ func assertTungusShopBalances(t *testing.T, db *store.DB, gold, buys, items int6
 }
 
 func TestTungusShopShelfUsesPricedLocalGoods(t *testing.T) {
+	t.Parallel()
 	srv, db := newTungusShopTestServer(t)
 	request := economyTestCtx(srv, tungusShopTestUID, proto.Args524(proto.StrVal("tungus_015")))
 	body, ok := hStoreList(request)
@@ -128,6 +120,7 @@ func TestTungusShopShelfUsesPricedLocalGoods(t *testing.T) {
 }
 
 func TestTungusShopPurchaseGrantsDrinkAndGift(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		itemID   string
 		gold     int64
@@ -181,6 +174,7 @@ func TestTungusShopPurchaseGrantsDrinkAndGift(t *testing.T) {
 }
 
 func TestTungusShopRejectsInvalidPurchases(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		itemID string
@@ -209,6 +203,7 @@ func TestTungusShopRejectsInvalidPurchases(t *testing.T) {
 }
 
 func TestTungusShopKeepsOverridesAndAutomaticRestock(t *testing.T) {
+	t.Parallel()
 	srv, db := newTungusShopTestServer(t)
 	if err := db.SetAdminShopOverride(t.Context(), "tungus_015", "tungus_bot", 0, 30, 0, "test"); err != nil {
 		t.Fatal(err)
@@ -225,6 +220,7 @@ func TestTungusShopKeepsOverridesAndAutomaticRestock(t *testing.T) {
 }
 
 func TestTungusShopPurchaseRollbackOnGrantFailure(t *testing.T) {
+	t.Parallel()
 	srv, db := newTungusShopTestServer(t)
 	if _, err := db.SQL.Exec(`CREATE TRIGGER reject_tungus BEFORE INSERT ON item
 		WHEN NEW.item_id='tungus_12pack' BEGIN SELECT RAISE(ABORT,'test grant failure'); END`); err != nil {
@@ -238,6 +234,7 @@ func TestTungusShopPurchaseRollbackOnGrantFailure(t *testing.T) {
 }
 
 func TestTungusShopPurchaseReceiptReplay(t *testing.T) {
+	t.Parallel()
 	srv, db := newTungusShopTestServer(t)
 	const token = "1|2|1000001|tungus-shop-replay"
 	first := newReceiptTestSession(t, srv, 1, token)

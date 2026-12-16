@@ -76,6 +76,7 @@ func newWornReelForBilling(t *testing.T, srv *Server, db *store.DB, silver int64
 // TestWorkshopRepairCostIgnoresClientSlots 同一只磨损渔轮用空槽位、单槽位、五槽位
 // 三种请求提交，服务端扣费必须一致，且等于按轮内真实零件数计价的结果。
 func TestWorkshopRepairCostIgnoresClientSlots(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	reel, parts := newWornReelForBilling(t, srv, db, 100000)
@@ -113,6 +114,7 @@ func TestWorkshopRepairCostIgnoresClientSlots(t *testing.T) {
 // 50% 磨损）的整机修理费必须落在 1 图 165 银的 ±10% 内，避免按零件计价后失控。
 // 旧版单槽位报价为 150 银，因此整机价相对旧口径的涨幅也必须控制在 20% 以内。
 func TestWorkshopRepairPriceBandForTypicalWear(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	_, parts := newWornReelForBilling(t, srv, db, 100000)
@@ -133,6 +135,7 @@ func TestWorkshopRepairPriceBandForTypicalWear(t *testing.T) {
 // TestWorkshopRepairCostIgnoresClientStoreName 玩家停在 2 图（倍率 0.85）时，
 // 请求里换成低价图店铺、跨图店铺或不存在店铺，扣费都必须等于当前地图价格。
 func TestWorkshopRepairCostIgnoresClientStoreName(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	reel, parts := newWornReelForBilling(t, srv, db, 100000)
@@ -160,6 +163,7 @@ func TestWorkshopRepairCostIgnoresClientStoreName(t *testing.T) {
 // TestWorkshopRepairRestoresReelAndChargesFullParts 回归：修理后本体耐久回 1.0、
 // 轮内零件全部恢复、余额按真实零件数扣减。
 func TestWorkshopRepairRestoresReelAndChargesFullParts(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -195,6 +199,7 @@ func TestWorkshopRepairRestoresReelAndChargesFullParts(t *testing.T) {
 // TestWorkshopRepairRejectsInsufficientBalanceWithoutSideEffects 余额不足时不扣费、
 // 不改本体耐久，也不动轮内零件。
 func TestWorkshopRepairRejectsInsufficientBalanceWithoutSideEffects(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -283,6 +288,7 @@ func runWorkshopOrderViaDispatch(t *testing.T, srv *Server, req *proto.Value) (b
 // TestWorkshopOrderChargesOnlyOrderedPart 真实 21/4：只下一个内件订单时只扣该零件的钱、
 // 只恢复该零件，其它内件保持原耐久。渔轮本体是内件聚合值，按聚合语义重算。
 func TestWorkshopOrderChargesOnlyOrderedPart(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -317,6 +323,7 @@ func TestWorkshopOrderChargesOnlyOrderedPart(t *testing.T) {
 // TestWorkshopOrderRejectsBodyOrderOnWornReel 真实 21/4：内件仍有磨损时只下本体订单必须整笔拒绝，
 // 不扣费也不改耐久。
 func TestWorkshopOrderRejectsBodyOrderOnWornReel(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -346,6 +353,7 @@ func TestWorkshopOrderRejectsBodyOrderOnWornReel(t *testing.T) {
 // 客户端按 21/2 的工单报价付款，服务端也只能收这一笔——不能因为“整件修理”再追加一笔
 // 本体磨损费，否则报价校验拒绝，客户端弹“发生内部错误”。
 func TestWorkshopOrderRodPartRepairChargesOnlyThatPart(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -378,6 +386,7 @@ func TestWorkshopOrderRodPartRepairChargesOnlyThatPart(t *testing.T) {
 }
 
 func TestWorkshopRodBlankNotServiceable(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -454,6 +463,7 @@ func TestWorkshopRodBlankNotServiceable(t *testing.T) {
 
 // 混合订单整单拒绝。只选可修件时应按选中项扣费，保留竿坯损耗。
 func TestWorkshopRodMixedBlankOrder(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -499,6 +509,7 @@ func TestWorkshopRodMixedBlankOrder(t *testing.T) {
 // TestWorkshopOrderMultiPartChargesServerPrice 多件订单同样按服务端价结算：
 // 客户端少报 1 银币，仍按两件的服务端合计扣费。
 func TestWorkshopOrderMultiPartChargesServerPrice(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()
@@ -538,6 +549,7 @@ func TestWorkshopOrderMultiPartChargesServerPrice(t *testing.T) {
 // TestWorkshopOrderQuoteAboveServerChargesServerPrice 客户端报价高于服务端价时
 // 不能多收，按服务端价结算。
 func TestWorkshopOrderQuoteAboveServerChargesServerPrice(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	t.Cleanup(func() { _ = db.Close() })
 	ctx := t.Context()

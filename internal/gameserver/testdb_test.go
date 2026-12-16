@@ -80,40 +80,54 @@ func testDBTemplateTables(kind testDBTemplateKind) []string {
 }
 
 func buildTestDBTemplate(path string, staticTables []string) error {
+	// 带静态数据的模板从已关闭的基础库派生，避免重复运行整套迁移。
+	if len(staticTables) > 0 {
+		base, err := testDBTemplatePath(testDBMigrated)
+		if err != nil {
+			return err
+		}
+		if err := copyTestDBFile(base, path); err != nil {
+			return err
+		}
+	}
 	db, err := store.Open(path)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
-	if err := db.Migrate(); err != nil {
+	if len(staticTables) == 0 {
+		return db.Migrate()
+	}
+	staticPath := staticTestDBPath()
+	if _, err := db.SQL.Exec(`ATTACH DATABASE ? AS src`, staticPath); err != nil {
+		return fmt.Errorf("附加静态库: %w", err)
+	}
+	for _, table := range staticTables {
+		if _, err := db.SQL.Exec(`INSERT OR IGNORE INTO main.` + table + ` SELECT * FROM src.` + table); err != nil {
+			_, _ = db.SQL.Exec(`DETACH DATABASE src`)
+			return fmt.Errorf("导入静态表 %s: %w", table, err)
+		}
+	}
+	// INSERT ... SELECT 只复制数据，补回静态库按物品 ID 查询的索引。
+	if _, err := db.SQL.Exec(`CREATE INDEX idx_item_def_itemid ON item_def(item_id)`); err != nil {
 		return err
 	}
-	if len(staticTables) > 0 {
-		staticPath := filepath.Join("..", "..", "server_data", "static.sqlite3")
-		if _, err := db.SQL.Exec(`ATTACH DATABASE ? AS src`, staticPath); err != nil {
-			return fmt.Errorf("附加静态库: %w", err)
-		}
-		for _, table := range staticTables {
-			if _, err := db.SQL.Exec(`INSERT OR IGNORE INTO main.` + table + ` SELECT * FROM src.` + table); err != nil {
-				_, _ = db.SQL.Exec(`DETACH DATABASE src`)
-				return fmt.Errorf("导入静态表 %s: %w", table, err)
-			}
-		}
-		if _, err := db.SQL.Exec(`DETACH DATABASE src`); err != nil {
-			return err
-		}
+	if _, err := db.SQL.Exec(`DETACH DATABASE src`); err != nil {
+		return err
 	}
-	_, _ = db.SQL.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
-	return nil
+	_, err = db.SQL.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	return err
 }
 
 func seedTestDBFile(t *testing.T, path string, kind testDBTemplateKind) {
 	t.Helper()
 	template, err := testDBTemplatePath(kind)
 	if err != nil {
-		t.Skipf("准备测试数据库模板: %v", err)
+		t.Fatalf("准备测试数据库模板: %v", err)
 	}
-	copyTestDBFile(t, template, path)
+	if err := copyTestDBFile(template, path); err != nil {
+		t.Fatalf("复制测试数据库: %v", err)
+	}
 }
 
 func openMigratedTestDB(t *testing.T) *store.DB {
@@ -187,24 +201,21 @@ func openTestDBFromTemplate(t *testing.T, kind testDBTemplateKind) *store.DB {
 	return db
 }
 
-func copyTestDBFile(t *testing.T, src, dst string) {
-	t.Helper()
+func copyTestDBFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
-		t.Fatalf("打开数据库模板: %v", err)
+		return err
 	}
 	defer in.Close()
 	out, err := os.Create(dst)
 	if err != nil {
-		t.Fatalf("创建测试数据库: %v", err)
+		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		_ = out.Close()
-		t.Fatalf("复制数据库模板: %v", err)
+		return err
 	}
-	if err := out.Close(); err != nil {
-		t.Fatalf("关闭测试数据库: %v", err)
-	}
+	return out.Close()
 }
 
 const fastBiteDelaySeconds = 0.5

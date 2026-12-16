@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,20 +13,10 @@ import (
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
+	"rf4server/internal/testdb"
 )
 
-func testDB(t *testing.T) *store.DB {
-	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
-	if err != nil {
-		t.Fatalf("打开测试 SQLite: %v", err)
-	}
-	if err := db.Migrate(); err != nil {
-		t.Fatalf("迁移失败: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
-}
+var testDB = testdb.New(store.Open)
 
 // TestAdminAPI 全 API 流程：登录 → 仪表盘 → 调参 → 玩家列表/改数据/发物品/发邮件 → 审计。
 func TestAdminAPI(t *testing.T) {

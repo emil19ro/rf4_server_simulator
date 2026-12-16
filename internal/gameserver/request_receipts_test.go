@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -25,6 +26,13 @@ type receiptTestSession struct {
 
 func newReceiptTestServer(t *testing.T, dbPath string) (*Server, *store.DB) {
 	t.Helper()
+	// 只为新文件复制模板。重启和多句柄测试必须保留已有回执。
+	_, statErr := os.Stat(dbPath)
+	if os.IsNotExist(statErr) {
+		seedTestDBFile(t, dbPath, testDBMigrated)
+	} else if statErr != nil {
+		t.Fatal(statErr)
+	}
 	db, err := store.Open(dbPath)
 	if err != nil {
 		t.Fatal(err)

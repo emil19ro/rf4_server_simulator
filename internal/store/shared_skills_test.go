@@ -2,21 +2,13 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"reflect"
 	"testing"
 )
 
 func sharedSkillStoreTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "shared-skills.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	if _, err := db.SQL.Exec(`INSERT OR IGNORE INTO skill_def(cat_id,node_id,group_id) VALUES
 		(1,501,1),(1,503,1),(2,702,1),(2,708,1),
 		(1,514,0),(2,701,0),(3,313,0),(11,1002,0),

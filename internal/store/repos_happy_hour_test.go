@@ -77,14 +77,7 @@ func TestHappyHourPermanentMemberActivatesAndHasDailyCap(t *testing.T) {
 }
 
 func TestHappyHourConcurrentSessionCannotStealActiveSession(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "owners.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx, now := context.Background(), time.Now()
 	expires := now.AddDate(0, 0, 30).Unix()
 	if _, err := db.SQL.Exec(`INSERT INTO profile(uid,name,membership,membership_exp) VALUES(10,'player',1,?)`, expires); err != nil {
@@ -104,14 +97,7 @@ func TestHappyHourConcurrentSessionCannotStealActiveSession(t *testing.T) {
 }
 
 func TestHappyHourSwitchPausesBonusWithoutTouchingMembership(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "switch.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	grantTestHappyHour(t, db, 1)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, happyHourZone)
@@ -139,14 +125,7 @@ func TestHappyHourSwitchPausesBonusWithoutTouchingMembership(t *testing.T) {
 }
 
 func TestHappyHourRequiresValidMembership(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "subscription.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	now := time.Date(2026, 11, 8, 12, 0, 0, 0, happyHourZone)
 	if r, _, err := db.AdvanceHappyHour(ctx, 55, "a", now, true, true, true, 0); err != nil || r.Qualified || r.Active {
@@ -201,14 +180,7 @@ func TestHappyHourMigrationPreservesOldProfile(t *testing.T) {
 }
 
 func TestHappyHourConcurrentOwnersShareOneActiveSession(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "concurrent.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	now := time.Now()
 	grantTestHappyHour(t, db, 18)
 	var wg sync.WaitGroup
@@ -281,14 +253,7 @@ func TestHappyHourMigrationFailureRollsBackAndRetries(t *testing.T) {
 }
 
 func TestHappyHourDailyMinutesConfigurable(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "configured.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	grantTestHappyHour(t, db, 202)
 	if err := db.TunableSet(ctx, "happy_hour_daily_minutes", "2", "test"); err != nil {
@@ -362,14 +327,7 @@ func TestHappyHourDailyMinutesMigrationRelaxesCap(t *testing.T) {
 }
 
 func TestHappyHourResetReturnsToNotStarted(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "reset.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	grantTestHappyHour(t, db, 303)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, happyHourZone)
@@ -401,14 +359,7 @@ func TestHappyHourResetReturnsToNotStarted(t *testing.T) {
 // 跨日后连续空闲 keepalive 不能因为“当天已有行”被推断成已激活：
 // 旧实现第二次 keepalive 就会开始扣额度，玩家挂机也消耗欢乐时光。
 func TestHappyHourCrossDayIdleKeepaliveStaysReady(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "cross-day-idle.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	grantTestHappyHour(t, db, 404)
 	advance := func(at time.Time, start bool) (HappyHourStatus, bool) {
@@ -443,14 +394,7 @@ func TestHappyHourCrossDayIdleKeepaliveStaysReady(t *testing.T) {
 // ActivatedNow 必须由存储层在同一事务里判定：另一个会话已经激活后，
 // 当前会话再次触发只能拿到 false，避免重复播报“已激活”。
 func TestHappyHourActivatedNowOnlyOnceAcrossSessions(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "activated-once.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	grantTestHappyHour(t, db, 505)
 	now := time.Date(2026, 11, 4, 12, 0, 0, 0, happyHourZone)

@@ -14,20 +14,16 @@ import (
 	"rf4server/internal/config"
 	"rf4server/internal/logging"
 	"rf4server/internal/store"
+	"rf4server/internal/testdb"
 )
+
+var openGatewayTestDB = testdb.New(store.Open)
 
 // startJoinTestGateway 起一个带账号库的真实网关（随机端口 + 自签证书）。
 func startJoinTestGateway(t *testing.T) (*LoginServer, *store.DB) {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "join.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openGatewayTestDB(t)
 	cfg := config.Gateway{
 		LoginAddr:             "127.0.0.1:0",
 		RealtimeAddr:          "127.0.0.1:0",

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"path/filepath"
 	"strconv"
-	"sync"
 	"testing"
 
 	"rf4server/internal/config"
@@ -22,34 +20,9 @@ import (
 const testBundleID = "box_food_egg_10"
 const testBundleContentsID = "food_egg"
 
-var bundleTestDBTemplate struct {
-	once sync.Once
-	path string
-	err  error
-}
-
-// newBundleTestServer 缓存只含静态物品定义的模板，每个测试复制独立数据库。
-// 模板准备失败必须使测试失败，不能跳过组合包的行为验证。
-//
-// newBundleTestServer caches a template containing only static item definitions and
-// copies an isolated database for each test. Template failures must fail the test,
-// rather than skip bundle behavior verification.
 func newBundleTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	bundleTestDBTemplate.once.Do(func() {
-		bundleTestDBTemplate.path = filepath.Join(gameserverTestDBRoot, "bundle-item-def.db")
-		bundleTestDBTemplate.err = buildTestDBTemplate(bundleTestDBTemplate.path, []string{"item_def"})
-	})
-	if bundleTestDBTemplate.err != nil {
-		t.Fatalf("准备组合包测试数据库模板: %v", bundleTestDBTemplate.err)
-	}
-	path := filepath.Join(t.TempDir(), "bundle.db")
-	copyTestDBFile(t, bundleTestDBTemplate.path, path)
-	db, err := store.Open(path)
-	if err != nil {
-		t.Fatalf("打开组合包测试数据库: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
+	db := openItemTestDB(t)
 	srv := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "bundle"}}, logging.Discard(), nil)
 	srv.SetDB(db)
 	return srv, db

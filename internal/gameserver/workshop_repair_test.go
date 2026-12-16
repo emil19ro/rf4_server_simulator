@@ -87,6 +87,7 @@ func seedWornWorkshopReel(t *testing.T, srv *Server, db *store.DB, gearLife, was
 // 同型号零件修理只恢复该零件的耐久；竿的本体耐久不随非本体零件变化，
 // 否则修 1% 的竿柄就能把 50% 磨损的本体顺带修满。
 func TestWorkshopSameModelPartRepairKeepsRodBody(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	rod, partID := seedWornWorkshopRod(t, srv, db, .4, .5)
 
@@ -112,6 +113,7 @@ func TestWorkshopSameModelPartRepairKeepsRodBody(t *testing.T) {
 
 // 客户端报价只作诊断：低于服务端价时仍按服务端价扣费，不整笔拒绝。
 func TestWorkshopOrderLowClientQuoteChargesServerPrice(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	rod, partID := seedWornWorkshopRod(t, srv, db, .8, .5)
 	ctx := t.Context()
@@ -150,6 +152,7 @@ func TestWorkshopOrderLowClientQuoteChargesServerPrice(t *testing.T) {
 }
 
 func TestWorkshopOrderRollsBackWalletWhenQueueWriteFails(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	rod, partID := seedWornWorkshopRod(t, srv, db, .8, .5)
 	ctx := t.Context()
@@ -195,6 +198,7 @@ func TestWorkshopOrderRollsBackWalletWhenQueueWriteFails(t *testing.T) {
 }
 
 func TestWorkshopReelRepairRejectsGoldPayment(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, gearID := seedWornWorkshopReel(t, srv, db, 1, .2, .5, .5)
 	ctx := t.Context()
@@ -229,6 +233,7 @@ func TestWorkshopReelRepairRejectsGoldPayment(t *testing.T) {
 }
 
 func TestWorkshopReelRepairFullPartLeavesOtherWearUnchanged(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, gearID := seedWornWorkshopReel(t, srv, db, 1, .2, .5, .5)
 	ctx := t.Context()
@@ -267,6 +272,7 @@ func TestWorkshopReelRepairFullPartLeavesOtherWearUnchanged(t *testing.T) {
 }
 
 func TestWorkshopReelRepairZeroCostReturnsCurrentItem(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, gearID := seedWornWorkshopReel(t, srv, db, 1, 1, 1, 1)
 	ctx := t.Context()
@@ -316,6 +322,7 @@ func TestWorkshopReelRepairZeroCostReturnsCurrentItem(t *testing.T) {
 }
 
 func TestWorkshopReelRepairChargesSelectedWear(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, gearID := seedWornWorkshopReel(t, srv, db, .8, .2, .5, .5)
 	ctx := t.Context()
@@ -347,6 +354,7 @@ func TestWorkshopReelRepairChargesSelectedWear(t *testing.T) {
 }
 
 func TestWorkshopWornReelDirectReplaceSequence(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, gearID := seedWornWorkshopReel(t, srv, db, .8, .2, .5, .5)
 	ctx := t.Context()
@@ -432,6 +440,7 @@ func TestWorkshopWornReelDirectReplaceSequence(t *testing.T) {
 }
 
 func TestWorkshopDiagReelRepairQuoteMatchesSelectedPart(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	reel, gearID := seedWornWorkshopReel(t, srv, db, .8, .2, .5, .5)
@@ -497,6 +506,7 @@ func TestWorkshopDiagReelRepairQuoteMatchesSelectedPart(t *testing.T) {
 }
 
 func TestWorkshopReelRepairAcceptsAggregatedClientQuote(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	reel, gearID := seedWornWorkshopReel(t, srv, db, .8, .2, .5, .5)
@@ -554,6 +564,7 @@ func TestWorkshopReelRepairAcceptsAggregatedClientQuote(t *testing.T) {
 
 // 轮内零件的低报价同样按服务端价结算。
 func TestWorkshopReelRepairLowQuoteChargesServerPrice(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	reel, gearID := seedWornWorkshopReel(t, srv, db, .8, .2, .5, .5)
@@ -589,6 +600,7 @@ func TestWorkshopReelRepairLowQuoteChargesServerPrice(t *testing.T) {
 }
 
 func TestWorkshopListUsesOfficialFixedGrade(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	ctx := t.Context()
@@ -621,6 +633,7 @@ func TestWorkshopListUsesOfficialFixedGrade(t *testing.T) {
 }
 
 func TestWorkshopLegacyPulsarMechanism(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	ctx := t.Context()
 	reel, err := srv.CreateItem(ctx, 1000001, "spin_5400", "backpack", 1)
@@ -677,6 +690,7 @@ func TestWorkshopLegacyPulsarMechanism(t *testing.T) {
 }
 
 func TestWorkshopBrokenMechanism(t *testing.T) {
+	t.Parallel()
 	for _, legacy := range []bool{false, true} {
 		t.Run(fmt.Sprintf("legacy=%v", legacy), func(t *testing.T) {
 			srv, db := newStaticRigTestServer(t)
@@ -767,6 +781,7 @@ func TestWorkshopBrokenMechanism(t *testing.T) {
 }
 
 func TestWorkshopRepairPricingModes(t *testing.T) {
+	t.Parallel()
 	srv, _ := newStaticRigTestServer(t)
 	for _, tc := range []struct {
 		host, id          string
@@ -787,6 +802,7 @@ func TestWorkshopRepairPricingModes(t *testing.T) {
 }
 
 func TestWorkshopBurnedWasherDoesNotBreakGear(t *testing.T) {
+	t.Parallel()
 	srv, db := newStaticRigTestServer(t)
 	reel, _ := seedWornWorkshopReel(t, srv, db, 1, 0, 1, 0)
 	tree, err := srv.ItemToTree(t.Context(), reel)

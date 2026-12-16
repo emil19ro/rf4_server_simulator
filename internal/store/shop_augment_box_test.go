@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
@@ -11,14 +10,7 @@ import (
 // （9604 / 23275 / 9980×4）。
 func newBoxPriceTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "box-price.db"))
-	if err != nil {
-		t.Fatalf("打开测试库失败: %v", err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatalf("建表失败: %v", err)
-	}
+	db := openMigratedTestDB(t)
 	if _, err := db.SQL.Exec(`
 		INSERT INTO item_def(numeric_id,item_id,category,kind,brand,attrs_json) VALUES
 			(900001,'scolytinae',27,'nature','','{}'),

@@ -37,14 +37,7 @@ func buildTestAuthPacket(token string, reconnect bool) []byte {
 func startKickTestEnv(t *testing.T) (*LoginServer, *RealtimeServer, *SQLiteStore, *store.DB, chan *tunnel.Conn, chan uint64) {
 	t.Helper()
 	dir := t.TempDir()
-	db, err := store.Open(filepath.Join(dir, "kickban.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openGatewayTestDB(t)
 
 	const psk = "kick-ban-test-psk"
 	tunLn, err := net.Listen("tcp", "127.0.0.1:0")

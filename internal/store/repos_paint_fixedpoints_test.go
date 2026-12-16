@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
 	"rf4server/internal/ecology/paint"
@@ -13,14 +12,7 @@ import (
 // 显式提供的空数组能真正清空（FixedPointsProvided），同科临时点写入后可读回。
 // 全部走真实 store，不用 fake Deps——fake 返回 nil 会掩盖 SELECT 漏列。
 func TestFixedPointsEndToEnd(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "fixedpoints-e2e.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	// 隔离 00117 内置数据：本用例只验证自己写入的行（ListAllFishPaint 是全表读）。
 	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
 		t.Fatal(err)
@@ -91,14 +83,7 @@ func TestFixedPointsEndToEnd(t *testing.T) {
 // TestClearFixedPointsViaJSONBody 锁定审核 P2-1 真实路径：编辑器 cfgBody 整行保存
 // 走 JSON decode，删空热点后带 zone_fixed_points:[]，store 不得用库内旧点回填。
 func TestClearFixedPointsViaJSONBody(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "clear-fixedpoints-json.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 
 	// 先落一条带两个热点的鱼。
@@ -160,14 +145,7 @@ func TestClearFixedPointsViaJSONBody(t *testing.T) {
 // 老包（无四列键，Provided=false）仍回填保护历史数据。修前 ReplaceFishPaintLoc
 // 只比字符串 fixed=="[]"，空包被回填，两条写入路径规则漂移。
 func TestReplaceFishPaintLocRespectsProvided(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "replace-provided.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 
 	// B 服旧行：一条鱼有 5 个自身热点 + 深度带 + 偏爱水深。
@@ -230,14 +208,7 @@ func TestReplaceFishPaintLocRespectsProvided(t *testing.T) {
 // TestClearInvisibleColsViaJSONBody 锁定四列系统性口径：整行保存经 JSON decode
 // 显式带空数组/0 的四列都能真正清空，不被库内旧值回填。
 func TestClearInvisibleColsViaJSONBody(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "clear-invisible-cols.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	seed := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20,
 		Color: "#fff", Enabled: true,

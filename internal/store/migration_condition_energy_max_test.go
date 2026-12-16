@@ -5,7 +5,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
@@ -26,16 +25,8 @@ func TestMigrationConditionEnergyMax(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			db, err := Open(filepath.Join(t.TempDir(), "m.sqlite"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = db.Close() }()
-
-			// 先建全库，再把状态回退到"00056 尚未应用"，模拟旧库升级。
-			if err := db.Migrate(); err != nil {
-				t.Fatal(err)
-			}
+			// 从完整副本回退指定迁移，再执行真实升级。
+			db := openMigratedTestDB(t)
 			if _, err := db.SQL.ExecContext(ctx,
 				`DELETE FROM schema_migrations WHERE name='migrations/00059_condition_energy_max.sql'`); err != nil {
 				t.Fatal(err)
@@ -55,7 +46,7 @@ func TestMigrationConditionEnergyMax(t *testing.T) {
 			}
 
 			var got string
-			err = db.SQL.QueryRowContext(ctx,
+			err := db.SQL.QueryRowContext(ctx,
 				`SELECT value FROM tunables WHERE key='condition_energy_max'`).Scan(&got)
 			if tc.ok {
 				if err != nil {

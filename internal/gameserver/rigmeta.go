@@ -298,8 +298,12 @@ func (s *Server) currentBait(ctx context.Context, rodGUID string) string {
 // 海钓拟饵族（rig 50-54）的 27 类天然饵只是吸引成分，这里只读拟饵槽。
 func (s *Server) currentBaits(ctx context.Context, rodGUID string) []string {
 	comps := s.storedRigComponents(ctx, rodGUID)
+	return s.currentBaitsForRig(ctx, comps, s.rigTypeForWrite(ctx, rodGUID))
+}
+
+func (s *Server) currentBaitsForRig(ctx context.Context, comps map[int64]rigComp, rigType int64) []string {
 	categories := []int64{27, 17}
-	if marineLureRig(s.rigTypeForWrite(ctx, rodGUID)) {
+	if marineLureRig(rigType) {
 		categories = []int64{17}
 	}
 	for _, category := range categories {

@@ -41,6 +41,8 @@ func TestMigrateConcurrentFirstBootOnFreshDatabase(t *testing.T) {
 	const rounds = 10
 	for round := 1; round <= rounds; round++ {
 		t.Run(fmt.Sprintf("第%d轮", round), func(t *testing.T) {
+			// 每轮独占一个库文件，同一轮的四个句柄仍同时竞争首启迁移。
+			t.Parallel()
 			path := filepath.Join(t.TempDir(), "fresh.db")
 			// 多个句柄模拟多个进程：各自独立的连接池，共享同一个库文件。
 			const handles = 4

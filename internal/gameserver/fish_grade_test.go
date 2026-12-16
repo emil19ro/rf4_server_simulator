@@ -3,7 +3,6 @@ package gameserver
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -55,14 +54,7 @@ func TestFishGradeRulerBoundariesAndWire(t *testing.T) {
 }
 
 func TestFishGradeAllStaticSpecies(t *testing.T) {
-	db, err := store.OpenWithStatic(filepath.Join(t.TempDir(), "grade.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	s := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "grade-test"}}, logging.Discard(), nil)
 	s.SetDB(db)
 	ctx := context.Background()
@@ -115,14 +107,7 @@ func TestFishGradeAllStaticSpecies(t *testing.T) {
 }
 
 func TestFishGradeSourcesStayInSync(t *testing.T) {
-	db, err := store.OpenWithStatic(filepath.Join(t.TempDir(), "grade-sync.db"), filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	s := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "grade-sync"}}, logging.Discard(), nil)
 	s.SetDB(db)
 	ctx := context.Background()

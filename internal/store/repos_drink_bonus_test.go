@@ -3,7 +3,6 @@ package store
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -11,16 +10,8 @@ import (
 
 func newDrinkBonusDB(t *testing.T) (*DB, string) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "drink-bonus.db")
-	db, err := Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db, path
+	db := openMigratedTestDB(t)
+	return db, db.Path
 }
 
 func addDrinkBonusPeak(t *testing.T, db *DB, uid int64, category string, peak float64, duration time.Duration, source string) {

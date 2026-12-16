@@ -2,7 +2,6 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
@@ -12,20 +11,13 @@ const shortcutStoredGUID = "03000000000000000000000000000000"
 
 func shortcutTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "shortcuts.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err = db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	for _, row := range []struct {
 		guid      string
 		uid       int
 		container string
 	}{{shortcutOwnGUID, 1, "backpack"}, {shortcutForeignGUID, 2, "backpack"}, {shortcutStoredGUID, 1, "native:17"}} {
-		if _, err = db.SQL.Exec("INSERT INTO item(guid,uid,container) VALUES(?,?,?)", row.guid, row.uid, row.container); err != nil {
+		if _, err := db.SQL.Exec("INSERT INTO item(guid,uid,container) VALUES(?,?,?)", row.guid, row.uid, row.container); err != nil {
 			t.Fatal(err)
 		}
 	}

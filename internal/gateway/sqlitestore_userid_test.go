@@ -10,20 +10,16 @@ import (
 
 	"rf4server/internal/gateway"
 	"rf4server/internal/store"
+	"rf4server/internal/testdb"
 )
+
+var openGatewayTestDB = testdb.New(store.Open)
 
 // newUseridStore 打开一个空的临时主库，返回被测的 SQLite 存储。
 // 计数器每次从空表开始，分配结果可以直接按 1、2、3… 断言。
 func newUseridStore(t *testing.T) *gateway.SQLiteStore {
 	t.Helper()
-	db, err := store.Open(filepath.Join(t.TempDir(), "userid.db"))
-	if err != nil {
-		t.Fatalf("打开临时库失败: %v", err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatalf("迁移临时库失败: %v", err)
-	}
+	db := openGatewayTestDB(t)
 	return gateway.NewSQLiteStore(db, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 

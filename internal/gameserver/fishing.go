@@ -1448,25 +1448,26 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 	c := rollContext(contexts)
 	c.loc, c.skill, c.uid = loc, bonus, uid
 	c.forRig = s.tunableF("fish_bait_rules_enabled", 0) == 1 || s.tunableF("fish_weather_enabled", 0) == 1 || c.happyBite > 0
+	// 只在本次判鱼内复用钓组，下一次抽样仍重新读取实际挂载。
 	c.rigType = s.rigTypeForWrite(ctx, gearGUID)
+	var comps map[int64]rigComp
 	if s.DB != nil && gearGUID != "" {
 		if rod, _ := s.DB.GetItemByGUID(ctx, gearGUID); rod != nil && rod.UID != uid {
 			return nil
 		}
-		c.baits = s.currentBaits(ctx, gearGUID)
+		comps = s.storedRigComponents(ctx, gearGUID)
+		c.baits = s.currentBaitsForRig(ctx, comps, c.rigType)
 	}
 	if s.tunableF("fish_weather_enabled", 0) == 1 && s.weatherRigBroken(ctx, uid, gearGUID) {
 		return nil
 	}
 	capKg, ids, weakest := s.gearWeightCapForRig(ctx, uid, gearGUID)
-	groups := s.baitedHookSets(ctx, gearGUID)
+	var groups []baitedHookSet
+	if comps != nil {
+		groups = s.baitedHookSetsForRig(ctx, gearGUID, comps, c.rigType)
+	}
 	if len(groups) == 0 {
-		rigType := int64(0)
-		hookPositions := 1
-		if s.DB != nil && gearGUID != "" {
-			rigType = s.rigTypeForWrite(ctx, gearGUID)
-			hookPositions = hookPositionsIn(rigType, s.storedRigComponents(ctx, gearGUID))
-		}
+		hookPositions := hookPositionsIn(c.rigType, comps)
 		if len(c.baits) > 0 && hookPositions > 1 {
 			return nil
 		}

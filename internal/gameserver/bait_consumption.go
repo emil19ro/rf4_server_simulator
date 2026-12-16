@@ -51,10 +51,14 @@ func (s *Server) baitedHookSets(ctx context.Context, rod string) []baitedHookSet
 	}
 	comps := s.storedRigComponents(ctx, rod)
 	rigType := s.rigTypeForWrite(ctx, rod)
+	return s.baitedHookSetsForRig(ctx, rod, comps, rigType)
+}
+
+func (s *Server) baitedHookSetsForRig(ctx context.Context, rod string, comps map[int64]rigComp, rigType int64) []baitedHookSet {
 	// 钩位数按运行时实际钩组件算：倒钓臂展开后 rig 50/51 会有 250/1001/1005/1009
 	// 多条钩，只看模板会把多钩当单钩，饵全部并进第一枚钩。
 	count := hookPositionsIn(rigType, comps)
-	assignments, err := s.baitHookAssignments(ctx, rod, comps, count <= 1)
+	assignments, err := s.baitHookAssignmentsForRig(ctx, rod, comps, count <= 1, rigType)
 	if err != nil {
 		return nil
 	}
@@ -216,8 +220,11 @@ func isMainLureSlot(rigType, extra int64) bool {
 // 因此"多钩钓组里记录全指向同一枚钩、而饵位序号跨越多个钩位"判为中间态，
 // 整批作废改用结构配对，并把纠正结果回写。
 func (s *Server) baitHookAssignments(ctx context.Context, rod string, comps map[int64]rigComp, single bool) (map[string]string, error) {
+	return s.baitHookAssignmentsForRig(ctx, rod, comps, single, s.rigTypeForWrite(ctx, rod))
+}
+
+func (s *Server) baitHookAssignmentsForRig(ctx context.Context, rod string, comps map[int64]rigComp, single bool, rigType int64) (map[string]string, error) {
 	assigned := map[string]string{}
-	rigType := s.rigTypeForWrite(ctx, rod)
 	hooks := rigCompKeysOfCategory(comps, catHook)
 	mounted, rigHook := map[string]bool{}, map[string]bool{}
 	for _, key := range hooks {

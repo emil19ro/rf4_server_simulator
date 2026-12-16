@@ -1242,6 +1242,12 @@ func (s *Server) cutLineTx(ctx context.Context, uid int64, rodGUID string, cutM 
 }
 
 func (s *Server) lineLossTx(ctx context.Context, uid int64, rodGUID, brokenGUID string, breakCategory int64, policy lineLossPolicy) (*gearBreakOutcome, error) {
+	// 连接池只有一个连接。冷缓存查询必须在事务占用它之前完成。
+	var fixedLoss float64
+	if breakCategory == catLine && policy.destroyLine && policy.lineOutM <= 0 {
+		fixedLoss = s.tunableF("line_break_loss_m", 0)
+	}
+
 	tx, err := s.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -1297,8 +1303,8 @@ func (s *Server) lineLossTx(ctx context.Context, uid int64, rodGUID, brokenGUID 
 						// 客户端上报的实际放线量：断线时真正被拉出去的那段。
 						lossLength = int64(policy.lineOutM + 0.5)
 						applied = true
-					} else if fixed := s.tunableF("line_break_loss_m", 0); fixed > 0 {
-						lossLength = int64(fixed)
+					} else if fixedLoss > 0 {
+						lossLength = int64(fixedLoss)
 						applied = true
 					}
 					// 上报了正数但不足 1 米：至少扣 1 米。否则 0.01 这种值

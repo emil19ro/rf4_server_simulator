@@ -1,7 +1,6 @@
 package gameserver
 
 import (
-	"path/filepath"
 	"testing"
 
 	"rf4server/internal/config"
@@ -19,15 +18,7 @@ const cafeShopTestUID int64 = 1000001
 
 func newCafeShopTestServer(t *testing.T) (*Server, *store.DB) {
 	t.Helper()
-	db, err := store.OpenWithStatic(filepath.Join(t.TempDir(), "cafe-shop.db"),
-		filepath.Join("..", "..", "server_data", "static.sqlite3"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openStaticTestDB(t)
 	if _, err := db.EnsureProfile(t.Context(), cafeShopTestUID); err != nil {
 		t.Fatal(err)
 	}
@@ -68,6 +59,7 @@ func assertCafeShopBalances(t *testing.T, db *store.DB, gold, buys, items int64)
 // 4/6/1 对应界面 0.04/0.06/0.01 金币）。旧行为回退到 kind 1 食品模板，会把面包、
 // 猪肉这些食品厂商品摆进咖啡馆。
 func TestCafeShopShelfUsesCafeProductLine(t *testing.T) {
+	t.Parallel()
 	srv, _ := newCafeShopTestServer(t)
 	request := economyTestCtx(srv, cafeShopTestUID, proto.Args524(proto.StrVal("cafestore_18")))
 	body, ok := hStoreList(request)
@@ -118,6 +110,7 @@ func TestCafeShopShelfUsesCafeProductLine(t *testing.T) {
 // 用户在铜湖欧泊咖啡馆点“小杯咖啡”走 22/3 金币通道：必须扣 0.04 金币并入库，
 // 而不是返回业务失败（客户端会显示成“发生内部错误”）。
 func TestCafeShopPurchaseCoffeeWithGold(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		itemID string
 		gold   int64
@@ -159,6 +152,7 @@ func TestCafeShopPurchaseCoffeeWithGold(t *testing.T) {
 
 // 咖啡没有银币价，22/2 必须明确拒绝且不动账；不在货架上的商品同样拒绝。
 func TestCafeShopRejectsInvalidPurchases(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		itemID string

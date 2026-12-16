@@ -12,14 +12,7 @@ import (
 // TestRecomputeAutoBoostV2UsesCurrentRules 锁定启动重算脚本 00113 的四条口径：
 // 不夹取昼夜四项、普通档基础值取 tunable、手设基础值与手动稀有度重启不被覆盖、可重复执行。
 func TestRecomputeAutoBoostV2UsesCurrentRules(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-v2.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 
 	var loc, fishKey string
@@ -121,14 +114,7 @@ func TestRecomputeAutoBoostV2UsesCurrentRules(t *testing.T) {
 // TestRecomputeAutoBoostV2EmptyCurveUsesRealDivision 锁定空曲线回 4 时仍走浮点除法：
 // SQLite 里常量 21 与 4 都是整数，不 CAST AS REAL 会得到 5 而不是 5.25。
 func TestRecomputeAutoBoostV2EmptyCurveUsesRealDivision(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-v2-empty-curve.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	if err := db.SQL.QueryRowContext(ctx, `
@@ -165,14 +151,7 @@ func TestRecomputeAutoBoostV2EmptyCurveUsesRealDivision(t *testing.T) {
 // TestRecomputeAutoBoostV2MatchesGoDielCurve 锁定启动脚本与 Go 侧 DielCurveSum 对
 // 「契约内越界值不夹取」与「契约外脏数据整体回 4」两种情形完全一致，重启不翻面。
 func TestRecomputeAutoBoostV2MatchesGoDielCurve(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-v2-curve.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	if err := db.SQL.QueryRowContext(ctx, `
@@ -323,14 +302,7 @@ func TestDielCurveNullMatchesGo(t *testing.T) {
 // （触发 refreshAutoFishActiveBoostTx）不能把管理员设过的逐鱼 boost_base 打回缺省 15，
 // 重算出的 boost 必须继续按该鱼自己的基础值算。
 func TestSaveFishPaintKeepsPerFishBoostBase(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "save-keep-base.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	var weight int
@@ -384,14 +356,7 @@ func readBoostValue(t *testing.T, db *DB, loc, fishKey string) float64 {
 // 两条路径各测一次：base 覆盖（SetFishBoostBase）与 rarity 覆盖（SetFishActiveBoostRarity），
 // 含 rarity=0 取消覆盖方向。
 func TestPreviewFishBoostMatchesWrite(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "preview-boost.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.SQL.Close()
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	if err := db.SQL.QueryRowContext(ctx, `

@@ -67,7 +67,7 @@ func reelPartsNeedFallback(def *store.ItemDef) bool {
 
 // reelPartFallbackCandidates 加载所有带完整六件核心零件的渔轮定义。
 // 只读静态表，并在 Server 生命周期内缓存。
-func (s *Server) reelPartFallbackCandidates(ctx context.Context) []*store.ItemDef {
+func (s *Server) reelPartFallbackCandidates(ctx context.Context) []reelDonor {
 	if s == nil || s.DB == nil {
 		return nil
 	}
@@ -78,8 +78,9 @@ func (s *Server) reelPartFallbackCandidates(ctx context.Context) []*store.ItemDe
 			return
 		}
 		for _, def := range defs {
-			if def != nil && reelCorePartsComplete(defAttrs(def)) {
-				s.reelPartFallbackDefs = append(s.reelPartFallbackDefs, def)
+			attrs := defAttrs(def)
+			if def != nil && reelCorePartsComplete(attrs) {
+				s.reelPartFallbackDefs = append(s.reelPartFallbackDefs, newReelDonor(def, attrs))
 			}
 		}
 	})
@@ -93,10 +94,17 @@ func reelItemPrefix(itemID string) string {
 	return itemID
 }
 
-func reelDonorScore(target, candidate *store.ItemDef) int64 {
-	if target == nil || candidate == nil {
-		return math.MaxInt64
-	}
+// 同一个候选要和多只占位轮比较，只在加载时提取评分字段。
+type reelDonor struct {
+	*store.ItemDef
+	subtype, size int64
+}
+
+func newReelDonor(def *store.ItemDef, attrs map[string]any) reelDonor {
+	return reelDonor{def, nestedInt(attrs, "fopbhlmkcpe"), nestedInt(attrs, "gkfbafmbpam")}
+}
+
+func reelDonorScore(target, candidate reelDonor) int64 {
 	const (
 		subtypePenalty  = int64(1_000_000)
 		prefixPenalty   = int64(100_000)
@@ -104,7 +112,7 @@ func reelDonorScore(target, candidate *store.ItemDef) int64 {
 		sizeStepPenalty = int64(100)
 	)
 	score := int64(0)
-	if itemDefInt(candidate, "fopbhlmkcpe") != itemDefInt(target, "fopbhlmkcpe") {
+	if candidate.subtype != target.subtype {
 		score += subtypePenalty
 	}
 	if reelItemPrefix(candidate.ItemID) != reelItemPrefix(target.ItemID) {
@@ -114,8 +122,7 @@ func reelDonorScore(target, candidate *store.ItemDef) int64 {
 	if targetBrand != "" && strings.ToLower(strings.TrimSpace(candidate.Brand)) != targetBrand {
 		score += brandPenalty
 	}
-	targetSize := itemDefInt(target, "gkfbafmbpam")
-	candidateSize := itemDefInt(candidate, "gkfbafmbpam")
+	targetSize, candidateSize := target.size, candidate.size
 	if targetSize > 0 && candidateSize > 0 {
 		delta := targetSize - candidateSize
 		if delta < 0 {
@@ -135,15 +142,16 @@ func reelDonorScore(target, candidate *store.ItemDef) int64 {
 // 目标轮型自身不带零件时，仍保留目标轮型的顶层定义、名称和数值 id；
 // 只借用完整轮型的嵌套零件模板。
 func (s *Server) reelPartFallbackDonor(ctx context.Context, target *store.ItemDef) *store.ItemDef {
+	key := newReelDonor(target, defAttrs(target))
 	var best *store.ItemDef
 	bestScore := int64(math.MaxInt64)
 	for _, candidate := range s.reelPartFallbackCandidates(ctx) {
-		if candidate == nil || candidate.NumericID == target.NumericID {
+		if candidate.NumericID == target.NumericID {
 			continue
 		}
-		score := reelDonorScore(target, candidate)
+		score := reelDonorScore(key, candidate)
 		if score < bestScore {
-			best, bestScore = candidate, score
+			best, bestScore = candidate.ItemDef, score
 		}
 	}
 	return best

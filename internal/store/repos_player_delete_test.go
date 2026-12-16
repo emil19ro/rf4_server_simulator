@@ -10,16 +10,7 @@ import (
 
 func openPlayerDeleteTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "player-delete.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Migrate(); err != nil {
-		_ = db.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return openMigratedTestDB(t)
 }
 
 func mustExec(t *testing.T, db *DB, query string, args ...any) {

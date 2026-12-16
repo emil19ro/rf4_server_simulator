@@ -121,14 +121,11 @@ func TestMainLineBreakFallsBackToTunableMeters(t *testing.T) {
 	if err := db.TunableSet(t.Context(), "line_break_loss_m", "20", "test"); err != nil {
 		t.Fatal(err)
 	}
-	// tunableF 有 30s 缓存，写入后必须让缓存失效，否则读到的还是旧值。
+	sess, rodGUID, lineGUID := mountMonoFifty(t, srv)
+	// 强制走冷缓存，确保断线事务不会占着唯一连接等待配置查询。
 	srv.tunMu.Lock()
 	srv.tunCache = nil
 	srv.tunMu.Unlock()
-	if got := srv.tunableF("line_break_loss_m", -1); got != 20 {
-		t.Fatalf("tunable 未生效：读回 %v（期望 20）", got)
-	}
-	sess, rodGUID, lineGUID := mountMonoFifty(t, srv)
 
 	tree := rigRequestTree(t, proto.Guid(rodGUID), proto.Guid(lineGUID), proto.U32(1), proto.Null())
 	body, ok := hDynamicRodBreak(&Ctx{

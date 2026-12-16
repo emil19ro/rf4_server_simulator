@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"strconv"
 	"testing"
 )
@@ -12,15 +11,7 @@ import (
 // openAccountTestDB 建一个迁移完毕的临时库。
 func openAccountTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "account.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return openMigratedTestDB(t)
 }
 
 func profileInstance(t *testing.T, db *DB, uid int64) string {

@@ -10,6 +10,7 @@ import (
 // 旧登记行不让位的话，主线 00035 插登记会撞 schema_migrations.version 的 UNIQUE 约束，
 // gameserver/gateway 直接起不来（2026-11-06 实机遇到）。
 func TestMigrateRetiresStaleBranchRowBlockingTripState(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 34)
 	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(35,'migrations/00035_reel_component_wear.sql',0)`); err != nil {
 		t.Fatal(err)
@@ -40,6 +41,7 @@ func TestMigrateRetiresStaleBranchRowBlockingTripState(t *testing.T) {
 // TestMigrateKeepsUnrelatedBranchRowInPlace 验证只有真的挡住待应用编号的旧登记行才退役：
 // 没有冲突的编号必须原地保留，不然等于篡改别人的迁移历史。
 func TestMigrateKeepsUnrelatedBranchRowInPlace(t *testing.T) {
+	t.Parallel()
 	// 占位号取 00900，远离主线迁移号段（主线已用到 00120），避免与真实迁移撞号。
 	db := openCatchHistoryDBAtVersion(t, 33)
 	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(900,'migrations/00900_some_branch_feature.sql',0)`); err != nil {
@@ -61,6 +63,7 @@ func TestMigrateKeepsUnrelatedBranchRowInPlace(t *testing.T) {
 // 60 登记行（名字已不在迁移目录）要让位给主线，固定落点 9000060 已被占，
 // 必须向上探测到 9000061。
 func TestMigrateRetiresSameNumberAcrossTwoRounds(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 59)
 	if _, err := db.SQL.Exec(`
 		INSERT INTO schema_migrations VALUES(60,'migrations/00060_branch_only_feature.sql',0);
@@ -88,6 +91,7 @@ func TestMigrateRetiresSameNumberAcrossTwoRounds(t *testing.T) {
 }
 
 func TestMigrateRenumbersFishHuntBranchMigration(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 45)
 	createLegacyFishHuntState(t, db)
 	if _, err := db.SQL.Exec(`INSERT INTO schema_migrations VALUES(46,'migrations/00046_fish_hunt.sql',0)`); err != nil {
@@ -107,6 +111,7 @@ func TestMigrateRenumbersFishHuntBranchMigration(t *testing.T) {
 }
 
 func TestMigrateRenumbersMarineHuntBranchMigration(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 45)
 	createLegacyFishHuntState(t, db)
 	if _, err := db.SQL.Exec(`
@@ -163,6 +168,7 @@ func createLegacyFishHuntState(t *testing.T, db *DB) {
 }
 
 func TestMigrateReplaysRenumberedZoneMigrationsOnLegacyDB(t *testing.T) {
+	t.Parallel()
 	db := openCatchHistoryDBAtVersion(t, 59)
 	legacy := []string{
 		"migrations/00060_fish_zone.sql",

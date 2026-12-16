@@ -11,14 +11,7 @@ import (
 )
 
 func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "paint-replace.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	old := FishPaint{Loc: "lake", FishKey: "old", Mode: "global", Weight: 10, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &old, "test"); err != nil {
@@ -48,14 +41,7 @@ func TestReplaceFishPaintLocRollsBackOnFailure(t *testing.T) {
 }
 
 func TestReplaceFishPaintLocImportsBoosts(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "paint-boosts.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	rows := []FishPaint{{
 		Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff",
@@ -73,14 +59,7 @@ func TestReplaceFishPaintLocImportsBoosts(t *testing.T) {
 }
 
 func TestDeleteFishPaintRemovesBoost(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "paint-delete-boost.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	rows := []FishPaint{{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 4, Color: "#fff", Enabled: true}}
 	if err := db.ReplaceFishPaintLoc(ctx, "lake", rows, map[string]FishBoost{"carp": {Boost: 9, Source: "admin"}}, "test"); err != nil {
@@ -120,14 +99,7 @@ func TestEcologyZoneEnabledBackfillSurvivesExistingColumn(t *testing.T) {
 }
 
 func TestFishActiveBoostDefaultsSeeded(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-defaults.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	var presetCount int
 	if err := db.SQL.QueryRow(`SELECT COUNT(*) FROM brush_weight_preset WHERE weight>0`).Scan(&presetCount); err != nil {
 		t.Fatal(err)
@@ -171,14 +143,7 @@ func TestFishActiveBoostDefaultsSeeded(t *testing.T) {
 }
 
 func TestSaveFishPaintRefreshesAutoBoostAndKeepsManual(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-save-refresh.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	if err := db.SQL.QueryRowContext(ctx,
@@ -228,14 +193,7 @@ func TestSaveFishPaintRefreshesAutoBoostAndKeepsManual(t *testing.T) {
 }
 
 func TestRecomputeAutoFishActiveBoostsAfterEcologyLoad(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-startup-refresh.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	var loc, fishKey string
 	var weight float64
@@ -332,14 +290,7 @@ func TestRecomputeBoostMigrationKeepsManualRows(t *testing.T) {
 }
 
 func TestBaitFirstRollDefaultsOff(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "bait-first-default.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	var value string
 	if err := db.SQL.QueryRow(`SELECT value FROM tunables WHERE key='bait_first_roll_enabled'`).Scan(&value); err != nil {
 		t.Fatal(err)
@@ -350,14 +301,7 @@ func TestBaitFirstRollDefaultsOff(t *testing.T) {
 }
 
 func TestFishActiveBoostFallsBackToCurrentPaintWeight(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-fallback.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	p := FishPaint{Loc: "custom-lake", FishKey: "rare", Mode: "global", Weight: 4, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
@@ -370,14 +314,7 @@ func TestFishActiveBoostFallsBackToCurrentPaintWeight(t *testing.T) {
 }
 
 func TestFishActiveBoostDefaultTierTracksChangedPaintWeight(t *testing.T) {
-	db, err := Open(filepath.Join(t.TempDir(), "boost-weight-change.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
+	db := openMigratedTestDB(t)
 	ctx := context.Background()
 	p := FishPaint{Loc: "克马羚诺也湖", FishKey: "midori_g", Mode: "global", Weight: 50, Color: "#fff", Enabled: true}
 	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {

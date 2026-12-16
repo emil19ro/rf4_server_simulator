@@ -246,6 +246,7 @@ func TestFishQueryWaterIntegration(t *testing.T) {
 		}
 		for _, mode := range []string{"wet", "dry", "missing_map", "missing_file"} {
 			t.Run(mode, func(t *testing.T) {
+				t.Parallel()
 				cmd := exec.CommandContext(t.Context(), exe, "-test.run=^TestFishQueryWaterIntegration$", "-test.timeout=30s")
 				cmd.Env = append(os.Environ(), "RF4_TEST_WATER_CHILD="+mode)
 				if output, err := cmd.CombinedOutput(); err != nil {

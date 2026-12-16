@@ -2,21 +2,12 @@ package store
 
 import (
 	"context"
-	"path/filepath"
 	"testing"
 )
 
 func openSocialTestDB(t *testing.T) *DB {
 	t.Helper()
-	db, err := Open(filepath.Join(t.TempDir(), "social.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = db.Close() })
-	if err := db.Migrate(); err != nil {
-		t.Fatal(err)
-	}
-	return db
+	return openMigratedTestDB(t)
 }
 
 func insertCatchForTest(t *testing.T, db *DB, uid int64, loc string, spot int64, fish string, weight int64, grade int64, bait string) {
