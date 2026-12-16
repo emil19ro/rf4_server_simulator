@@ -79,5 +79,3 @@ func hStoreBoats(ctx *Ctx) ([]byte, bool) {
 	}
 	return body, true
 }
-
-func init() { RegisterExtra(registerMissingEconHandlers) }

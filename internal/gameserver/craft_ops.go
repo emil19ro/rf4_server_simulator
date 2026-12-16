@@ -21,14 +21,12 @@ import (
 	"rf4server/internal/wiregen"
 )
 
-func init() {
-	RegisterExtra(func(d *Dispatch) {
-		d.Register(9, 1, hCraft)
-		d.Register(9, 3, hCraftMine2)
-		d.Register(9, 4, hCraftCost)
-		d.Register(9, 6, hCraftAddTemplate)
-		d.Register(9, 7, hCraftDeleteTemplate)
-	})
+func registerCraftHandlers(d *Dispatch) {
+	d.Register(9, 1, hCraft)
+	d.Register(9, 3, hCraftMine2)
+	d.Register(9, 4, hCraftCost)
+	d.Register(9, 6, hCraftAddTemplate)
+	d.Register(9, 7, hCraftDeleteTemplate)
 }
 
 // ---- 常量 ----
