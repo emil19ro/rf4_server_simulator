@@ -26,9 +26,8 @@ func TestFishBaitRuleParsingAndTypes(t *testing.T) {
 		t.Fatal("fish alias mismatch")
 	}
 	roach := fishBaitRules[ruleName("常见拟鲤")]
-	// 常见拟鲤官方记录里 3.6% 是拟饵（Nasty worm/Spiker 等），规则不再整体禁拟饵，
-	// 只保留「饵鱼类」这一条排除。
-	if len(roach.deny) != 1 || roach.deny[0] != "饵鱼类" {
+	// 补全后的表：常见拟鲤不在 VD 禁拟饵名册里，吃列也没写拟饵，故无 deny 段。
+	if len(roach.deny) != 0 {
 		t.Fatalf("exclusions=%v", roach.deny)
 	}
 	for _, tt := range []struct {
@@ -167,14 +166,10 @@ func TestFishBaitSwitchFiltersAndRestoresLegacy(t *testing.T) {
 	if s.rollFish("unknown-map", "rule_worm") == nil {
 		t.Fatal("bait-only rules must retain water-wide fallback")
 	}
-	// 实钓证据可补充未列出的搭配，但不能绕过明确不吃拟饵的规则。
-	for _, bait := range []string{"rule_lure", "rule_other"} {
-		if _, err := db.SQL.Exec(`INSERT INTO companion_bait_fish(bait_id,fish_key,tier,evidence) VALUES(?,'c.roach',1,1)`, bait); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if s.rollFish("level_900_rules", "rule_lure") == nil {
-		t.Fatal("lure should be reachable after official-share correction")
+	// 实钓证据可补充新规则表未列出的搭配。补全后的常见拟鲤吃列以天然饵为主、
+	// 不写拟饵也不在禁拟饵名册里，rule_other 的证据应能把它拉回判鱼池。
+	if _, err := db.SQL.Exec(`INSERT INTO companion_bait_fish(bait_id,fish_key,tier,evidence) VALUES('rule_other','c.roach',1,1)`); err != nil {
+		t.Fatal(err)
 	}
 	if f := s.rollFish("level_900_rules", "rule_other"); f == nil {
 		t.Fatalf("evidence ignored: %+v", f)

@@ -15,8 +15,9 @@ func TestBaitRuleLookupParity(t *testing.T) {
 		{"常见拟鲤", "常见拟鲤", "常见拟鲤"},
 		{"大西洋鲑", "大西洋鲑鱼", "大西洋鲑"},
 		{"大西洋鲑鱼", "大西洋鲑鱼", "大西洋鲑鱼"},
-		{"泥鳅", "泥鳅", "泥鳅"},
-		{"泥鳅鱼", "泥鳅", "泥鳅鱼"},
+		// 新静态表只收「泥鳅鱼」一条，短名靠 lookupFishRuleIn 的去「鱼」兜底命中。
+		{"泥鳅", "泥鳅鱼", "泥鳅"},
+		{"泥鳅鱼", "泥鳅鱼", "泥鳅鱼"},
 		{"\ufeff钓（鮟 鱇）", "钓𩽾𩾌", "钓𩽾𩾌"},
 		{"哲罗", "哲罗鱼", "哲罗鱼"},
 		{"常见拟鲤鱼", "常见拟鲤", "常见拟鲤"},
@@ -218,7 +219,8 @@ func TestGroundbaitRuleVoteSnapshot(t *testing.T) {
 		t.Fatalf("主路径不应回退严格表: %+v", r)
 	}
 	cache.gbFishDiet["strict-only"] = map[string]float64{"lure": 2, "plant": .4}
-	loach := map[string]bool{"worm": true, "plant": true}
+	// 静态表替换后，泥鳅鱼只列了水蛭/红虫/蛆虫等虫饵，没有旧版的一束藻类。
+	loach := map[string]bool{"worm": true}
 	for _, exact := range []string{"0", "1"} {
 		setBaitRuleTunable(t, s, "bait_exact_only", exact)
 		c := fishRollContext{cache: cache}
@@ -269,7 +271,8 @@ func TestGroundbaitRuleVoteNames(t *testing.T) {
 	if !ok || names.global["vjun"] != "泥鳅" || groundbaitFishName("vjun") != "泥鳅鱼" {
 		t.Fatalf("vjun names = %q / %q", names.global["vjun"], groundbaitFishName("vjun"))
 	}
-	loach := map[string]bool{"worm": true, "plant": true}
+	// 静态表替换后，泥鳅鱼只列了水蛭/红虫/蛆虫等虫饵，没有旧版的一束藻类。
+	loach := map[string]bool{"worm": true}
 	save(store.FishBaitOverride{FishZh: "泥鳅鱼", Allow: []string{"鱼肉"}, Enabled: false})
 	save(store.FishBaitOverride{FishZh: "自定义", Allow: []string{"煮饵"}, Enabled: true})
 	save(store.FishBaitOverride{FishZh: "空清单", Enabled: true})
@@ -302,7 +305,7 @@ func TestGroundbaitRuleVoteNames(t *testing.T) {
 		t.Fatalf("local override: %+v, %+v", r, rot)
 	}
 	r, rot = s.resolveBaitRule(ctx, "其他水域名", "泥鳅鱼")
-	if !reflect.DeepEqual(r, fishBaitRules["泥鳅"]) || !reflect.DeepEqual(rot, baitRotation{}) {
+	if !reflect.DeepEqual(r, fishBaitRules["泥鳅鱼"]) || !reflect.DeepEqual(rot, baitRotation{}) {
 		t.Fatalf("builtin fallback: %+v, %+v", r, rot)
 	}
 	save(store.FishBaitOverride{FishZh: "泥鳅", Enabled: true})
@@ -370,7 +373,7 @@ func TestGroundbaitRuleVoteLazyRoster(t *testing.T) {
 		setBaitRuleSwitch(t, s, enabled)
 		c := fishRollContext{cache: newFishingRollCache()}
 		got, known := s.groundbaitRuleVote(t.Context(), c, "vjun")
-		if !known || !got["plant"] || !got["worm"] || c.cache.fishNamesLoaded {
+		if !known || !got["worm"] || got["plant"] || c.cache.fishNamesLoaded {
 			t.Errorf("enabled=%s: accepted=%v known=%t loaded=%t", enabled, got, known, c.cache.fishNamesLoaded)
 		}
 		if enabled == "0" && s.baitOvCache != nil {
@@ -391,10 +394,12 @@ func TestGroundbaitRuleVoteAffinity(t *testing.T) {
 		status        int
 		appetite      float64
 	}{
-		{"builtin", "1", nil, map[string]bool{}, groundbaitAffFrozen, 0},
+		// 补全后的狗鱼吃列含菠萝类/面团等植物饵，内置规则本身就给 plant 票；
+		// 所以 builtin / rules off 与「plant override」拿到同样的攻略票与契合度。
+		{"builtin", "1", nil, map[string]bool{"plant": true}, groundbaitAffComputed, 1.43142707150426},
 		// 鱼肉占 80% 且只拿生态票，植物占 20% 且拿到攻略票。
 		{"plant override", "1", []string{"玉米"}, map[string]bool{"plant": true}, groundbaitAffComputed, 1.43142707150426},
-		{"rules off", "0", []string{"玉米"}, map[string]bool{}, groundbaitAffFrozen, 0},
+		{"rules off", "0", []string{"玉米"}, map[string]bool{"plant": true}, groundbaitAffComputed, 1.43142707150426},
 		{"empty override", "1", []string{}, map[string]bool{}, groundbaitAffFrozen, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
