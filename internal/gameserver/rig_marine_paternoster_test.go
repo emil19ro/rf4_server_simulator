@@ -19,7 +19,10 @@ package gameserver
 
 import (
 	"context"
+	"maps"
 	"testing"
+
+	"rf4server/internal/proto"
 )
 
 // TestPaternosterTemplateHasIndependentBranchSlots 锁定模板声明：三组支线
@@ -291,6 +294,60 @@ func TestPaternosterGummiKeepsHookSlotIndex(t *testing.T) {
 		if c.Category == catHook && c.Extra == 250 {
 			t.Fatalf("钩位 250 上同时存在海钩与弓角")
 		}
+	}
+}
+
+// 17/2 不传品类。两种弓角都要从物品推导为拟饵，并按客户端指定的支线落在钩位。
+func TestPaternosterGummiAllBranchesViaRodSet(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	sess := newProbeSess(s)
+	rod := paternosterTestRod(t, s)
+	want := make(map[int64]string)
+	for i := int64(0); i < 3; i++ {
+		paternosterMount(t, s, rod, catLead, "sh_leader_40815", 150+i)
+		want[325+i] = paternosterMountRet(t, s, rod, catLure, "fire_stick_003", 325+i)
+	}
+
+	check := func(source string, comps map[int64]rigComp) {
+		t.Helper()
+		got := make(map[int64]string)
+		for _, c := range comps {
+			if c.Category != catLure {
+				continue
+			}
+			if prev, ok := got[c.Extra]; ok {
+				t.Fatalf("%s 槽位 %d 同时出现 %s 和 %s", source, c.Extra, prev, c.GUID)
+			}
+			got[c.Extra] = c.GUID
+		}
+		if !maps.Equal(got, want) {
+			t.Fatalf("%s 拟饵组件 = %v，期望 %v", source, got, want)
+		}
+	}
+	// 先装第三支线，避免将同品类的装配顺序误当成支线序号。
+	for _, tc := range []struct {
+		index  int64
+		itemID string
+	}{
+		{252, "gmh_20956_4"}, // Sorvik Super GummiMakk 12/0 - 06
+		{250, "gmh_20943_4"}, // Kraken Fire Gummi Eel 12/0 01
+		{251, "gmh_20945_3"}, // Kraken Fire Gummi Eel 10/0 03
+	} {
+		item, err := s.CreateItem(t.Context(), sess.Userid, tc.itemID, "backpack", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[tc.index] = item.GUID
+		tree := rigRequestTree(t, proto.U32(0), proto.Guid(rod), proto.U32(0),
+			proto.Guid(item.GUID), proto.U32(uint32(tc.index)))
+		body, ok := hRodSetComp(&Ctx{Sess: sess, Main: 17, Sub: 2, Tree: tree, DecodeOK: true, Log: sess.log})
+		if !ok {
+			t.Fatalf("17/2 未处理 %s，槽位 %d", tc.itemID, tc.index)
+		}
+		updated := snapshotTreeAt(t, body, 1, rod)
+		f5 := updated.Field(fieldIdxByCS(updated.Class, csRigObject)).Val
+		check("17/2 快照", rigCompsOf(f5))
+		check("竿实例", paternosterComps(t, s, rod))
 	}
 }
 
