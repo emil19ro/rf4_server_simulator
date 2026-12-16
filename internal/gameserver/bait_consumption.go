@@ -366,6 +366,19 @@ func (s *Server) baitHookAssignments(ctx context.Context, rod string, comps map[
 		return assigned, nil
 	}
 
+	// 固定支线的钩、饵序号来自实际槽位。旧记录可能在数组紧缩时绑错钩，
+	// 即使只挂了部分支线，也能按槽位恢复；缺钩的支线不能借用其他钩。
+	if hasFixedMarineBaitSlots(rigType) {
+		for _, key := range keysByCat[catBait] {
+			bait := comps[key].GUID
+			take(bait, natural(key))
+			if err := writeHook(bait, assigned[bait]); err != nil {
+				return nil, err
+			}
+		}
+		keysByCat[catBait] = nil
+	}
+
 	// 中间态检测：装配是逐组件进行的，钩组件通常比饵晚装上。此时
 	// hookPositionsIn 只看到模板声明的 1 个钩位（rig 50 模板只有 250），
 	// 旧逻辑会把每条饵都兜底绑到第一枚钩并持久化；钩装到 4 个之后仍是
@@ -963,6 +976,15 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 				mountOrdinal = rigCompOrdinal(hookKey)
 				_, slotTaken := comps[rigCompKey(catBait, mountOrdinal)]
 				occupied = occupied || slotTaken
+				// 链斗式的 300–302 可换装拟饵，旧补挂请求不能把新拟饵挤掉。
+				if rigType == rigTypeMarinePaternoster {
+					for _, c := range comps {
+						if c.Category == catLure && c.Extra == baitSlotBase(rigType)+mountOrdinal {
+							occupied = true
+							break
+						}
+					}
+				}
 			} else {
 				mountOrdinal = int64(len(rigCompKeysOfCategory(comps, catBait)))
 			}
@@ -975,7 +997,11 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 			}
 			continue
 		}
-		rows, err := s.DB.SQL.QueryContext(ctx, `SELECT guid FROM item WHERE uid=? AND item_id=? AND container='backpack' AND qty>0 ORDER BY created_ts,guid`, uid, id)
+		// 同种饵有多堆时优先取够一整组的来源，再按原来的先后顺序选取。
+		need := s.baitHookCount(ctx, rod, &store.Item{ItemID: id})
+		rows, err := s.DB.SQL.QueryContext(ctx, `SELECT guid FROM item
+			WHERE uid=? AND item_id=? AND container='backpack' AND qty>0
+			ORDER BY (qty>=?) DESC,created_ts,guid`, uid, id, need)
 		if err != nil {
 			return out, err
 		}
