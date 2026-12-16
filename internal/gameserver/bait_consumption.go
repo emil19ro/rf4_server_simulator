@@ -613,7 +613,9 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 	if err != nil {
 		return out, err
 	}
-	originalSlots := rigCompsOf(protoFieldAt(fields, parent.WireClass, csRigObject))
+	rig := protoFieldAt(fields, parent.WireClass, csRigObject)
+	originalSlots := rigCompsOf(rig)
+	_, rigType, _ := rigIdentity(rig)
 	seen := map[string]bool{}
 	for _, guid := range ids {
 		if seen[guid] {
@@ -651,9 +653,6 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 			return out, err
 		}
 		consumed, wear := baitUseRule(def, cast)
-		if consumed && baitQuantity(row) <= 0 {
-			return out, fmt.Errorf("挂载饵料已用尽")
-		}
 		if !consumed {
 			if wear == 0 {
 				continue
@@ -674,8 +673,24 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 			out.Updated = append(out.Updated, guid)
 			continue
 		}
-		// 只消耗已挂载的一份，下一次抛竿前再补饵。
-		if _, err := consumeItemQtyTx(ctx, tx, row, 1); err != nil {
+		mounted := baitQuantity(row)
+		if mounted <= 0 {
+			return out, fmt.Errorf("挂载饵料已用尽")
+		}
+		// 双颗人造玉米共用一个挂载实例。中鱼时成对吃完才会触发原钩补挂；
+		// 嘬饵仍轻耗一颗，旧档只剩一颗时也不从背包追扣。
+		take := int64(1)
+		if !cast && mounted == 2 && !strings.HasSuffix(event, ":nibble") && itemDefInt(def, "fopbhlmkcpe") == 10 {
+			var mount int64
+			err := tx.QueryRowContext(ctx, `SELECT CAST(value AS INTEGER) FROM rod_setting WHERE guid=? AND key=?`, rod, baitMountSettingKey).Scan(&mount)
+			if err != nil && err != sql.ErrNoRows {
+				return out, err
+			}
+			if baitMountHookCounts[mount][baitKindCorn] == 2 && mount&baitMountAvailForRig(rigType, 0) == mount {
+				take = 2
+			}
+		}
+		if _, err := consumeItemQtyTx(ctx, tx, row, take); err != nil {
 			return out, err
 		}
 		if cast && (def.Category == 46 || def.Category == 30) {
@@ -688,7 +703,6 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 			out.Updated = append(out.Updated, guid)
 			continue
 		}
-		_, rigType, _ := rigIdentity(protoFieldAt(fields, parent.WireClass, csRigObject))
 		refill := cast || def.ItemID == "fish_pieces" && hookPositionsIn(rigType, originalSlots) <= 1
 		if refill {
 			if err := rememberBaitRefillTx(ctx, tx, parent, row, originalSlots); err != nil {
@@ -985,7 +999,8 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 			if err != nil {
 				return out, err
 			}
-			if baitQuantity(row) <= 0 {
+			// 双颗玉米不能用单颗余量填掉补挂请求，继续找足量的同种库存。
+			if qty := baitQuantity(row); qty <= 0 || qty == 1 && s.baitHookCount(ctx, rod, row) == 2 {
 				continue
 			}
 			result := s.rigSetComponent(ctx, uid, rod, 27, guid, baitSlotBase(rigType)+mountOrdinal, rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true, KeepRebait: true})

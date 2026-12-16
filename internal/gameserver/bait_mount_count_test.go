@@ -2,7 +2,7 @@ package gameserver
 
 // 按挂饵方式数量拆分配饵回归（2026-11-05，官方模型反编译证伪整包装填）：
 // 饵料挂载拆「挂饵方式」对应的一钩份数（默认一份），来源堆保留在背包——
-// 同种饵可挂到其他竿；咬口逐份扣减，用尽后 rebait + 抛竿前自动补挂；
+// 同种饵可挂到其他竿；虫饵逐份扣减，双颗人造玉米中鱼后成对消耗并补挂；
 // 整堆上钩时删除来源堆并清引用。发丝族按子实例数量渲染并计重，
 // 多余份数上钩会超重，所以数量必须跟着挂饵方式走。
 
@@ -199,6 +199,58 @@ func TestBottomSimpleFullMaskPersistsMountSelection(t *testing.T) {
 	}
 	if got := s.baitHookCount(t.Context(), rod.GUID, corn); got != 2 {
 		t.Fatalf("玉米浮×2 应按挂饵方式拆 2 份，实得 %d", got)
+	}
+}
+
+func TestDoubleCornRebaitWaitsForPair(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	ctx := t.Context()
+	rod := baitTestRod(t, s)
+	mountHookForBaitTest(t, s, rod, 0)
+	saveMountTypeForTest(t, s, rod, 8192) // Pop-up + 人造玉米×2
+	source, child := baitTestMount(t, s, rod, "crn_cb_bfc", 3, 350)
+	if _, err := s.consumeBaitEvent(ctx, 1000001, rod, "corn-pair", []string{child}, false); err != nil {
+		t.Fatal(err)
+	}
+	change, err := s.reloadBaitForCast(ctx, 1000001, rod)
+	if err != nil || !change.unfilledHook || len(s.currentBaits(ctx, rod)) != 0 {
+		t.Fatalf("库存不足两颗时应保留空位，change=%+v err=%v", change, err)
+	}
+	stock, err := db.GetItemByGUID(ctx, source)
+	if err != nil || baitQuantity(stock) != 1 || stock.Container != "backpack" {
+		t.Fatalf("最后一颗应保留在背包，stock=%+v err=%v", stock, err)
+	}
+	s.setStackCount(ctx, stock, 2)
+	if _, err := s.reloadBaitForCast(ctx, 1000001, rod); err != nil {
+		t.Fatal(err)
+	}
+	guid, _ := s.biteBaitSnapshot(ctx, rod)
+	if row, err := db.GetItemByGUID(ctx, guid); err != nil || baitQuantity(row) != 2 {
+		t.Fatalf("补足库存后应自动挂回两颗，得到 %d，err=%v", baitQuantity(row), err)
+	}
+}
+
+func TestCornPartialConsumption(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	for _, tc := range []struct {
+		mount int64
+		event string
+		left  int64
+	}{
+		{1024, "corn:nibble", 1},
+		{2048, "corn-four", 3},
+	} {
+		rod := baitTestRod(t, s)
+		saveMountTypeForTest(t, s, rod, tc.mount)
+		_, child := baitTestMount(t, s, rod, "crn_cb_bfc", 6, 350)
+		if _, err := s.consumeBaitEvent(t.Context(), 1000001, rod, tc.event, []string{child}, false); err != nil {
+			t.Fatal(err)
+		}
+		if row, err := db.GetItemByGUID(t.Context(), child); err != nil || baitQuantity(row) != tc.left {
+			t.Fatalf("%s 应剩 %d 颗，得到 %d，err=%v", tc.event, tc.left, baitQuantity(row), err)
+		}
 	}
 }
 
