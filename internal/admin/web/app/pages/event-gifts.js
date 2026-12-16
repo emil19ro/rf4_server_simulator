@@ -1,4 +1,4 @@
-import { t } from '../i18n.js';
+import { itemLabel, t } from '../i18n.js';
 import { h, api, webURL, post, btn, note, pblock, empty, confirmDialog, errText } from '../core.js';
 import { itemIcon, pickItem } from '../widgets.js';
 
@@ -186,7 +186,7 @@ export function eventView(tunables) {
     const rows = list.map((g, i) => {
       if (!names.has(g.item)) names.set(g.item, api('/api/catalog/items?limit=5&q=' + encodeURIComponent(g.item)).then(r => r.find(x => x.item_id === g.item)?.name || g.item).catch(() => g.item));
       const title = h('b', { text: g.item });
-      Promise.resolve(names.get(g.item)).then(name => { title.textContent = name; });
+      Promise.resolve(names.get(g.item)).then(name => { title.textContent = itemLabel(g.item, name); });
       return h('div', { class: 'list-item' }, itemIcon(g.item), h('div', { class: 'grow' }, title, h('div', { class: 'sub mono', text: g.item })),
         h('label', {}, t('admin.event_gifts.count_2'), h('input', { class: 'input num', type: 'number', min: 1, max: 99, value: g.qty, style: { width: '72px' }, oninput: e => {
           g.qty = e.target.value === '' ? '' : Number(e.target.value); message.textContent = ''; update();

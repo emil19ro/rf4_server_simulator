@@ -1,4 +1,4 @@
-import { t, tr } from '../i18n.js';
+import { itemLabel, t, tr } from '../i18n.js';
 // 商店：货架价格 / 库存。结构照演示页——hero + 二级页签 + 两栏（左表格右信息块）。
 import { h, apiList, post, errText, pageHead, work, ib, h2s, h3s, hint, kv, pill, empty, btn, confirmDialog, replaceHash, pushHash, setCrumbTail } from '../core.js';
 
@@ -36,7 +36,7 @@ const storeLabel = (s) => waterName(s.map_key || s.store_id);
 // storeKind 的正则都是 ^ 锚定、以 fishing_/admin/atm 这类裸前缀开头，level_NNN_* 的店 id 匹配不上会回退成原始 id；
 // 这时前缀与末尾的 store_id 相同，只保留末尾那一段。
 const storeText = (s) => (storeKind(s.store_id) === s.store_id ? `${storeLabel(s)} · ${s.store_id}` : `${storeKind(s.store_id)} · ${storeLabel(s)} · ${s.store_id}`);
-const label = (x) => t('admin.common.named_id', { name: x.name || x.item_id, id: x.item_id });
+const label = (x) => t('admin.common.named_id', { name: itemLabel(x.item_id, x.name), id: x.item_id });
 
 export default function shop(params, scope) {
   // 旧控件曾把「店/页签」当成一个参数编码。
@@ -109,7 +109,7 @@ export default function shop(params, scope) {
   function cell(x, field) {
     const id = x.item_id, original = x.has_override ? display(field, x[field]) : '';
     const input = h('input', { class: 'input num', type: 'number', min: 0, step: field === 'stock' ? 1 : '0.01',
-      'aria-label': t('admin.shop.override_field', { v0: x.name || id, v1: fieldName[field] }), value: drafts.get(id)?.fields[field]?.raw ?? original,
+      'aria-label': t('admin.shop.override_field', { v0: itemLabel(id, x.name), v1: fieldName[field] }), value: drafts.get(id)?.fields[field]?.raw ?? original,
       placeholder: display(field, x['base_' + field]), oninput: () => {
         const draft = drafts.get(id) || { name: label(x), fields: {} };
         if (input.validity.valid && input.value === original) delete draft.fields[field];
@@ -125,7 +125,7 @@ export default function shop(params, scope) {
       h('div', { class: 'tbl shop' }, h('table', {},
         h('thead', {}, h('tr', {}, [t('admin.shop.t1004'), t('admin.shop.base'), price ? t('admin.shop.price_2') : t('admin.shop.stock_3'), t('admin.shop.t1008'), t('admin.shop.t1009')].map(t => h('th', {}, t)))),
         h('tbody', {}, rows.slice(0, shown).map(x => h('tr', {},
-          h('td', {}, h('b', {}, x.name || x.item_id), h('div', { class: 'mono' }, x.item_id), itemKind(x.item_id)),
+          h('td', {}, h('b', {}, itemLabel(x.item_id, x.name)), h('div', { class: 'mono' }, x.item_id), itemKind(x.item_id)),
           h('td', { class: 'num' }, price ? t('admin.shop.base_price', { v0: plain(x.base_silver), v1: plain(x.base_gold) }) : t('admin.shop.stock_count', { v0: x.base_stock })),
           h('td', { class: 'num' }, price ? [cell(x, 'silver'), cell(x, 'gold')] : cell(x, 'stock')),
           h('td', {}, pill(x.has_override ? t('admin.shop.t1012') : t('admin.shop.t1013'), x.has_override ? 'ok' : ''), h('div', {}, effective(x))),

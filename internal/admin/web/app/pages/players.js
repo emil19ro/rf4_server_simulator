@@ -1,4 +1,4 @@
-import { t } from '../i18n.js';
+import { fishLabel, itemLabel, matchesFish, t } from '../i18n.js';
 // 玩家：顶上选人，下面按二级页签看和改这个人的一切。
 import {
   h, api, apiList, post, icon, toast, errText, pageHead, pageTabs, work, ib, h2s, h3s, hint, note, kv, bullets, pill, callout, badge,
@@ -472,7 +472,7 @@ function editItemQuantity(p, x, reload) {
   });
   ref = dialog({
     title: t('admin.players.item_quantity'),
-    desc: `${p.name || p.uid} · ${x.name || x.item_id}`,
+    desc: `${p.name || p.uid} · ${itemLabel(x.item_id, x.name)}`,
     body: h('div', {},
       error,
       h('label', { class: 'field' },
@@ -488,9 +488,9 @@ function items(p, reload) {
   let q = '';
   const body = h('tbody');
   const draw = () => {
-    const rows = (p.items || []).filter((x) => !q || `${x.item_id} ${x.name} ${x.guid}`.toLowerCase().includes(q));
+    const rows = (p.items || []).filter((x) => !q || `${x.item_id} ${x.name} ${x.guid} ${itemLabel(x.item_id)}`.toLowerCase().includes(q));
     body.replaceChildren(...(rows.length ? rows.map((x) => h('tr', {},
-      h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, itemIcon(x.item_id), h('div', {}, h('b', { text: x.name || x.item_id }), h('span', { class: 'sub mono', title: x.guid, text: x.item_id + ' · ' + String(x.guid).slice(-8) })))),
+      h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, itemIcon(x.item_id), h('div', {}, h('b', { text: itemLabel(x.item_id, x.name) }), h('span', { class: 'sub mono', title: x.guid, text: x.item_id + ' · ' + String(x.guid).slice(-8) })))),
       h('td', { text: x.container === 'equip' ? t('admin.players.t719') : x.container === 'bag' ? t('admin.players.t720') : (x.container || '') }),
       h('td', { class: 'num', text: fmt(x.qty) }),
       h('td', { class: 'num', text: x.durability === undefined || x.durability === null ? '—' : Number(x.durability) <= 1 ? (Number(x.durability) * 100).toFixed(1) + '%' : String(x.durability) }),
@@ -498,7 +498,7 @@ function items(p, reload) {
         (x.stackable === true && x.container !== 'rig' && !x.rig_guid
           ? btn(t('admin.players.item_quantity'), () => editItemQuantity(p, x, reload), 'ghost sm')
           : null), btn(t('admin.players.delete'), async () => {
-        if (!(await confirmDialog({ title: t('admin.players.delete_item_confirm', { name: x.name || x.item_id }), desc: t('admin.players.delete_item_detail', { name: p.name, uid: p.uid, guid: x.guid, qty: x.qty }), confirm: t('admin.players.delete'), danger: true }))) return;
+        if (!(await confirmDialog({ title: t('admin.players.delete_item_confirm', { name: itemLabel(x.item_id, x.name) }), desc: t('admin.players.delete_item_detail', { name: p.name, uid: p.uid, guid: x.guid, qty: x.qty }), confirm: t('admin.players.delete'), danger: true }))) return;
         try { await post('/api/players/items/delete', { uid: p.uid, guids: [x.guid] }); toast(t('admin.players.delete_4')); setTimeout(reload, 2300); } catch (e) { toast(errText(e), 'bad'); }
       }, 'ghost sm')))) : [h('tr', {}, h('td', { colspan: 5 }, empty(q ? t('admin.players.none_3') : t('admin.players.empty'))))]));
   };
@@ -517,7 +517,7 @@ function keepnet(p, reload) {
     rows.length ? h('div', { class: 'tbl', style: { maxHeight: '62vh', overflow: 'auto' } }, h('table', {},
       h('thead', {}, h('tr', {}, [t('admin.players.t735'), t('admin.players.t736'), t('admin.players.t737'), t('admin.players.t738'), t('admin.players.t739'), t('admin.players.time_3'), ''].map((t, i) => h('th', { class: i === 1 ? 'num' : '', text: t })))),
       h('tbody', {}, rows.map((x) => h('tr', {},
-        h('td', {}, h('b', { text: x.name_zh || x.species }), h('span', { class: 'sub mono', text: x.species })),
+        h('td', {}, h('b', { text: fishLabel(x.species, x.name_zh) }), h('span', { class: 'sub mono', text: x.species })),
         h('td', { class: 'num', text: fmt(x.weight_g) + ' g' }),
         h('td', {}, badge(GRADE[x.cat] || (t('admin.players.grade_number', { grade: x.cat })), x.cat >= 4 ? 'accent' : x.cat >= 3 ? 'warn' : '')),
         h('td', { text: x.keep_level || x.keep_loc || '—' }),
@@ -541,8 +541,8 @@ function addFish(p, reload) {
     if (!q) { results.replaceChildren(); return; }
     const list = await apiList('/api/fish/pool?limit=30&q=' + encodeURIComponent(q)).catch(() => []);
     if (speciesInput.value.trim() !== q) return;
-    results.replaceChildren(list.length ? h('div', { class: 'list' }, list.map((f) => h('button', { type: 'button', class: 'list-item clickable', onclick: () => { selected = speciesInput.value = f.fish_key; hint.textContent = t('admin.players.fish_weight_hint', { name: f.name_zh, min: fmt(f.min_g), max: fmt(f.max_g) }); results.replaceChildren(); } },
-      h('div', { class: 'grow' }, h('div', { class: 'title', text: f.name_zh }), h('div', { class: 'sub mono', text: f.fish_key })), h('span', { class: 'muted small', text: `${fmt(f.min_g)}–${fmt(f.max_g)} g` })))) : empty(t('admin.players.none_4'), t('admin.players.t752')));
+    results.replaceChildren(list.length ? h('div', { class: 'list' }, list.map((f) => h('button', { type: 'button', class: 'list-item clickable', onclick: () => { selected = speciesInput.value = f.fish_key; hint.textContent = t('admin.players.fish_weight_hint', { name: fishLabel(f.fish_key, f.name_zh), min: fmt(f.min_g), max: fmt(f.max_g) }); results.replaceChildren(); } },
+      h('div', { class: 'grow' }, h('div', { class: 'title', text: fishLabel(f.fish_key, f.name_zh) }), h('div', { class: 'sub mono', text: f.fish_key })), h('span', { class: 'muted small', text: `${fmt(f.min_g)}–${fmt(f.max_g)} g` })))) : empty(t('admin.players.none_4'), t('admin.players.t752')));
   }, 250));
   sidePage({
     title: t('admin.players.t753'), beforeClose: () => !form.isDirty() || confirm(t('admin.players.discard')), isDirty: () => form.isDirty(),
@@ -592,14 +592,14 @@ function records(p, reload, setDirty) {
       changes.clear(); sync(); load(e.target.value);
     } }, data.maps.map((m) => h('option', { value: m.level, text: m.name, selected: m.level === data.level })));
     const tbody = h('tbody');
-    const rows = () => tbody.replaceChildren(...data.fish.filter((f) => !q || `${f.name} ${f.fish_key}`.toLowerCase().includes(q)).map((f) => {
+    const rows = () => tbody.replaceChildren(...data.fish.filter((f) => matchesFish(f, q)).map((f) => {
       const c = changes.get(f.fish_key) || { fish_key: f.fish_key, grade: f.restored_grade || 0, weight_g: f.restored_weight_g || 0 };
       const sel = h('select', { class: 'select', style: { height: '30px' } }, [0, 1, 2, 3, 4].map((g) => h('option', { value: g, text: g === 0 ? t('admin.players.t780') : GRADE[g], selected: +c.grade === g })));
       const w = h('input', { class: 'input num', style: { height: '30px', width: '130px' }, placeholder: t('admin.players.t781'), value: c.raw ?? (c.weight_g || '') });
       const edit = () => { changes.set(f.fish_key, { fish_key: f.fish_key, grade: +sel.value, raw: w.value.trim() }); sync(); };
       sel.addEventListener('change', () => { w.value = ''; edit(); });
       w.addEventListener('input', edit);
-      return h('tr', {}, h('td', {}, h('b', { text: f.name }), h('span', { class: 'sub mono', text: f.fish_key })),
+      return h('tr', {}, h('td', {}, h('b', { text: fishLabel(f.fish_key, f.name) }), h('span', { class: 'sub mono', text: f.fish_key })),
         h('td', {}, badge(GRADE[f.grade] || t('admin.players.t611'), f.grade >= 4 ? 'accent' : f.grade >= 3 ? 'warn' : f.grade > 0 ? 'ok' : '')),
         h('td', { class: 'num', text: f.weight_g ? fmt(f.weight_g) + ' g' : '—' }), h('td', {}, sel), h('td', {}, w));
     }));

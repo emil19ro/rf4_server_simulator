@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"io/fs"
 	"net/http"
 	"strings"
@@ -166,7 +167,8 @@ func renderIndex(raw []byte, lang string) []byte {
 		cur = langByCode(defaultLang)
 	}
 	s := string(raw)
-	head := `<script>window.__LANG__=` + `"` + cur.code + `";</script>`
+	names, _ := json.Marshal(namesForLanguage(cur.code))
+	head := `<script>window.__LANG__="` + cur.code + `";window.__ENTITY_NAMES__=` + string(names) + `;</script>`
 	// 1) <html lang="zh-CN"> → 当前语言；<title> 跟着换（tab 标题也是用户看得到的字）
 	s = strings.Replace(s, `<html lang="zh-CN">`, `<html lang="`+cur.htmlLang+`">`, 1)
 	s = strings.Replace(s, `<title>`+langByCode(defaultLang).title+`</title>`, `<title>`+cur.title+`</title>`, 1)

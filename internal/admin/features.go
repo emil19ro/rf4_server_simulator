@@ -154,8 +154,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 		limit = 80
 	}
 	like := "%" + q + "%"
-	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,'') LIKE ?)"}
-	args := []any{like, like}
+	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,'') LIKE ? OR d.item_id IN (SELECT value FROM json_each(?)))"}
+	args := []any{like, like, translatedIDs(requestNames(r).Items, q)}
 	if r.URL.Query().Get("complete_only") == "1" {
 		conditions = append(conditions, completeCatalogCondition())
 	}
@@ -214,7 +214,7 @@ func (s *Server) handleStores(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleStoreItems(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
 	q := r.URL.Query()
-	rows, err := s.db.ListAdminStoreItemsFiltered(r.Context(), q.Get("store_id"), q.Get("q"), limit, q.Get("overrides_only") == "1")
+	rows, err := s.db.ListAdminStoreItemsLocalized(r.Context(), q.Get("store_id"), q.Get("q"), limit, q.Get("overrides_only") == "1", requestNames(r).Items)
 	if err != nil {
 		httpError(w, 400, err)
 		return
@@ -492,8 +492,8 @@ func (s *Server) handleFishPool(w http.ResponseWriter, r *http.Request) {
 		SELECT w.fish_key, COALESCE(MAX(NULLIF(l.name_zh,'')),w.fish_key),
 		       COALESCE(w.min_g,0), COALESCE(w.max_g,0)
 		FROM species_weight w LEFT JOIN loc_fish l ON l.fish_key=w.fish_key
-		WHERE w.fish_key LIKE ? OR l.name_zh LIKE ?
-		GROUP BY w.fish_key ORDER BY w.fish_key LIMIT ?`, like, like, limit)
+		WHERE w.fish_key LIKE ? OR l.name_zh LIKE ? OR w.fish_key IN (SELECT value FROM json_each(?))
+		GROUP BY w.fish_key ORDER BY w.fish_key LIMIT ?`, like, like, translatedIDs(requestNames(r).Fish, q), limit)
 	if err != nil {
 		httpError(w, 500, err)
 		return

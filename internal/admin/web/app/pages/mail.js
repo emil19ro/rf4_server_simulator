@@ -1,5 +1,5 @@
 // 发邮件：选人 → 写内容 → 加附件 → 发送。右边实时预览玩家看到的样子。
-import { t } from '../i18n.js';
+import { itemLabel, t } from '../i18n.js';
 import { h, api, apiList, post, toast, errText, pageHead, work, ib, h2s, h3s, hint, kv, bullets, btn, empty, debounce, searchBox, badge, getToken, loginDialog, confirmDialog } from '../core.js';
 import { itemIcon, pickItem } from '../widgets.js';
 
@@ -64,7 +64,7 @@ export default async function mail(params, scope) {
   const attachBox = h('div');
   const drawAttach = () => {
     attachBox.replaceChildren(attach.length ? h('div', { class: 'card' }, h('div', { class: 'list' }, attach.map((a, i) => h('div', { class: 'list-item' },
-      itemIcon(a.item_id), h('div', { class: 'grow' }, h('div', { class: 'title', text: a.name }), h('div', { class: 'sub mono', text: a.item_id })),
+      itemIcon(a.item_id), h('div', { class: 'grow' }, h('div', { class: 'title', text: itemLabel(a.item_id, a.name) }), h('div', { class: 'sub mono', text: a.item_id })),
       h('label', { class: 'row small muted' }, t('admin.mail.count'), h('input', { class: 'input num', type: 'number', min: 1, step: 1, style: { width: '80px', height: '30px' }, value: a.qty, oninput: e => { a.qty = e.target.value; preview(); } })),
       btn('', () => { attach.splice(i, 1); drawAttach(); preview(); }, 'ghost icon sm', { icon: 'x', 'aria-label': t('admin.mail.t564') }))))) : h('div', { class: 'muted small', text: t('admin.mail.none_2') }));
   };
@@ -79,7 +79,7 @@ export default async function mail(params, scope) {
     pv.replaceChildren(h('div', { class: 'card', style: { padding: '18px', background: 'var(--surface-2)' } },
       h('div', { class: 'muted small', text: t('admin.mail.t567') + (to ? t('admin.common.name_uid', { name: to.name, uid: to.uid }) : t('admin.mail.t566')) }),
       h('div', { style: { margin: '12px 0', whiteSpace: 'pre-wrap', minHeight: '60px', color: lines ? 'var(--text)' : 'var(--faint)' }, text: lines || t('admin.mail.none_3') }),
-      attach.length ? h('div', { class: 'row', style: { gap: '10px', borderTop: '1px solid var(--line)', paddingTop: '12px' } }, attach.map((a) => h('div', { class: 'row', style: { gap: '6px' } }, itemIcon(a.item_id, 28), h('span', { class: 'small', text: `${a.name} (${a.item_id}) ×${a.qty}` })))) : null));
+      attach.length ? h('div', { class: 'row', style: { gap: '10px', borderTop: '1px solid var(--line)', paddingTop: '12px' } }, attach.map((a) => h('div', { class: 'row', style: { gap: '6px' } }, itemIcon(a.item_id, 28), h('span', { class: 'small', text: `${itemLabel(a.item_id, a.name)} (${a.item_id}) ×${a.qty}` })))) : null));
   }
   preview();
 
@@ -96,7 +96,7 @@ export default async function mail(params, scope) {
     const payload = { uid: to.uid, text: text.value.trim(), items: attach.map(a => ({ item_id: a.item_id, qty: +a.qty })) };
     send.disabled = true;
     try {
-      if (!(await confirmDialog({ title: t('admin.mail.send_confirm', { v0: to.name, v1: payload.uid }), desc: attach.length ? attach.map(a => `${a.name} (${a.item_id}) ×${a.qty}`).join(t('admin.common.list_separator')) + t('admin.mail.t577') : t('admin.mail.t578'), confirm: t('admin.mail.t572') }))) return;
+      if (!(await confirmDialog({ title: t('admin.mail.send_confirm', { v0: to.name, v1: payload.uid }), desc: attach.length ? attach.map(a => `${itemLabel(a.item_id, a.name)} (${a.item_id}) ×${a.qty}`).join(t('admin.common.list_separator')) + t('admin.mail.t577') : t('admin.mail.t578'), confirm: t('admin.mail.t572') }))) return;
       await post('/api/mail/send', payload);
       toast(t('admin.mail.t580'));
       if (text.value.trim() === payload.text && JSON.stringify(attach.map(a => ({ item_id: a.item_id, qty: +a.qty }))) === JSON.stringify(payload.items)) { text.value = ''; attach.length = 0; drawAttach(); preview(); }

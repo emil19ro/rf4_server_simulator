@@ -1,4 +1,4 @@
-import { t } from './i18n.js';
+import { itemLabel, t } from './i18n.js';
 // 跨页面复用的业务组件
 import { h, api, apiList, sidePage, debounce, icon, webURL, empty, loading, errText } from './core.js';
 
@@ -31,7 +31,7 @@ export function pickItem({ title = t('admin.shell.select'), completeOnly = false
       if (my !== seq) return;
       results.replaceChildren(list.length ? h('div', { class: 'list' }, list.map((x) => h('button', {type:'button',
         class: 'list-item clickable', onclick: () => { close(); onPick({ item_id: x.item_id, name: x.name || x.item_id }); },
-      }, itemIcon(x.item_id), h('div', { class: 'grow' }, h('div', { class: 'title', text: x.name || x.item_id }), h('div', { class: 'sub mono', text: x.item_id })),
+      }, itemIcon(x.item_id), h('div', { class: 'grow' }, h('div', { class: 'title', text: itemLabel(x.item_id, x.name) }), h('div', { class: 'sub mono', text: x.item_id })),
       h('span', { class: 'muted small', text: x.group_name_key ? t(x.group_name_key) : x.group || x.kind || '' })))) : empty(t('admin.shell.none_2'), t('admin.shell.t1554')));
     } catch (e) { results.replaceChildren(empty(t('admin.shell.search'), errText(e))); }
   };

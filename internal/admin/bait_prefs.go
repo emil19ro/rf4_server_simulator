@@ -181,12 +181,13 @@ func (s *Server) handleBaitPrefs(w http.ResponseWriter, r *http.Request) {
 			       COALESCE(MAX(NULLIF(w.fish_zh,'')), MAX(NULLIF(l.name_zh,'')), w.fish_key) AS name_zh
 			FROM loc_wiki_fish w
 			LEFT JOIN loc_fish l ON l.fish_key = w.fish_key
-			WHERE (? = '' OR w.fish_key LIKE ? OR w.fish_zh LIKE ?)
+			WHERE (? = '' OR w.fish_key LIKE ? OR w.fish_zh LIKE ?
+			       OR w.fish_key IN (SELECT value FROM json_each(?)))
 			  AND (? = '' OR w.loc = ?)
 			GROUP BY w.fish_key
 		) x
 		ORDER BY x.fish_key
-		LIMIT ?`, q, like, like, loc, loc, limit)
+		LIMIT ?`, q, like, like, translatedIDs(requestNames(r).Fish, q), loc, loc, limit)
 	if err != nil {
 		httpError(w, 500, err.Error())
 		return

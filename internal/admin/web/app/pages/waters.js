@@ -1,4 +1,4 @@
-import { t, sourceText, tr } from '../i18n.js';
+import { baitTerm, fishLabel, matchesFish, t, sourceText, tr } from '../i18n.js';
 // 水域与鱼种：每个水域出哪些鱼、各占多少、咬钩快慢。
 // 鱼群区域（格子版）已屏蔽；活动区/热点区/水域统一在「生态编辑器」里编辑。
 let paintEditorModule;
@@ -70,7 +70,7 @@ export default async function waters(params, scope) {
 
   const aside = [
     ib(t('admin.waters.save'), saved.length ? null : cfg.fish.length ? t('admin.waters.none') : t('admin.waters.fish_2'), saved.length ? h('dl', {},
-      ...saved.slice(0, 10).map((f) => h('div', {}, h('dt', { text: f.name_zh || f.fish_key }), h('dd', { text: `${fmt(f.weight)} · ${(Number(f.weight) / sum * 100).toFixed(1)}%` })))) : null,
+      ...saved.slice(0, 10).map((f) => h('div', {}, h('dt', { text: fishLabel(f.fish_key, f.name_zh) }), h('dd', { text: `${fmt(f.weight)} · ${(Number(f.weight) / sum * 100).toFixed(1)}%` })))) : null,
       h3s(t('admin.waters.waters_9')), h('div', { class: 'pills' }, ...list.slice(0, 8).map((a) => h('span', { class: 'pill', text: tr(a.loc) + (Number.isInteger(a.fish_count) ? t('admin.waters.species_suffix', { v0: a.fish_count }) : '') })))),
     ib(t('admin.waters.t1350'), t('admin.waters.waters_10'), bullets([
       t('admin.waters.cancel'),
@@ -93,13 +93,13 @@ function baitLine(row, pref) {
   const groups = (row.bait_groups || []).filter((g) => g && g.length);
   const state = pref?.rotation;
   const txt = allow.length
-    ? t('admin.waters.t1361') + allow.slice(0, 3).map(tr).join(t('admin.common.list_separator')) + (allow.length > 3 ? t('admin.bait.other_types', { v0: allow.length }) : '')
+    ? t('admin.waters.t1361') + allow.slice(0, 3).map(baitTerm).join(t('admin.common.list_separator')) + (allow.length > 3 ? t('admin.bait.other_types', { v0: allow.length }) : '')
     : '';
   if (!groups.length) return txt ? hint(txt) : null;
   const mode = { strict: t('admin.waters.t1363'), soft: t('admin.waters.t1364') }[row.bait_rotate_mode] || t('admin.waters.t1365');
   const stateText = !row.bait_enabled ? t('admin.waters.rule') : state?.enabled ? t('admin.waters.rotation_snapshot', { v0: state.active + 1, v1: new Date(state.next_switch * 1000).toLocaleString() }) : state ? t('admin.waters.t1368') : t('admin.waters.switch_2');
   return h('details', {}, h('summary', {}, t('admin.waters.rotation_summary', { v0: groups.length, v1: mode, v2: stateText })), hint(txt),
-    hint(t('admin.waters.rotation_interval', { v0: row.bait_rotate_sec })), ...groups.map((g, i) => hint(t('admin.waters.group_baits', { v0: i + 1, v1: g.map(tr).join(t('admin.common.list_separator')) }))));
+    hint(t('admin.waters.rotation_interval', { v0: row.bait_rotate_sec })), ...groups.map((g, i) => hint(t('admin.waters.group_baits', { v0: i + 1, v1: g.map(baitTerm).join(t('admin.common.list_separator')) }))));
 }
 
 function fishView(cfg, baitByKey, scope) {
@@ -136,16 +136,16 @@ function fishView(cfg, baitByKey, scope) {
   let q = '';
   const tbody = h('tbody');
   const total = () => fish.filter((f) => f.enabled && Number(f.weight) > 0).reduce((n, f) => n + Number(f.weight), 0) || 1;
-  const matching = () => fish.filter(f => !q || `${f.fish_key} ${f.name_zh}`.toLowerCase().includes(q));
+  const matching = () => fish.filter(f => matchesFish(f, q));
   const bulk = [true, false].map(enabled => btn('', () => { matching().forEach(f => { f.enabled = enabled; }); touch(); draw(); }, 'ghost sm'));
   const draw = () => {
     const sum = total();
     const rows = matching();
     bulk.forEach((b, i) => { b.textContent = t('admin.waters.roster_count', { v0: i ? t('admin.zones.off_2') : t('admin.zones.t1507'), v1: q ? t('admin.waters.matching') : t('admin.audit.all'), v2: rows.length }); b.disabled = !rows.length; });
     tbody.replaceChildren(...(rows.length ? rows.map((f) => {
-      const on = h('input', { type: 'checkbox', 'aria-label': t('admin.waters.t1376') + f.name_zh, onchange: (e) => { f.enabled = e.target.checked; touch(); draw(); } });
+      const on = h('input', { type: 'checkbox', 'aria-label': t('admin.waters.t1376') + fishLabel(f.fish_key, f.name_zh), onchange: (e) => { f.enabled = e.target.checked; touch(); draw(); } });
       on.checked = !!f.enabled;
-      const w = h('input', { class: 'input num', 'aria-label': f.name_zh + t('admin.waters.weight_2'), style: { width: '90px', height: '30px' }, value: f.weight, onchange: (e) => {
+      const w = h('input', { class: 'input num', 'aria-label': fishLabel(f.fish_key, f.name_zh) + t('admin.waters.weight_2'), style: { width: '90px', height: '30px' }, value: f.weight, onchange: (e) => {
         const raw = e.target.value.trim(), n = Number(raw);
         if (!raw || !Number.isFinite(n) || n < 0) { e.target.value = f.weight; toast(t('admin.waters.weight_3'), 'bad'); return; }
         f.weight = n; touch(); draw();
@@ -154,7 +154,7 @@ function fishView(cfg, baitByKey, scope) {
       return h('tr', { style: { opacity: f.enabled ? 1 : 0.5 } },
         h('td', {}, on),
         h('td', {}, h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px' } }, fishIcon(f.fish_key, 42),
-          h('div', { style: { minWidth: 0 } }, h('b', { text: f.name_zh }), h('div', { class: 'mono', style: { fontSize: '11.6px', color: 'var(--muted)' }, text: f.fish_key }),
+          h('div', { style: { minWidth: 0 } }, h('b', { text: fishLabel(f.fish_key, f.name_zh) }), h('div', { class: 'mono', style: { fontSize: '11.6px', color: 'var(--muted)' }, text: f.fish_key }),
             baitLine(f, baitByKey[f.fish_key])))),
         h('td', {}, w, h('span', { class: 'sub', text: t('admin.waters.t1379') + f.base_weight })),
         h('td', { style: { width: '148px' } }, h('div', { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'nowrap' } },
@@ -196,8 +196,8 @@ function addFish(fish, done) {
       const has = fish.some((f) => f.fish_key === x.fish_key);
       return h('div', { class: 'list-item' + (has ? '' : ' clickable'), style: { opacity: has ? 0.5 : 1 }, onclick: has ? null : () => {
         fish.push({ fish_key: x.fish_key, name_zh: x.name_zh, base_weight: 0, weight: 1, enabled: true, has_override: true });
-        close(); done(); toast(t('admin.waters.added_fish', { v0: x.name_zh }));
-      } }, fishIcon(x.fish_key), h('div', { class: 'grow' }, h('div', { class: 'title', text: x.name_zh }), h('div', { class: 'sub mono', text: x.fish_key })),
+        close(); done(); toast(t('admin.waters.added_fish', { v0: fishLabel(x.fish_key, x.name_zh) }));
+      } }, fishIcon(x.fish_key), h('div', { class: 'grow' }, h('div', { class: 'title', text: fishLabel(x.fish_key, x.name_zh) }), h('div', { class: 'sub mono', text: x.fish_key })),
       has ? badge(t('admin.waters.t1418')) : h('span', { class: 'muted small', text: `${fmt(x.min_g)}–${fmt(x.max_g)} g` }));
     })) : empty(t('admin.waters.none_3')));
   }, 250);

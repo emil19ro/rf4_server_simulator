@@ -39,6 +39,15 @@ func FishName(language, key, fallback string) string {
 	return entityName(fishCatalog, language, key, fallback)
 }
 
+// FishNames returns a copy for clients that render and search a whole roster.
+func FishNames(language string) map[string]string {
+	names := make(map[string]string, len(fishCatalog["zh"]))
+	for key := range fishCatalog["zh"] {
+		names[string(key)] = FishName(language, string(key), "")
+	}
+	return names
+}
+
 // ItemName returns a localized item name using its stable item_id.
 // Unknown keys retain fallback, or the key itself when fallback is empty.
 func ItemName(language, key, fallback string) string {

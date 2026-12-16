@@ -1,4 +1,4 @@
-import { t, tr } from '../i18n.js';
+import { fishLabel, t, tr } from '../i18n.js';
 // 咖啡厅悬赏：按水域编辑 10 个订单槽位的鱼种、条数、最低重量、银币与周期。
 // 保存写入本服数据库，游戏服下一次 20/3 直接读取；未配置的水域沿用内置报价。
 import {
@@ -79,7 +79,7 @@ export default async function cafe(params = [], scope) {
     tbody.replaceChildren(...rows.map((row) => {
       const fish = speciesByKey.get(row.species);
       const range = fish && fish.max_g > 0 ? `${fmt(fish.min_g)}–${fmt(fish.max_g)} g` : '';
-      const options = species.map((f) => h('option', { value: f.fish_key, text: f.name_zh || f.fish_key, selected: f.fish_key === row.species }));
+      const options = species.map((f) => h('option', { value: f.fish_key, text: fishLabel(f.fish_key, f.name_zh), selected: f.fish_key === row.species }));
       // 静态名册移除鱼种后，旧覆盖的值不在 <option> 里；补一个占位项，避免浏览器
       // 默认显示第一项造成“看起来是合法鱼种”，也避免无法触发 onchange。
       if (!fish) options.unshift(h('option', { value: row.species, text: row.species, selected: true }));

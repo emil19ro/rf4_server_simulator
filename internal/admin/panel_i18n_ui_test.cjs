@@ -17,15 +17,16 @@ const zone = { id: 1, name: 'test-zone', loc: sourceLocation, kind: 'grid_rect',
 const draft = '草稿保持原文 admin.user_note';
 const rawText = [profile.name, profile.name.slice(0, 1), fish.name_zh, item.name, '管理员备注保持原文', draft];
 
-async function open(browser, language, route) {
+async function open(browser, language, route, { entities, responses } = {}) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1100 }, reducedMotion: 'reduce' });
   const page = await context.newPage(), errors = [], writes = [];
   page.setDefaultTimeout(6000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(language => {
+  await page.addInitScript(({ language, entities }) => {
     window.__LANG__ = language;
+    window.__ENTITY_NAMES__ = entities;
     localStorage.setItem('rf4_admin_token', 'test-token');
-  }, language);
+  }, { language, entities });
   await page.route('**/*', requestRoute => {
     const request = requestRoute.request(), url = new URL(request.url());
     if (url.pathname === '/') return requestRoute.fulfill({ path: path.join(web, 'index.html') });
@@ -63,7 +64,7 @@ async function open(browser, language, route) {
       '/api/catalog/items': [{ ...item, group_name_key: 'admin.catalog.bait' }],
       '/api/release-notes': { content: '# Test document' }, '/api/about': { content: '# Test document' },
     };
-    return requestRoute.fulfill({ json: data[url.pathname] ?? {} });
+    return requestRoute.fulfill({ json: responses?.[url.pathname] ?? data[url.pathname] ?? {} });
   });
   await page.goto(`http://localization.test/#${route}`);
   await page.locator('#view h1').first().waitFor();
@@ -204,6 +205,36 @@ test('admin pages and shared controls honor every supported locale', async t => 
       });
     }
   }
+});
+
+test('Russian fish and bait labels leave edited rules and reset targets unchanged', async t => {
+  const browser = await chromium.launch({ executablePath: process.env.RF4_TEST_BROWSER });
+  t.after(() => browser.close());
+  const ru = catalog('ru');
+  const { page, writes, errors } = await open(browser, 'ru', 'bait', {
+    entities: { fish: { g_carp: 'Амур белый' }, items: { worm_01: 'Червь' }, terms: { '蚯蚓': 'Червь', '红虫': 'Мотыль' } },
+    responses: {
+      '/api/bait/prefs': { rows: [{ fish_key: 'g_carp', name_zh: '草鱼', source: 'override', has_rule: true, enabled: true,
+        allow: [], deny: ['红虫'], bottom_only: ['自定义饵'], groups: [['红虫']], rotate_sec: 600 }] },
+      '/api/bait/items': { rows: [{ item_id: 'worm_01', name_zh: '蚯蚓' }] },
+    },
+  });
+  assert.equal(await page.locator('.fishcard .fname').textContent(), 'Амур белый');
+  await page.locator('.fishcard .edit').click();
+  const button = key => page.locator('.side-page').getByRole('button', { name: ru[key], exact: true }).first();
+  await button('admin.bait.t233').click();
+  await page.locator('.side-page').last().getByText('Червь', { exact: true }).click();
+  assert.deepEqual(await page.locator('.chips .chip > span').allTextContents(), ['Червь', 'Мотыль', '自定义饵', 'Мотыль']);
+  await button('admin.bait.save_5').click();
+  await page.locator('.side-page').waitFor({ state: 'detached' });
+  assert.deepEqual(writes[0].body, { fish_zh: '草鱼', allow: ['蚯蚓'], deny: ['红虫'], bottom_only: ['自定义饵'],
+    groups: [['红虫']], rotate_sec: 600, rotate_mode: 'soft', enabled: true, condition: '' });
+  await page.locator('.fishcard .edit').click();
+  await button('admin.bait.t266').click();
+  await page.locator('.dialog-foot').getByRole('button', { name: ru['admin.bait.t266'] }).click();
+  await page.locator('.side-page').waitFor({ state: 'detached' });
+  assert.deepEqual(writes[1], { path: '/api/bait/rules/reset', body: { fish_zh: '草鱼' } });
+  assert.deepEqual(errors, []);
 });
 
 test('translated bait selection preserves canonical request values', async t => {

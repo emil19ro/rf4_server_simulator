@@ -1,4 +1,4 @@
-import { t, sourceText, tr } from '../i18n.js';
+import { baitTerm, fishLabel, itemLabel, t, sourceText, tr } from '../i18n.js';
 // 鱼饵偏好：每种鱼吃什么、不吃什么，可以按时间轮换。
 import { h, api, toast, errText, pageHead, work, ib, h2s, h3s, hint, note, kv, bullets, brief, pill, callout, btn, empty, loading, searchBox, debounce, sidePage, confirmDialog, segmented, toggleEl, icon } from '../core.js';
 
@@ -14,9 +14,9 @@ const put = (path, body) => api(path, { method: 'PUT', body: JSON.stringify(body
 function nowLine(r) {
   if (!r.has_rule) return t('admin.bait.none');
   const bits = [];
-  if ((r.allow || []).length) bits.push(t('admin.bait.t185') + r.allow.slice(0, 2).map(tr).join(t('admin.common.list_separator')) + (r.allow.length > 2 ? t('admin.bait.other_types', { v0: r.allow.length }) : ''));
-  if ((r.bottom_only || []).length) bits.push(t('admin.bait.t187') + r.bottom_only.slice(0, 2).map(tr).join(t('admin.common.list_separator')));
-  if ((r.deny || []).length) bits.push(t('admin.bait.t188') + r.deny.slice(0, 2).map(tr).join(t('admin.common.list_separator')));
+  if ((r.allow || []).length) bits.push(t('admin.bait.t185') + r.allow.slice(0, 2).map(baitTerm).join(t('admin.common.list_separator')) + (r.allow.length > 2 ? t('admin.bait.other_types', { v0: r.allow.length }) : ''));
+  if ((r.bottom_only || []).length) bits.push(t('admin.bait.t187') + r.bottom_only.slice(0, 2).map(baitTerm).join(t('admin.common.list_separator')));
+  if ((r.deny || []).length) bits.push(t('admin.bait.t188') + r.deny.slice(0, 2).map(baitTerm).join(t('admin.common.list_separator')));
   if (r.rotation && r.rotation.enabled) bits.push(t('admin.bait.t189') + r.rotation.total + t('admin.bait.t190'));
   if (r.condition && r.condition !== sourceText('admin.bait.t191')) bits.push(r.condition);
   if (r.source === 'override' && r.enabled === false) bits.push(t('admin.bait.off'));
@@ -51,7 +51,7 @@ export default async function bait() {
       const locs = (r.locs || []).slice(0, 2).map(tr).join(' · ');
       return h('section', { class: 'fishcard' },
         h('div', { class: 'fishcard-head' },
-          h('span', { class: 'fi' }, h('b', { class: 'fname', text: r.name_zh }), locs ? h('span', { class: 'fkey', text: locs }) : null),
+          h('span', { class: 'fi' }, h('b', { class: 'fname', text: fishLabel(r.fish_key, r.name_zh) }), locs ? h('span', { class: 'fkey', text: locs }) : null),
           h('span', { class: 'now' }, h('em', { text: t('admin.bait.t200') }), h('span', { text: nowLine(r) })),
           h('button', { type: 'button', class: 'edit', text: t('admin.bait.update'), onclick: () => editFish(r, load) })));
     }) : [empty(t('admin.bait.none_3'), t('admin.bait.filter'))]), more);
@@ -90,7 +90,7 @@ export default async function bait() {
 function chipsInline(list) {
   const l = list || [];
   if (!l.length) return h('span', { class: 'muted', text: '—' });
-  return h('span', { text: l.slice(0, 6).map(tr).join(t('admin.common.list_separator')) + (l.length > 6 ? t('admin.bait.other_types', { v0: l.length }) : '') });
+  return h('span', { text: l.slice(0, 6).map(baitTerm).join(t('admin.common.list_separator')) + (l.length > 6 ? t('admin.bait.other_types', { v0: l.length }) : '') });
 }
 // 水层条：左水面右水底，色块是活动范围，竖线是最爱的深度
 function layerBar(layer, width = 200) {
@@ -110,8 +110,8 @@ function editFish(r, reload) {
   const snapshot = () => JSON.stringify(st);
   const initial = snapshot();
   const body = h('div');
-  const chipList = (arr) => h('div', { class: 'chips' }, arr.length ? arr.map((v, i) => h('span', { class: 'chip' }, h('span', { text: tr(v) }),
-    h('button', { type: 'button', 'aria-label': t('admin.bait.t231') + tr(v), onclick: () => { arr.splice(i, 1); draw(); } }, icon('x', 11))))
+  const chipList = (arr) => h('div', { class: 'chips' }, arr.length ? arr.map((v, i) => h('span', { class: 'chip' }, h('span', { text: baitTerm(v) }),
+    h('button', { type: 'button', 'aria-label': t('admin.bait.t231') + baitTerm(v), onclick: () => { arr.splice(i, 1); draw(); } }, icon('x', 11))))
     : h('span', { class: 'muted small', text: t('admin.bait.empty') }));
   const bucket = (title, help, arr) => h('div', { style: { padding: '12px 0', borderTop: '1px solid var(--line)' } },
     h('div', { class: 'row', style: { justifyContent: 'space-between', marginBottom: '6px' } }, h('div', {}, h('b', { text: title }), help ? h('div', { class: 'muted small', text: help }) : null),
@@ -126,7 +126,7 @@ function editFish(r, reload) {
       bucket(t('admin.bait.t239'), t('admin.bait.empty_2'), st.bottom),
       h('h3', { style: { fontSize: '14px', margin: '22px 0 2px' }, text: t('admin.bait.t241') }),
       h('p', { class: 'muted small', style: { marginBottom: '8px' }, text: t('admin.bait.t242') }),
-      rot.enabled ? callout('info', t('admin.bait.rotation_active', { v0: rot.active + 1, v1: rot.total, v2: (rot.active_baits || []).map(tr).join(t('admin.common.list_separator')) })) : null,
+      rot.enabled ? callout('info', t('admin.bait.rotation_active', { v0: rot.active + 1, v1: rot.total, v2: (rot.active_baits || []).map(baitTerm).join(t('admin.common.list_separator')) })) : null,
       ...st.groups.map((g, i) => h('div', { style: { padding: '10px 0', borderTop: '1px solid var(--line)' } },
         h('div', { class: 'row', style: { justifyContent: 'space-between', marginBottom: '6px' } }, h('b', { class: 'small', text: t('admin.bait.t244') + (i + 1) + t('admin.bait.t190') }),
           h('div', { class: 'row' }, btn(t('admin.bait.t233'), () => pickBait(t('admin.bait.t244') + (i + 1) + t('admin.bait.t190'), (name) => { if (!g.includes(name)) g.push(name); draw(); }), 'ghost sm', { icon: 'plus' }),
@@ -155,9 +155,9 @@ function editFish(r, reload) {
   };
   let saved = false;
   const d = sidePage({
-    title: r.name_zh, sub: r.fish_key, body, effect:t('admin.bait.save_4'),
+    title: fishLabel(r.fish_key, r.name_zh), sub: r.fish_key, body, effect:t('admin.bait.save_4'),
     foot: [r.source === 'override' ? btn(t('admin.bait.t266'), async () => {
-      if (!(await confirmDialog({ title: t('admin.common.restore_named', { v0: r.name_zh }), desc: t('admin.bait.delete_2'), confirm: t('admin.bait.t266') }))) return;
+      if (!(await confirmDialog({ title: t('admin.common.restore_named', { v0: fishLabel(r.fish_key, r.name_zh) }), desc: t('admin.bait.delete_2'), confirm: t('admin.bait.t266') }))) return;
       try { await api('/api/bait/rules/reset', { method: 'POST', body: JSON.stringify({ fish_zh: r.name_zh }) }); toast(t('admin.bait.sec')); saved = true; d.close(); reload(); } catch (e) { toast(errText(e), 'bad'); }
     }, 'ghost') : null, h('span', { class: 'spacer' }), btn(t('admin.bait.save_5'), save, 'primary')],
     beforeClose: () => saved || snapshot() === initial || window.confirm(t('admin.bait.discard')),
@@ -167,6 +167,10 @@ function editFish(r, reload) {
 
 // 只读：这条鱼的习性数据，帮助判断该怎么设置
 function habits(r) {
+  const evidenceLabel = id => {
+    const name = itemLabel(id);
+    return name === id ? id : t('admin.common.named_id', { name, id });
+  };
   if (!r.diet && !r.layer && !r.official?.length && !r.baits?.length && !r.bite_verdict) return null;
   const bars = DIET.map(([k, label]) => {
     const v = (r.diet && r.diet[k]) || 0, gate = k === 'lure' ? 0.3 : 0.25, likes = v >= gate;
@@ -181,8 +185,8 @@ function habits(r) {
       h('div', {}, h('div', { class: 'small text-2', style: { marginBottom: '6px' }, text: r.lure_ok ? t('admin.bait.t277') : t('admin.bait.t278') }), h('div', { class: 'stack', style: { gap: '5px' } }, bars)),
       h('div', {}, h('div', { class: 'small text-2', style: { marginBottom: '6px' }, text: t('admin.bait.event_2') }), layerBar(r.layer, 320)),
       r.bite_verdict ? h('p', { text: t('admin.bait.verdict_counts', { v0: r.bite_verdict_key ? t(r.bite_verdict_key, r.bite_verdict_vars) : tr(r.bite_verdict), v1: r.bite_ready ?? '—', v2: r.bite_fallback ?? '—', v3: r.bite_blocked ?? '—' }) }) : null,
-      r.official?.length ? h('p', { text: t('admin.bait.t281') + r.official.map(b => `${b.bait_id} ${b.pct}%`).join(t('admin.common.list_separator')) }) : null,
-      r.baits?.length ? h('p', { text: t('admin.bait.t282') + r.baits.map(b => t('admin.bait.evidence_entry', { id: b.bait_id, tier: b.tier, evidence: b.evidence })).join(t('admin.common.list_separator')) }) : null,
+      r.official?.length ? h('p', { text: t('admin.bait.t281') + r.official.map(b => `${evidenceLabel(b.bait_id)} ${b.pct}%`).join(t('admin.common.list_separator')) }) : null,
+      r.baits?.length ? h('p', { text: t('admin.bait.t282') + r.baits.map(b => t('admin.bait.evidence_entry', { id: evidenceLabel(b.bait_id), tier: b.tier, evidence: b.evidence })).join(t('admin.common.list_separator')) }) : null,
       r.qual_g ? h('div', { class: 'small muted', text: t('admin.bait.qualified_weight', { v0: r.qual_g, v1: r.trophy_g ? t('admin.bait.trophy_weight_suffix', { v0: r.trophy_g }) : '' }) }) : null));
 }
 
@@ -210,7 +214,7 @@ function pickBait(target, onPick) {
       if (id !== generation) return;
       const rows = d.rows || [];
       results.replaceChildren(rows.length ? h('div', { class: 'list' }, rows.map((x) => h('button', { type: 'button', class: 'list-item clickable', onclick: () => { close(); onPick(x.name_zh || x.item_id); } },
-        h('span', { class: 'grow' }, h('b', { text: x.name_zh || x.item_id }), h('small', { class: 'sub mono', text: x.item_id })), h('span', { class: 'muted small', text: x.sub_label_key ? t(x.sub_label_key) : x.sub_label || '' })))) : empty(t('admin.bait.none_4')));
+        h('span', { class: 'grow' }, h('b', { text: itemLabel(x.item_id, x.name_zh) }), h('small', { class: 'sub mono', text: x.item_id })), h('span', { class: 'muted small', text: x.sub_label_key ? t(x.sub_label_key) : x.sub_label || '' })))) : empty(t('admin.bait.none_4')));
     } catch (e) { if (id === generation) results.replaceChildren(empty(t('admin.bait.fail'), errText(e))); }
   }
   const seg = segmented([['0', t('admin.bait.all_2')], ['27', t('admin.bait.t289')], ['17', t('admin.bait.t170')], ['-1', t('admin.bait.t291')]], '0', (v) => { cat = Number(v); sub = 0; input.hidden = cat === -1; subSel.hidden = cat === -1; fillSub(); load(); });

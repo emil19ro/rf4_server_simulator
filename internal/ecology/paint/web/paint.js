@@ -1,4 +1,4 @@
-import { t, tr } from '../app/i18n.js';
+import { fishLabel, itemLabel, matchesFish, t, tr } from '../app/i18n.js';
 // 生态编辑器：在纸地图上维护每条鱼的权重、水深活动带、热点落饵点与水域。
 // 基础权重上限 199（输入框直接填数）；热点倍率 = 基础权重 × 生效倍率，只读展示，
 // 已有热点时按「热点外折算后不低于 1」动态封顶。
@@ -164,7 +164,7 @@ export async function paintEditor({ area, roster, mode = 'fish', view, scope }) 
   const cal = area.calibration && area.calibration.paper ? area.calibration : null;
   const canDraw = kind === 'grid' && !!cal && !!area.texture;
   const P = cal ? cal.paper : null;
-  const fishName = new Map((roster || []).map((f) => [f.fish_key, f.name_zh || f.fish_key]));
+  const fishName = new Map((roster || []).map((f) => [f.fish_key, fishLabel(f.fish_key, f.name_zh)]));
   // 预设初值来自后台下发的权重表（reload 时填入）。
   const fishPresetW = new Map();
 
@@ -1421,7 +1421,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         const [hx, hz] = hud(wx, wz);
         if (S.tool === 'select' || S.tool === 'inspect') {
           const focus = S.rightTab === 'bait'
-            ? (S.baitPage.selected ? t('admin.ecology.text_073', { v0: S.baitPage.selected.name_zh || S.baitPage.selected.item_id }) : t('admin.ecology.text_074'))
+            ? (S.baitPage.selected ? t('admin.ecology.text_073', { v0: itemLabel(S.baitPage.selected.item_id, S.baitPage.selected.name_zh) }) : t('admin.ecology.text_074'))
             : (S.active ? t('admin.ecology.text_075', { v0: fishName.get(S.active) || S.active }) : t('admin.ecology.text_076'));
           readout.textContent = t('admin.ecology.text_077', { v0: r0(hx), v1: r0(hz), v2: focus });
         } else {
@@ -1569,8 +1569,8 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       ins.totalWeight = Number(d.total_weight) || 0;
       ins.pointWeight = Number(d.point_weight) || 0;
       ins.total = Number(d.total) || 0;
-      if (ins.view === 'bait') ins.baitName = d.bait_name || ins.baitName;
-      if (ins.view === 'fish') ins.fishName = d.fish_name || ins.fishName;
+      if (ins.view === 'bait') ins.baitName = itemLabel(ins.bait, d.bait_name || ins.baitName);
+      if (ins.view === 'fish') ins.fishName = fishLabel(ins.fishKey, d.fish_name || ins.fishName);
     } catch (e) {
       toast(errText(e), 'bad');
       ins.rows = [];
@@ -1659,7 +1659,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     if (!bait || !S.inspect.open) return;
     S.inspect.view = 'bait';
     S.inspect.bait = bait.item_id;
-    S.inspect.baitName = bait.name_zh || bait.item_id;
+    S.inspect.baitName = itemLabel(bait.item_id, bait.name_zh);
     fetchInspectWeights();
     toast(t('admin.ecology.text_090', { v0: S.inspect.baitName }));
   });
@@ -1766,9 +1766,9 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         const segLine = (label, seg) => h('div', { style: { flex: '1', minWidth: '126px' } },
           h('div', { class: 'muted small', text: `${label} ${seg.hours}h` }),
           h('div', { class: 'mono', text: t('admin.ecology.text_105', { v0: n1(seg.target), v1: n1(seg.share_pct) }) }));
-        const targetName = isFish ? (exp.fish_name || exp.fish_key) : (exp.bait_name || exp.bait);
+        const targetName = isFish ? fishLabel(exp.fish_key, exp.fish_name) : itemLabel(exp.bait, exp.bait_name);
         const detail = isFish
-          ? t('admin.ecology.text_106', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_107', { v0: exp.effective_boost, v1: exp.cell_factor }) : t('admin.ecology.text_108'), v1: exp.bait_name || exp.bait })
+          ? t('admin.ecology.text_106', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_107', { v0: exp.effective_boost, v1: exp.cell_factor }) : t('admin.ecology.text_108'), v1: itemLabel(exp.bait, exp.bait_name) })
           : t('admin.ecology.text_109', { v0: exp.cell_in_hotspot ? t('admin.ecology.text_110', { v0: exp.hotspot_count }) : t('admin.ecology.text_111') });
         expectFold = pinFold(foldBlock(t('admin.ecology.text_112'), 'expectOpen',
           h('div', {},
@@ -1796,7 +1796,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         for (const row of group) {
           items.push(h('div', { class: 'list-item', style: { padding: '8px 10px', gap: '10px', alignItems: 'center', borderBottom: '1px solid var(--line)' } },
             h('div', { class: 'grow', style: { minWidth: 0 } },
-              h('div', { class: 'small', text: `${row.name_zh || row.item_id} · ${tr(row.category_name)}${row.sub_label && row.sub_label !== '其他' ? '/' + tr(row.sub_label) : ''}` }),
+              h('div', { class: 'small', text: `${itemLabel(row.item_id, row.name_zh)} · ${tr(row.category_name)}${row.sub_label && row.sub_label !== '其他' ? '/' + tr(row.sub_label) : ''}` }),
               h('div', { class: 'muted', style: { fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
                 text: t('admin.ecology.text_125', { v0: row.item_id, v1: row.evidence_tier, v2: Number(row.official_pct).toFixed(1), v3: row.strength, v4: tr(row.reason || '') }) })),
             h('div', { style: { textAlign: 'right', flex: 'none' } },
@@ -1816,7 +1816,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         for (const row of group) {
           items.push(h('div', { class: 'list-item', style: { padding: '8px 10px', gap: '10px', alignItems: 'center', borderBottom: '1px solid var(--line)' } },
             h('div', { class: 'grow', style: { minWidth: 0 } },
-              h('div', { class: 'small', text: `${row.fish_name || row.fish_key}${row.active ? t('admin.ecology.text_131') : ''}` }),
+              h('div', { class: 'small', text: `${fishLabel(row.fish_key, row.fish_name)}${row.active ? t('admin.ecology.text_131') : ''}` }),
               h('div', { class: 'muted', style: { fontSize: '11px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: `${row.fish_key} · ${tr(row.reason || '')}` })),
             h('div', { style: { textAlign: 'right', flex: 'none' } },
               h('div', { class: 'mono small', text: t('admin.ecology.text_132', { v0: fmtW(row.real_weight !== undefined ? row.real_weight : row.weight) }) }),
@@ -1851,10 +1851,10 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
     ins.open = true; ins.rows = [];
     ins.cat = S.baitPage.cat; ins.sub = S.baitPage.sub;
     if (baitOverride) {
-      ins.view = 'bait'; ins.bait = baitOverride.item_id; ins.baitName = baitOverride.name_zh || baitOverride.item_id;
+      ins.view = 'bait'; ins.bait = baitOverride.item_id; ins.baitName = itemLabel(baitOverride.item_id, baitOverride.name_zh);
     } else if (S.rightTab === 'bait' && S.baitPage.selected) {
       const b = S.baitPage.selected;
-      ins.view = 'bait'; ins.bait = b.item_id; ins.baitName = b.name_zh || b.item_id;
+      ins.view = 'bait'; ins.bait = b.item_id; ins.baitName = itemLabel(b.item_id, b.name_zh);
     } else if (S.rightTab === 'fish' && S.active) {
       ins.view = 'fish'; ins.fishKey = S.active; ins.fishName = fishName.get(S.active) || S.active;
     } else {
@@ -2345,7 +2345,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           toast(t('admin.ecology.text_351', { v0: name || t('admin.ecology.text_153') }));
         } catch (err) { toast(errText(err), 'bad'); }
       };
-      const rows = (roster || []).filter((f) => !q || `${f.fish_key} ${f.name_zh}`.toLowerCase().includes(q));
+      const rows = (roster || []).filter((f) => matchesFish(f, q));
       list.replaceChildren(...rows.map((f) => {
         const key = f.fish_key;
         const cfg = S.cfg.get(key);
@@ -2373,7 +2373,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           onclick: () => toggleFish(key),
         }, sw, groupSel,
           h('div', { class: 'grow', style: { minWidth: 0 } },
-            h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: f.name_zh || key }),
+            h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: fishLabel(key, f.name_zh) }),
             cfg ? h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${MODE_NAME[cfg.mode]} · w${cfg.weight}` }) : h('div', { class: 'muted', style: { fontSize: '11px' }, text: t('admin.ecology.text_157') })),
           h('span', { class: 'muted small', text: on ? '✓' : '' }));
       }));
@@ -2414,7 +2414,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
           onclick: () => {
             bp.selected = on ? null : b;
             drawBaitList();
-            toast(on ? t('admin.ecology.text_163') : t('admin.ecology.text_164', { v0: b.name_zh || b.item_id }));
+            toast(on ? t('admin.ecology.text_163') : t('admin.ecology.text_164', { v0: itemLabel(b.item_id, b.name_zh) }));
           },
           ondragstart: (e) => {
             e.dataTransfer.setData(DRAG_BAIT, JSON.stringify({ item_id: b.item_id, name_zh: b.name_zh || b.item_id }));
@@ -2425,7 +2425,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
         },
           h('span', { style: { width: '10px', height: '10px', borderRadius: '3px', background: b.category === 17 ? '#4d96ff' : '#ff9f43', display: 'inline-block', flex: 'none' } }),
           h('div', { class: 'grow', style: { minWidth: 0 } },
-            h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: b.name_zh || b.item_id }),
+            h('div', { class: 'small', style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }, text: itemLabel(b.item_id, b.name_zh) }),
             h('div', { class: 'muted', style: { fontSize: '11px' }, text: `${tr(b.category_name) || (b.category === 17 ? t('admin.bait.t170') : t('admin.bait.t289'))} · ${tr(b.sub_label || '')}${on ? t('admin.ecology.text_167') : ''}` })),
           h('span', { class: 'muted small', text: on ? '✓' : '⠿' }));
       });
@@ -2769,7 +2769,7 @@ function drawHotspotCircle(g, sp, r, gg, b, radiusM) {
       const selectAllBtn = btn(t('admin.ecology.text_287'), () => {
         const q = S.filter.trim().toLowerCase();
         const keys = (roster || [])
-          .filter((f) => !q || `${f.fish_key} ${f.name_zh}`.toLowerCase().includes(q))
+          .filter((f) => matchesFish(f, q))
           .map((f) => f.fish_key);
         const allOn = keys.length > 0 && keys.every((k) => S.sel.has(k));
         if (allOn) {

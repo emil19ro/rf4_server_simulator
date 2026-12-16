@@ -304,6 +304,7 @@ func (s *Server) handleBaitItems(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	lower := strings.ToLower(q)
+	labels := requestNames(r).Items
 	out := make([]baitCatalogEntry, 0, limit)
 	for _, e := range all {
 		if cat != 0 && e.Category != cat {
@@ -314,6 +315,7 @@ func (s *Server) handleBaitItems(w http.ResponseWriter, r *http.Request) {
 		}
 		if lower != "" &&
 			!strings.Contains(strings.ToLower(e.NameZh), lower) &&
+			!strings.Contains(strings.ToLower(labels[e.ItemID]), lower) &&
 			!strings.Contains(strings.ToLower(e.ItemID), lower) {
 			continue
 		}

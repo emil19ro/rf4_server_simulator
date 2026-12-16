@@ -432,6 +432,11 @@ func (d *DB) ListAdminStoreItems(ctx context.Context, storeID, query string, lim
 }
 
 func (d *DB) ListAdminStoreItemsFiltered(ctx context.Context, storeID, query string, limit int, overridesOnly bool) ([]*AdminStoreItemView, error) {
+	return d.ListAdminStoreItemsLocalized(ctx, storeID, query, limit, overridesOnly, nil)
+}
+
+// ListAdminStoreItemsLocalized also matches display labels, without changing the underlying item names.
+func (d *DB) ListAdminStoreItemsLocalized(ctx context.Context, storeID, query string, limit int, overridesOnly bool, labels map[string]string) ([]*AdminStoreItemView, error) {
 	storeID = strings.TrimSpace(storeID)
 	if storeID == "" {
 		return nil, validationError("shop_store_required", "store_id 不能为空")
@@ -462,6 +467,7 @@ func (d *DB) ListAdminStoreItemsFiltered(ctx context.Context, storeID, query str
 	for _, row := range effective {
 		m := meta[row.ItemID]
 		if needle != "" && !strings.Contains(strings.ToLower(row.ItemID), needle) &&
+			!strings.Contains(strings.ToLower(labels[row.ItemID]), needle) &&
 			!strings.Contains(strings.ToLower(m.Name), needle) {
 			continue
 		}

@@ -64,6 +64,29 @@ export function t(key, vars) {
 
 // Canonical rule terms are stored in the base language, independently of display language.
 export function sourceText(key) { return ZH[key] ?? key; }
+
+// Entity labels are for rendering only. Keep the original IDs and rule terms in forms.
+const entities = window.__ENTITY_NAMES__ || {};
+function label(table, key) {
+  return table && Object.hasOwn(table, key) ? table[key] : '';
+}
+export function fishLabel(key, original) {
+  return label(entities.fish, key) || original || key;
+}
+export function itemLabel(id, original) {
+  return label(entities.items, id) || original || id;
+}
+const wildcardTerms = new Set(['admin.bait.t176', 'admin.bait.t170', 'admin.bait.t180', 'admin.bait.t182'].map(sourceText));
+export function baitTerm(term) {
+  if (!term) return term;
+  if (wildcardTerms.has(term)) return tr(term);
+  return label(entities.terms, term.replaceAll('\u00a0', ' ')) || label(entities.items, term) || term;
+}
+export function matchesFish(f, query) {
+  return !query || [f.fish_key, f.name_zh, f.name, fishLabel(f.fish_key)]
+    .some(value => value && value.toLowerCase().includes(query));
+}
+
 function fill(s, vars) {
   return String(s).replace(/\{(\w+)\}/g, (m, n) => (vars[n] === undefined ? m : String(vars[n])));
 }
