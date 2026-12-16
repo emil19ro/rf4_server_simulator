@@ -9,6 +9,12 @@ Server notifications and the gear assistant support Chinese, Russian, and Englis
 | `gateway.region` | Server messages: `CN` = Chinese (default), `RU` = Russian, `EN` / `US` = English; other values use Chinese | `RF4_GATEWAY_REGION` |
 | `launcher.game_region` | Client `-region` and its own localized templates | `RF4_GAME_CLIENT_REGION` |
 
+These settings control server chat and the control center's launch defaults.
+With an updated OFCL login tool and gateway, choose a language in the join
+window and start the game once. The gateway remembers the game region per
+account, including on reconnect. This does not change the language of server
+notifications or install additional language resources in the client.
+
 Use `CN` for both settings for Chinese, `RU` for Russian, or `EN` for English.
 Matching regions avoid mixed languages. Restart the server processes after
 changing their region; when using the launcher, exit it fully and start it again.

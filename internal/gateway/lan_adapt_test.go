@@ -196,7 +196,7 @@ func TestJoinSessionEndpointRejectsRevokedAndDisabled(t *testing.T) {
 		return rec.Code
 	}
 
-	tok1, loginTok1, _, err := s.issueJoinLoginTokens(ctx, acc.Userid)
+	tok1, loginTok1, _, err := s.issueJoinLoginTokens(ctx, acc.Userid, "CN")
 	if err != nil {
 		t.Fatalf("issueJoinLoginTokens failed: %v", err)
 	}
@@ -215,7 +215,7 @@ func TestJoinSessionEndpointRejectsRevokedAndDisabled(t *testing.T) {
 		t.Fatalf("revoked session after password change code = %d, want 401", code)
 	}
 
-	tok2, loginTok2, _, err := s.issueJoinLoginTokens(ctx, acc.Userid)
+	tok2, loginTok2, _, err := s.issueJoinLoginTokens(ctx, acc.Userid, "CN")
 	if err != nil {
 		t.Fatalf("issueJoinLoginTokens(2) failed: %v", err)
 	}

@@ -553,10 +553,17 @@ func (s *LoginServer) handleJoinSession(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
+	pref, ok := s.joinGameLocale(w, r, tokInfo.Userid)
+	if !ok {
+		return
+	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
+	_ = json.NewEncoder(w).Encode(struct {
+		OK bool `json:"ok"`
+		gameLocale
+	}{true, pref})
 }
 
 // handleJoinLogin 是启动器专用入口：认证成功后同时返回会话令牌和当前证书。
@@ -614,7 +621,16 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 		writeJoinLoginError(w, http.StatusServiceUnavailable, "server certificate unavailable")
 		return
 	}
-	token, logintoken, expires, err := s.issueJoinLoginTokens(r.Context(), userid)
+	pref, err := s.store.GameLocale(r.Context(), userid)
+	if err != nil {
+		s.log.Error("读取启动器语言偏好失败", "userid", userid, "err", err)
+		writeJoinLoginError(w, http.StatusInternalServerError, "game locale unavailable")
+		return
+	}
+	if pref.Region != "" {
+		cfg.Region = pref.Region
+	}
+	token, logintoken, expires, err := s.issueJoinLoginTokens(r.Context(), userid, cfg.Region)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
@@ -642,17 +658,17 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 		Logintoken: logintoken,
 		ExpiresAt:  expires,
 	})
-	s.log.Info("启动器登录成功", "remote", r.RemoteAddr, "userid", userid, "region", s.cfg.Region)
+	s.log.Info("启动器登录成功", "remote", r.RemoteAddr, "userid", userid, "region", cfg.Region)
 }
 
 // issueJoinLoginTokens 同时签发 token 与 logintoken；第二枚写失败会回滚删除第一枚。
-func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64) (string, string, int64, error) {
+func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, region string) (string, string, int64, error) {
 	now := time.Now()
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: s.cfg.Region}
+	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: region}
 	token := NewToken(userid)
 	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
 		return "", "", 0, err
@@ -770,6 +786,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	_ = r.Body.Close()
 
 	var userid int64
+	var previousRegion string
 	switch {
 	case strings.Contains(r.URL.Path, "login_token.php"):
 		// 免密续登：只接受本网关签发过的 token。
@@ -792,6 +809,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		userid = info.Userid
+		previousRegion = info.Region
 	case s.hasCredentials(r):
 		// 账号密码登录：客户端送 login=<name>&password=<SHA1>。
 		// 命中 gw_account 时绑定该账号的固定 UID（多账号各自独立存档）；
@@ -820,7 +838,13 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		s.writeBannedLogin(w, r, userid, banned)
 		return
 	}
-	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: s.cfg.Region}
+	region, err := s.gameLoginRegion(r, userid, previousRegion)
+	if err != nil {
+		s.log.Error("读取游戏语言偏好失败", "userid", userid, "err", err)
+		http.Error(w, "game locale unavailable", http.StatusInternalServerError)
+		return
+	}
+	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: region}
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
 	expires := time.Now().Add(ttl).Unix()
 	advHost := s.advertiseHostForRequest(r)
@@ -844,7 +868,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		xml = fmt.Sprintf(legacyLoginXMLTpl,
 			token, advHost, s.cfg.AdvertisePort,
-			s.cfg.Region, userid, logintoken, expires)
+			region, userid, logintoken, expires)
 	} else {
 		token = NewToken(userid)
 		// HTTPS 作者通道继续使用 4 段 logintoken。realtime 认证只认 gw_token 里的
@@ -864,7 +888,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		xml = fmt.Sprintf(loginXMLTpl,
 			advHost, s.cfg.AdvertisePort,
-			s.cfg.Region, s.cfg.ServerName, userid,
+			region, s.cfg.ServerName, userid,
 			token, logintoken, expires)
 	}
 	loginIssued.Inc()
@@ -882,7 +906,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("登录",
 		"method", r.Method, "request_uri", r.RequestURI, "path", r.URL.Path,
 		"raw_path", r.URL.RawPath, "remote", r.RemoteAddr,
-		"userid", userid, "region", s.cfg.Region, "realtime", advHost)
+		"userid", userid, "region", region, "realtime", advHost)
 }
 
 // parseLoginForm 解析 query 与 form body，并在「参与了凭据判断却取不出可用凭据」时留痕。
