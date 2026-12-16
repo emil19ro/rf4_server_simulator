@@ -774,6 +774,7 @@ let savebarEl = null;
 // 浮层保存条全局只有一个：记下当前持有者，旧页面迟到的保存结果不能再把它点亮或借它提交。
 let savebarOwner = null;
 export function savebar(form, { onSave, label, inline, effect } = {}) {
+  const effectFor = keys => typeof effect === 'function' ? effect(keys) : effect;
   const owner = {};
   if (!inline) savebarOwner = owner;
   const live = () => !!inline || savebarOwner === owner;
@@ -790,17 +791,20 @@ export function savebar(form, { onSave, label, inline, effect } = {}) {
     if (!form.validate(keys)) { toast(t('admin.shell.t41'), 'bad'); return; }
     const values = form.values(keys);
     saving = saveBtn.disabled = true;
-    try { await onSave(values, keys); form.commit(values); toast(effect ? t('admin.shell.save_2') + effect : t('admin.shell.save_3')); }
+    const message = effectFor(keys);
+    try { await onSave(values, keys); form.commit(values); toast(message ? t('admin.shell.save_2') + message : t('admin.shell.save_3')); }
     catch (e) { toast(errText(e), 'bad'); }
     finally { saving = false; update(); }
   }, 'primary sm');
   bar.replaceChildren(count, btn(t('admin.shell.discard'), () => form.reset(), 'ghost sm'), saveBtn);
   const update = () => {
     if (!live()) return;
-    const n = form.dirtyKeys().length;
+    const keys = form.dirtyKeys();
+    const n = keys.length;
     if (inline && n === 0) count.replaceChildren(h('span', { class: 'hint', text: t('admin.shell.none') }));
     else count.replaceChildren((label || ''), h('b', { text: n }), t('admin.shell.update'));
-    if (effect) count.append(h('small', {style:{display:'block'}, text:effect}));
+    const message = effectFor(keys);
+    if (message) count.append(h('small', {style:{display:'block'}, text:message}));
     saveBtn.disabled = saving || n === 0;
     bar.classList.toggle('on', n > 0);
   };

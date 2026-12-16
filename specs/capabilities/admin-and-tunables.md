@@ -6,11 +6,14 @@
 
 ## 1. tunables 是唯一热更通道，但有 30 秒缓存
 
-- ✅ 玩法可调参数一律落 `tunables` 表，管理端写 `(*DB).TunableSet`，gameserver 侧用
+- ✅ 玩法可调参数一律落 `tunables` 表。除下述工坊秒修开关外，管理端写 `(*DB).TunableSet`，gameserver 侧用
   `tunableF(key, 默认值)` 读；缓存窗口 30 秒。
   - ❌ 期待"保存即生效" → 后台显示已改、实际鱼口还是旧值，运维会重复改。
   - ❌ 在判定分支里写死常量而不走 tunable → 下次调参必须重编译。
-- ✅ 有出厂默认值的开关，缺省值写在 `tunableF(key, 默认值)` 里，库里没有行就用它；
+- ✅ 仅 `workshop_instant_repair`（缺省关闭）要求即时生效。后台用 `TunableSetTx` 写入，开启时在同一事务内结清全服已付款工单、记录审计并写入通知队列。失败时一起回滚。
+  - `21/2` 报价直读当前已提交值，`21/4` 在扣费事务内重新读取。两处均不得使用 `tunableF` 缓存或依赖 `reload_tunables` 到达。报价和付款可能跨越开关切换，以付款事务为准。
+  - [事实] 先按关闭状态报价，再开启秒修并立即付款，若沿用缓存旧值就会在清空后重新生成计时订单。见 `internal/gameserver/workshop_instant.go`、`workshop_jobs.go` 和 `TestWorkshopInstantPayment`。
+- ✅ 其他有出厂默认值的开关，缺省值写在 `tunableF(key, 默认值)` 里，库里没有行就用它；
   后台列表只列已落库的 key，看不到的开关不代表没有默认行为（例：`sonar_echo` 缺省为 1，探鱼器回真网格）。
   - ❌ 以为"后台看不见这个开关 = 功能没开" → 玩家侧现象与后台列表不一致，误判成 bug。
 - ✅ 生态编辑器 PR-2 新增两个 tunable：`fish_hotspot_boost_base`（缺省 15，普通鱼倍率基础值，见 `00111`）与 `fish_paint_activity_source`（缺省 `auto`，活动区口径 `auto`/`band`，见 `00113`）；两者均为 `INSERT OR IGNORE` 种子，不覆盖管理员已改值。
@@ -56,7 +59,7 @@
 
 ## 提交前快速自检
 
-- [ ] 新参数走了 tunables，并接受 30 秒传播延迟
+- [ ] 新参数走了 tunables，并接受 30 秒传播延迟。工坊秒修开关按第 1 节即时读取
 - [ ] 覆盖逻辑是"有则优先、恢复=删除"，没有复制内置值
 - [ ] 跨进程动作走了 DB 队列，没有假同步
 - [ ] 没有新增游戏协议侧的管理命令

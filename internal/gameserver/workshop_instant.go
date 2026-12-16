@@ -50,7 +50,7 @@ func CompletePendingWorkshopTx(ctx context.Context, db *store.DB, tx *sql.Tx) er
 			return fmt.Errorf("工坊工单无效 %q", p.key)
 		}
 		storeID := job.WorkshopID
-		if storeID == "" {
+		if !validWorkshopStoreID(storeID) {
 			var level string
 			if err := tx.QueryRowContext(ctx, "SELECT COALESCE(last_level_key,'') FROM profile WHERE uid=?", uid).Scan(&level); err != nil {
 				return err

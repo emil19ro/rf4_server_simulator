@@ -1293,7 +1293,7 @@ async function resetEventEnd(def){
 }
 async function saveTunableVal(key,val,note){
   await api('/api/tunables',{method:'POST',body:JSON.stringify({key,value:String(val)})});
-  toast(note||'已保存，最多 30 秒生效');
+  toast(note||(key==='workshop_instant_repair'?'已保存。工坊秒修复设置立即生效。':'已保存，最多 30 秒生效'));
   loadTunables();
 }
 async function saveTunable(key){

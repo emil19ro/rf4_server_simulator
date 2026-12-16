@@ -211,7 +211,10 @@ export default async function tuning(params, scope) {
   const form = new Form();
   const event = CAT === 'event' ? eventView(tunables) : null;
   if (!event) savebar(form, {
-    effect:t('admin.tuning.sec_32'),
+    effect: keys => {
+      if (!keys.includes('workshop_instant_repair')) return t('admin.tuning.sec_32');
+      return t(keys.length === 1 ? 'admin.tuning.instant_repair_effect' : 'admin.tuning.instant_repair_mixed');
+    },
     onSave: async (values) => {
       for (const [key, value] of Object.entries(values)) await post('/api/tunables', { key, value: String(value) });
       render();
@@ -281,7 +284,7 @@ export default async function tuning(params, scope) {
         }, h('b', { text: a.no }), h('span', {}, h('span', { text: a.title }), h('em', { style: { display: 'block', fontStyle: 'normal', fontSize: '12.4px', color: 'var(--muted)', marginTop: '2px' }, text: t('admin.tuning.setting_count', { count: a.n }) }))))),
       hint(t('admin.tuning.save'), { margin: '10px 0 0' })),
     ib(t('admin.tuning.desc'), null,
-      kv([[t('admin.tuning.t1301'), t('admin.tuning.t1302')], [t('admin.tuning.update_3'), t('admin.tuning.sec_33')], ...(event ? [[t('admin.tuning.update_4'), t('admin.tuning.restart')]] : [[t('admin.tuning.t1307'), String(form.dirtyKeys().length)]]), [t('admin.tuning.tuning'), String(Object.keys(tunables).length)]]),
+      kv([[t('admin.tuning.t1301'), t('admin.tuning.t1302')], [t('admin.tuning.update_3'), t(CAT === 'gameplay' ? 'admin.tuning.instant_repair_mixed' : 'admin.tuning.sec_33')], ...(event ? [[t('admin.tuning.update_4'), t('admin.tuning.restart')]] : [[t('admin.tuning.t1307'), String(form.dirtyKeys().length)]]), [t('admin.tuning.tuning'), String(Object.keys(tunables).length)]]),
       h3s(t('admin.tuning.t1309')),
       h('div', { class: 'pills' }, h('a', { class: 'pill', href: '#hooks/fight', text: t('admin.tuning.tuning_2') }))),
   ];

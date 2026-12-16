@@ -93,21 +93,30 @@ func (s *Session) workshopMinute(played int64, now time.Time) int64 {
 }
 
 // 2/1 会重置客户端档案时钟，同时重发所有在修装备，防止旧工单跟着跳时。
-func (s *Session) refreshWorkshopTimers(ctx context.Context) {
+func (s *Session) refreshWorkshopTimers(ctx context.Context, replayGUID string) {
 	keys, err := s.workshopKeys(ctx)
 	if err != nil {
 		s.log.Warn("工坊刷新倒计时失败", "err", err)
-		return
+		keys = make(map[string]bool)
+	}
+	// 已完工的物品不再出现在工单列表中。在修物品按 GUID 合并，只推一次。
+	if replayGUID != "" {
+		keys[replayGUID] = true
 	}
 	if len(keys) > 0 {
 		s.Push4_22ItemGUIDs(slices.Sorted(maps.Keys(keys)))
 	}
 }
 
-// 旧工单没有记录店名，优先匹配所在地图的通用工坊。
-func (s *Server) workshopStoreID(uid int64, requested string) string {
+func validWorkshopStoreID(id string) bool {
 	repairMultiplierOnce.Do(loadRepairMultipliers)
-	if _, ok := repairStoreDefs[requested]; ok {
+	_, ok := repairStoreDefs[id]
+	return ok
+}
+
+// 旧工单未记录店名或店名已经失效，优先匹配所在地图的通用工坊。
+func (s *Server) workshopStoreID(uid int64, requested string) string {
+	if validWorkshopStoreID(requested) {
 		return requested
 	}
 	return workshopForLevel(s.currentLevel(uid))

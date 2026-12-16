@@ -93,7 +93,7 @@ test('tuning exposes configurable happy hour daily minutes',async()=>{
 test('workshop instant repair defaults off and saves both directions',async()=>{
  const browser=await chromium.launch({headless:true,executablePath:process.env.RF4_TEST_BROWSER});
  try{
-  for(const initial of ['0','1']){
+  for(const [initial,mixed] of [['0',false],['1',false],['0',true]]){
    const context=await browser.newContext({viewport:{width:1280,height:900}});
    await context.addInitScript(()=>localStorage.setItem('rf4_admin_token','fixture'));
    const page=await context.newPage(), posts=[];
@@ -103,11 +103,32 @@ test('workshop instant repair defaults off and saves both directions',async()=>{
    await input.waitFor({state:'attached',timeout:5000});
    assert.equal(await input.isChecked(),initial==='1');
    await input.locator('..').click();
+   const expected=[{key:'workshop_instant_repair',value:initial==='0'?'1':'0'}];
+   if(mixed){
+    await page.locator('#pg-wear input[id^=f_electric_locked_multiplier_]').fill('4');
+    expected.push({key:'electric_locked_multiplier',value:'4'});
+   }
+   const effect=mixed?'工坊秒修复设置立即生效，其他参数最多 30 秒生效。':'工坊秒修复设置立即生效。';
+   await page.locator('.savebar').getByText(effect,{exact:true}).waitFor({timeout:5000});
    const saved=page.waitForResponse(r=>r.url().endsWith('/api/tunables')&&r.request().method()==='POST',{timeout:5000});
    await page.getByRole('button',{name:'保存修改',exact:true}).click();
    await saved;
-   assert.deepEqual(posts,[{key:'workshop_instant_repair',value:initial==='0'?'1':'0'}]);
+   await page.getByText('已保存。'+effect,{exact:true}).waitFor({timeout:5000});
+   assert.deepEqual(posts,expected);
    await context.close();
   }
  }finally{await browser.close()}
+});
+
+test('legacy workshop instant repair distinguishes immediate and cached changes',async()=>{
+ const source=fs.readFileSync(path.join(webRoot,'legacy.html'),'utf8');
+ const save=source.match(/^async function saveTunableVal\([^]*?^}/m)[0];
+ const messages=[];
+ const run=require('node:vm').runInNewContext(save+';saveTunableVal',{
+  api:async()=>{},toast:msg=>messages.push(msg),loadTunables:()=>{},
+ });
+ await run('workshop_instant_repair',1);
+ await run('workshop_instant_repair',0);
+ await run('bite_pace_enabled',1);
+ assert.deepEqual(messages,['已保存。工坊秒修复设置立即生效。','已保存。工坊秒修复设置立即生效。','已保存，最多 30 秒生效']);
 });

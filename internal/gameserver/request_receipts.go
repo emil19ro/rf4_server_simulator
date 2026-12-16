@@ -316,6 +316,11 @@ func replayRequestSideEffects(ctx *Ctx) {
 	switch ctx.Key() {
 	case "20/4":
 		pushCafeLots(ctx)
+	case "21/4":
+		// 回执保留付款时的原始字节。工单可能已完工或退款，只补推当前余额和装备。
+		if guid := ctx.Tree.ArgItem(1).Field(0).Hex; guid != "" {
+			ctx.Sess.pushProfileWithWorkshopItem(guid)
+		}
 	}
 }
 

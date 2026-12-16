@@ -603,6 +603,10 @@ func (s *Server) BuildShortcutList(ctx context.Context, uid int64) *proto.Value 
 
 // Push2_1 推送当前档案，用于刷新货币与等级。
 func (s *Session) Push2_1() {
+	s.pushProfileWithWorkshopItem("")
+}
+
+func (s *Session) pushProfileWithWorkshopItem(guid string) {
 	ctx := s.pushCtx()
 	base := s.Srv.profileClockBase(ctx, s.Userid)
 	p, err := s.Srv.BuildProfile307W(ctx, s.Userid, base)
@@ -612,7 +616,7 @@ func (s *Session) Push2_1() {
 	}
 	if s.Push(2, 1, proto.Args524(p)) != 0 {
 		s.resetWorkshopClock(base)
-		s.refreshWorkshopTimers(ctx)
+		s.refreshWorkshopTimers(ctx, guid)
 	}
 }
 

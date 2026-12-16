@@ -46,4 +46,14 @@ func TestWorkshopInstantAdminSave(t *testing.T) {
 	if after.Silver != before.Silver+345 {
 		t.Fatal("旧工单未按原价退款或重复退款")
 	}
+	for query, want := range map[string]int{
+		`SELECT COUNT(*) FROM audit_log WHERE admin='admin' AND action='tunable' AND target='workshop_instant_repair' AND detail='1'`: 2,
+		`SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.op')='reload_tunables'`:                                       4,
+		`SELECT COUNT(*) FROM admin_queue WHERE json_extract(payload,'$.op')='workshop_refund'`:                                       1,
+	} {
+		var got int
+		if err := db.SQL.QueryRowContext(ctx, query).Scan(&got); err != nil || got != want {
+			t.Fatalf("%s: got %d, want %d, err=%v", query, got, want, err)
+		}
+	}
 }
