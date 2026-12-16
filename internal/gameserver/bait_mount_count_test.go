@@ -7,6 +7,7 @@ package gameserver
 // 多余份数上钩会超重，所以数量必须跟着挂饵方式走。
 
 import (
+	"database/sql"
 	"testing"
 )
 
@@ -208,7 +209,7 @@ func TestDoubleCornRebaitWaitsForPair(t *testing.T) {
 	ctx := t.Context()
 	rod := baitTestRod(t, s)
 	mountHookForBaitTest(t, s, rod, 0)
-	saveMountTypeForTest(t, s, rod, 8192) // Pop-up + 人造玉米×2
+	saveMountTypeForTest(t, s, rod, 1024) // 人造玉米×2
 	source, child := baitTestMount(t, s, rod, "crn_cb_bfc", 3, 350)
 	if _, err := s.consumeBaitEvent(ctx, 1000001, rod, "corn-pair", []string{child}, false); err != nil {
 		t.Fatal(err)
@@ -228,6 +229,47 @@ func TestDoubleCornRebaitWaitsForPair(t *testing.T) {
 	guid, _ := s.biteBaitSnapshot(ctx, rod)
 	if row, err := db.GetItemByGUID(ctx, guid); err != nil || baitQuantity(row) != 2 {
 		t.Fatalf("补足库存后应自动挂回两颗，得到 %d，err=%v", baitQuantity(row), err)
+	}
+}
+
+func TestPopupDoubleCornConsumesBothComponents(t *testing.T) {
+	t.Parallel()
+	s, db := newRigTestServer(t)
+	ctx := t.Context()
+	rod := baitTestRod(t, s)
+	mountHookForBaitTest(t, s, rod, 0)
+	saveMountTypeForTest(t, s, rod, 8192) // Pop-up + 人造玉米×2
+	popupSource, popup := baitTestMount(t, s, rod, "boils_cb_ca_pu10", 2, 350)
+	cornSource, corn := baitTestMount(t, s, rod, "crn_cb_bfc", 3, 351)
+
+	change, err := s.consumeBaitEvent(ctx, 1000001, rod, "popup-corn-pair", []string{popup, corn}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(change.Removed) != 2 {
+		t.Fatalf("Pop-up 与双玉米都应耗尽，change=%+v", change)
+	}
+	for _, guid := range []string{popup, corn} {
+		if row, err := db.GetItemByGUID(ctx, guid); err != sql.ErrNoRows {
+			t.Fatalf("旧组件 %s 应删除，得到 %+v，err=%v", guid, row, err)
+		}
+	}
+	if row, err := db.GetItemByGUID(ctx, popupSource); err != nil || baitQuantity(row) != 1 {
+		t.Fatalf("Pop-up 来源堆应剩 1 份，得到 %+v，err=%v", row, err)
+	}
+	if row, err := db.GetItemByGUID(ctx, cornSource); err != nil || baitQuantity(row) != 1 {
+		t.Fatalf("玉米来源堆应剩 1 颗，得到 %+v，err=%v", row, err)
+	}
+
+	change, err = s.reloadBaitForCast(ctx, 1000001, rod)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !change.unfilledHook {
+		t.Fatal("玉米不足一对时应保留未补挂状态")
+	}
+	if baits := s.currentBaits(ctx, rod); len(baits) != 1 || baits[0] != "boils_cb_ca_pu10" {
+		t.Fatalf("只应补回单份 Pop-up，得到 %v", baits)
 	}
 }
 
