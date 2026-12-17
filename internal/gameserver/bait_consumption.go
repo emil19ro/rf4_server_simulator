@@ -1055,20 +1055,25 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 				mountOrdinal = rigCompOrdinal(hookKey)
 				_, slotTaken := comps[rigCompKey(catBait, mountOrdinal)]
 				occupied = occupied || slotTaken
-				// 链斗式的 300–302 可换装拟饵，旧补挂请求不能把新拟饵挤掉。
-				if rigType == rigTypeMarinePaternoster {
-					for _, c := range comps {
-						if c.Category == catLure && c.Extra == baitSlotBase(rigType)+mountOrdinal {
-							occupied = true
-							break
-						}
-					}
-				}
 			} else {
 				mountOrdinal = int64(len(rigCompKeysOfCategory(comps, catBait)))
 			}
 		} else {
 			_, occupied = comps[rigCompKey(catBait, ordinal)]
+		}
+		// 天平的 300 和链斗式的 300–302 都能换装拟饵，旧补挂不能挤掉新拟饵。
+		if rigType == rigTypeMarineFlyingCollar || rigType == rigTypeMarinePaternoster {
+			slots := slotIndicesFor(rigType, catBait)
+			if mountOrdinal >= int64(len(slots)) {
+				occupied = true // 天平旧档可能还留有第二饵位的请求。
+			} else {
+				for _, c := range comps {
+					if c.Category == catLure && c.Extra == slots[mountOrdinal] {
+						occupied = true
+						break
+					}
+				}
+			}
 		}
 		if occupied {
 			if _, err := s.DB.SQL.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`, rod, key); err != nil {
