@@ -118,37 +118,57 @@ func (s *Server) ensureFishEcology(ctx context.Context) (int, error) {
 	return inserted, nil
 }
 
-func (s *Server) reloadFishEcologyCache(ctx context.Context) error {
-	if s == nil || s.DB == nil {
-		return nil
-	}
-	rows, err := s.DB.SQL.QueryContext(ctx, `
-		SELECT e.fish_key, e.layer_min, e.layer_pref, e.layer_max,
-		       e.temp_min_c, e.temp_pref_c, e.temp_max_c, e.diel_mask, e.diel_curve,
-		       e.season_mask, e.diet_json, e.weather_json, e.action_json, e.substrate_json,
-		       e.color_json, e.current_pref, e.activity, e.light_pref, e.clarity_pref,
-		       e.aggression, e.rarity_tier, e.enabled, e.profile_version, e.source,
-		       COALESCE(r.rarity, 0)
-		FROM fish_ecology e LEFT JOIN species_rarity r ON r.fish_key = e.fish_key`)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	cache := make(map[string]fishEcologyProfile, 252)
-	for rows.Next() {
-		var p fishEcologyProfile
-		var enabled int
-		if err := rows.Scan(
+const fishEcologySelect = `
+	SELECT e.fish_key, e.layer_min, e.layer_pref, e.layer_max,
+	       e.temp_min_c, e.temp_pref_c, e.temp_max_c, e.diel_mask, e.diel_curve,
+	       e.season_mask, e.diet_json, e.weather_json, e.action_json, e.substrate_json,
+	       e.color_json, e.current_pref, e.activity, e.light_pref, e.clarity_pref,
+	       e.aggression, e.rarity_tier, e.enabled, e.profile_version, e.source,
+	       COALESCE(r.rarity, 0)
+	FROM fish_ecology e LEFT JOIN species_rarity r ON r.fish_key = e.fish_key`
+
+// fishEcologyScanner 仅在一次查询内复用扫描目标，每次成功后返回档案的值拷贝。
+type fishEcologyScanner struct {
+	profile fishEcologyProfile
+	enabled int
+	dest    []any
+}
+
+func (s *fishEcologyScanner) scan(row interface{ Scan(...any) error }) (fishEcologyProfile, error) {
+	p := &s.profile
+	if s.dest == nil {
+		s.dest = []any{
 			&p.FishKey, &p.LayerMin, &p.LayerPref, &p.LayerMax,
 			&p.TempMinC, &p.TempPrefC, &p.TempMaxC, &p.DielMask, &p.DielCurve,
 			&p.SeasonMask, &p.DietJSON, &p.WeatherJSON, &p.ActionJSON, &p.SubstrateJSON,
 			&p.ColorJSON, &p.CurrentPref, &p.Activity, &p.LightPref, &p.ClarityPref,
-			&p.Aggression, &p.RarityTier, &enabled, &p.ProfileVersion, &p.Source,
+			&p.Aggression, &p.RarityTier, &s.enabled, &p.ProfileVersion, &p.Source,
 			&p.Rarity,
-		); err != nil {
+		}
+	}
+	if err := row.Scan(s.dest...); err != nil {
+		return fishEcologyProfile{}, err
+	}
+	p.Enabled = s.enabled != 0
+	return *p, nil
+}
+
+func (s *Server) reloadFishEcologyCache(ctx context.Context) error {
+	if s == nil || s.DB == nil {
+		return nil
+	}
+	rows, err := s.DB.SQL.QueryContext(ctx, fishEcologySelect)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var scanner fishEcologyScanner
+	cache := make(map[string]fishEcologyProfile, 252)
+	for rows.Next() {
+		p, err := scanner.scan(rows)
+		if err != nil {
 			return err
 		}
-		p.Enabled = enabled != 0
 		cache[p.FishKey] = p
 	}
 	if err := rows.Err(); err != nil {
@@ -225,27 +245,12 @@ func (s *Server) fishEcology(ctx context.Context, key string) fishEcologyProfile
 		return profile
 	}
 	s.fishEcologyMu.RUnlock()
-	var p fishEcologyProfile
-	var enabled, profileVersion int
-	err := s.DB.SQL.QueryRowContext(ctx, `
-		SELECT e.fish_key, e.layer_min, e.layer_pref, e.layer_max,
-		       e.temp_min_c, e.temp_pref_c, e.temp_max_c, e.diel_mask, e.diel_curve,
-		       e.season_mask, e.diet_json, e.weather_json, e.action_json, e.substrate_json,
-		       e.color_json, e.current_pref, e.activity, e.light_pref, e.clarity_pref,
-		       e.aggression, e.rarity_tier, e.enabled, e.profile_version, e.source,
-		       COALESCE(r.rarity, 0)
-		FROM fish_ecology e LEFT JOIN species_rarity r ON r.fish_key = e.fish_key
-		WHERE e.fish_key=?`, key).Scan(
-		&p.FishKey, &p.LayerMin, &p.LayerPref, &p.LayerMax,
-		&p.TempMinC, &p.TempPrefC, &p.TempMaxC, &p.DielMask, &p.DielCurve,
-		&p.SeasonMask, &p.DietJSON, &p.WeatherJSON, &p.ActionJSON, &p.SubstrateJSON,
-		&p.ColorJSON, &p.CurrentPref, &p.Activity, &p.LightPref, &p.ClarityPref,
-		&p.Aggression, &p.RarityTier, &enabled, &profileVersion, &p.Source, &p.Rarity)
+	row := s.DB.SQL.QueryRowContext(ctx, fishEcologySelect+" WHERE e.fish_key=?", key)
+	var scanner fishEcologyScanner
+	p, err := scanner.scan(row)
 	if err != nil {
 		return defaultFishEcology(key)
 	}
-	p.Enabled = enabled != 0
-	p.ProfileVersion = profileVersion
 	return p
 }
 

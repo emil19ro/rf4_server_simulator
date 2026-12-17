@@ -15,6 +15,161 @@ import (
 	"rf4server/internal/proto"
 )
 
+func TestFishEcologyReadProfiles(t *testing.T) {
+	ctx := t.Context()
+	s := &Server{DB: openMigratedTestDB(t)}
+	if _, err := s.DB.SQL.Exec(`
+		INSERT INTO fish_ecology(
+			fish_key, layer_min, layer_pref, layer_max, temp_min_c, temp_pref_c, temp_max_c,
+			diel_mask, diel_curve, season_mask, diet_json, weather_json, action_json,
+			substrate_json, color_json, current_pref, activity, light_pref, clarity_pref,
+			aggression, rarity_tier, enabled, profile_version, source
+		) VALUES (
+			' MiX ', .11, .42, .93, -2, 13, 26, 9, '[0.2, 0.7]', 6,
+			'{ "worm": 0.30 }', '{"rain":0.4}', '{"steady":0.5}', '{"mud":0.6}', '{"silver":0.7}',
+			.24, .85, .36, .57, .68, 3, -1, 17, ' test '
+		);
+		INSERT INTO species_rarity(fish_key, rarity) VALUES (' MiX ', 2);
+		INSERT INTO fish_ecology(fish_key, enabled, profile_version, source) VALUES ('off', 0, 0, '');`); err != nil {
+		t.Fatal(err)
+	}
+	// 独立按字段给出预期，避免两条路径同时扫错同类型列仍通过。
+	want := fishEcologyProfile{
+		FishKey: " MiX ", LayerMin: .11, LayerPref: .42, LayerMax: .93,
+		TempMinC: -2, TempPrefC: 13, TempMaxC: 26, DielMask: 9, DielCurve: "[0.2, 0.7]", SeasonMask: 6,
+		DietJSON: `{ "worm": 0.30 }`, WeatherJSON: `{"rain":0.4}`, ActionJSON: `{"steady":0.5}`,
+		SubstrateJSON: `{"mud":0.6}`, ColorJSON: `{"silver":0.7}`,
+		CurrentPref: .24, Activity: .85, LightPref: .36, ClarityPref: .57, Aggression: .68,
+		RarityTier: 3, Rarity: 2, Enabled: true, ProfileVersion: 17, Source: " test ",
+	}
+	single := s.fishEcology(ctx, want.FishKey)
+	if single != want {
+		t.Fatalf("单条读取 = %+v，期望 %+v", single, want)
+	}
+	off := s.fishEcology(ctx, "off")
+	if off.FishKey != "off" || off.Enabled || off.ProfileVersion != 0 || off.Source != "" || off.Rarity != 0 {
+		t.Fatalf("禁用、零值或缺失稀有度读取错误: %+v", off)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.fishEcology(ctx, want.FishKey); got != want {
+		t.Fatalf("缓存读取 = %+v，期望 %+v", got, want)
+	}
+	if got := s.fishEcology(ctx, "off"); got != off {
+		t.Fatalf("第二条缓存读取 = %+v，期望 %+v", got, off)
+	}
+}
+
+func TestFishEcologyCacheRefresh(t *testing.T) {
+	ctx := t.Context()
+	s := &Server{DB: openMigratedTestDB(t)}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.SQL.Exec(`INSERT INTO fish_ecology(fish_key, enabled, source) VALUES ('test', 1, 'old')`); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.fishEcology(ctx, "test"); got != defaultFishEcology("test") {
+		t.Fatalf("空缓存已加载，缺失鱼种应回退默认值: %+v", got)
+	}
+	s.invalidateFishEcologyCache()
+	old := s.fishEcology(ctx, "test")
+	if !old.Enabled || old.Source != "old" {
+		t.Fatalf("缓存失效后未读到数据库记录: %+v", old)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.DB.SQL.Exec(`UPDATE fish_ecology SET source='new'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.fishEcology(ctx, "test"); got != old {
+		t.Fatalf("重载前缓存发生变化: %+v", got)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.fishEcology(ctx, "test"); got.Source != "new" {
+		t.Fatalf("重载后缓存未更新: %+v", got)
+	}
+}
+
+func TestFishEcologyReadFailures(t *testing.T) {
+	ctx := t.Context()
+	want := defaultFishEcology("bad")
+	s := &Server{DB: openMigratedTestDB(t)}
+	for _, srv := range []*Server{nil, {}, s} {
+		if got := srv.fishEcology(ctx, "bad"); got != want {
+			t.Fatalf("无库或缺行时未回退: %+v", got)
+		}
+	}
+	if _, err := s.DB.SQL.Exec(`INSERT INTO fish_ecology(fish_key, source) VALUES ('good', 'old')`); err != nil {
+		t.Fatal(err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.reloadFishEcologyCache(cancelled); err != context.Canceled || s.fishEcologyCacheLoaded {
+		t.Fatalf("取消首次加载: err=%v loaded=%v", err, s.fishEcologyCacheLoaded)
+	}
+	if got := s.fishEcology(cancelled, "good"); got != defaultFishEcology("good") {
+		t.Fatalf("取消查询时未回退: %+v", got)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.paceDietByLoc = map[string]paceDietCacheEntry{"test": {}}
+	if _, err := s.DB.SQL.Exec(`
+		UPDATE fish_ecology SET source='new';
+		INSERT INTO fish_ecology(fish_key, profile_version) VALUES ('bad', 'invalid');`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err == nil || !strings.Contains(err.Error(), "profile_version") {
+		t.Fatalf("期望 profile_version 扫描错误，实得 %v", err)
+	}
+	if !s.fishEcologyCacheLoaded || s.fishEcology(ctx, "good").Source != "old" || len(s.paceDietByLoc) != 1 {
+		t.Fatal("重载失败后未保留旧生态缓存或节奏食性缓存")
+	}
+	s.invalidateFishEcologyCache()
+	if got := s.fishEcology(ctx, "bad"); got != want {
+		t.Fatalf("单条扫描失败时未回退: %+v", got)
+	}
+}
+
+func TestFishEcologyCacheConcurrentAccess(t *testing.T) {
+	ctx := t.Context()
+	s := &Server{DB: openMigratedTestDB(t)}
+	if _, err := s.DB.SQL.Exec(`INSERT INTO fish_ecology(fish_key, source) VALUES ('a', 'first'), ('b', 'last')`); err != nil {
+		t.Fatal(err)
+	}
+	want := s.fishEcology(ctx, "b")
+	if want.Source != "last" {
+		t.Fatalf("单条读取失败: %+v", want)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 100 {
+				if got := s.fishEcology(ctx, "b"); got != want {
+					t.Errorf("并发读取返回不完整档案: %+v", got)
+					return
+				}
+			}
+		})
+	}
+	for range 10 {
+		s.invalidateFishEcologyCache()
+		if err := s.reloadFishEcologyCache(ctx); err != nil {
+			t.Error(err)
+			break
+		}
+	}
+	wg.Wait()
+}
+
 func TestFishEcologySeedsSpeciesAndMatchesWaterLayers(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx := context.Background()
