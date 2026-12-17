@@ -4,13 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"math"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"rf4server/internal/ecology/paint"
 )
 
 // AdminItemView 管理后台物品列表行。fields_json 不直接下发，避免页面被大块
@@ -760,11 +757,9 @@ func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updated
 		}
 		// 只同步已存在的鱼群设置行；不为改权重而凭空新增生态配置。
 		// fish_weight_override 是真源，fish_paint 接收同一整数权重后参与判鱼。
-		w := int(math.Round(f.Weight))
-		if w > paint.PaintWeightCap {
-			w = paint.PaintWeightCap
-		}
-		if w >= 1 {
+		// 与预设/初始化同口径收敛：小于 1 的正权重落到 1，0/负值不写。
+		w := fishPresetWeightValue(f.Weight)
+		if w > 0 {
 			var oldW sql.NullInt64
 			errOld := tx.QueryRowContext(ctx,
 				`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, in.Area, f.FishKey).Scan(&oldW)

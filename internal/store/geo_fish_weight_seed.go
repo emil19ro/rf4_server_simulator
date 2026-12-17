@@ -105,21 +105,27 @@ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
 		}
 	}
 	// 只同步已存在的生态配置行；静态渔获数与统计基线不改，只作缺行兜底。
+	// 只认 enabled=1 且 weight>0 的覆盖行：禁用或零权重不写进生态配置，
+	// 否则 MAX(1,...) 会把「不出鱼」翻成权重 1，凭空造出抽象鱼数并抬高分母。
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE fish_paint
 		   SET weight=MIN(100,MAX(1,CAST(ROUND((SELECT o.weight FROM fish_weight_override o
-		        WHERE o.loc=fish_paint.loc AND o.fish_key=fish_paint.fish_key)) AS INTEGER))),
+		        WHERE o.loc=fish_paint.loc AND o.fish_key=fish_paint.fish_key
+		          AND o.enabled=1 AND o.weight>0)) AS INTEGER))),
 		       updated_ts=0, updated_by=?
 		 WHERE EXISTS (SELECT 1 FROM fish_weight_override o
-		        WHERE o.loc=fish_paint.loc AND o.fish_key=fish_paint.fish_key)`, geoFishWeightTag); err != nil {
+		        WHERE o.loc=fish_paint.loc AND o.fish_key=fish_paint.fish_key
+		          AND o.enabled=1 AND o.weight>0)`, geoFishWeightTag); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE brush_weight_preset
 		   SET weight=MIN(100,MAX(1,CAST(ROUND((SELECT o.weight FROM fish_weight_override o
-		        WHERE o.loc=brush_weight_preset.loc AND o.fish_key=brush_weight_preset.fish_key)) AS INTEGER)))
+		        WHERE o.loc=brush_weight_preset.loc AND o.fish_key=brush_weight_preset.fish_key
+		          AND o.enabled=1 AND o.weight>0)) AS INTEGER)))
 		 WHERE EXISTS (SELECT 1 FROM fish_weight_override o
-		        WHERE o.loc=brush_weight_preset.loc AND o.fish_key=brush_weight_preset.fish_key)`); err != nil {
+		        WHERE o.loc=brush_weight_preset.loc AND o.fish_key=brush_weight_preset.fish_key
+		          AND o.enabled=1 AND o.weight>0)`); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO fish_weight_geo_seed_state(applied) VALUES(1)`); err != nil {

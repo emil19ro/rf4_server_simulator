@@ -299,6 +299,68 @@ func TestAdminFishWeightSaveRefreshesDerivedConfig(t *testing.T) {
 	assertStoredBoostMatchesComputed(t, db, loc, fishKey)
 }
 
+// 鱼种页保存 (0,1) 的正权重也要落到生态权重 1，不能因为四舍五入成 0 就跳过同步。
+func TestAdminFishWeightSaveSyncsSmallPositiveWeight(t *testing.T) {
+	db := openStaticTestDB(t)
+	ctx := context.Background()
+	const loc, fishKey = "克马羚诺也湖", "carp"
+	if err := db.SaveAdminFishConfig(ctx, FishConfigSave{Area: loc, Setting: FishBiteSetting{},
+		Fish: []FishConfigRow{{FishKey: fishKey, Weight: 0.4, Enabled: true}}}, "test-admin"); err != nil {
+		t.Fatal(err)
+	}
+	var got int
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&got); err != nil {
+		t.Fatal(err)
+	}
+	if got != 1 {
+		t.Fatalf("鱼种页保存 0.4 后生态权重=%d，期望 1", got)
+	}
+}
+
+// 地理权重初始化只同步 enabled=1 且 weight>0 的覆盖行；禁用或零权重不能写成生态权重 1。
+func TestGeoWeightInitSkipsDisabledAndZeroOverrides(t *testing.T) {
+	db := openStaticTestDB(t)
+	ctx := context.Background()
+	const loc = "克马羚诺也湖"
+
+	// 在种子写入前造两条无效覆盖：禁用行与零权重行，生态/预设表先给一个旧值。
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
+		VALUES(?,?,0,0,'test',0),(?,?,0,1,'test',0)`, loc, "disabled_fish", loc, "zero_fish"); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"disabled_fish", "zero_fish"} {
+		if _, err := db.SQL.ExecContext(ctx, `
+			INSERT INTO fish_paint(loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by)
+			VALUES(?,?,'global',7,'#fff',1,0,'test')`, loc, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.ExecContext(ctx, `
+			INSERT INTO brush_weight_preset(loc,fish_key,name_zh,weight)
+			VALUES(?,?,'test',9)`, loc, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.EnsureGeoFishWeights(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"disabled_fish", "zero_fish"} {
+		var paintWeight, presetWeight int
+		if err := db.SQL.QueryRowContext(ctx,
+			`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, loc, key).Scan(&paintWeight); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.SQL.QueryRowContext(ctx,
+			`SELECT weight FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, key).Scan(&presetWeight); err != nil {
+			t.Fatal(err)
+		}
+		if paintWeight != 7 || presetWeight != 9 {
+			t.Fatalf("%s 无效覆盖被写成生态权重: paint=%d preset=%d，期望保留 7/9", key, paintWeight, presetWeight)
+		}
+	}
+}
+
 func assertStoredBoostMatchesComputed(t *testing.T, db *DB, loc, fishKey string) {
 	t.Helper()
 	ctx := context.Background()
