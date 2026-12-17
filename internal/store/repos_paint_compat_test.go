@@ -60,3 +60,35 @@ func TestSaveFishPaintKeepsDepthBandsAndFixedPoints(t *testing.T) {
 		t.Fatalf("upsert 未保留旧列: %+v", rows[0])
 	}
 }
+
+func TestFishPaintLegacyPointRoundTrip(t *testing.T) {
+	db, ctx := openMigratedTestDB(t), t.Context()
+	p := FishPaint{Loc: "lake", FishKey: "carp", Mode: "global", Weight: 20}
+	if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+		t.Fatal(err)
+	}
+	// 模拟旧库中两列都只有格号与显式零坐标的混合数据。
+	const raw = `[{"gx":-2,"gz":5,"z":0,"radius":350.06,"shape":"lure","source":" legacy "}]`
+	if _, err := db.SQL.Exec(`UPDATE fish_paint SET zone_fixed_points_json=?, zone_shared_points_json=? WHERE loc=? AND fish_key=?`, raw, raw, p.Loc, p.FishKey); err != nil {
+		t.Fatal(err)
+	}
+	want := paint.FixedPoint{X: -12, GX: -2, ZPresent: true, Radius: 350.1, Shape: "lure", Source: "legacy"}
+	for pass := 1; pass <= 2; pass++ {
+		rows, err := db.ListFishPaint(ctx, p.Loc)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("rows=%d err=%v", len(rows), err)
+		}
+		got := rows[0]
+		shared := want
+		shared.Source = "group_shared"
+		if len(got.FixedPoints) != 1 || got.FixedPoints[0] != want || len(got.SharedPoints) != 1 || got.SharedPoints[0] != shared {
+			t.Fatalf("pass %d fixed=%+v shared=%+v", pass, got.FixedPoints, got.SharedPoints)
+		}
+		if pass == 1 {
+			if err := db.SaveFishPaint(ctx, &got, "test"); err != nil {
+				t.Fatal(err)
+			}
+			want.XPresent = true // 重新保存后 JSON 显式包含回推的 x。
+		}
+	}
+}

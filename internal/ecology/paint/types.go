@@ -223,41 +223,45 @@ func (p *FishPaint) NormalizeFixedPoints() {
 	if len(p.FixedPoints) == 0 {
 		return
 	}
-	out := make([]FixedPoint, 0, len(p.FixedPoints))
-	for _, fp := range p.FixedPoints {
+	out := make([]FixedPoint, len(p.FixedPoints))
+	copy(out, p.FixedPoints)
+	for i := range out {
+		fp := &out[i]
 		fp.Source = strings.TrimSpace(fp.Source)
 		if fp.Source == "catch_table" && fp.catchXZ == nil && fp.XPresent && fp.ZPresent {
 			fp.catchXZ = &[2]float64{fp.X, fp.Z}
 		}
-		// 只在字段确实缺失时逐轴回推，0 是合法坐标不能被搬走。
-		if !fp.XPresent && fp.X == 0 {
-			fp.X = (float64(fp.GX) + 0.5) * CellM
-		}
-		if !fp.ZPresent && fp.Z == 0 {
-			fp.Z = (float64(fp.GZ) + 0.5) * CellM
-		}
-		fp.X = roundCoord(fp.X)
-		fp.Z = roundCoord(fp.Z)
-		// X/Z 是世界米数，上限是格上限 × CellM，不能直接用 FishCellAbsMax 夹取。
-		fp.X = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.X))
-		fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
-		fp.GX = int(math.Floor(fp.X / CellM))
-		fp.GZ = int(math.Floor(fp.Z / CellM))
-		switch fp.Shape {
-		case "lure", "round":
-		default:
-			fp.Shape = ""
-		}
-		if fp.Radius < 0 {
-			fp.Radius = 0
-		}
-		// 半径上限按地图半宽在 Service 写入链注入（Deps.MapHalfWidthM）；
-		// store 读/写侧没有 loc 上下文，只做非负与精度归一，不再硬夹固定米数
-		// （大图 ladoga_02 半宽 1500、海图 2695，固定 200 会误夹合法热点）。
-		fp.Radius = roundCoord(fp.Radius)
-		out = append(out, fp)
+		normalizePointGeometry(fp)
 	}
 	p.FixedPoints = out
+}
+
+// normalizePointGeometry 只修改输出副本的几何字段，来源由各自的调用方处理。
+func normalizePointGeometry(fp *FixedPoint) {
+	// 只在字段确实缺失时逐轴回推，0 是合法坐标不能被搬走。
+	if !fp.XPresent && fp.X == 0 {
+		fp.X = (float64(fp.GX) + 0.5) * CellM
+	}
+	if !fp.ZPresent && fp.Z == 0 {
+		fp.Z = (float64(fp.GZ) + 0.5) * CellM
+	}
+	fp.X = roundCoord(fp.X)
+	fp.Z = roundCoord(fp.Z)
+	// X/Z 是世界米数，上限是格上限 × CellM，不能直接用 FishCellAbsMax 夹取。
+	fp.X = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.X))
+	fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
+	fp.GX = int(math.Floor(fp.X / CellM))
+	fp.GZ = int(math.Floor(fp.Z / CellM))
+	if fp.Shape != "lure" && fp.Shape != "round" {
+		fp.Shape = ""
+	}
+	if fp.Radius < 0 {
+		fp.Radius = 0
+	}
+	// 半径上限按地图半宽在 Service 写入链注入（Deps.MapHalfWidthM）；
+	// store 读/写侧没有 loc 上下文，只做非负与精度归一，不再硬夹固定米数
+	// （大图 ladoga_02 半宽 1500、海图 2695，固定 200 会误夹合法热点）。
+	fp.Radius = roundCoord(fp.Radius)
 }
 
 // FixedPointGeomKey 是热点的几何/来源键：保存时 Active 会被重算、休眠/隐藏也会变，
@@ -366,32 +370,12 @@ func (p *FishPaint) NormalizeSharedPoints() {
 		p.SharedPoints = nil
 		return
 	}
-	out := make([]FixedPoint, 0, len(p.SharedPoints))
-	for _, fp := range p.SharedPoints {
-		if !fp.XPresent && fp.X == 0 {
-			fp.X = (float64(fp.GX) + 0.5) * CellM
-		}
-		if !fp.ZPresent && fp.Z == 0 {
-			fp.Z = (float64(fp.GZ) + 0.5) * CellM
-		}
-		fp.X = roundCoord(fp.X)
-		fp.Z = roundCoord(fp.Z)
-		// 同 NormalizeFixedPoints：世界坐标按米夹取，不能拿格上限当米数。
-		fp.X = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.X))
-		fp.Z = math.Max(-FishWorldAbsMaxM, math.Min(FishWorldAbsMaxM, fp.Z))
-		fp.GX = int(math.Floor(fp.X / CellM))
-		fp.GZ = int(math.Floor(fp.Z / CellM))
-		if fp.Radius < 0 {
-			fp.Radius = 0
-		}
-		// 半径上限同 NormalizeFixedPoints：按地图半宽在 Service 写入链注入，
-		// 这里只做非负与精度归一，不硬夹固定米数。
-		fp.Radius = roundCoord(fp.Radius)
-		if fp.Shape != "lure" && fp.Shape != "round" {
-			fp.Shape = ""
-		}
+	out := make([]FixedPoint, len(p.SharedPoints))
+	copy(out, p.SharedPoints)
+	for i := range out {
+		fp := &out[i]
+		normalizePointGeometry(fp)
 		fp.Source = "group_shared"
-		out = append(out, fp)
 	}
 	p.SharedPoints = out
 }
