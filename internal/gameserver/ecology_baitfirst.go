@@ -499,6 +499,7 @@ func (s *Server) baitFirstContext(st *FishState, loc string, now time.Time, weat
 		onBoat: boatOn, boatKnown: boatKnown, marineLayer: marineLayer, marineLayerKnown: marineLayerKnown,
 		depthCM:   st.effectiveBaitDepthCMLocked(now),
 		lureLayer: st.LureLayer, lureAction: st.LureAction, lureMask: st.LureMotionMask,
-		lureSpeed: st.ReelSetting, baits: baits,
+		lureAtSurface: st.surfaceBiteLocked(now),
+		lureSpeed:     st.ReelSetting, baits: baits,
 	}
 }

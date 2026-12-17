@@ -175,6 +175,8 @@ func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, 
 				method += "·顺水漂流"
 			} else if plan.Action == "jig" {
 				method += "·阶梯"
+			} else if plan.Action == "steady" && plan.LureLayer == lureSurfaceLayer {
+				method += "·表水收线"
 			}
 			bait := plan.BaitName
 			if plan.EquivalentBaits > 1 {

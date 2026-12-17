@@ -750,6 +750,7 @@ func sonarRollContext(srv *Server, sess *Session, key string, now time.Time) fis
 		c.lureLayer = st.LureLayer
 		c.lureAction = st.LureAction
 		c.lureMask = st.LureMotionMask
+		c.lureAtSurface = st.surfaceBiteLocked(now)
 		c.lureSpeed = st.ReelSetting
 		c.marineLayer, c.marineLayerKnown = srv.marineContextLayer(st)
 		c.skill = st.Bonus

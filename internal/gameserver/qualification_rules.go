@@ -693,6 +693,8 @@ type qualificationBait struct {
 	LenCM    float64
 	SizeMM   float64
 	Mounted  []mountedBait
+	// 表水小饵按判鱼所用的饵身长度判断，保留资格任务原有的 LenCM 口径。
+	SmallTopwater bool
 }
 
 // mountedBait 是钩上单个挂载饵组件的快照。Cat 为 mountedBaitUnknown 表示咬钩后
@@ -742,6 +744,10 @@ func (s *Server) qualificationMountedBait(ctx context.Context, fish *RolledFish)
 					ID: def.ItemID, Cat: 17,
 					LureType: itemDefInt(def, lureAttrType),
 					LenCM:    itemDefF32(def, lureAttrLengthCM),
+				}
+				if lure.LureType == 5 {
+					size := itemDefF32(def, gearAttrLength)
+					lure.SmallTopwater = size > 0 && size <= 4
 				}
 			}
 		case 27:

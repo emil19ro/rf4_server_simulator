@@ -91,7 +91,7 @@ func (s *Server) fishQueryPaceState(ctx context.Context, c fishRollContext, st *
 	pace := fishPaceState{Known: true, Score: score, Factor: factor, Prob: prob, LureProb: lureProb, Ground: 1, Tier: tier}
 	if rigTypeLureFamily[st.RigType] {
 		// 查询与生产同源：路亚用复合分（饵分 × 假设动作分）。假设动作沿用
-		// fishQueryMotion 的 drift/jig 口径（查询不知道玩家实际手法，st.LureAction
+		// 查询的漂流、阶梯或表水收线口径（查询不知道玩家实际手法，st.LureAction
 		// 即该假设）；路亚类型按候选饵实时加载，读不到按 ""（动作分中性）。
 		lureType := ""
 		if lure, ok := s.loadLureAttributes(ctx, st.Bait); ok && lure.TypeID != lureTypeAttraction {

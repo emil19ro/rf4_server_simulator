@@ -1293,9 +1293,11 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 			depthY, yFinite := stepTelemetryF32(o, stepTelemetryFieldY)
 			waterDepthM, waterFinite := stepTelemetryF32(o, stepTelemetryFieldWaterM)
 			hasDepthY := depthFromTelemetry && yFinite
+			anomalous := hasDepthY && depthY <= 0 && lureDepthAnomalous(depthY, waterDepthM)
+			// 表层哨兵也覆盖真正离水的饵。扑咬只采信本帧 f1，按线上 F32 精度比较边界。
+			st.LureAtSurface = isLure && yFinite && !anomalous && math.Abs(depthY) <= float64(float32(lureSurfaceBandM))
 			if isLure {
 				logEligible := anim != previousMask || st.LureLayerAt.IsZero() || now.Sub(st.LureLayerAt) >= 1500*time.Millisecond
-				anomalous := hasDepthY && depthY <= 0 && lureDepthAnomalous(depthY, waterDepthM)
 				// f10 无效（缺失/非有限/过浅）时 lureLayerFromDepth 返回 false：
 				// 回退运动位而非用 5m 分母伪造贴底，海钓 100m+ 铁板因此不会被钳成 1.0。
 				layer, layerOK := float64(0), false
@@ -1368,7 +1370,7 @@ func hFishingStep(ctx *Ctx) ([]byte, bool) {
 				// 由实机抓包确认，缺帧或异常帧不能把最后一次有效深度清掉，否则
 				// 咬钩前偶发缺帧会让深水资格退回 17/12 的小值。
 				switch {
-				case hasDepthY && depthY <= 0 && !lureDepthAnomalous(depthY, waterDepthM):
+				case hasDepthY && depthY <= 0 && !anomalous:
 					st.LureDepthCM = lureDepthCMFromY(depthY, waterDepthM)
 				case hasDepthY && depthY > 0:
 					st.LureDepthCM = 0

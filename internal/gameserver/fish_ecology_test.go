@@ -315,6 +315,7 @@ func TestCastPrepareResetsLureDiveAndLayer(t *testing.T) {
 	st := s.fishingStateForRod(uid, rod.GUID)
 	st.mu.Lock()
 	st.LureDive, st.LureLayer = .72, .72
+	st.LureAtSurface = true
 	rig := st.RigType
 	st.mu.Unlock()
 	// 第二杆：无拟饵装配（currentBaits 空，lureDiveForGear=0）
@@ -322,8 +323,11 @@ func TestCastPrepareResetsLureDiveAndLayer(t *testing.T) {
 		t.Fatal("第二杆 hCastPrepare 未处理")
 	}
 	st.mu.Lock()
-	dive, layer := st.LureDive, st.LureLayer
+	dive, layer, surface := st.LureDive, st.LureLayer, st.LureAtSurface
 	st.mu.Unlock()
+	if surface {
+		t.Fatal("重抛沿用了上一杆的表水判定")
+	}
 	if dive != 0 {
 		t.Fatalf("第二杆 LureDive 应清零（上一杆 .72 残留）: %f", dive)
 	}
@@ -405,13 +409,16 @@ func TestCastPrepareLureSwapAndStepLink(t *testing.T) {
 	if dive != .10 || layer != .10 {
 		t.Fatalf("float 残留第一杆种子应为 dive=layer=0.10: dive=%f layer=%f", dive, layer)
 	}
-	sendStep := func(anim uint64) {
+	sendStep := func(anim uint64, y ...float32) {
 		t.Helper()
 		fields := make([]proto.Field, 7)
 		for i := range fields {
 			fields[i] = proto.Field{Op: "U32", Num: ptrU64(0)}
 		}
-		fields[1].Num = nil // f1 缺失：本用例验证运动位推导
+		fields[1].Num = nil // 缺少 f1 时只推导运动水层
+		if len(y) > 0 {
+			fields[1].Num = ptrU64(uint64(math.Float32bits(y[0])))
+		}
 		fields[5] = proto.Field{Op: "U32", Num: ptrU64(anim)}
 		fields[3] = proto.Field{Op: "STR", Str: strPtr("loc1_02")} // 真实协议 f3=STR 地点；f6 是 U32 浮点
 		if _, ok := hFishingStep(&Ctx{Sess: sess, Main: 14, Sub: 7,
@@ -432,6 +439,21 @@ func TestCastPrepareLureSwapAndStepLink(t *testing.T) {
 	st.mu.Unlock()
 	if layer != .06 {
 		t.Fatalf("犬步应映射水面层 .06: %f", layer)
+	}
+	sendStep(0x500, .105)
+	st.mu.Lock()
+	st.Armed = &RolledFish{Species: "n.pike", FishGUID: newFishGUID(), WeightG: 3000, Grade: 2}
+	f := s.prepareArmedBiteLocked(uid, sess, st, time.Now())
+	st.mu.Unlock()
+	if f.QualBait.ID != lure.ItemID || f.topwaterStrike().rollMax == 0 {
+		t.Fatalf("实装波扒与 14/7 浮态没有传入狗鱼咬口: %+v", f)
+	}
+	sendStep(0x500)
+	st.mu.Lock()
+	surface := st.surfaceBiteLocked(st.LureTickAt)
+	st.mu.Unlock()
+	if surface {
+		t.Fatal("f1 缺失不能沿用上一帧浮态")
 	}
 }
 
@@ -671,6 +693,24 @@ func TestFishingStepLureLayerPrefersDepthOverMotion(t *testing.T) {
 		}
 	}
 
+	for _, y := range []float64{.105, .15, .151, 1.58, -.15, -.16, 0, math.NaN(), math.Inf(1), math.Inf(-1)} {
+		sendStep(0x500, y, 3.66)
+		st.mu.Lock()
+		fresh := st.surfaceBiteLocked(st.LureTickAt)
+		future := st.surfaceBiteLocked(st.LureTickAt.Add(-time.Millisecond))
+		stale := st.surfaceBiteLocked(st.LureTickAt.Add(lureTickStale + time.Millisecond))
+		st.mu.Unlock()
+		if fresh != (math.Abs(y) <= .15) || future || stale {
+			t.Fatalf("表水扑饵 y=%g fresh=%v future=%v stale=%v", y, fresh, future, stale)
+		}
+	}
+	sendStep(0x500, -.15, .02)
+	st.mu.Lock()
+	invalid := st.surfaceBiteLocked(st.LureTickAt)
+	st.mu.Unlock()
+	if invalid {
+		t.Fatal("实际饵深明显超过水深，不能触发表水扑咬")
+	}
 	// 实测深度明显超过 f10（跨地图水面基准非 0 的典型症状）：拒绝本帧 f1，
 	// 回退运动位并清掉旧实测饵深，避免分裂。
 	st.mu.Lock()

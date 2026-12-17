@@ -713,6 +713,12 @@ const lureSurfaceLayer = 0.01
 // 但只在真正离水时打日志，避免把表水饵误报成 P0-2 的跨地图零点异常。
 const lureSurfaceBandM = 0.15
 
+func (st *FishState) surfaceBiteLocked(now time.Time) bool {
+	age := now.Sub(st.LureTickAt)
+	return st.LureAtSurface && rigTypeLureFamily[st.RigType] && !marineRigType(st.RigType) &&
+		!st.LureTickAt.IsZero() && age >= 0 && age <= lureTickStale
+}
+
 // lureLayerFromDepth 把 14/7 f1（钩体垂直坐标，y<=0 表示在水下或恰在水面）
 // 与 f10（当前钩位水深）换算成 LureLayer = -f1/f10，表示从水面(0)到水底(1)
 // 的相对位置；层值钳到 lureSurfaceLayer 以上，避免被当成未知水层。
@@ -800,6 +806,7 @@ func resetLureRuntimeLocked(st *FishState) {
 	st.LureLayer = 0 // 0=未知：无运动证据时判鱼走 runtime DiveDepth 兜底
 	st.LureDive = 0
 	st.LureDepthCM = 0
+	st.LureAtSurface = false
 	st.CatchDepthCM = 0
 	st.LureType = ""
 	st.LurePulseCount = 0

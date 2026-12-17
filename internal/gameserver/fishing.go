@@ -73,6 +73,7 @@ type FishState struct {
 	LureType       string  // 仅进程内：当前拟饵类型名（loadLureAttributes 的 Type，如 jerkbait/pilker），pace 复合分用；随 14/1 播种，换饵不刷新（与 PaceScore 同口径）
 	LureStateAt    time.Time
 	LureLayerAt    time.Time
+	LureAtSurface  bool // 最近一帧 14/7 有实测坐标且在水面容差内，不含已离水的饵
 	// LureTelemetryLogAt 仅进程内：14/7 实测坐标（f1/f10）调试日志的独立节流戳。
 	// 不能复用 LureLayerAt——深度证据帧每帧都会刷新它，1.5s 窗口永远打不开，
 	// 自然下沉（f5 恒 0）时就会只剩首帧一条坐标日志。
@@ -435,7 +436,8 @@ type RolledFish struct {
 	Drift bool
 	// QualBait 是咬钩瞬间的饵属性快照。天然饵会在 14/11 被 consumeHookedBait
 	// 删除，14/4 再按 BaitGUIDs 反查只会得到空值，因此必须在咬钩时快照。
-	QualBait qualificationBait
+	QualBait    qualificationBait
+	SurfaceBite bool // 咬口时的实测表层状态，实际饵型按各钩 QualBait 判断
 	// CastM / IsNight 同样是咬钩快照：抛投距离取本杆实际落点，夜间按咬钩
 	// 时刻判定，避免搏鱼跨过 06:00/19:00 后改用结算时间。
 	CastM    float64
@@ -3947,7 +3949,8 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		return fishRollContext{
 			x: st.CastPosX, z: st.CastPosZ, hasPos: st.HasCastPos, spot: st.Spot, depthCM: baitDepthCM,
 			lureLayer: lureLayer, lureAction: lureAction, lureMask: lureMask, lureSpeed: lureSpeed, rigType: rigType,
-			marineLayer: marineLayer, marineLayerKnown: marineLayerKnown,
+			lureAtSurface: st.surfaceBiteLocked(now),
+			marineLayer:   marineLayer, marineLayerKnown: marineLayerKnown,
 			onBoat: boatOn, boatKnown: boatKnown, pityEnv: pity,
 			paceOn: paceByHook, cache: newFishingRollCache(), lurePromised: lurePromised,
 			audit: &fishRollAudit{},
@@ -4016,6 +4019,7 @@ func (s *Server) prepareArmedBiteLocked(uid int64, sess *Session, st *FishState,
 		f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(s.dbCtx(), st.GearGuid)
 	}
 	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
+	f.SurfaceBite = st.surfaceBiteLocked(now)
 	st.Pending = f
 	st.PendingRepush = 0
 	return f
@@ -4155,6 +4159,7 @@ func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f
 	f.IsNight = worldIsNight(now.Unix())
 	f.BiteUnix = now.Unix()
 	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
+	f.SurfaceBite = st.surfaceBiteLocked(now)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()
@@ -4251,8 +4256,15 @@ func (s *Server) pushPendingBite(sess *Session, st *FishState, f *RolledFish, ge
 	}
 	rigType := st.RigType
 	st.persist.recoverPending = false
+	// 已中钩后重连只恢复搏鱼。副本在锁内取，保留原鱼与原钩用于后续确认。
+	pushFish := f
+	if f.SurfaceBite && f.HookConfirmed {
+		copyFish := *f
+		copyFish.SurfaceBite = false
+		pushFish = &copyFish
+	}
 	st.mu.Unlock()
-	sent := s.pushBaitedFish(sess, f, gear, rigType)
+	sent := s.pushBaitedFish(sess, pushFish, gear, rigType)
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if generation != st.castGeneration {

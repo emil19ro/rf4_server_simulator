@@ -190,6 +190,7 @@ func (s *Server) QueryFish(ctx context.Context, req FishQueryRequest) (*FishQuer
 	evaluate := func(loc fishQueryMap, bait fishQueryBait, point fishQueryPoint, at time.Time, rig int64, depth int64, layer float64, action string, mask uint32) (FishQueryPlan, error) {
 		c := base
 		c.loc, c.baits, c.now, c.rigType, c.depthCM, c.lureLayer, c.lureAction, c.lureMask = loc.scene, []string{bait.id}, at, rig, depth, layer, action, mask
+		c.lureAtSurface = layer == lureSurfaceLayer && lureWorkingMask(mask) // 只影响这次查询的假设收线
 		c.onBoat, c.boatKnown = sonarChartLevel(loc.id), true
 		if point.x != nil {
 			c.x, c.z, c.hasPos = *point.x, *point.z, true
@@ -245,6 +246,13 @@ func (s *Server) QueryFish(ctx context.Context, req FishQueryRequest) (*FishQuer
 	}
 	var candidates []FishQueryPlan
 	for _, loc := range maps {
+		// 表水饵按本图实际生效的动作条件推荐，保留管理员指定的 Jig/漂流限制。
+		var surfaceRule fishBaitRule
+		if s.tunableF("bait_exact_only", 0) > 0 {
+			surfaceRule, _ = lookupStrictFishBaitRule(names.global[req.Fish])
+		} else {
+			surfaceRule, _ = s.resolveBaitRule(ctx, names.at(loc.name, req.Fish), names.global[req.Fish])
+		}
 		for _, bait := range baits {
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
@@ -272,11 +280,17 @@ func (s *Server) QueryFish(ctx context.Context, req FishQueryRequest) (*FishQuer
 				if !fishQueryBaitFitsRig(bait.category, rig) {
 					continue
 				}
+				motionRule, surfaceType := rule, int64(0)
+				if bait.category == catLure && !marineRigType(rig) {
+					if b, ok := s.cachedBaitDefinition(ctx, base, bait.id); ok && lureTypeFamilies[b.lureType] == "topwater" {
+						motionRule, surfaceType = surfaceRule, b.lureType
+					}
+				}
+				layer, action, mask := fishQueryMotion(rig, motionRule, surfaceType)
 				depth := req.DepthCM
-				if depth == 0 {
+				if depth == 0 && layer != lureSurfaceLayer {
 					depth = 150
 				}
-				layer, action, mask := fishQueryMotion(rig, rule)
 				var best FishQueryPlan
 				// Every shortlisted bait sees every candidate point, including
 				// points where the first chart zone has zero target probability.
@@ -404,12 +418,15 @@ func fishQueryBaitFitsRig(category, rig int64) bool {
 	return category == 27
 }
 
-func fishQueryMotion(rig int64, rule fishBaitRule) (float64, string, uint32) {
+func fishQueryMotion(rig int64, rule fishBaitRule, surfaceType int64) (float64, string, uint32) {
 	if !rigTypeLureFamily[rig] {
 		return 0, "", 0
 	}
 	if rule.needDrift {
 		return .5, "drift", lureMotionDriftBit
+	}
+	if surfaceType != 0 && !rule.jigOrMotion && (!rule.needJig || rule.jigOrTopwater && surfaceType == 5) {
+		return lureSurfaceLayer, "steady", 0x400
 	}
 	return .5, "jig", lureMotionJigBit
 }

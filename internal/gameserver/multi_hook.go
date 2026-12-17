@@ -292,6 +292,7 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		f.LocLevel = primary.LocLevel
 		f.LocChannel = primary.LocChannel
 		f.DepthCM = primary.DepthCM
+		f.SurfaceBite = primary.SurfaceBite
 		f.OnBoat = primary.OnBoat
 		f.Drift = primary.Drift
 		f.CastM = primary.CastM

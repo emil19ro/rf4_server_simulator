@@ -30,6 +30,9 @@ type fishRollContext struct {
 	lureAction string
 	lureMask   uint32
 	lureSpeed  int64
+	// 判鱼用本竿实测坐标，查鱼用假设水层。饵型由当前钩独立判断。
+	lureAtSurface bool
+	topwaterLure  bool
 	// marineLayer 是海钓状态机输出的相对水层（0=水面，0.93=贴底）。
 	// marineLayerKnown=false 表示该路径没有 14/7 序列（查鱼/声呐），回退旧口径。
 	marineLayer      float64
