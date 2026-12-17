@@ -1,16 +1,31 @@
 # rf4_server_simulator
 
-[中文](README.md) · [English](README.en.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [Français](README.fr.md)
+[中文](README.md) · [English](README.en.md) · [Русский](README.ru.md) · [日本語](README.ja.md)
 
-**Un simulateur de serveur local open source pour le jeu de pêche, maintenu par OpenFisherCommunity.**
+**Simulateur de serveur local pour Russian Fishing 4 (RF4), maintenu par [OpenFisherCommunity](https://github.com/OpenFisherCommunity).**
 
-Vivez une vie de pêche sur votre propre ordinateur : montage des cannes, choix des appâts, lancers et combats avec les poissons, mais aussi progression, artisanat, quêtes et collections. Le projet est destiné au jeu local, à l'apprentissage, à la recherche et à la collaboration communautaire, et peut également fonctionner sur un réseau local de confiance.
+Préparez vos montages, trouvez un bon poste, capturez des poissons trophées et honorez les commandes du café. Votre progression reste sur votre ordinateur. Jouez en solo ou invitez vos amis sur un réseau local de confiance.
 
 [Télécharger la version stable](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Essayer une version d'aperçu](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Démarrage rapide](#démarrage-rapide) · [Communauté](#communauté) · [Documentation](docs/README.md)
 
-> **Le projet est gratuit, open source et en développement actif.** Les mainteneurs ne facturent rien, ne vendent ni le serveur, ni des packs tout-en-un, ni des services d'installation, et n'acceptent ni paiements, ni dons, ni parrainages. Méfiez-vous de toute personne qui ferait payer en se réclamant du projet.
->
-> Il s'agit d'un simulateur de serveur : le jeu lui-même n'est pas inclus. La version de client prise en charge actuellement est la **4.0.25034**.
+> Vous devez disposer du client **RF4 4.0.25034**. Ce projet gratuit et open source ne fournit pas le jeu. L’équipe ne vend ni serveur, ni pack, ni service d’installation et n’accepte aucun paiement, don ou parrainage.
+
+## Démarrage rapide
+
+| Objectif | Par où commencer |
+| --- | --- |
+| Héberger une partie sous Windows | Téléchargez [l’archive stable complète](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). Elle contient le centre de contrôle et le lanceur [OFCL](https://github.com/OpenFisherCommunity/OFCL/blob/main/README.fr.md). Aucune installation de Go ni compilation nécessaire. |
+| Rejoindre un ami | Exécutez `加入服务器.cmd` en mode réseau local. Utilisez l’adresse, le port et le compte joueur fournis par l’hôte. Seul l’hôte doit lancer le serveur. |
+| Séparer les parties avec et sans mods | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prépare le serveur et gère les composants, les mods et les sauvegardes dans des environnements distincts. |
+
+### Archive Windows complète
+
+1. Dans Assets, téléchargez le fichier qui se termine par `-windows-amd64.zip` et extrayez-le en entier. Évitez les archives de code source. Consultez le fichier `快速开始.txt` livré avec votre version.
+2. Sur le PC hôte, lancez `启动服务器.cmd` et attendez la fin de l’initialisation du [centre de contrôle](http://127.0.0.1:9500/). Pour jouer aussi sur ce PC, suivez l’étape 4.
+3. Pour la configuration locale initiale, utilisez `admin` / `admin123` dans l’archive Windows. Créez un compte par joueur dans le [panneau d’administration](http://127.0.0.1:9500/admin/). Les comptes d’administration et de jeu sont distincts. **Avant d’autoriser l’accès réseau, changez le mot de passe administrateur par défaut et modifiez ou désactivez le compte de compatibilité dans `config.yaml`.** [Gestion des comptes](docs/registration-and-accounts.md)
+4. Lancez `加入服务器.cmd`. Sur le PC hôte, indiquez `127.0.0.1:443`. Sélectionnez `rf4_x64.exe` si nécessaire et connectez-vous avec le compte joueur. OFCL vérifie le certificat et prépare le fichier hosts et la session. Windows peut demander une autorisation. Le raccourci `.cmd` fonctionne avec l’ancien `join.exe` et le nouveau `RF4 开源版启动器.exe`.
+
+**Avant toute mise à jour, arrêtez le serveur et faites une sauvegarde.** Extrayez la nouvelle version dans un dossier vide. Copiez l’ancien dossier `data/` en entier avant le premier démarrage et gardez le nouveau `server_data/`. Ne fusionnez pas deux dossiers de sauvegarde déjà utilisés et ne supprimez pas les fichiers `-wal` ou `-shm` à la main. [Sauvegardes](docs/deploy.md#数据) · [Restauration](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
 
 ## Ce que vous pouvez jouer dès maintenant
 
@@ -29,23 +44,23 @@ Voici les principales mécaniques et fonctionnalités déjà implémentées sur 
 
 Pour le détail des mécaniques, des interrupteurs et de la portée prise en charge, consultez [Mécaniques de pêche](docs/gameplay.md), [Console d'administration](docs/admin-console.md) et le [centre de documentation](docs/README.md).
 
-## Démarrage rapide
+## Nouveautés de la branche main
 
-### Windows : télécharger et jouer
+Consultez les [versions d’aperçu](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) pour connaître les changements qui ne figurent pas encore dans la version stable.
 
-**Vous n'avez pas besoin d'installer Go ni de compiler le projet vous-même.**
+- **Localisation des poissons.** [L’assistant](docs/fish-query-water.md) tient compte des zones en eau et des lieux de capture vérifiés pour affiner ses conseils. [L’éditeur d’écosystème](docs/ecology-editor.md) permet de régler les populations, les plages de profondeur, la profondeur préférée et les points de concentration.
+- **Combat et matériel.** Le comportement varie davantage selon l’espèce, du brochet qui secoue la tête à l’omble qui résiste en profondeur. L’usure du blank influe sur la casse de la canne. L’hôte peut activer la réparation instantanée à l’atelier.
+- **Comptes et administration.** Les administrateurs peuvent associer un compte à une sauvegarde existante, appliquer une exclusion temporaire et rechercher poissons et appâts en plusieurs langues. Avec une version compatible d’OFCL, le jeu retrouve la région choisie par le joueur.
 
-L'archive complète intègre automatiquement les derniers outils OFCL du canal correspondant : `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe` et un `bin\join.json` approuvé par le serveur local. Aucun téléchargement client séparé ni assemblage manuel n'est nécessaire.
+Certaines probabilités et règles écologiques ou économiques sont des approximations locales. Les quêtes événementielles ne sont que partiellement couvertes. Les autres versions du client restent à vérifier.
 
-1. Ouvrez [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest), téléchargez l'archive Windows x64 dont le nom se termine par `windows-amd64.zip` et extrayez-la entièrement ; ne choisissez pas `Source code`.
-2. Préparez le client **4.0.25034**. Le fichier `快速开始.txt` extrait avec l'archive est la seule séquence de première utilisation applicable à cette version ; ce README explique uniquement quel point d'entrée utiliser.
-3. Double-cliquez sur `启动服务器.cmd` (équivalent à `bin\launcher.exe`) et attendez que le [centre de contrôle local](http://127.0.0.1:9500/) soit prêt. Cette entrée initialise, démarre et supervise uniquement le serveur ; elle ne connecte pas le joueur au jeu.
-4. Double-cliquez sur `加入服务器.cmd` (équivalent à `bin\RF4 开源版启动器.exe`). Pour jouer en local, utilisez `127.0.0.1:443`. Préférez un compte créé dans le panneau d'administration ; si la table des comptes ne correspond pas, le compte de compatibilité `gateway.login_account` / `login_password` (par défaut `player` / `player123`) fonctionne toujours — changez-le avant d'exposer le serveur à un réseau local. En réseau local, saisissez l'adresse fournie par l'hôte. L'outil de connexion prépare le certificat, le fichier hosts, la session de jeu et le lancement du client ; autorisez l'invite UAC de Windows si elle apparaît et sélectionnez `rf4_x64.exe` si le client n'est pas trouvé automatiquement.
-5. Pour gérer les personnages ou les paramètres de jeu, ouvrez la console d'administration depuis le centre de contrôle : `http://127.0.0.1:9500/admin/`. L'archive Windows utilise `admin` / `admin123` par défaut.
+## Plans d’eau et mods communautaires
 
-Pour essayer les fonctionnalités récemment fusionnées, choisissez sur la page [toutes les versions](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) une version marquée **Pre-release**. Les versions d'aperçu sont mises à jour plus souvent et peuvent contenir des changements moins largement validés. Sauvegardez vos données et votre configuration avant toute mise à jour ; voir [Données et sauvegardes](docs/deploy.md#数据).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) fournit le cadre de développement de mods hors ligne, un SDK et un correctif serveur. L’archive Windows inclut le lanceur OFCL. Les plans d’eau indépendants nécessitent en plus la prise en charge d’**OFCM 0.9.0** côté client et côté serveur. Pour une compilation manuelle, utilisez la [révision du serveur indiquée](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
-### Docker ou développement depuis les sources
+[RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) vérifie les dépendances et les conflits avant l’installation des [mods communautaires](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). L’hôte peut [choisir les zones de pêche et les magasins](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md) qui accueilleront les nouvelles espèces et le matériel. Utilisez uniquement des mods de confiance dans un environnement de simulation hors ligne.
+
+## Docker ou développement depuis les sources
 
 Depuis la racine du dépôt, démarrez le serveur avec Compose :
 
@@ -57,21 +72,12 @@ La console d'administration Docker est disponible à l'adresse `http://127.0.0.1
 
 Les scripts `start-server.cmd` et `package-server.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils OFCL launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
 
-Les anciens scripts `一键启动服务端.cmd` et `一键打包服务端.cmd` ont été renommés respectivement en `start-server.cmd` et `package-server.cmd`.
-
-## Avancement actuel
-
-- **Boucle principale fonctionnelle** : connexion locale, cartes et personnages, montage du matériel, règlement des prises, progression et collections, échanges et artisanat, ainsi que la console d'administration sont reliés. Nous continuons à les affiner au fil du jeu réel.
-- **En cours d'amélioration** : la sensation, les valeurs et la compatibilité des différents styles de pêche et combinaisons d'équipement, la couverture des événements et des autres systèmes secondaires, ainsi que la stabilité sur de longues sessions.
-- **Limites connues** : certaines règles relèvent d'une simulation locale et ne reproduisent pas exactement les probabilités, l'écologie, l'économie ou l'ensemble des événements d'origine. Une réponse au niveau du protocole ne signifie pas que la mécanique correspondante est entièrement implémentée. Les autres versions de client n'ont pas été vérifiées.
-
-Consultez les [notes de version](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) pour les changements récents et les [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) pour les problèmes et les discussions. Les retours sur le jeu réel, les vérifications de mécaniques et les tests de non-régression sont les bienvenus.
-
 ## Communauté
 
 | Canal | Accès |
 | --- | --- |
-| **Discord** | [Rejoindre OpenFisherCommunity](https://discord.gg/qaEQEG3TS) |
+| **Discord** | [Invitation Discord sur la page de la communauté](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#community) |
+| Discussions sur le jeu | [GitHub Discussions](https://github.com/OpenFisherCommunity/rf4_server_simulator/discussions) |
 | **Groupe QQ 4** | `1134665746` |
 | **Groupe QQ 5** | `1135201674` |
 | Groupe QQ 1 | `379233540` (signalé comme complet dans les notes de version) |
@@ -105,7 +111,3 @@ Si le projet vous est utile, pensez à lui donner une Star ou à le partager ave
 ## Licence et portée du projet
 
 Distribué sous [licence MIT](LICENSE). Ce projet est destiné au jeu local, à l'apprentissage, à la recherche et aux échanges sur un réseau local de confiance ; il ne vise ni l'exploitation d'un serveur privé ni un service commercial, et ne fournit ni le jeu ni des ressources de client non autorisées. Respectez les lois applicables, les conditions d'utilisation du jeu et les exigences des ayants droit.
-
-## Gestionnaire de mods
-
-Nous travaillons également sur un [gestionnaire de mods](https://github.com/OpenFisherCommunity/OFCM) au stade de brouillon, en amélioration continue. Les contributeurs open source et les auteurs de mods sont invités à aider à l'améliorer ou à développer des fonctionnalités à partir de celui-ci.

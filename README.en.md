@@ -2,15 +2,30 @@
 
 [中文](README.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [Français](README.fr.md)
 
-**An open-source local server simulator for the fishing game, maintained by OpenFisherCommunity.**
+**A local server simulator for Russian Fishing 4 (RF4), maintained by [OpenFisherCommunity](https://github.com/OpenFisherCommunity).**
 
-Play a fishing life on your own computer, from rigging, bait selection, casting, and fighting fish to progression, crafting, quests, and collecting. The project is intended for local play, learning, research, and community collaboration, and can also run on a trusted LAN.
+Rig your rods, find a fishing spot, land a trophy and fill café orders. Progress stays on your own computer. Play solo or host a session for friends on a trusted LAN.
 
 [Download stable release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Try a preview release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Quick start](#quick-start) · [Community](#community) · [Documentation site](https://openfishercommunity.github.io/rf4_server_simulator/en/) · [Documentation](docs/README.md)
 
-> **Free, open source, and under active development.** The maintainers do not charge for the project, sell the server, bundles, or installation services, or accept payments, donations, or sponsorships. Be careful of anyone charging under the project name.
->
-> This is a server simulator and does not include the game client. The current compatibility target is **4.0.25034**.
+> Bring your own **RF4 4.0.25034** client. This free, open-source project does not distribute the game. The maintainers do not sell servers, bundles or installation services, or accept payments, donations or sponsorships.
+
+## Quick start
+
+| Goal | Where to start |
+| --- | --- |
+| Host on Windows | Get the [stable Windows bundle](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). It includes the [OFCL](https://github.com/OpenFisherCommunity/OFCL/blob/main/README.en.md) control center and player launcher. No Go installation or compilation is needed. |
+| Join a friend | Run `加入服务器.cmd` from the bundle in LAN mode. Use the host’s address, port and player account. Only the host needs to start a server. |
+| Keep vanilla and modded saves separate | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prepares the server and manages components, mods and saves in separate environments. |
+
+### Windows bundle
+
+1. Under Assets, download the file ending in `-windows-amd64.zip` and extract it completely. Skip the source archives. Follow `QuickStart.txt` for instructions specific to your version.
+2. On the host PC, run `Start-Server.cmd`. Wait for initialization and the [control center](http://127.0.0.1:9500/). To play on that PC too, follow step 4.
+3. The Windows bundle starts with `admin` / `admin123` for local setup. Create a player account for each person in the [admin panel](http://127.0.0.1:9500/admin/). Admin and player accounts are separate. **Before allowing LAN access, change the default admin password and change or disable the compatibility login in `config.yaml`.** [Account guide](docs/registration-and-accounts.md)
+4. Run `加入服务器.cmd`. On the host PC, use `127.0.0.1:443`. Select `rf4_x64.exe` if prompted and sign in with a player account. OFCL verifies the certificate and prepares the hosts file and game session. Windows may request permission. The `.cmd` shortcut works whether the launcher is called `join.exe` or `RF4 开源版启动器.exe`.
+
+**Stop the server and back up your files before upgrading.** Extract the new bundle into a fresh directory. Copy the entire old `data/` folder before the first launch and keep the new `server_data/`. Never merge two live save directories or manually remove `-wal` or `-shm` files. [Data and backups](docs/deploy.md#数据) · [Recovery guide](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
 
 ## What you can play today
 
@@ -29,22 +44,23 @@ The following is the main gameplay and functionality implemented on the current 
 
 For detailed mechanics, switches, and supported scope, see [Fishing mechanics](docs/gameplay.md), [Admin console](docs/admin-console.md), and the [Documentation index](docs/README.md).
 
-## Quick start
+## Recent changes on main
 
-### Windows: download and play
+Check the [preview release notes](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) for changes that have yet to reach a stable build.
 
-**You do not need to install Go or build the project yourself.**
+- **Finding fish.** The [in-game helper](docs/fish-query-water.md) uses water markers and verified catch locations to narrow down suggested areas. Hosts can edit schools, depth bands, preferred depths and fixed hotspots in the [ecology editor](docs/ecology-editor.md).
+- **Fights and gear.** Species have more distinct fight patterns, including pike head shakes and char holding deep. Rod blank wear factors into breakage. Hosts can enable instant workshop repairs.
+- **Accounts and administration.** Admins can link logins to existing saves, set timed bans and search for species and bait in multiple languages. Compatible OFCL versions restore each player’s chosen game region.
 
-The complete ZIP automatically embeds the newest OFCL tools for the matching release channel: `bin\launcher.exe`, `bin\RF4 开源版启动器.exe`, `bin\join-config-key.exe`, and a `bin\join.json` trusted by the local server. No separate client download or manual assembly is required.
+Some probabilities, ecology and economic rules are local approximations. Event quests are only partially supported. Other client versions remain unverified.
 
-1. Open [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) and download the Windows x64 ZIP ending in `windows-amd64.zip`. Extract it completely; do not choose `Source code`.
-2. Prepare the **4.0.25034** client and follow the package's `QuickStart.txt` for local certificate trust and hosts setup. See the [Windows release package guide](docs/deploy.md#使用-windows-发布包) for details.
-3. Double-click `Start-Server.cmd`, or run `bin\launcher.exe`. Open the [local control center](http://127.0.0.1:9500/) and wait for the game services to become ready. Local data is initialized on the first run.
-4. Save the path to `rf4_x64.exe` in the control center, then click **Start game**. The same control center provides access to the admin panel for characters and gameplay settings.
+## Community waters and mods
 
-To try recently merged features, choose a release marked **Pre-release** on the [all releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) page. Preview releases update faster and may include changes that have not received as much validation. Back up your save data and configuration before updating; see [Data and backups](docs/deploy.md#数据).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) provides the offline mod framework, authoring SDK and server overlay. The Windows bundle includes OFCL for launching the game. Independent waters additionally require **OFCM 0.9.0** support on both client and server. For a manual build, use the [pinned server revision](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
-### Docker or source development
+[RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) checks dependencies and conflicts before installing [community mods](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). Hosts can [assign extra fish to specific zones and equipment to shops](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md). Use trusted mods only in offline simulator environments.
+
+## Docker or source development
 
 From the repository root, start the server with Compose:
 
@@ -56,21 +72,12 @@ The Docker admin panel is available at `http://127.0.0.1:8080/`. Configure and s
 
 The repository-level `start-server.cmd` and `package-server.cmd` scripts are developer tools. They require Go **1.27.3+**, do not embed the OFCL launcher/join tools, and cannot replace the Windows bundle produced by Release/Preview. For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
 
-The former `一键启动服务端.cmd` and `一键打包服务端.cmd` scripts have been renamed to `start-server.cmd` and `package-server.cmd`.
-
-## Current progress
-
-- **Core loop working**: local login, maps and characters, tackle assembly, fishing settlement, progression and collections, trading and crafting, and the admin panel are connected. We continue to refine them through real play.
-- **Being refined**: the feel, values, and compatibility of different fishing styles and equipment combinations; coverage of events and other non-core systems; and long-session stability.
-- **Known boundaries**: some rules are local simulations and do not fully reproduce the original probabilities, ecology, economy, or every event. A protocol response alone does not mean the corresponding gameplay is complete. Other client versions have not been verified.
-
-See [release notes](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) for recent changes and [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) for problems and discussions. Reports of real gameplay, mechanism checks, and regression tests are welcome.
-
 ## Community
 
 | Channel | Entry |
 | --- | --- |
-| **Discord** | [Join OpenFisherCommunity](https://discord.gg/qaEQEG3TS) |
+| **Discord** | [Discord invite on the community profile](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#community) |
+| Gameplay discussions | [GitHub Discussions](https://github.com/OpenFisherCommunity/rf4_server_simulator/discussions) |
 | **QQ group 4** | `1134665746` |
 | **QQ group 5** | `1135201674` |
 | QQ group 1 | `379233540` (marked full in the release notes) |
@@ -104,7 +111,3 @@ If this project helps you, please consider giving it a Star or sharing it with p
 ## License and project scope
 
 Licensed under the [MIT License](LICENSE). This project is intended for local play, learning, research, and trusted-LAN collaboration. It is not intended to operate a private server or commercial service, and it does not provide the game client or unauthorized client assets. Follow applicable laws, game service terms, and the requirements of the relevant rights holders.
-
-## Mod manager
-
-We also have a draft-stage [mod manager](https://github.com/OpenFisherCommunity/OFCM) that is being improved continuously. Open-source contributors and mod authors are welcome to help improve it or build on top of it.

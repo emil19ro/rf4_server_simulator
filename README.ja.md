@@ -2,15 +2,30 @@
 
 [中文](README.md) · [English](README.en.md) · [Русский](README.ru.md) · [Français](README.fr.md)
 
-**OpenFisherCommunity が共同で維持している、オープンソースの釣りゲーム向けローカルサーバーシミュレーターです。**
+**[OpenFisherCommunity](https://github.com/OpenFisherCommunity) が開発する Russian Fishing 4（RF4）用のローカルサーバーシミュレーターです。**
 
-自分のパソコンの上で、ロッドの準備、エサの選択、キャスト、ファイトから、成長、クラフト、クエスト、コレクションまで、釣りの暮らしを体験できます。本プロジェクトはローカルでのプレイ、学習と研究、コミュニティでの共同作業を目的としており、信頼できる LAN 内での導入にも対応します。
+仕掛け作りから釣り場探し、大物とのファイト、カフェの注文まで楽しめます。進行状況は自分の PC に保存されます。ひとりで遊ぶことも、信頼できる LAN 内で友人と遊ぶこともできます。
 
 [正式版をダウンロード](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [プレビュー版を試す](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [クイックスタート](#クイックスタート) · [コミュニティ](#コミュニティ) · [ドキュメントセンター](docs/README.md)
 
-> **本プロジェクトは無料かつオープンソースで、現在も開発を続けています。** メンテナーは一切の料金を徴収しておらず、サーバー、まとめパック、インストール作業の販売も行いません。チャージ、寄付、スポンサーも受け付けません。プロジェクト名をかたる有料の行為にはご注意ください。
->
-> これはサーバーシミュレーターであり、ゲーム本体は含まれません。現在の対応クライアントは **4.0.25034** です。
+> **RF4 4.0.25034** のクライアントはご自身でご用意ください。ゲーム本体は含まれません。プロジェクトは無料のオープンソースです。運営チームはサーバーやセット商品の販売、有料の導入代行を行わず、課金、寄付、スポンサーも受け付けていません。
+
+## クイックスタート
+
+| やりたいこと | 始め方 |
+| --- | --- |
+| Windows でサーバーを立てる | [安定版の完全パッケージ](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)をダウンロードします。[OFCL](https://github.com/OpenFisherCommunity/OFCL) のコントロールセンターとプレイヤー用ランチャーが同梱されており、Go のインストールやビルドは不要です。 |
+| 友人のゲームに参加する | `加入服务器.cmd` を実行し、LAN モードでホストから受け取ったアドレス、ポート、プレイヤーアカウントを入力します。参加者はサーバーを起動する必要がありません。 |
+| Mod の有無でセーブデータを分ける | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) を使うと、サーバーの準備から各環境のコンポーネント、Mod、セーブデータの管理まで行えます。 |
+
+### Windows 完全パッケージ
+
+1. Assets から末尾が `-windows-amd64.zip` のファイルを選び、すべて展開します。ソースコードのアーカイブは開発用です。各バージョンの手順は同梱の `快速开始.txt` をご覧ください。
+2. ホストの PC で `启动服务器.cmd` を実行し、初期化が終わって[コントロールセンター](http://127.0.0.1:9500/)が開くまで待ちます。同じ PC でプレイする場合は手順 4 も行います。
+3. Windows 完全パッケージの初期設定では `admin` / `admin123` を使います。[管理画面](http://127.0.0.1:9500/admin/)でプレイヤーごとにアカウントを作成します。管理者用とゲーム用のアカウントは別です。**LAN に公開する前に管理者の初期パスワードを変更し、`config.yaml` の互換用アカウントも変更または無効化してください。** [アカウントの管理](docs/registration-and-accounts.md)
+4. `加入服务器.cmd` を実行します。ホストと同じ PC では `127.0.0.1:443` を指定します。必要に応じて `rf4_x64.exe` を選択し、プレイヤーアカウントでログインします。OFCL が証明書を検証し、hosts とゲームセッションを準備します。Windows が権限の確認を求める場合があります。旧版の `join.exe` と新版の `RF4 开源版启动器.exe` は同じ `.cmd` から起動できます。
+
+**更新前にサーバーを停止し、バックアップを取ってください。** 新版を空のフォルダーに展開し、初回起動前に旧版の `data/` を丸ごとコピーします。`server_data/` は新版のものを使います。使用済みのセーブフォルダー同士を統合したり、`-wal` や `-shm` を手動で削除したりしないでください。[バックアップ](docs/deploy.md#数据) · [復元手順](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
 
 ## 現在すぐに遊べる内容
 
@@ -29,23 +44,23 @@
 
 具体的な仕様、切り替え、適用範囲については、[釣りの仕様](docs/gameplay.md)、[管理コンソール](docs/admin-console.md)、[ドキュメントセンター](docs/README.md) を参照してください。
 
-## クイックスタート
+## main ブランチの最近の変更
 
-### Windows：ダウンロードしてすぐ遊べる
+安定版にまだ含まれていない機能は[プレビュー版のリリース情報](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)で確認できます。
 
-**Go をインストールする必要はなく、自分でビルドする必要もありません。**
+- **釣り場探し** · [魚種検索アシスタント](docs/fish-query-water.md)が水域データと釣果の記録に残る有効な着水地点を使って候補を絞ります。[生態系エディター](docs/ecology-editor.md)では魚群、活動する水深帯、好みの水深、固定ホットスポットを調整できます。
+- **ファイトと釣具** · パイクの首振りやイワナ類が深場にとどまる動きなど、魚種ごとの違いが増えました。ロッドの破損判定にはブランクの摩耗が反映されます。管理者は工房の即時修理も有効にできます。
+- **アカウント管理** · 既存のセーブデータへのログイン情報の紐付け、期限付きの利用停止、魚種や餌の多言語検索に対応しました。対応版の OFCL では、プレイヤーが選んだゲーム地域をログイン時に復元できます。
 
-完全版 ZIP には、対応チャネルの最新 OFCL ツール（`bin\launcher.exe`、`bin\RF4 开源版启动器.exe`、`bin\join-config-key.exe`）と、ローカルサーバーを信頼する `bin\join.json` が自動的に含まれます。別途クライアントをダウンロードしたり手動で結合したりする必要はありません。
+一部の確率、生態系、経済の仕組みはローカルでの近似です。イベントクエストは一部のみ対応しています。他のクライアントバージョンは未検証です。
 
-1. [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) を開き、名前が `windows-amd64.zip` で終わる配布パッケージをダウンロードして、完全に展開します。`Source code` は選ばないでください。
-2. **4.0.25034** のクライアントを用意します。展開後の `快速开始.txt` が、そのパッケージで最初に行う操作の唯一の手順です。この README は入口の選択だけを説明します。
-3. `启动服务器.cmd`（`bin\launcher.exe` と同じ）をダブルクリックし、[ローカルコントロールセンター](http://127.0.0.1:9500/) が準備できるまで待ちます。この入口はサービスと管理画面だけを起動し、ゲームへのログインは行いません。
-4. `加入服务器.cmd`（`bin\RF4 开源版启动器.exe` と同じ）をダブルクリックします。ローカルプレイでは `127.0.0.1:443` を使用します。管理画面「プレイヤーアカウント」で作成したアカウントを優先してください。アカウントが見つからない場合に限り、互換アカウント `gateway.login_account` / `login_password`（テンプレート既定 `player` / `player123`）が引き続き使えます。LAN に公開する前に必ず変更してください。LAN の場合はホストから案内されたアドレスを入力します。ログインツールが証明書、hosts、ゲームセッションを準備してクライアントを起動します。Windows の UAC が出たら許可し、クライアントが自動検出されない場合は `rf4_x64.exe` を選択してください。
-5. キャラクターやゲーム設定を管理する場合は、コントロールセンターの `http://127.0.0.1:9500/admin/` を開きます。Windows 完全版の既定管理者は `admin` / `admin123` です。
+## コミュニティの水域と Mod
 
-最近マージされた機能を試したい場合は、[すべてのリリース](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) で **Pre-release** と表示されたプレビューを選んでください。プレビュー版は更新が速い反面、十分な検証が済んでいない変更を含むことがあります。更新の前にセーブデータと設定をバックアップしてください。詳細は[データとバックアップ](docs/deploy.md#数据)を参照してください。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) はオフライン用の Mod フレームワーク、開発者向け SDK、サーバー用のパッチを提供します。Windows 完全パッケージには起動用の OFCL が含まれます。独自の水域で遊ぶには、クライアントとサーバーの両方で **OFCM 0.9.0** に対応する必要があります。手動でビルドする際は[指定のサーバーリビジョン](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)を使ってください。
 
-### Docker またはソースコード開発
+[RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) では[コミュニティ Mod](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods) の依存関係と競合をインストール前に確認できます。ホストは[配置管理画面](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)で追加魚種の釣り場や釣具を販売する店舗を選べます。信頼できる Mod をオフラインのシミュレーター環境でのみ使用してください。
+
+## Docker またはソースコード開発
 
 リポジトリのルートで、Compose を使ってサーバーを起動します：
 
@@ -57,21 +72,12 @@ Docker モードの管理画面は `http://127.0.0.1:8080/` で、クライア�
 
 リポジトリ直下の `start-server.cmd` と `package-server.cmd` は開発者向けです。Go **1.27.3+** が必要で、OFCL launcher/join は含まれず、Release/Preview が生成する Windows 完全版の代わりにはなりません。自分でビルドし、設定して手動で起動する場合は、[デプロイガイド](docs/deploy.md) を参照してください。
 
-旧 `一键启动服务端.cmd` と `一键打包服务端.cmd` は、それぞれ `start-server.cmd` と `package-server.cmd` に改名されました。
-
-## 現在の進捗
-
-- **一通りつながった部分**：ローカルログイン、マップとキャラクター、タックルの組み立て、釣りの精算、成長とコレクション、取引とクラフト、管理画面までがつながっており、実際のプレイを通じて細部を継続的に補完しています。
-- **継続的に改善中**：釣り方や装備の組み合わせごとの手触り、数値、互換性、イベントなど非コアシステムの対応範囲、長時間プレイ時の安定性。
-- **残る制約**：一部のルールはローカルシミュレーションであり、オリジナルの確率、生態、経済、すべてのイベントを完全には再現していません。プロトコルの応答があることは、対応する遊びが完全に実装済みであることを意味しません。他のクライアントバージョンは未検証です。
-
-最新の変更は [リリースノート](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) を、問題と議論は [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues) を参照してください。実際に遊んだ感想のフィードバックや、仕様の確認、テストの追加へのご協力を歓迎します。
-
 ## コミュニティ
 
 | チャンネル | 入口 |
 | --- | --- |
-| **Discord** | [OpenFisherCommunity に参加](https://discord.gg/qaEQEG3TS) |
+| **Discord** | [コミュニティページの Discord 招待リンク](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#community) |
+| ゲームプレイの相談 | [GitHub Discussions](https://github.com/OpenFisherCommunity/rf4_server_simulator/discussions) |
 | **QQ 交流グループ 4** | `1134665746` |
 | **QQ 交流グループ 5** | `1135201674` |
 | QQ 交流グループ 1 | `379233540`（リリースで満員と記載） |
@@ -105,7 +111,3 @@ Pull Request による開発への参加、ドキュメントの改善、リグ�
 ## ライセンスとプロジェクトの位置づけ
 
 [MIT ライセンス](LICENSE) を採用しています。本プロジェクトはローカルでのプレイ、学習と研究、信頼できる LAN 内での交流を目的とし、私設サーバーの運営や商業サービスを目的としていません。ゲーム本体や無断のクライアント資産は提供しません。適用される法令、ゲームの利用規約、権利者の要請を守ってください。
-
-## Mod マネージャー
-
-現在、草稿段階の [Mod マネージャー](https://github.com/OpenFisherCommunity/OFCM) も進めています。継続的に改善中です。オープンソースのコントリビューターや Mod 作者の皆さんによる改善や、これを土台にした機能開発を歓迎します。

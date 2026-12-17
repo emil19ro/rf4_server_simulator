@@ -2,15 +2,30 @@
 
 [English](README.en.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [Français](README.fr.md)
 
-**由 OpenFisherCommunity 共同维护的开源钓鱼游戏本地服务端模拟器。**
+**[OpenFisherCommunity](https://github.com/OpenFisherCommunity) 维护的俄罗斯钓鱼 4（RF4）本地服务端模拟器。**
 
-在自己的电脑上，体验从配竿、选饵、抛投和搏鱼，到成长、制作、任务与收藏的钓鱼生活。项目面向本地游玩、学习研究与社区协作，也支持在可信局域网中部署。
+从选饵配竿、抛投搏鱼到交咖啡厅订单、做资格任务、收集奖杯，进度保存在自己的电脑上。你可以单人游玩，也可以在可信局域网里和朋友共用一套服务端。
 
 [下载正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [在线文档](https://openfishercommunity.github.io/rf4_server_simulator/) · [文档中心](docs/README.md)
 
-> **项目免费、开源，持续开发中。** 维护者未收取任何费用，不售卖服务端、整合包或安装服务，也不会开放充值、捐款或赞助。请勿相信冒用项目名义的收费行为。
->
-> 这是服务端模拟器，不包含游戏本体；当前适配客户端 **4.0.25034**。
+> 请自备 **RF4 4.0.25034** 客户端。项目免费开源，不提供游戏本体。维护者不售卖服务端、整合包或安装服务，也不接受充值、捐款或赞助。
+
+## 快速开始
+
+| 我想做什么 | 选择哪个入口 |
+| --- | --- |
+| 在 Windows 上开一套服务 | [下载正式版完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，已含 [OFCL](https://github.com/OpenFisherCommunity/OFCL) 控制中心和玩家启动器，无需另装 Go 或自行编译。 |
+| 加入朋友的游戏 | 用完整包里的 `加入服务器.cmd`，选择局域网模式，填写服主提供的地址、端口和玩家账号。加入者不用启动本地服务。 |
+| 分开管理纯净版和 Mod 版 | 用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) 建立独立环境，管理组件、搭配和存档。Hub 可以代为准备服务端。 |
+
+### Windows 完整包
+
+1. 在发布页的 Assets 中下载以 `-windows-amd64.zip` 结尾的文件，完整解压。`Source code` 是源码。具体步骤以随包的 `QuickStart.txt` 为准。
+2. 服主双击 `Start-Server.cmd`，等待首次初始化和[控制中心](http://127.0.0.1:9500/)就绪。这个入口负责管理服务。要在同一台电脑上玩，还需执行第 4 步。
+3. 完整包的默认管理员为 `admin` / `admin123`，仅供本机首次设置。从[管理后台](http://127.0.0.1:9500/admin/)的「玩家账号」给每位玩家建号。管理账号和游戏账号分开使用。**开放到局域网之前，请修改默认管理员密码，并更改或停用 `config.yaml` 中的兼容登录账号。** [账号说明](docs/registration-and-accounts.md)
+4. 玩家双击 `加入服务器.cmd`。本机填 `127.0.0.1:443`，首次按提示选择 `rf4_x64.exe`，用玩家账号登录。OFCL 会校验证书并准备 hosts 和游戏会话，Windows 可能请求授权。旧包的 `join.exe` 在新版中名为 `RF4 开源版启动器.exe`，使用 `.cmd` 入口即可。
+
+**升级前先停服并备份。** 把新版解压到新目录，在首次启动前复制旧版完整的 `data/`，保留新版自带的 `server_data/`。不要合并两个已运行过的存档目录，也不要手动删除 `-wal` 和 `-shm` 文件。[数据与备份](docs/deploy.md#数据) · [升级与恢复](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
 
 ## 现在可以玩什么
 
@@ -18,33 +33,34 @@
 
 | 方向 | 已实现的玩法与功能 |
 | --- | --- |
-| **钓鱼与探索** | 浮钓、底钓、路亚、海钓相关链路；地图旅行、租船、多竿与多钩钓组；抛投、咬钩、刺鱼、搏鱼、入护和放生。 |
+| **钓鱼与探索** | 浮钓、底钓、路亚和海钓，跨图旅行、租船、多竿与多钩钓组。从抛投、咬钩到刺鱼搏鱼，起鱼后可入护或放生。 |
 | **找鱼与诱鱼** | 鱼饵偏好、天气与昼夜鱼口、水层及落点环境、鱼群分布、窝料与 PVA、大鱼狩猎、海图声呐鱼群。部分规则需在后台开启或调整。 |
-| **钓具与制作** | 钓组装拆、拟饵换钩、自制引线与窝料、配方模板保存；装备载荷、耐久与搏鱼磨损，以及工坊诊断和修理。 |
+| **钓具与制作** | 钓组装拆、拟饵换钩、自制引线与窝料、配方模板保存。装备载荷、耐久与搏鱼磨损，以及工坊诊断和修理。 |
 | **成长与挑战** | 等级经验、技能与装备加成、升级礼物、成就、资格任务与部分活动任务、欢乐时光。 |
-| **图鉴与收藏** | 渔获纪录、稀有鱼图鉴、水域奖杯、鱼种里程碑奖座；卡片掉落、卡册收集、售卡与塑封奖励。 |
+| **图鉴与收藏** | 渔获纪录、稀有鱼图鉴、水域奖杯、鱼种里程碑奖座。卡片掉落、卡册收集、售卡与塑封奖励。 |
 | **日常与交易** | 商店购买和退货、鱼市卖鱼、咖啡厅订单、食物饮品与状态恢复、篝火、制作加工、邮件附件、房屋仓储与战利品箱。 |
-| **游戏内助手** | 通过「查鱼助手」查询鱼种、鱼饵和区域建议；通过「钓具助手」选择满红不爆保护或耐力播报。 |
-| **本地管理** | 启动器统一启停服务、查看日志和启动游戏；Web 后台管理角色、背包、技能、商店、鱼口、饵料规则与邮件。 |
+| **游戏内助手** | 通过「查鱼助手」查询鱼种、鱼饵和区域建议。通过「钓具助手」选择满红不爆保护或耐力播报。 |
+| **本地管理** | 启动器统一启停服务、查看日志和启动游戏。Web 后台管理角色、背包、技能、商店、鱼口、饵料规则与邮件。 |
 
 想了解具体机制、开关和适用范围，可以继续阅读[钓鱼机制](docs/gameplay.md)、[管理控制台](docs/admin-console.md)和[文档中心](docs/README.md)。
 
-## 快速开始
+## 近期更新
 
-### Windows：下载即玩
+以下变化已合入 `main`。要体验尚未进入正式版的功能，请核对[预览版发布记录](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中的提交和版本。
 
-**不需要安装 Go，也不需要自行编译。**
+- **查鱼与生态编辑** · [查鱼助手](docs/fish-query-water.md)会结合水域标记和有效渔获落点筛选推荐区域。服主可用[生态编辑器](docs/ecology-editor.md)按水域设置鱼群、深度带、偏好水深与固定热点。
+- **搏鱼和钓具** · 不同鱼种的挣扎动作有了更多区别，例如狗鱼洗鳃和红点鲑打桩。竿坯磨损会影响断竿判定，工坊也可按后台设置即时完成维修。
+- **账号和管理** · 管理员可以为旧存档绑定登录账号、设置限时封禁，并用多种语言搜索鱼种和饵料。搭配支持的 OFCL 版本，玩家手动选择的游戏地区会随账号恢复。
 
-完整 zip 已自动嵌入对应通道的最新 OFCL 客户端工具，包括 `bin\launcher.exe`、`bin\RF4 开源版启动器.exe`、`bin\join-config-key.exe` 和与本机服务端匹配的 `bin\join.json`，不需要再单独下载或手工拼包。
+部分概率、生态和经济规则采用本地模拟，活动任务仍在补齐。其他客户端版本尚未验证。
 
-1. 前往 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，下载名称以 `windows-amd64.zip` 结尾的发布包，完整解压；不要选择 `Source code`。
-2. 准备 **4.0.25034** 客户端，按照包内的 `QuickStart.txt` 完成本机证书信任与 hosts 设置。详细步骤见[发布包与客户端接入指南](docs/deploy.md#使用-windows-发布包)。
-3. 双击 `Start-Server.cmd`，或运行 `bin\launcher.exe`。打开[本地控制中心](http://127.0.0.1:9500/)，等待游戏服务就绪；首次运行会自动初始化本地数据。
-4. 在控制中心保存 `rf4_x64.exe` 的路径，然后点击「启动游戏」。角色和玩法参数可在同一控制中心的管理后台中调整。
+## 社区地图与 Mod
 
-想体验最近合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择标记为 **Pre-release** 的 Preview。预览版更新更快，也可能包含尚待充分验证的改动。更新前请备份存档和配置，详见[数据与备份](docs/deploy.md#数据)。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) 提供离线 Mod 框架、作者 SDK 和服务端 Overlay。Windows 完整包内置的是 OFCL 启动工具。要玩独立水域，请为客户端和服务端配齐支持 **OFCM 0.9.0** 的组件。手动构建须使用 [Overlay 锁定的上游提交](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)。
 
-### Docker 或源码开发
+在 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) 里可以预览依赖和冲突，再安装[社区作品](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods)。额外鱼种和渔具安装后，服主可在 [Mod 投放管理中心](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)指定钓区和商店。只在离线模拟环境使用可信 Mod。
+
+## Docker 部署与源码开发
 
 在仓库根目录，使用 Compose 启动服务端：
 
@@ -52,25 +68,16 @@
 docker compose -f docker/compose.yaml up -d --build --wait
 ```
 
-Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配置和启动。平台要求、存档与接入步骤见 [Docker Compose 指南](docker/README.md)；另有 [Docker 单容器方案](DOCKER.md)，两种方案任选其一。
+Docker 模式的管理后台地址为 `http://127.0.0.1:8080/`，客户端需另行配置和启动。平台要求、存档与接入步骤见 [Docker Compose 指南](docker/README.md)。另有 [Docker 单容器方案](DOCKER.md)，两种方案任选其一。
 
 仓库根目录的 `start-server.cmd` 和 `package-server.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 OFCL launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
-
-原来的 `一键启动服务端.cmd` 和 `一键打包服务端.cmd` 已分别更名为 `start-server.cmd` 和 `package-server.cmd`。
-
-## 当前进展
-
-- **已经打通**：本地登录、地图与角色、钓具装配、钓鱼结算、成长收藏、交易制作及管理后台，正在围绕实际游玩持续补齐细节。
-- **持续完善**：不同钓法和装备组合的手感、数值与兼容性，活动及其他非核心系统的覆盖，以及长时间游玩的稳定性。
-- **仍有边界**：部分规则采用本地模拟，未完整复刻原版的概率、生态、经济与全部活动；有协议响应也不代表对应玩法已经完整实现。其他客户端版本尚未验证。
-
-最新变化见 [Release 发布说明](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)，问题与讨论见 [Issues](https://github.com/OpenFisherCommunity/rf4_server_simulator/issues)。欢迎反馈实际游玩体验，也欢迎帮助核对机制和补充测试。
 
 ## 交流社区
 
 | 渠道 | 入口 |
 | --- | --- |
-| **Discord** | [加入 OpenFisherCommunity](https://discord.gg/qaEQEG3TS) |
+| **Discord** | [组织主页上的 Discord 邀请](https://github.com/OpenFisherCommunity/.github/blob/main/profile/README.md#交流与贡献) |
+| 玩法讨论 | [GitHub Discussions](https://github.com/OpenFisherCommunity/rf4_server_simulator/discussions) |
 | **QQ 交流群 4** | `1134665746` |
 | **QQ 交流群 5** | `1135201674` |
 | QQ 交流群 1 | `379233540`（Release 标注已满） |
@@ -80,7 +87,7 @@ Docker 模式的管理后台为 `http://127.0.0.1:8080/`，客户端需另行配
 
 QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说明发布版本、客户端版本、复现步骤，并附上已移除账号、token 和个人路径的日志或截图。
 
-欢迎通过 Pull Request 参与开发、完善文档或补充回归测试。提交前请阅读[贡献指南](CONTRIBUTING.md)；开发入口与仓库约定见 [CLAUDE.md](CLAUDE.md)。感谢每一位贡献代码、参与测试、提交问题与帮助验证修复的朋友。
+欢迎通过 Pull Request 参与开发、完善文档或补充回归测试。提交前请阅读[贡献指南](CONTRIBUTING.md)。开发入口与仓库约定见 [CLAUDE.md](CLAUDE.md)。感谢每一位贡献代码、参与测试、提交问题与帮助验证修复的朋友。
 
 ## 文档导航
 
@@ -103,8 +110,4 @@ QQ 群信息沿用项目 Release 公布的交流群。反馈问题时，请说�
 
 ## 许可与项目定位
 
-采用 [MIT 许可证](LICENSE)。本项目用于本地游玩、学习研究与可信局域网交流，不以私服运营或商业服务为目标；不提供游戏本体或未经授权的客户端资源。请遵守适用的法律法规、游戏服务条款及相关权利人的要求。
-
-## Mod 管理器
-
-我们目前还有一个处于草稿阶段的 [Mod 管理器](https://github.com/OpenFisherCommunity/OFCM)，正在持续完善。欢迎开源贡献者和 Mod 作者帮助改进，或基于此开发任何功能。
+采用 [MIT 许可证](LICENSE)。本项目用于本地游玩、学习研究与可信局域网交流，不以私服运营或商业服务为目标。不提供游戏本体或未经授权的客户端资源。请遵守适用的法律法规、游戏服务条款及相关权利人的要求。
