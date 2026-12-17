@@ -1,13 +1,16 @@
 package store
 
-import "testing"
+import (
+	"io/fs"
+	"testing"
+)
 
 func TestBaitConsumptionMigrationKeepsHistoryAndDeduplicates(t *testing.T) {
 	db := openCatchHistoryDBAtVersion(t, 24)
 	if _, err := db.SQL.Exec(`INSERT INTO txn(uid,ts,kind,guid,note) VALUES(1,1,'old','same','历史流水'),(1,2,'old','same','重复历史流水')`); err != nil {
 		t.Fatal(err)
 	}
-	body, err := migrationsFS.ReadFile("migrations/00028_bait_consumption.sql")
+	body, err := fs.ReadFile(migrationsFS, "migrations/00028_bait_consumption.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

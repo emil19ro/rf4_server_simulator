@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -72,11 +74,16 @@ func (d *DB) FishPaintPresetWeight(ctx context.Context, loc, fishKey string) (in
 	return 0, false
 }
 
-// fishPresetWeightValue 把任意来源权重收敛到生态编辑器整数上限。
+// fishPresetWeightValue 把任意来源权重收敛到生态编辑器整数范围 [1,100]。
+// 正权重即使小于 0.5 也必须落到 1：返回 0 会让调用方跳过同步，
+// 判鱼侧继续用旧生态权重覆盖新覆盖值。非正数仍返回 0 表示缺权重。
 func fishPresetWeightValue(w float64) int {
+	if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
+		return 0
+	}
 	v := int(math.Round(w))
 	if v < 1 {
-		return 0
+		return 1
 	}
 	if v > paint.PaintWeightCap {
 		return paint.PaintWeightCap
@@ -237,6 +244,14 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 		return err
 	}
 	defer tx.Rollback()
+	// 只在本条生态配置已存在且基础权重真的变化时，才把权重写回人工覆盖表。
+	// 改颜色/固定点等非权重字段不应把覆盖表里 150、0 等原始值改写成夹取后的整数。
+	var oldWeight sql.NullInt64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, p.Loc, p.FishKey).Scan(&oldWeight); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	weightChanged := !oldWeight.Valid || int(oldWeight.Int64) != p.Weight
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO fish_paint(loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,zone_fixed_points_json,zone_depth_bands_json,zone_pref_depth,zone_shared_points_json)
 		 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -253,19 +268,22 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 		p.FixedPointsJSON(), p.DepthBandsJSON(), p.PrefDepth, p.SharedPointsJSON()); err != nil {
 		return err
 	}
-	// 生态编辑器改基础权重即改服务器人工覆盖权重；只更新权重，不碰 enabled，
-	// 避免把鱼种页里显式关闭的鱼重新打开。
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
-		VALUES(?,?,?,1,?,?)
-		ON CONFLICT(loc,fish_key) DO UPDATE SET
-			weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
-		 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
-		p.Loc, p.FishKey, float64(p.Weight), now, who); err != nil {
-		return err
-	}
-	if err := d.refreshAutoFishActiveBoostTx(ctx, tx, p.Loc, p.FishKey, float64(p.Weight)); err != nil {
-		return err
+	if weightChanged {
+		// 生态编辑器改基础权重即改服务器人工覆盖权重；只更新权重，不碰 enabled，
+		// 避免把鱼种页里显式关闭的鱼重新打开。
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+			VALUES(?,?,?,1,?,?)
+			ON CONFLICT(loc,fish_key) DO UPDATE SET
+				weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
+			 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
+			p.Loc, p.FishKey, float64(p.Weight), now, who); err != nil {
+			return err
+		}
+		// 权重变了，判鱼侧派生配置要在同一事务内跟随；手设行由刷新函数自行保留。
+		if err := d.refreshAutoFishActiveBoostTx(ctx, tx, p.Loc, p.FishKey, float64(p.Weight)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -310,11 +328,12 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 	type extraCols struct {
 		fixed, bands, shared string
 		pref                 float64
+		weight               int
 	}
 	old := map[string]extraCols{}
 	oldRows, err := tx.QueryContext(ctx,
 		`SELECT fish_key, COALESCE(zone_fixed_points_json,'[]'), COALESCE(zone_depth_bands_json,'[]'),
-		        zone_pref_depth, COALESCE(zone_shared_points_json,'[]')
+		        zone_pref_depth, COALESCE(zone_shared_points_json,'[]'), weight
 		   FROM fish_paint WHERE loc=?`, loc)
 	if err != nil {
 		return err
@@ -322,7 +341,7 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 	for oldRows.Next() {
 		var key string
 		var e extraCols
-		if err := oldRows.Scan(&key, &e.fixed, &e.bands, &e.pref, &e.shared); err != nil {
+		if err := oldRows.Scan(&key, &e.fixed, &e.bands, &e.pref, &e.shared, &e.weight); err != nil {
 			_ = oldRows.Close()
 			return err
 		}
@@ -375,14 +394,18 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 			fixed, bands, pref, shared); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
-			VALUES(?,?,?,1,?,?)
-			ON CONFLICT(loc,fish_key) DO UPDATE SET
-				weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
-			 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
-			loc, p.FishKey, float64(p.Weight), now, who); err != nil {
-			return err
+		// 与单条保存同口径：只有旧生态行存在且权重真的变化才写回；整图导入里
+		// 颜色/固定点变化不应改写人工覆盖权重，更不能把 150、0 夹成 100/1。
+		if e, ok := old[p.FishKey]; !ok || e.weight != p.Weight {
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+				VALUES(?,?,?,1,?,?)
+				ON CONFLICT(loc,fish_key) DO UPDATE SET
+					weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
+				 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
+				loc, p.FishKey, float64(p.Weight), now, who); err != nil {
+				return err
+			}
 		}
 	}
 	for fishKey, boost := range boosts {

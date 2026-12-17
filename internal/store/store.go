@@ -24,7 +24,10 @@ import (
 )
 
 //go:embed migrations/*.sql
-var migrationsFS embed.FS
+var embeddedMigrationsFS embed.FS
+
+// migrationsFS 是可替换的迁移源：生产走内嵌文件，测试可注入故障迁移验证整体回滚。
+var migrationsFS fs.FS = embeddedMigrationsFS
 
 // 启动重算脚本不是迁移：放 assets 下避免被 Migrate 当一次性迁移执行并在
 // schema_migrations 里留记录；已应用的 00105 保持原样。
@@ -225,7 +228,7 @@ func (d *DB) runMigrationTx(ctx context.Context, conn *sql.Conn) error {
 		}
 		if name == "migrations/00124_verify_catch_points.sql" {
 			// 复用已发布的原始渔获，不能拿玩家库中可能已拖动过的点作基准。
-			seed, err := migrationsFS.ReadFile("migrations/00117_fish_paint_seed.sql")
+			seed, err := fs.ReadFile(migrationsFS, "migrations/00117_fish_paint_seed.sql")
 			if err != nil {
 				return err
 			}

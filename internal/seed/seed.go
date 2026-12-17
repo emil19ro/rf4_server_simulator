@@ -111,6 +111,12 @@ func Ensure(ctx context.Context, cfg *config.Config, staticPath, adminUser, admi
 		}
 	}
 
+	// 地理权重必须在静态名册就绪后初始化：迁移阶段 loc_wiki_fish 可能是空表。
+	// 该方法幂等，老库升级与空库首次 seed 都会在这里补齐同一份覆盖权重。
+	if err := db.EnsureGeoFishWeights(ctx); err != nil {
+		return nil, fmt.Errorf("地理鱼权重初始化失败: %w", err)
+	}
+
 	if _, err := db.EnsureProfile(ctx, cfg.Game.DefaultUserid); err != nil && !errors.Is(err, store.ErrPlayerDeleted) {
 		return nil, fmt.Errorf("默认档案创建失败: %w", err)
 	}

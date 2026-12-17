@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"testing"
 )
 
@@ -286,7 +287,7 @@ func TestCafeLegacyPricingNumberDoesNotSkipReelMigrations(t *testing.T) {
 			if _, err := db.SQL.Exec(`INSERT INTO cafe_order(order_id,scene,level_key,batch_start,period_seconds,ordinal,species,min_weight_g,quantity,reward_cents,expires_at) VALUES('abc','cafe1','level_001_lake',0,1000,0,'ruffe',100,1,1234,1000)`); err != nil {
 				t.Fatal(err)
 			}
-			body, err := migrationsFS.ReadFile("migrations/00030_cafe_pricing_version.sql")
+			body, err := fs.ReadFile(migrationsFS, "migrations/00030_cafe_pricing_version.sql")
 			if err != nil {
 				t.Fatal(err)
 			}

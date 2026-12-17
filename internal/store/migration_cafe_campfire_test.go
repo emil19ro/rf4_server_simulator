@@ -1,6 +1,7 @@
 package store
 
 import (
+	"io/fs"
 	"path/filepath"
 	"testing"
 )
@@ -60,7 +61,7 @@ func TestCafe29UpgradePreservesSaveAndCampfireMigrationRollsBack(t *testing.T) {
         INSERT INTO cafe_order_completion VALUES(1,'legacy29',1234,'[]',100)`); err != nil {
 		t.Fatal(err)
 	}
-	pricing, err := migrationsFS.ReadFile("migrations/00030_cafe_pricing_version.sql")
+	pricing, err := fs.ReadFile(migrationsFS, "migrations/00030_cafe_pricing_version.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

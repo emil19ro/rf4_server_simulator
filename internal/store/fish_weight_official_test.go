@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"io/fs"
 	"testing"
 )
 
@@ -258,7 +259,7 @@ func TestFishWeightOverrideMigrationIsRepeatable(t *testing.T) {
 		return out
 	}
 	before := snapshot()
-	body, err := migrationsFS.ReadFile("migrations/00131_geo_fish_weight_override.sql")
+	body, err := fs.ReadFile(migrationsFS, "migrations/00131_geo_fish_weight_override.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

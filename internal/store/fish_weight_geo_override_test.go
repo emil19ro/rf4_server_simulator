@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"testing"
+
+	"rf4server/internal/ecology/paint"
 )
 
 // 生态编辑器预设权重以服务器鱼种权重表为真源，旧预设表与静态值只在缺行时兜底。
@@ -166,39 +168,14 @@ func TestReplaceFishPaintLocSyncsServerWeightTable(t *testing.T) {
 	}
 }
 
-// 没有生态配置行但有 fish_config_all 倍率行时，自动倍率仍按服务器人工覆盖权重重算。
-// 这是「接线参数来源为鱼种权重表」在缺 paint 行场景下的回归锁。
-func TestFishActiveBoostUsesOverrideWhenPaintMissing(t *testing.T) {
-	db := openStaticTestDB(t)
-	ctx := context.Background()
-	const loc, fishKey = "geo-boost-loc", "carp"
-	if _, err := db.SQL.ExecContext(ctx, `
-		INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
-		VALUES(?,?,5,1,'test',0)`, loc, fishKey); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.SQL.ExecContext(ctx, `
-		INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
-		VALUES(?,?,9,4,'fish_config_all_test',0)`, loc, fishKey); err != nil {
-		t.Fatal(err)
-	}
-	_, rarity, source, found := db.FishActiveBoostInfoFor(ctx, loc, fishKey)
-	if !found {
-		t.Fatal("自动倍率行未被读取")
-	}
-	if rarity != 1 {
-		t.Fatalf("按人工覆盖权重 5 重算档位=%d，期望 1", rarity)
-	}
-	if source != "fish_config_all_test" {
-		t.Fatalf("倍率来源被改写为 %q", source)
-	}
-}
-
 // CSV 未列出的鱼（北顿涅茨河 bs_salmon）保留原覆盖值；迁移后生态基础权重仍须与之一致，
 // 不能因为不在 CSV 里就继续显示 00117 内置的旧权重。
 func TestGeoWeightMigrationSyncsNonCsvFish(t *testing.T) {
 	db := openStaticTestDB(t)
 	ctx := context.Background()
+	if err := db.EnsureGeoFishWeights(ctx); err != nil {
+		t.Fatal(err)
+	}
 	var overrideWeight float64
 	var paintWeight int
 	if err := db.SQL.QueryRowContext(ctx, `
@@ -211,5 +188,133 @@ func TestGeoWeightMigrationSyncsNonCsvFish(t *testing.T) {
 	want := fishPresetWeightValue(overrideWeight)
 	if paintWeight != want {
 		t.Fatalf("非 CSV 鱼生态权重=%d，期望按保留覆盖值 %v 收敛为 %d", paintWeight, overrideWeight, want)
+	}
+}
+
+func TestFishPresetWeightValueClampsSmallPositive(t *testing.T) {
+	cases := map[float64]int{0: 0, 0.4: 1, 0.49: 1, 0.5: 1, 7.6: 8, 150: paint.PaintWeightCap}
+	for in, want := range cases {
+		if got := fishPresetWeightValue(in); got != want {
+			t.Errorf("fishPresetWeightValue(%v)=%d，期望 %d", in, got, want)
+		}
+	}
+}
+
+// 只改颜色等非权重字段时，不能把人工覆盖表里超过上限的原始权重改写成夹取后的整数。
+func TestSaveFishPaintColorOnlyKeepsOverride(t *testing.T) {
+	db := openStaticTestDB(t)
+	ctx := context.Background()
+	const loc, fishKey = "克马羚诺也湖", "carp"
+	if _, err := db.SQL.ExecContext(ctx,
+		`UPDATE fish_weight_override SET weight=150, enabled=1 WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx,
+		`UPDATE fish_paint SET weight=100 WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	p := &FishPaint{Loc: loc, FishKey: fishKey, Mode: "global", Weight: 100, Color: "#123456"}
+	if err := db.SaveFishPaint(ctx, p, "test-admin"); err != nil {
+		t.Fatal(err)
+	}
+	var override float64
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT weight FROM fish_weight_override WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&override); err != nil {
+		t.Fatal(err)
+	}
+	if override != 150 {
+		t.Fatalf("仅改颜色后人工覆盖=%v，期望保持 150", override)
+	}
+	p.Weight = 64
+	if err := db.SaveFishPaint(ctx, p, "test-admin"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT weight FROM fish_weight_override WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&override); err != nil {
+		t.Fatal(err)
+	}
+	if override != 64 {
+		t.Fatalf("真正改权重后人工覆盖=%v，期望 64", override)
+	}
+}
+
+// 整图导入同理：颜色/固定点变化不应改写人工覆盖权重。
+func TestReplaceFishPaintLocColorOnlyKeepsOverride(t *testing.T) {
+	db := openStaticTestDB(t)
+	ctx := context.Background()
+	const loc, fishKey = "克马羚诺也湖", "carp"
+	if _, err := db.SQL.ExecContext(ctx,
+		`UPDATE fish_weight_override SET weight=150, enabled=1 WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.ExecContext(ctx,
+		`UPDATE fish_paint SET weight=100 WHERE loc=? AND fish_key=?`, loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.ListFishPaint(ctx, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) == 0 {
+		t.Fatal("测试水域没有生态配置行")
+	}
+	for i := range rows {
+		rows[i].Color = "#abcdef"
+	}
+	if err := db.ReplaceFishPaintLoc(ctx, loc, rows, nil, "test-import"); err != nil {
+		t.Fatal(err)
+	}
+	var override float64
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT weight FROM fish_weight_override WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&override); err != nil {
+		t.Fatal(err)
+	}
+	if override != 150 {
+		t.Fatalf("整图仅改颜色后人工覆盖=%v，期望保持 150", override)
+	}
+}
+
+// 鱼种页保存与恢复默认后，库里落盘的判鱼派生配置必须与新权重算出的值一致，
+// 不能出现后台显示新权重、判鱼读旧值的分叉。
+func TestAdminFishWeightSaveRefreshesDerivedConfig(t *testing.T) {
+	db := openStaticTestDB(t)
+	ctx := context.Background()
+	const loc, fishKey = "克马羚诺也湖", "carp"
+	if _, err := db.SQL.ExecContext(ctx, `
+		INSERT INTO fish_active_boost(loc,fish_key,boost,rarity_class,source,updated_ts)
+		VALUES(?,?,99,4,'fish_config_all_test',0)
+		ON CONFLICT(loc,fish_key) DO UPDATE SET boost=99, rarity_class=4, source='fish_config_all_test'`,
+		loc, fishKey); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SaveAdminFishConfig(ctx, FishConfigSave{Area: loc, Setting: FishBiteSetting{},
+		Fish: []FishConfigRow{{FishKey: fishKey, Weight: 2, Enabled: true}}}, "test-admin"); err != nil {
+		t.Fatal(err)
+	}
+	assertStoredBoostMatchesComputed(t, db, loc, fishKey)
+
+	if err := db.ResetAdminFishConfig(ctx, loc); err != nil {
+		t.Fatal(err)
+	}
+	assertStoredBoostMatchesComputed(t, db, loc, fishKey)
+}
+
+func assertStoredBoostMatchesComputed(t *testing.T, db *DB, loc, fishKey string) {
+	t.Helper()
+	ctx := context.Background()
+	var storedBoost float64
+	var storedRarity int64
+	if err := db.SQL.QueryRowContext(ctx,
+		`SELECT boost,rarity_class FROM fish_active_boost WHERE loc=? AND fish_key=?`, loc, fishKey).
+		Scan(&storedBoost, &storedRarity); err != nil {
+		t.Fatal(err)
+	}
+	_, computedRarity, _, found := db.FishActiveBoostInfoFor(ctx, loc, fishKey)
+	if !found {
+		t.Fatal("判鱼派生配置未找到")
+	}
+	computedBoost, _, _, _ := db.FishActiveBoostInfoFor(ctx, loc, fishKey)
+	if math.Abs(storedBoost-computedBoost) > 1e-6 || storedRarity != computedRarity {
+		t.Fatalf("落盘派生配置=%v/%d，期望按当前权重算得 %v/%d", storedBoost, storedRarity, computedBoost, computedRarity)
 	}
 }

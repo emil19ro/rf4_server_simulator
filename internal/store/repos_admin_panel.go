@@ -765,11 +765,22 @@ func (d *DB) SaveAdminFishConfig(ctx context.Context, in FishConfigSave, updated
 			w = paint.PaintWeightCap
 		}
 		if w >= 1 {
+			var oldW sql.NullInt64
+			errOld := tx.QueryRowContext(ctx,
+				`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, in.Area, f.FishKey).Scan(&oldW)
+			changed := errOld == nil && int(oldW.Int64) != w
 			if _, err := tx.ExecContext(ctx, `
 				UPDATE fish_paint SET weight=?, updated_ts=?, updated_by=?
 				 WHERE loc=? AND fish_key=? AND weight<>?`,
 				w, now, updatedBy, in.Area, f.FishKey, w); err != nil {
 				return err
+			}
+			if changed {
+				// 权重变了，判鱼侧派生配置必须在同一事务内跟随显示值；
+				// 刷新函数只动系统自动行，手设基础值/手动档保持原样。
+				if err := d.refreshAutoFishActiveBoostTx(ctx, tx, in.Area, f.FishKey, float64(w)); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -802,7 +813,7 @@ func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
 	}
 	// 恢复默认后鱼种页权重已回到基线/静态兜底，生态基础权重必须同步回落，
 	// 否则编辑器仍显示被清掉的人工覆盖值，两处口径会长期分叉。
-	if err := syncFishPaintWeightsFromOverridesTx(ctx, tx, loc, "rf4info"); err != nil {
+	if err := d.syncFishPaintWeightsFromOverridesTx(ctx, tx, loc, "rf4info"); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -811,7 +822,7 @@ func (d *DB) ResetAdminFishConfig(ctx context.Context, loc string) error {
 // syncFishPaintWeightsFromOverridesTx 把重置后的有效权重同步到已存在的生态配置行。
 // 取值顺序与 FishPaintPresets 一致：人工覆盖 → 统计基线 → 静态渔获数。
 // 只更新已有 fish_paint 行，不因为恢复默认而凭空新增生态配置。
-func syncFishPaintWeightsFromOverridesTx(ctx context.Context, tx *sql.Tx, loc, updatedBy string) error {
+func (d *DB) syncFishPaintWeightsFromOverridesTx(ctx context.Context, tx *sql.Tx, loc, updatedBy string) error {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT k.fish_key, COALESCE(o.weight, b.weight, l.catches)
 		  FROM (
@@ -852,11 +863,22 @@ func syncFishPaintWeightsFromOverridesTx(ctx context.Context, tx *sql.Tx, loc, u
 	_ = rows.Close()
 	now := float64(time.Now().UnixNano()) / 1e9
 	for _, v := range values {
+		var oldW sql.NullInt64
+		errOld := tx.QueryRowContext(ctx,
+			`SELECT weight FROM fish_paint WHERE loc=? AND fish_key=?`, loc, v.fishKey).Scan(&oldW)
+		changed := errOld == nil && int(oldW.Int64) != v.weight
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE fish_paint SET weight=?, updated_ts=?, updated_by=?
 			 WHERE loc=? AND fish_key=? AND weight<>?`,
 			v.weight, now, updatedBy, loc, v.fishKey, v.weight); err != nil {
 			return err
+		}
+		if changed {
+			// 与鱼种页保存同口径：恢复默认后判鱼侧派生配置也要跟随新权重，
+			// 手设行由刷新函数保留。
+			if err := d.refreshAutoFishActiveBoostTx(ctx, tx, loc, v.fishKey, float64(v.weight)); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

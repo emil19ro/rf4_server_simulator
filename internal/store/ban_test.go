@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"testing"
 )
@@ -75,7 +76,7 @@ func TestBanMigrationFromPreviousBranchNumbers(t *testing.T) {
 		t.Run(fmt.Sprintf("v%d", base), func(t *testing.T) {
 			db := openCatchHistoryDBAtVersion(t, base)
 			for i, suffix := range []string{"profile_ban_details.sql", "ban_login_notice.sql"} {
-				body, err := migrationsFS.ReadFile(fmt.Sprintf("migrations/%05d_%s", 122+i, suffix))
+				body, err := fs.ReadFile(migrationsFS, fmt.Sprintf("migrations/%05d_%s", 122+i, suffix))
 				if err != nil {
 					t.Fatal(err)
 				}

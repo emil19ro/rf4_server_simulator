@@ -37,7 +37,7 @@ var RuntimeTables = []string{
 	"tunables", "admin_user", "audit_log", "gift_pack", "gw_token", "gw_handoff", "ban_login_notice",
 	"kv", "admin_queue", "achievement_def", "static_dataset_meta", "schema_migrations",
 	"request_receipts", "market_offer", "shop_item_override",
-	"fish_weight_override", "fish_weight_base", "fish_bite_setting", "fish_grade_lines", "skill_link",
+	"fish_weight_override", "fish_weight_base", "fish_weight_geo_seed_state", "fish_bite_setting", "fish_grade_lines", "skill_link",
 	"fish_ecology", "skill_fish_effect_def", "skill_cast_effect_def", "hook_bite_profile", "fish_bait_override",
 	"fish_zone", "fish_zone_fish",
 	// 生态编辑器：手涂鱼群/水域/热点、活跃度快照、权重刻度与热点倍率真源。

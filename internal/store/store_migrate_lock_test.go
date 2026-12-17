@@ -2,6 +2,7 @@ package store
 
 import (
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -86,7 +87,7 @@ func TestMigrateConcurrentFirstBootOnFreshDatabase(t *testing.T) {
 
 			// 每个迁移文件只能登记一次：并发下重复登记会让后续迁移错乱。
 			names := migrationNamesInDB(t, first)
-			entries, err := migrationsFS.ReadDir("migrations")
+			entries, err := fs.ReadDir(migrationsFS, "migrations")
 			if err != nil {
 				t.Fatalf("读取内嵌迁移目录失败: %v", err)
 			}
