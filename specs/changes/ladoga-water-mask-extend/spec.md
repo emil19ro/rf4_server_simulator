@@ -31,7 +31,7 @@ Status: done
 
 ## Testing Decisions
 
-- `TestLadogaWaterMaskExtendCoversTerrainAndFixedPoints` 断言补齐后 gx/gz 覆盖 [-60,310] 以上、追加格 depth 落在 7–48m、7 个原方块外固定点所在格 depth>0、重复迁移不改格数。
+- `TestLadogaWaterMaskExtendCoversTerrainAndFixedPoints` 断言补齐后 gx/gz 范围为 [-62,311]、追加格 depth 落在 7–48m、7 个原方块外固定点所在格 depth>0、重复迁移不改格数。
 - `TestLadogaWaterMaskExtendKeepsExistingCells` 预置方块外格 (104,291) 的 depth=42.5 与 updated_ts=999，断言迁移后两值不变。
 - `TestBuiltInWaterMaskSeed` 改用 `openCatchHistoryDBAtVersion(t,121)`，锁定 00121 种子自身规模与逐行摘要，不混入 00132 追加格。
 - `TestBuiltInWaterMaskSeedSkipsExistingMap` 与 `TestBuiltInWaterMaskSeedRollsBackOnFailure` 的全量格数期望值加上 00132 增量 70,581（`ladogaExtendAddedCells`）。

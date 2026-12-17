@@ -15,7 +15,7 @@ func TestLadogaWaterMaskExtendCoversTerrainAndFixedPoints(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 追加格覆盖整个地形范围 gx/gz ∈ [-63,312]。最新 main 的 00121 已写入
+	// 追加格覆盖纸图地形范围 gx/gz ∈ [-62,311]。最新 main 的 00121 已写入
 	// 原方块 [0,249]² 内 61833 格真实水深(1..52m)，故深度断言只针对本迁移
 	// 追加的方块外格，这些格按纸图 6 档中值取 7..48m。
 	var gx0, gx1, gz0, gz1 float64
@@ -23,8 +23,8 @@ func TestLadogaWaterMaskExtendCoversTerrainAndFixedPoints(t *testing.T) {
 		FROM fish_water_mask WHERE loc='拉多加湖群岛'`).Scan(&gx0, &gx1, &gz0, &gz1); err != nil {
 		t.Fatal(err)
 	}
-	if gx0 > -60 || gx1 < 310 || gz0 > -60 || gz1 < 310 {
-		t.Fatalf("掩码未覆盖地形范围: gx %.0f..%.0f gz %.0f..%.0f", gx0, gx1, gz0, gz1)
+	if gx0 != -62 || gx1 != 311 || gz0 != -62 || gz1 != 311 {
+		t.Fatalf("掩码范围应为 gx/gz [-62,311]，实得 gx %.0f..%.0f gz %.0f..%.0f", gx0, gx1, gz0, gz1)
 	}
 	var d0, d1 float64
 	if err := db.SQL.QueryRow(`SELECT MIN(depth),MAX(depth) FROM fish_water_mask
