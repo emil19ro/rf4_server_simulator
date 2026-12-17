@@ -385,7 +385,8 @@ func hDynamicRodBreak(ctx *Ctx) ([]byte, bool) {
 			// 所以刷新必须排在回包之后，否则配件要到重登才重新出现。
 			ctx.AfterResponse(func() { srv.pushGearBreakVisuals(ctx, outcome) })
 			if outcome.KeepFight {
-				// 鱼仍咬钩：不推跑鱼提示，搏鱼等 17/9/17/10 收尾。
+				// 炸轮：鱼仍咬钩，不播跑鱼提示，搏鱼继续，
+				// 等 17/9/17/10 或客户端 14/12 收尾。
 				return body, true
 			}
 			// 断件必丢鱼：11028 只表达装备损坏，另经聊天频道提示跑鱼。
@@ -430,6 +431,7 @@ func (s *Server) applyGearBreakState(ctx *Ctx, st *FishState, outcome *gearBreak
 		st.biteTimer.Stop()
 	}
 	pending := st.Pending
+	// KeepFight（炸轮鱼还咬钩）不清鱼：客户端搏鱼继续，服务端保留 Pending/CastActive。
 	if !outcome.KeepFight {
 		st.Pending = nil
 		st.CastActive = false
@@ -469,6 +471,12 @@ func (s *Server) pushGearBreakVisuals(ctx *Ctx, outcome *gearBreakOutcome) {
 	// 拆分子饵并回来源堆时，来源堆数量变了但客户端没有收到 4/22，
 	// 需要和移除件一起刷新，否则背包仍显示旧数量。
 	syncGUIDs = append(syncGUIDs, outcome.StackRefreshGUIDs...)
+	// 换装钩断裂时竿树内容不变（钩在宿主拟饵的 f0 钩数组里），必须把宿主
+	// 拟饵也推一遍：否则客户端搏鱼中的钩组实例仍带着已断钩，继续拉鱼、
+	// 结算时服务端会话已清 → 鱼消失，钓组页也要换饵后才刷新。
+	if g := strings.TrimSpace(outcome.HostLureGUID); g != "" {
+		syncGUIDs = append(syncGUIDs, g)
+	}
 	if g := strings.TrimSpace(outcome.BrokenGUID); g != "" {
 		syncGUIDs = append(syncGUIDs, g)
 	}

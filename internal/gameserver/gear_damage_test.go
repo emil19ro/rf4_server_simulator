@@ -475,8 +475,11 @@ func TestHookBreakDetachesComponentKeepsRod(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u64Of(dec.Fields[0].Num) != 0 {
-		t.Fatal("钩断响应 f0 应为 false（非断线）")
+	// 断掉唯一钩后钓组再无钩承力，f0 置 1 让客户端 lklhemjaeij 复位停搏鱼
+	// （钩组实例锁定时不靠删模型带动，必须靠这个信号）。f0 不是"断线专属"，
+	// 它是客户端停搏鱼的开关；断后仍有钩的多钩场景由 MultiHookKeepsOthers 守住 f0=0。
+	if u64Of(dec.Fields[0].Num) == 0 {
+		t.Fatal("钩断且无剩余钩时响应 f0 应为 1（停搏鱼信号）")
 	}
 	if got := dec.Fields[1].GuidHex(); got != hook.GUID {
 		t.Fatalf("钩断响应 f1=%s，期望 %s", got, hook.GUID)

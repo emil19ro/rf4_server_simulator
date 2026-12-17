@@ -198,4 +198,10 @@ func TestMarineArmBreakOneHookKeepsOthers(t *testing.T) {
 			t.Fatalf("钩位 %d 意外丢失，剩余索引 = %v", extra, remaining)
 		}
 	}
+	// 断钩一律发 f0=1 停搏鱼（含多钩）：客户端中鱼时锁定钩组实例，
+	// 只有 f0 复位能让搏鱼停下；服务端同步清 Pending，保持一致。
+	// 其余钩位在装备层仍保留（上面已断言 3 个钩位都还在）。
+	if !out.StopFight {
+		t.Fatal("多钩断一颗也应置 StopFight（f0=1 停搏鱼）")
+	}
 }

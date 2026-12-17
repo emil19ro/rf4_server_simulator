@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"rf4server/internal/proto"
 )
 
 // 换装到拟饵子钩位上的独立钩（cat12，有独立 item 行）断件上报必须能通过
@@ -79,11 +81,19 @@ func TestSwappedLureHookBreakIsAccepted(t *testing.T) {
 	if row, _ := srv.DB.GetItemByGUID(ctx, hook.GUID); row != nil {
 		t.Fatal("换装钩断裂后钩实例仍存在")
 	}
-	if row, _ := srv.DB.GetItemByGUID(ctx, lureGUID); row == nil {
-		t.Fatal("断换装钩不应连带销毁拟饵")
+	lureAfter := mustItem(t, db, lureGUID)
+	if lureAfter.Container != "rig" || lureAfter.RigGUID != rod.GUID {
+		t.Fatalf("断换装钩不应把宿主拟饵摘回背包: container=%q rig_guid=%q", lureAfter.Container, lureAfter.RigGUID)
 	}
 	if row, _ := srv.DB.GetItemByGUID(ctx, rod.GUID); row == nil || row.Durability <= 0 {
 		t.Fatalf("断换装钩不应损坏鱼竿: %+v", row)
+	}
+	// 宿主拟饵仍在竿 f5 的 catLure 组件里；RemovedGUIDs 只含断钩本身。
+	if _, hasLure := rigCompsOf(rigStoredF5(t, mustItem(t, db, rod.GUID)))[catLure]; !hasLure || rigCompsOf(rigStoredF5(t, mustItem(t, db, rod.GUID)))[catLure].GUID != lureGUID {
+		t.Fatalf("断换装钩后竿 f5 的 cat17 拟饵组件丢失: %+v", rigCompsOf(rigStoredF5(t, mustItem(t, db, rod.GUID))))
+	}
+	if len(outcome.RemovedGUIDs) != 1 || outcome.RemovedGUIDs[0] != hook.GUID {
+		t.Fatalf("RemovedGUIDs 应只含断钩 GUID，实得 %v（宿主拟饵被误摘）", outcome.RemovedGUIDs)
 	}
 
 	// 幽灵钩回归：断钩后任何重新 ItemToTree(lure) 的场景（重登/4/5/14/2）
@@ -105,5 +115,48 @@ func TestSwappedLureHookBreakIsAccepted(t *testing.T) {
 	raw, _, _ := db.KVGet(ctx, lureHookPositionsKey+lureGUID)
 	if raw != "" && strings.Contains(raw, hook.GUID) {
 		t.Fatalf("lure_hook_positions KV 仍残留已删钩 GUID: %s", raw)
+	}
+
+	// 回包树同步回归：断换装钩时竿树内容不变（钩在拟饵 f0 里，不在竿 f5），
+	// 必须把宿主拟饵的新树带进 11028/4-22，客户端才会结束本地搏鱼状态。
+	// 少了这一步的现象是：钩已断但仍能拉鱼、拉上来鱼消失、钓组页要换饵才刷新。
+	if outcome.HostLureGUID != lureGUID {
+		t.Fatalf("HostLureGUID=%q，期望宿主拟饵 %q", outcome.HostLureGUID, lureGUID)
+	}
+	var lureTreeInOutcome *proto.Value
+	for _, t := range outcome.UpdatedTrees {
+		if treeRootGUID(t) == lureGUID {
+			lureTreeInOutcome = t
+			break
+		}
+	}
+	if lureTreeInOutcome == nil {
+		t.Fatalf("UpdatedTrees 未带宿主拟饵新树，客户端会以为钩还在: roots=%v",
+			func() []string {
+				var rs []string
+				for _, t := range outcome.UpdatedTrees {
+					rs = append(rs, treeRootGUID(t))
+				}
+				return rs
+			}())
+	}
+	for _, g := range deepGUIDs(lureTreeInOutcome) {
+		if g == hook.GUID {
+			t.Fatal("回包里的宿主拟饵树仍投影出已断钩 GUID")
+		}
+	}
+
+	// 停搏鱼信号：单钩钓组断掉唯一钩后必须置位，客户端才会复位渔具停搏鱼。
+	// 断后无剩余钩 → StopFight=true → 11028 f0=1。
+	if !outcome.StopFight {
+		t.Fatal("断掉唯一换装钩后 StopFight 应为 true（否则客户端搏鱼停不下来）")
+	}
+	obj, berr := buildGearBreakResult(outcome)
+	if berr != nil {
+		t.Fatal(berr)
+	}
+	f0field := obj.Field(0)
+	if f0field.U32() == 0 {
+		t.Fatalf("11028 f0 应为非0（停搏鱼），实得 %+v", f0field)
 	}
 }

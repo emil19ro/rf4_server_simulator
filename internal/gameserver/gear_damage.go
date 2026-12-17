@@ -52,7 +52,16 @@ type gearBreakOutcome struct {
 	// StackRefreshGUIDs 是被删计件事件的背包来源堆（或同物品号剩余堆），
 	// 装配拆堆时服务端数量已减但客户端不知道，删除时需要一并刷新。
 	StackRefreshGUIDs []string
-	UpdatedTrees      []*proto.Value
+	// HostLureGUID 是换装钩断裂时宿主拟饵的 GUID。断钩不在竿 f5 的 cat12
+	// 组件里，竿树内容不变；必须额外把宿主拟饵的新树带进 11028/4-22，
+	// 客户端才会看到拟饵 f0 钩数组已清空、结束本地搏鱼状态。
+	HostLureGUID string
+	// StopFight 只控制 11028 的 f0（断线标志）：客户端收到 f0=1 才调
+	// lklhemjaeij 复位渔具、停搏鱼。断钩一律置位——客户端钩组实例在中鱼时
+	// ctor 锁定，推树刷新不到它，只有 f0=1 能让搏鱼停下。
+	// 与 LineBroken 分离：不影响服务端计数/文案/线长的既有裁决口径。
+	StopFight    bool
+	UpdatedTrees []*proto.Value
 	// KeepFight 表示渔轮损坏但钓组与鱼保留：搏鱼继续，等客户端断线(17/9)
 	// 或剪线(17/10)收尾，不能按跑鱼处理。
 	KeepFight bool
@@ -381,14 +390,15 @@ func (s *Server) validateBreakReport(ctx context.Context, uid int64, rodGUID, re
 		return validatedBreakReport{}, err
 	}
 	if !mounted && def.Category == catHook {
-		// 换装钩是独立 item 行，但挂在拟饵上时它的 rig_guid 指向拟饵而非竿，
-		// breakReportMounted 的直挂校验（rig_guid==rod.GUID、竿 f5 的 cat12、
-		// rig_component 的 slot12）三处都匹配不到，会被误判“不在该钓组中”，
-		// 导致满红时客户端反复上报 17/9 却始终不断钩。这里确认钩 GUID 在
-		// 已挂拟饵的子钩树里再放行（只认这一条合法路径，不认挂错槽位的钩）。
-		mounted, err = s.swappedLureHookMounted(ctx, uid, rod, reportedGUID)
-		if err != nil {
-			return validatedBreakReport{}, err
+		// 换装钩直挂校验落空时，按钩自身 rig_guid 定位宿主拟饵，核对父级、竿 f5
+		// 的 cat17 真源与宿主 f0 钩位（见 swappedLureHookHost）。只认这一条合法
+		// 路径：挂错槽位的钩、过期投影指向别竿的钩都过不了。
+		host, herr := s.swappedLureHookMounted(ctx, uid, rod, fields, part)
+		if herr != nil {
+			return validatedBreakReport{}, herr
+		}
+		if host != "" {
+			mounted = true
 		}
 	}
 	if !mounted {
@@ -400,29 +410,66 @@ func (s *Server) validateBreakReport(ctx context.Context, uid int64, rodGUID, re
 	return validatedBreakReport{category: def.Category}, nil
 }
 
-// swappedLureHookMounted 判断一条独立 item 行的钩是否是竿上已挂载拟饵的
-// 子钩。换装钩的 rig_guid 指向拟饵而非竿，直挂校验（竿 f5 的 cat12、
-// rig_component 的 slot12）匹配不到；但它一定出现在宿主拟饵的子钩树里。
+// swappedLureHookHost 判断一条独立钩 item 行(hostedHook)是否挂在 rod 的
+// 某个拟饵子钩位上，命中时返回宿主拟饵 GUID，否则返回空串。
 //
-// 只扫已挂载拟饵这一条路径，不扫整棵竿树的其他组件：挂错槽位（如浮漂槽）
-// 的钩不能借这道兜底通过归属校验。
-func (s *Server) swappedLureHookMounted(ctx context.Context, uid int64, rod *store.Item, hookGUID string) (bool, error) {
-	if s == nil || s.DB == nil || rod == nil || rod.UID != uid || hookGUID == "" {
-		return false, nil
+// 判据全部来自"已读好的"数据，不依赖 mountedLureGUID 之类的单一投影查询
+// （投影可过期、可指向过期父竿，且只取第一个 cat17，多拟饵会漏判）：
+//  1. 钩有 rig_guid，且指向宿主拟饵；
+//  2. 宿主是拟饵行、属于本人、其 RigGUID 指向本竿（父级是竿，挡跨竿伪造）；
+//  3. rod 的 f5 组件表里【全部】cat17 槽中有该宿主 GUID（竿 f5 是装配真源，
+//     不只取第一枚，支持双拟饵钓组）；
+//  4. 宿主 f0 钩数组（item 行原始字段，非投影）里含钩 GUID。
+//
+// rodFields 由调用方从 rod.FieldsJSON 解析；事务内调用方用 GetItemByGUIDTx
+// 重读 rod/钩/宿主后再传入，保证与断件在同一写事务快照里裁决。
+func swappedLureHookHost(uid int64, rod *store.Item, rodFields []proto.Field, hostedHook *store.Item, hostLure *store.Item) string {
+	if rod == nil || rod.UID != uid || hostedHook == nil || hostedHook.UID != uid ||
+		hostLure == nil || hostLure.UID != uid || !isLureRow(hostLure) {
+		return ""
 	}
-	lureGUID := s.mountedLureGUID(ctx, rod.GUID)
-	if lureGUID == "" || lureGUID == hookGUID {
-		return false, nil
+	hostGUID := hostLure.GUID
+	if hostGUID == "" || hostedHook.RigGUID != hostGUID || hostLure.RigGUID != rod.GUID {
+		return ""
 	}
-	lure, err := s.DB.GetItemByGUID(ctx, lureGUID)
-	if err != nil || lure == nil || lure.UID != uid {
-		return false, err
+	// f5 的全部 cat17 组件里都要能找到宿主，而非只取投影的第一枚。
+	comps := rigCompsOf(protoFieldAt(rodFields, rod.WireClass, csRigObject))
+	inF5 := false
+	for _, key := range rigCompKeysOfCategory(comps, catLure) {
+		if comps[key].GUID == hostGUID {
+			inF5 = true
+			break
+		}
 	}
-	tree, err := s.ItemToTree(ctx, lure)
+	if !inF5 {
+		return ""
+	}
+	// 宿主 f0 原始字段里必须含钩 GUID（换装钩挂在子钩位）。
+	fields, err := FieldsFromJSON(hostLure.FieldsJSON)
 	if err != nil {
-		return false, err
+		return ""
 	}
-	return containsGUID(deepGUIDs(tree), hookGUID), nil
+	idx := lureHookFieldIndex(hostLure.WireClass)
+	if idx < 0 || idx >= len(fields) || fields[idx].Val == nil {
+		return ""
+	}
+	if containsGUID(lureHookItemGUIDs(fields[idx].Val.Items), hostedHook.GUID) {
+		return hostGUID
+	}
+	return ""
+}
+
+// swappedLureHookMounted 是 swappedLureHookHost 的非事务读取版本（入口校验用）：
+// 按钩自身的 rig_guid 定位宿主拟饵，不用 mountedLureGUID 的单一投影。
+func (s *Server) swappedLureHookMounted(ctx context.Context, uid int64, rod *store.Item, rodFields []proto.Field, hook *store.Item) (string, error) {
+	if s == nil || s.DB == nil || rod == nil || hook == nil || hook.RigGUID == "" || hook.RigGUID == rod.GUID {
+		return "", nil
+	}
+	host, err := s.DB.GetItemByGUID(ctx, hook.RigGUID)
+	if err != nil || host == nil {
+		return "", err
+	}
+	return swappedLureHookHost(uid, rod, rodFields, hook, host), nil
 }
 
 // embeddedGUIDMountedOnRod 检查一个没有独立 item 行的 GUID 是否属于该竿的
@@ -631,7 +678,11 @@ func (s *Server) clearComponentBaitSettingsTx(ctx context.Context, tx *sql.Tx, r
 // detachHookBaitsTx 断钩时把挂在断钩上的饵/拟饵一并摘回背包（或并回来源堆），
 // 并删除对应 bait_hook 映射与自动补饵请求。没有显式映射的单钩钓组也按钩位
 // 推断，避免留下"有饵无钩"。
-func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, rodGUID, hookGUID string, comps map[int64]rigComp) (removed, stackRefresh []string, err error) {
+//
+// hostLureGUID 是换装钩的宿主拟饵：它是钩的挂载母体，不是"挂在钩上的饵"。
+// 换装钩不在竿 f5 的 catHook 里，hooks 为空会让 singleHook 推断误把宿主拟饵
+// 当成钩上饵摘回背包；传入后跳过它，避免断钩把整只拟饵从竿上摘掉。
+func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, rodGUID, hookGUID, hostLureGUID string, comps map[int64]rigComp) (removed, stackRefresh []string, err error) {
 	mapped := map[string]string{}
 	rows, qerr := tx.QueryContext(ctx, `SELECT key,value FROM rod_setting WHERE guid=? AND key LIKE 'bait_hook:%'`, rodGUID)
 	if qerr != nil {
@@ -652,7 +703,11 @@ func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, r
 	}
 
 	hooks := rigCompKeysOfCategory(comps, catHook)
-	singleHook := len(hooks) <= 1
+	// 断换装子钩时钩不在竿 f5 的 cat12 里，hooks 为空会让 singleHook 误为真，
+	// 把每枚"映射指向已不存在钩"的完好拟饵都判成钩上饵摘掉（P2-1）。
+	// 此时只认精确映射到断钩的饵，禁用单钩推断；活动钩映射由
+	// detachBrokenLureHookTx 按新活动钩重算。
+	singleHook := hostLureGUID == "" && len(hooks) <= 1
 	hookExists := map[string]bool{}
 	for _, key := range hooks {
 		hookExists[comps[key].GUID] = true
@@ -661,7 +716,7 @@ func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, r
 	for _, cat := range []int64{catBait, catLure} {
 		for _, key := range rigCompKeysOfCategory(comps, cat) {
 			baitGUID := comps[key].GUID
-			if baitGUID == "" {
+			if baitGUID == "" || baitGUID == hostLureGUID {
 				continue
 			}
 			mappedHook := mapped[baitGUID]
@@ -721,24 +776,6 @@ func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, r
 // breakComponentTx 处理终端件断裂：钩/拟饵/饵/浮漂断裂即丢失销毁（官服口径），
 // 竿本体与承力线不受影响。拟饵出厂钩没有独立物品行，客户端看到的是拟饵没了。
 func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compGUID string, category int64) (*gearBreakOutcome, error) {
-	// 换装钩（拟饵子钩位上的独立 item 行）直挂校验匹配不到，需查宿主拟饵的子钩树。
-	// 这一步必须在事务外做：查询走 s.DB 的独立连接，单连接库上放进事务会死锁；
-	// 而且它读的是断件前早已提交的挂载关系，放在事务外语义也正确。
-	hookInRodTree := false
-	if category == catHook {
-		rodRO, rerr := s.DB.GetItemByGUID(ctx, rodGUID)
-		if rerr != nil {
-			return nil, rerr
-		}
-		if rodRO == nil {
-			return nil, sql.ErrNoRows
-		}
-		inTree, derr := s.swappedLureHookMounted(ctx, uid, rodRO, compGUID)
-		if derr != nil {
-			return nil, derr
-		}
-		hookInRodTree = inTree
-	}
 	tx, err := s.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -757,12 +794,27 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 	if err != nil {
 		return nil, err
 	}
+	// 先判直挂。换装钩直挂必然落空，仅在钩 rig_guid 指向某个拟饵时才复核
+	// 子钩归属——避免无关拟饵的投影/钩位异常阻断直挂钩断件（P2-3）。
 	mounted, err := breakReportMounted(ctx, tx, rod, rodFields, comp, category)
 	if err != nil {
 		return nil, err
 	}
-	if !mounted {
-		mounted = hookInRodTree
+	// hostLureGUID 是换装钩的宿主（复核命中时非空），供饵清理精确排除。
+	hostLureGUID := ""
+	if !mounted && category == catHook && comp.RigGUID != "" && comp.RigGUID != rodGUID {
+		// 事务内重读宿主拟饵与钩，与断件在同一写事务快照里裁决；不用入口缓存，
+		// 防止过期投影/跨竿 GUID 借旧判定放行（P1-1）。
+		host, herr := s.DB.GetItemByGUIDTx(ctx, tx, comp.RigGUID)
+		if herr != nil && herr != sql.ErrNoRows {
+			return nil, herr
+		}
+		if host != nil {
+			hostLureGUID = swappedLureHookHost(uid, rod, rodFields, comp, host)
+			if hostLureGUID != "" {
+				mounted = true
+			}
+		}
 	}
 	if !mounted {
 		return nil, errors.New("断件不在该钓组中")
@@ -778,18 +830,21 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 	comps := rigCompsOf(stored)
 	var removed, stackRefresh []string
 	if category == catHook {
-		baitsRemoved, stacks, derr := s.detachHookBaitsTx(ctx, tx, uid, rodGUID, comp.GUID, comps)
+		// hostLureGUID 仅在复核命中换装钩时非空：直挂钩留空，detachHookBaitsTx
+		// 的单钩推断行为完全不变；换装钩则精确排除宿主，不把它当"钩上的饵"摘掉。
+		baitsRemoved, stacks, derr := s.detachHookBaitsTx(ctx, tx, uid, rodGUID, comp.GUID, hostLureGUID, comps)
 		if derr != nil {
 			return nil, derr
 		}
 		removed = append(removed, baitsRemoved...)
 		stackRefresh = append(stackRefresh, stacks...)
-		// 换装钩挂在拟饵上：rig_guid 指向宿主拟饵（直挂竿的钩为空/竿 GUID，
-		// 这里会被 isLureRow 挡掉，幂等空操作）。同事务清掉拟饵 f0 钩数组、
-		// 钩位 KV、活动钩下标与 bait_hook 关联，避免幽灵钩在重登/4/5/14/2
-		// 的 ItemToTree(lure) 里复活。必须在删除钩实例之前做。
-		if derr := s.detachBrokenLureHookTx(ctx, tx, uid, comp.RigGUID, comp.GUID); derr != nil {
-			return nil, derr
+		// 仅换装钩需要清宿主拟饵侧：f0 钩数组、钩位 KV、活动钩下标与 bait_hook
+		// 关联，避免幽灵钩在重登/4/5/14/2 的 ItemToTree(lure) 里复活。必须在
+		// 删除钩实例之前做。直挂钩 hostLureGUID 为空，这里不触发。
+		if hostLureGUID != "" {
+			if derr := s.detachBrokenLureHookTx(ctx, tx, uid, hostLureGUID, comp.GUID); derr != nil {
+				return nil, derr
+			}
 		}
 	} else if err := s.clearComponentBaitSettingsTx(ctx, tx, rodGUID, comp.GUID, comps); err != nil {
 		return nil, err
@@ -841,11 +896,25 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 	// 事务提交后再查（单连接测试库在事务内另开连接会死锁）。
 	stackRefresh = append(stackRefresh, s.backpackStackGUIDsForItems(ctx, uid, stackNumericIDs, stackSourceGUIDs)...)
 	stackRefresh = uniqueStrings(stackRefresh)
+	// 换装钩不在竿 f5 的 cat12 里，断钩后竿树内容不变，光推竿树客户端看不到
+	// 钩已断（会继续搏鱼、结算时鱼消失）。宿主拟饵的新树（f0 钩数组已清空）
+	// 必须一并进去：11028 的更新段带给钓组页，4/22 带给搏鱼中的钩组实例。
 	updated := append([]string{rodGUID}, stackRefresh...)
+	if hostLureGUID != "" {
+		updated = append(updated, hostLureGUID)
+	}
 	out := &gearBreakOutcome{
 		ComponentBroken: true, BreakPart: "component", BrokenGUID: comp.GUID,
 		RemovedGUIDs: removed, StackRefreshGUIDs: stackRefresh,
+		HostLureGUID: hostLureGUID,
 		UpdatedTrees: s.loadUpdatedTrees(ctx, updated),
+	}
+	// 断钩一律回包 f0=1：客户端收到后调 lklhemjaeij 复位渔具、终止搏鱼。
+	// 服务端同步按单钩口径清鱼，保持"客户端停、服务端清"一致，避免
+	// 客户端已停搏鱼但服务端仍留 Pending 的脏状态。
+	// 多钩场景同样处理（用户实测：多钩断一颗钩后搏鱼不自动停，改试 f0=1）。
+	if category == catHook {
+		out.StopFight = true
 	}
 	return out, nil
 }
@@ -1971,8 +2040,12 @@ func buildGearBreakResult(outcome *gearBreakOutcome) (*proto.Value, error) {
 	if len(outcome.RemovedGUIDs) > 0 {
 		removed = proto.GuidArr(outcome.RemovedGUIDs)
 	}
+	// f0 断线标志：客户端 inigefidmam 据此调 lklhemjaeij 复位渔具、停搏鱼。
+	// 换装钩断后无剩余钩时借 StopFight 置位，让客户端停搏鱼；断线本身仍由
+	// LineBroken 置位。StopFight 不进服务端计数/文案，只影响这一个回包字段。
+	stop := outcome.LineBroken || outcome.StopFight
 	return wiregen.MustMakeObj("ikmdmfoojfg", map[int]*proto.Value{
-		0: proto.U32(boolU32(outcome.LineBroken)), 1: proto.Guid(outcome.BrokenGUID),
+		0: proto.U32(boolU32(stop)), 1: proto.Guid(outcome.BrokenGUID),
 		2: proto.Null(), 3: updated, 4: removed,
 	}), nil
 }
