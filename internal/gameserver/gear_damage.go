@@ -380,6 +380,17 @@ func (s *Server) validateBreakReport(ctx context.Context, uid int64, rodGUID, re
 	if err != nil {
 		return validatedBreakReport{}, err
 	}
+	if !mounted && def.Category == catHook {
+		// 换装钩是独立 item 行，但挂在拟饵上时它的 rig_guid 指向拟饵而非竿，
+		// breakReportMounted 的直挂校验（rig_guid==rod.GUID、竿 f5 的 cat12、
+		// rig_component 的 slot12）三处都匹配不到，会被误判“不在该钓组中”，
+		// 导致满红时客户端反复上报 17/9 却始终不断钩。这里确认钩 GUID 在
+		// 已挂拟饵的子钩树里再放行（只认这一条合法路径，不认挂错槽位的钩）。
+		mounted, err = s.swappedLureHookMounted(ctx, uid, rod, reportedGUID)
+		if err != nil {
+			return validatedBreakReport{}, err
+		}
+	}
 	if !mounted {
 		return validatedBreakReport{}, errors.New("断件不在该钓组中")
 	}
@@ -389,9 +400,34 @@ func (s *Server) validateBreakReport(ctx context.Context, uid int64, rodGUID, re
 	return validatedBreakReport{category: def.Category}, nil
 }
 
+// swappedLureHookMounted 判断一条独立 item 行的钩是否是竿上已挂载拟饵的
+// 子钩。换装钩的 rig_guid 指向拟饵而非竿，直挂校验（竿 f5 的 cat12、
+// rig_component 的 slot12）匹配不到；但它一定出现在宿主拟饵的子钩树里。
+//
+// 只扫已挂载拟饵这一条路径，不扫整棵竿树的其他组件：挂错槽位（如浮漂槽）
+// 的钩不能借这道兜底通过归属校验。
+func (s *Server) swappedLureHookMounted(ctx context.Context, uid int64, rod *store.Item, hookGUID string) (bool, error) {
+	if s == nil || s.DB == nil || rod == nil || rod.UID != uid || hookGUID == "" {
+		return false, nil
+	}
+	lureGUID := s.mountedLureGUID(ctx, rod.GUID)
+	if lureGUID == "" || lureGUID == hookGUID {
+		return false, nil
+	}
+	lure, err := s.DB.GetItemByGUID(ctx, lureGUID)
+	if err != nil || lure == nil || lure.UID != uid {
+		return false, err
+	}
+	tree, err := s.ItemToTree(ctx, lure)
+	if err != nil {
+		return false, err
+	}
+	return containsGUID(deepGUIDs(tree), hookGUID), nil
+}
+
 // embeddedGUIDMountedOnRod 检查一个没有独立 item 行的 GUID 是否属于该竿的
 // 子物品树。出厂竿件在竿树里；拟饵出厂钩则在已挂拟饵自己的树里，因此不能只扫
-// 竿树顶层的三个槽。
+// 竿树顶层的三个槽。换装上去的独立钩有 item 行，走 swappedLureHookMounted。
 func (s *Server) embeddedGUIDMountedOnRod(ctx context.Context, uid int64, rod *store.Item, want string) (bool, error) {
 	if s == nil || s.DB == nil || rod == nil || rod.UID != uid || want == "" {
 		return false, nil
@@ -685,6 +721,24 @@ func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, r
 // breakComponentTx 处理终端件断裂：钩/拟饵/饵/浮漂断裂即丢失销毁（官服口径），
 // 竿本体与承力线不受影响。拟饵出厂钩没有独立物品行，客户端看到的是拟饵没了。
 func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compGUID string, category int64) (*gearBreakOutcome, error) {
+	// 换装钩（拟饵子钩位上的独立 item 行）直挂校验匹配不到，需查宿主拟饵的子钩树。
+	// 这一步必须在事务外做：查询走 s.DB 的独立连接，单连接库上放进事务会死锁；
+	// 而且它读的是断件前早已提交的挂载关系，放在事务外语义也正确。
+	hookInRodTree := false
+	if category == catHook {
+		rodRO, rerr := s.DB.GetItemByGUID(ctx, rodGUID)
+		if rerr != nil {
+			return nil, rerr
+		}
+		if rodRO == nil {
+			return nil, sql.ErrNoRows
+		}
+		inTree, derr := s.swappedLureHookMounted(ctx, uid, rodRO, compGUID)
+		if derr != nil {
+			return nil, derr
+		}
+		hookInRodTree = inTree
+	}
 	tx, err := s.DB.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -708,6 +762,9 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 		return nil, err
 	}
 	if !mounted {
+		mounted = hookInRodTree
+	}
+	if !mounted {
 		return nil, errors.New("断件不在该钓组中")
 	}
 	before := comp.Durability
@@ -727,6 +784,13 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 		}
 		removed = append(removed, baitsRemoved...)
 		stackRefresh = append(stackRefresh, stacks...)
+		// 换装钩挂在拟饵上：rig_guid 指向宿主拟饵（直挂竿的钩为空/竿 GUID，
+		// 这里会被 isLureRow 挡掉，幂等空操作）。同事务清掉拟饵 f0 钩数组、
+		// 钩位 KV、活动钩下标与 bait_hook 关联，避免幽灵钩在重登/4/5/14/2
+		// 的 ItemToTree(lure) 里复活。必须在删除钩实例之前做。
+		if derr := s.detachBrokenLureHookTx(ctx, tx, uid, comp.RigGUID, comp.GUID); derr != nil {
+			return nil, derr
+		}
 	} else if err := s.clearComponentBaitSettingsTx(ctx, tx, rodGUID, comp.GUID, comps); err != nil {
 		return nil, err
 	}
