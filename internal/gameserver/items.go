@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -422,8 +421,26 @@ func fieldCSName(class string, idx int) string {
 	return ""
 }
 
+// itemContext 为没有会话的后台操作补齐目录，不替换调用方已绑定的玩家。
+func (s *Server) itemContext(ctx context.Context, uid int64) context.Context {
+	if s == nil || s.ItemCatalog == nil || uid <= 0 || store.ItemCatalogOwner(ctx) != 0 {
+		return ctx
+	}
+	return store.WithItemCatalog(ctx, uid, s.ItemCatalog)
+}
+
+// 按系统 ID 查找或发放时，不能把请求者的活动目录借给另一位玩家。
+// 读取已有实例则保留目录，由 LookupItemDefForItem 按 GUID 解析原始来源。
+func itemOwnerOnly(ctx context.Context, uid int64) context.Context {
+	if owner := store.ItemCatalogOwner(ctx); owner != 0 && owner != uid {
+		return store.WithItemCatalog(ctx, 0, nil)
+	}
+	return ctx
+}
+
 // ItemToTree 由 PG item 行重建完整物品树（4/5、14/2、4/22 共用）。
 func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, error) {
+	ctx = s.itemContext(ctx, it.UID)
 	fields, err := FieldsFromJSON(it.FieldsJSON)
 	if err != nil {
 		return nil, err
@@ -449,7 +466,7 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 	}
 
 	// 状态位零值兜底（存量行为 0 → 客户端当未初始化）
-	def, derr := s.DB.GetItemDef(ctx, it.NumericID)
+	def, derr := s.DB.GetItemDefForItem(ctx, it)
 	if derr != nil {
 		def = nil
 	}
@@ -477,7 +494,10 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 		return nil, err
 	}
 	if isLureRow(it) {
-		if err := s.projectLureHookSlots(ctx, it, obj); err != nil {
+		if derr != nil {
+			return nil, fmt.Errorf("lure definition unavailable: %w", derr)
+		}
+		if err := s.projectLureHookSlots(ctx, it, obj, def); err != nil {
 			return nil, err
 		}
 		// 拟饵 f1（nkogmkobfng）现在只承载物理下沉系数：旧的活动钩下标
@@ -619,6 +639,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 	if s.DB == nil || it == nil || len(fields) == 0 {
 		return false
 	}
+	ctx = s.itemContext(ctx, it.UID)
 	changed := false
 	class := it.WireClass
 	for _, pair := range []struct {
@@ -646,7 +667,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 		}
 	}
 
-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
+	def, err := s.DB.GetItemDefForItem(ctx, it)
 	if err != nil || def == nil {
 		return changed
 	}
@@ -864,7 +885,7 @@ func setWireFloat(fields []proto.Field, class string, idx int, v float64) bool {
 
 // rebuildRod 鱼竿 idx {0,1,2,3,4,5,16,18} 动态重建。
 func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Value) error {
-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
+	def, err := s.DB.GetItemDefForItem(ctx, it)
 	if err != nil {
 		return nil // 无定义：保留快照
 	}
@@ -1417,6 +1438,7 @@ func (s *Server) reclassifyStoredItem(ctx context.Context, it *store.Item, def *
 // CreateItem 按 itemID 创建新实例并入包，返回数据库行。
 // 查不到定义时返回错误，由调用方处理退款。
 func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, error) {
+	ctx = itemOwnerOnly(s.itemContext(ctx, uid), uid)
 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
 	if err != nil {
 		return nil, fmt.Errorf("读取物品定义 %s: %w", itemID, err)
@@ -1512,7 +1534,7 @@ func (s *Server) buildItemInstance(ctx context.Context, uid int64, def *store.It
 	}
 
 	it := &store.Item{
-		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID,
+		GUID: guid, UID: uid, ItemID: def.ItemID, NumericID: def.NumericID, Origin: def.Origin,
 		WireClass: cls.Class, TypeID: cls.TypeID, Container: tradingItemContainer(cls.Class, container), Slot: 0,
 		Qty: rowQty, Durability: 1.0, Workmanship: 1.0,
 		CreatedTS: float64(time.Now().Unix()),
@@ -1612,6 +1634,7 @@ func (s *Server) insertPreparedRows(ctx context.Context, rows []*store.Item) err
 
 // grantItemUnits 返回所有已提交的物品。计件物品新建按份、追加按件，梦鱼券按张建行。
 func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, container string, units int64) ([]*store.Item, error) {
+	ctx = itemOwnerOnly(s.itemContext(ctx, uid), uid)
 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
 	if err != nil {
 		return nil, fmt.Errorf("读取物品定义 %s: %w", itemID, err)
@@ -1635,6 +1658,7 @@ func (s *Server) grantItemUnits(ctx context.Context, uid int64, itemID, containe
 
 // AddToStack 为可堆叠物品合并数量，返回现有物品或新行。
 func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container string, units int64) (*store.Item, bool, error) {
+	ctx = itemOwnerOnly(s.itemContext(ctx, uid), uid)
 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
 	if err != nil {
 		return nil, false, fmt.Errorf("读取物品定义 %s: %w", itemID, err)
@@ -1672,9 +1696,9 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
 		return nil, false, fmt.Errorf("锁定库存 %s: %w", itemID, err)
 	}
 	// 直接发放的碎饵没有来源，不能合入已有口味或规格的堆。
-	row, err := findStackMergeTargetTx(ctx, tx, uid, container, itemID, "[]")
+	row, err := findStackMergeTargetTx(ctx, tx, fresh, "[]")
 	merged := err == nil
-	if errors.Is(err, sql.ErrNoRows) {
+	if err == sql.ErrNoRows {
 		row = fresh
 	} else if err != nil {
 		return nil, false, fmt.Errorf("查询目标堆 %s: %w", itemID, err)

@@ -1011,5 +1011,5 @@ func (s *Session) pushCtx() context.Context {
 		<-ctx.Done()
 		cancel()
 	}()
-	return ctx
+	return s.Srv.itemContext(ctx, s.Userid)
 }

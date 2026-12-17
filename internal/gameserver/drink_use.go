@@ -89,7 +89,7 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		return failed(err)
 	}
-	def, err := itemDefByNumericIDTx(cctx, tx, row.NumericID)
+	def, err := store.LookupItemDefForItem(cctx, tx, row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false
 	}

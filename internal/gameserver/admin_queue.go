@@ -261,6 +261,7 @@ func (s *Server) execAdminSetItemQty(ctx context.Context, cmd *AdminCommand) {
 
 // 每个目标独立持锁、校验和提交。失败时返回既有审计原因，底层错误留给日志。
 func (s *Server) setAdminItemQty(ctx context.Context, cmd *AdminCommand, guid string) (*store.Item, string, error) {
+	ctx = s.itemContext(ctx, cmd.UID)
 	const writeFailed = "write_readback_mismatch"
 	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
@@ -274,7 +275,7 @@ func (s *Server) setAdminItemQty(ctx context.Context, cmd *AdminCommand, guid st
 	if row.Container == "rig" || row.RigGUID != "" {
 		return nil, "mounted_instance", errors.New("挂载子实例禁止改量")
 	}
-	def, err := itemDefByNumericIDTx(ctx, tx, row.NumericID)
+	def, err := store.LookupItemDefForItem(ctx, tx, row)
 	if err != nil {
 		return nil, fmt.Sprintf("invalid_target_or_qty:%d", cmd.Qty), fmt.Errorf("读取物品定义: %w", err)
 	}

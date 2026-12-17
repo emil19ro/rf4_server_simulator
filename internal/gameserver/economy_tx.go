@@ -139,29 +139,7 @@ func listItemsTx(ctx context.Context, tx *sql.Tx, uid int64, containers []string
 }
 
 func itemDefByItemIDTx(ctx context.Context, tx *sql.Tx, itemID string) (*store.ItemDef, error) {
-	row := tx.QueryRowContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		FROM item_def WHERE item_id=?`, itemID)
-	def := &store.ItemDef{}
-	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
-		&def.Brand, &def.AttrsJSON); err != nil {
-		return nil, err
-	}
-	return def, nil
-}
-
-func itemDefByNumericIDTx(ctx context.Context, tx *sql.Tx, numericID int64) (*store.ItemDef, error) {
-	row := tx.QueryRowContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		FROM item_def WHERE numeric_id=?`, numericID)
-	def := &store.ItemDef{}
-	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
-		&def.Brand, &def.AttrsJSON); err != nil {
-		return nil, err
-	}
-	return def, nil
+	return store.LookupItemDefByItemID(ctx, tx, itemID)
 }
 
 func stackCountTx(ctx context.Context, tx *sql.Tx, it *store.Item) int64 {
@@ -177,7 +155,7 @@ func stackCountTx(ctx context.Context, tx *sql.Tx, it *store.Item) int64 {
 			return int64(n)
 		}
 	}
-	if def, derr := itemDefByNumericIDTx(ctx, tx, it.NumericID); derr == nil && def != nil {
+	if def, derr := store.LookupItemDefForItem(ctx, tx, it); derr == nil && def != nil {
 		if v, ok := defAttrU64(def, csQty); ok && v > 0 {
 			return int64(v)
 		}
@@ -192,19 +170,7 @@ func insertItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) error {
 	if it == nil || it.GUID == "" || it.WireClass == "" {
 		return errors.New("物品构造不完整")
 	}
-	var itemArg, rigArg any
-	if it.ItemID != "" {
-		itemArg = it.ItemID
-	}
-	if it.RigGUID != "" {
-		rigArg = it.RigGUID
-	}
-	return expectOne(tx.ExecContext(ctx, `
-		INSERT INTO item(guid, uid, item_id, numeric_id, wire_class, type_id, container, slot,
-		                 rig_guid, qty, buy_price, fields_json, created_ts, durability, workmanship)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		it.GUID, it.UID, itemArg, it.NumericID, it.WireClass, it.TypeID, it.Container, it.Slot,
-		rigArg, it.Qty, it.BuyPrice, it.FieldsJSON, it.CreatedTS, it.Durability, it.Workmanship))
+	return store.InsertItemTx(ctx, tx, it)
 }
 
 // SQLite 触发器可静默跳过写入。库存转移必须确认目标行确实写入。
@@ -225,6 +191,7 @@ func expectOne(result sql.Result, err error) error {
 // prepareNewItem 构造物品对象但不落库；事务内的 grantPreparedItemTx 负责 INSERT。
 func (s *Server) prepareNewItem(ctx context.Context, uid int64, itemID, container string,
 	units int64, explicitGUID string) (*store.Item, error) {
+	ctx = itemOwnerOnly(s.itemContext(ctx, uid), uid)
 	def, err := s.DB.GetItemDefByItemID(ctx, itemID)
 	if err != nil || def == nil {
 		return nil, fmt.Errorf("物品定义不存在: %s", itemID)
@@ -237,14 +204,15 @@ func grantPreparedItemTx(ctx context.Context, tx *sql.Tx, prepared *store.Item, 
 	if prepared == nil {
 		return nil, false, errors.New("空物品")
 	}
+	ctx = itemOwnerOnly(ctx, prepared.UID)
 	def, err := itemDefByItemIDTx(ctx, tx, prepared.ItemID)
 	if err != nil {
 		return nil, false, err
 	}
 	var target *store.Item
 	if merge && countableCategories[def.Category] {
-		target, err = findStackMergeTargetTx(ctx, tx, prepared.UID, prepared.Container, prepared.ItemID, prepared.FieldsJSON)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		target, err = findStackMergeTargetTx(ctx, tx, prepared, prepared.FieldsJSON)
+		if err != nil && err != sql.ErrNoRows {
 			return nil, false, err
 		}
 	}
@@ -306,9 +274,34 @@ func stackMergeTargetQuery(uid int64, container, itemID, fieldsJSON string) (str
 }
 
 // findStackMergeTargetTx 按固定顺序取首堆，不因容量不足跳过它。无匹配时返回 sql.ErrNoRows。
-func findStackMergeTargetTx(ctx context.Context, tx *sql.Tx, uid int64, container, itemID, fieldsJSON string) (*store.Item, error) {
-	query, args := stackMergeTargetQuery(uid, container, itemID, fieldsJSON)
-	return store.ScanItem(tx.QueryRowContext(ctx, query+` ORDER BY slot, created_ts, guid LIMIT 1`, args...))
+func findStackMergeTargetTx(ctx context.Context, tx *sql.Tx, prepared *store.Item, fieldsJSON string) (*store.Item, error) {
+	query, args := stackMergeTargetQuery(prepared.UID, prepared.Container, prepared.ItemID, fieldsJSON)
+	query += ` ORDER BY slot, created_ts, guid`
+	if prepared.Origin == nil {
+		return store.ScanItem(tx.QueryRowContext(ctx, query+" LIMIT 1", args...))
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		row, err := store.ScanItem(rows)
+		if err != nil {
+			return nil, err
+		}
+		ok, err := prepared.Origin.CanMerge(ctx, tx, row.GUID)
+		if err != nil {
+			return nil, fmt.Errorf("检查物品堆来源 %s: %w", row.GUID, err)
+		}
+		if ok {
+			return row, nil
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return nil, sql.ErrNoRows
 }
 
 // crushedBoilSource 返回碎饵 125.f0 的来源；空字符串代表无来源旧堆。

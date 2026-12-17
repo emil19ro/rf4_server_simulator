@@ -947,7 +947,7 @@ func (s *Server) itemTree(ctx context.Context, row *store.Item) (*proto.Value, e
 
 // itemCategoryOf 返回物品定义中的品类；未知时返回 (0,false)。
 func (s *Server) itemCategoryOf(ctx context.Context, it *store.Item) (int64, bool) {
-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
+	def, err := s.DB.GetItemDefForItem(ctx, it)
 	if err != nil || def == nil {
 		return 0, false
 	}
@@ -963,7 +963,7 @@ func (s *Server) stackCountOf(ctx context.Context, it *store.Item) int64 {
 	q := stackQtyFieldIdx(it.WireClass)
 	if q < 0 || q >= len(fields) {
 		// 字段缺失时使用定义中的默认数量，仍缺失则返回 1。
-		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
+		if def, derr := s.DB.GetItemDefForItem(ctx, it); derr == nil && def != nil {
 			if v, ok := defAttrU64(def, csQty); ok && v > 1 {
 				return int64(v)
 			}
@@ -1127,6 +1127,7 @@ func replyMountFailure(ctx *Ctx) ([]byte, bool) {
 
 // rigSetComponent 将一个物品装到竿、轮、拟饵或手持工具上。
 func (s *Server) rigSetComponent(ctx context.Context, uid int64, parentGUID string, slot int64, itemGUID string, extra int64, opts rigSetOpts) *rigSetResult {
+	ctx = s.itemContext(ctx, uid)
 	res := &rigSetResult{UpdatedTrees: []*proto.Value{}}
 	if !validRigGUID(itemGUID) {
 		s.log.Warn("装配被拒：物品 guid 缺失/全零", "parent", shortGUID(parentGUID))
@@ -1466,6 +1467,7 @@ func (s *Server) rigSetType(ctx context.Context, uid int64, rodGUID string, rigT
 
 // 17/1 保留兼容性拒绝与持久化失败的区别。
 func (s *Server) setPlayerRigType(ctx context.Context, uid int64, rodGUID string, rigType int64) ([]*rigReleased, bool, error) {
+	ctx = s.itemContext(ctx, uid)
 	if !validRigGUID(rodGUID) {
 		return nil, false, nil
 	}
@@ -1479,7 +1481,7 @@ func (s *Server) setPlayerRigType(ctx context.Context, uid int64, rodGUID string
 	if row.UID != uid {
 		return nil, false, nil
 	}
-	def, err := s.DB.GetItemDef(ctx, row.NumericID)
+	def, err := s.DB.GetItemDefForItem(ctx, row)
 	if err != nil {
 		return nil, false, err
 	}
@@ -1571,7 +1573,7 @@ func (s *Server) correctStaleRigType(ctx context.Context, rigGUID string) {
 	if err != nil || row == nil {
 		return
 	}
-	def, derr := s.DB.GetItemDef(ctx, row.NumericID)
+	def, derr := s.DB.GetItemDefForItem(ctx, row)
 	if derr != nil || def == nil {
 		return
 	}
@@ -1601,7 +1603,7 @@ func (s *Server) correctStaleRigType(ctx context.Context, rigGUID string) {
 		// 实例类型合法时以实例为准，不回退玩家的选择。
 		newType = instType
 	} else {
-		newType = s.defaultRigTypeForRod(ctx, row.ItemID)
+		newType = s.defaultRigForInstance(ctx, s.DB.SQL, row)
 		if !allowedContains(allowed, newType) {
 			newType = allowed[0] // 双保险：派生值也必须合法
 		}
@@ -1825,11 +1827,11 @@ func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64) *proto.Val
 func (s *Server) liveRig153(ctx context.Context, row *store.Item, storedF5 *proto.Value) *proto.Value {
 	comps := rigCompsOf(storedF5)
 	name, curType, typeOK := rigIdentity(storedF5)
-	if def, derr := s.DB.GetItemDef(ctx, row.NumericID); derr == nil && def != nil {
+	if def, derr := s.DB.GetItemDefForItem(ctx, row); derr == nil && def != nil {
 		if allowed, ok := rodRigAllowed[rodDefRodType(def)]; ok && len(allowed) > 0 {
 			if !typeOK || !allowedContains(allowed, curType) {
 				// 类型缺失或不兼容时按竿定义派生默认类型，并同步资源名。
-				curType = s.defaultRigTypeForRod(ctx, row.ItemID)
+				curType = s.defaultRigForInstance(ctx, s.DB.SQL, row)
 				if mapped := rigNameForType(curType); mapped != "" {
 					name = mapped
 				}
@@ -2203,7 +2205,7 @@ func (s *Server) prepareCastRodLocked(ctx *Ctx, st *FishState, gear string) (row
 		st.RigType = s.rigTypeOfItem(dbCtx, row)
 		return row, false, nil
 	}
-	if st.DepthCM > 0 && floatRigTypes[s.defaultRigTypeForRod(dbCtx, row.ItemID)] {
+	if st.DepthCM > 0 && floatRigTypes[s.defaultRigForInstance(dbCtx, s.DB.SQL, row)] {
 		if depth, ok := storedRodDepth(row); ok && depth == 0 {
 			// 旧库只有每竿快照保存过钓深，ensureRig 创建默认 f5 前先补回。
 			if !s.rodRigSetDepthRow(dbCtx, row, st.DepthCM) {

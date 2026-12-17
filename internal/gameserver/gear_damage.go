@@ -864,7 +864,7 @@ func (s *Server) breakComponentTx(ctx context.Context, uid int64, rodGUID, compG
 		}
 	}
 	if detached || len(removed) > 0 {
-		name, rigType := s.resolveRigIdentityForWrite(ctx, stored, rod.ItemID, replaceRigName)
+		name, rigType := s.resolveRigIdentityForWrite(ctx, tx, stored, rod, replaceRigName)
 		depth := rigF5Depth(stored, name, rigType)
 		if field := rigF5Field(rodFields, rod.WireClass); field != nil {
 			field.Op = "VAL"
@@ -1428,8 +1428,8 @@ func (s *Server) applyLineLossTx(ctx context.Context, tx *sql.Tx, rod *store.Ite
 	breakCategory int64, policy lineLossPolicy, fixedLoss float64) (*lineLossLengths, error) {
 	lineGUID, _ := s.storedRigItemGUID(ctx, rod, csLine)
 	if lineGUID == "" {
-		if row, rerr := s.DB.GetItemByGUID(ctx, brokenGUID); rerr == nil && row != nil {
-			if def, derr := s.itemDefForRow(ctx, row); derr == nil && def != nil && def.Category == catLine {
+		if row, rerr := s.DB.GetItemByGUIDTx(ctx, tx, brokenGUID); rerr == nil && row != nil {
+			if def, derr := s.itemDefForRowFrom(ctx, tx, row); derr == nil && def != nil && def.Category == catLine {
 				lineGUID = brokenGUID
 			}
 		}
@@ -1448,7 +1448,7 @@ func (s *Server) applyLineLossTx(ctx context.Context, tx *sql.Tx, rod *store.Ite
 			}
 			beforeLength = itemLengthField(lineRow, lineFields)
 			if beforeLength <= 0 {
-				if def, derr := s.itemDefForRow(ctx, lineRow); derr == nil && def != nil {
+				if def, derr := s.itemDefForRowFrom(ctx, tx, lineRow); derr == nil && def != nil {
 					beforeLength = lineLengthM(def)
 				}
 			}
@@ -1518,7 +1518,7 @@ func (s *Server) collectLineLossComponentsTx(ctx context.Context, tx *sql.Tx, ro
 	if !mainLineBreak {
 		_, rigType, typeOK := rigIdentity(stored)
 		if !typeOK {
-			rigType = s.defaultRigTypeForRod(ctx, rod.ItemID)
+			rigType = s.defaultRigForInstance(ctx, tx, rod)
 		}
 		lossCategories = downstreamLossCategories(rigType, breakCategory)
 	}
@@ -1664,7 +1664,7 @@ func (s *Server) rebuildLineLossRigTx(ctx context.Context, tx *sql.Tx, rod *stor
 	if lineRow != nil && afterLength <= 0 {
 		deleteRigCategory(comps, catLine)
 	}
-	name, rigType := s.resolveRigIdentityForWrite(ctx, stored, rod.ItemID, replaceRigName)
+	name, rigType := s.resolveRigIdentityForWrite(ctx, tx, stored, rod, replaceRigName)
 	depth := rigF5Depth(stored, name, rigType)
 	if field := rigF5Field(rodFields, rod.WireClass); field != nil {
 		field.Op = "VAL"
@@ -1828,7 +1828,7 @@ func (s *Server) breakRodTx(ctx context.Context, uid int64, rodGUID, brokenGUID 
 		}
 		beforeLength = itemLengthField(lineRow, lineFields)
 		if beforeLength <= 0 {
-			if def, derr := s.itemDefForRow(ctx, lineRow); derr == nil && def != nil {
+			if def, derr := s.itemDefForRowFrom(ctx, tx, lineRow); derr == nil && def != nil {
 				beforeLength = lineLengthM(def)
 			}
 		}
@@ -1957,7 +1957,7 @@ func (s *Server) breakRodTx(ctx context.Context, uid int64, rodGUID, brokenGUID 
 	}
 	name, rigType, typeOK := rigIdentity(stored)
 	if !typeOK {
-		rigType = s.defaultRigTypeForRod(ctx, rod.ItemID)
+		rigType = s.defaultRigForInstance(ctx, tx, rod)
 		name = rigNameForType(rigType)
 	}
 	depth := rigDepthOf(stored, defaultDepthFor(name, rigType))

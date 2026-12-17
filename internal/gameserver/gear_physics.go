@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"math"
 	"strconv"
 	"strings"
@@ -966,13 +967,23 @@ func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.Ite
 	if row == nil {
 		return nil, nil
 	}
+	return s.itemDefForRowFrom(ctx, s.DB.SQL, row)
+}
+
+// 断件和剪线在持锁事务内也要读实例，不能回到连接池。
+func (s *Server) itemDefForRowFrom(ctx context.Context, q store.ItemQuery, row *store.Item) (*store.ItemDef, error) {
+	ctx = s.itemContext(ctx, row.UID)
 	if row.NumericID != 0 {
-		if def, err := s.DB.GetItemDef(ctx, row.NumericID); err == nil && def != nil {
-			return def, nil
+		def, err := store.LookupItemDefForItem(ctx, q, row)
+		if err == nil || (err != sql.ErrNoRows && store.ItemCatalogOwner(ctx) != 0) {
+			return def, err
 		}
 	}
 	if row.ItemID != "" {
-		return s.DB.GetItemDefByItemID(ctx, row.ItemID)
+		if row.UID != 0 || row.GUID != "" {
+			ctx = itemOwnerOnly(ctx, row.UID)
+		}
+		return store.LookupItemDefByItemID(ctx, q, row.ItemID)
 	}
 	return nil, nil
 }

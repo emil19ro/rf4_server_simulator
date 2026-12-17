@@ -113,7 +113,7 @@ func (s *Server) saveRigEditTx(ctx context.Context, tx *sql.Tx, e *rigEdit) ([]*
 func (e *rigEdit) identity(ctx context.Context, tx *sql.Tx) (string, int64, error) {
 	name, rt, ok := rigIdentity(e.field.Val)
 	if !ok {
-		def, err := itemDefByNumericIDTx(ctx, tx, e.parent.NumericID)
+		def, err := store.LookupItemDefForItem(ctx, tx, e.parent)
 		if err != nil {
 			return "", 0, err
 		}
@@ -143,6 +143,7 @@ func deleteRigSettingsTx(ctx context.Context, tx *sql.Tx, rod, predicate string,
 }
 
 func (s *Server) changeRigType(ctx context.Context, uid int64, rod string, rt int64, player bool) ([]*rigReleased, error) {
+	ctx = s.itemContext(ctx, uid)
 	return s.editRig(ctx, rod, func(tx *sql.Tx, e *rigEdit) error {
 		if e.field == nil || e.parent.UID != uid {
 			return fmt.Errorf("竿归属或字段已变化")
@@ -237,6 +238,7 @@ func (req rigDetachRequest) targets(rows []store.RigComponent, rt int64) ([]stor
 }
 
 func (s *Server) detachRig(ctx context.Context, uid int64, parent string, req rigDetachRequest) ([]*rigDetachResult, error) {
+	ctx = s.itemContext(ctx, uid)
 	if !req.all && (req.slot == catHook || req.slot == 0) {
 		row, err := s.DB.GetItemByGUID(ctx, parent)
 		if err != nil {

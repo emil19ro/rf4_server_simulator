@@ -91,7 +91,20 @@ var spodRigTypes = map[int64]bool{rigTypeSpod: true}
 
 // defaultRigTypeForRod 按竿型选择第一个有资源名映射的允许钓组。
 func (s *Server) defaultRigTypeForRod(ctx context.Context, rodItemID string) int64 {
-	def, err := s.DB.GetItemDefByItemID(ctx, rodItemID)
+	return s.defaultRigForInstance(ctx, s.DB.SQL, &store.Item{ItemID: rodItemID})
+}
+
+// 竿型和尖梢原本按物品名解析。扩展实例需先保留创建时的定义。
+func (s *Server) rodDefinition(ctx context.Context, q store.ItemQuery, row *store.Item) (*store.ItemDef, error) {
+	ctx = s.itemContext(ctx, row.UID)
+	if store.ItemCatalogOwner(ctx) != 0 {
+		return s.itemDefForRowFrom(ctx, q, row)
+	}
+	return store.LookupItemDefByItemID(ctx, q, row.ItemID)
+}
+
+func (s *Server) defaultRigForInstance(ctx context.Context, q store.ItemQuery, row *store.Item) int64 {
+	def, err := s.rodDefinition(ctx, q, row)
 	if err != nil || def == nil {
 		return 1
 	}
@@ -115,8 +128,8 @@ func defaultRigTypeForDef(def *store.ItemDef) int64 {
 }
 
 // rodDefTips 返回竿定义中的可用尖梢名单。
-func (s *Server) rodDefTips(ctx context.Context, rodItemID string) []string {
-	def, err := s.DB.GetItemDefByItemID(ctx, rodItemID)
+func (s *Server) rodDefTips(ctx context.Context, row *store.Item) []string {
+	def, err := s.rodDefinition(ctx, s.DB.SQL, row)
 	if err != nil || def == nil {
 		return nil
 	}
@@ -293,7 +306,7 @@ func (s *Server) currentBait(ctx context.Context, rodGUID string) string {
 		if row.ItemID != "" {
 			return row.ItemID
 		}
-		if def, derr := s.DB.GetItemDef(ctx, row.NumericID); derr == nil && def != nil {
+		if def, derr := s.DB.GetItemDefForItem(ctx, row); derr == nil && def != nil {
 			return def.ItemID
 		}
 	}
@@ -327,7 +340,7 @@ func (s *Server) currentBaitsForRig(ctx context.Context, comps map[int64]rigComp
 			}
 			id := row.ItemID
 			if id == "" {
-				if def, err := s.DB.GetItemDef(ctx, row.NumericID); err == nil && def != nil {
+				if def, err := s.DB.GetItemDefForItem(ctx, row); err == nil && def != nil {
 					id = def.ItemID
 				}
 			}
@@ -375,7 +388,7 @@ func (s *Server) rigTypeAndObject(ctx context.Context, row *store.Item) (int64, 
 			return rt, f5
 		}
 	}
-	return s.defaultRigTypeForRod(ctx, row.ItemID), f5
+	return s.defaultRigForInstance(ctx, s.DB.SQL, row), f5
 }
 
 // ensureRodTip 确保竿实例的尖梢字段非空并落库，返回是否新写入。
@@ -400,7 +413,7 @@ func (s *Server) ensureRodTip(ctx context.Context, row *store.Item) bool {
 	tip, _ := s.DB.GetRodSetting(ctx, row.GUID, "quivertip")
 	tip = strings.TrimSpace(tip)
 	if tip == "" {
-		tips := s.rodDefTips(ctx, row.ItemID)
+		tips := s.rodDefTips(ctx, row)
 		if len(tips) == 0 {
 			return false // 无尖梢的竿（手竿/路亚等）
 		}

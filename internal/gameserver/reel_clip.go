@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 	"rf4server/internal/wiregen"
 )
 
@@ -105,10 +106,10 @@ const (
 )
 
 // resolveRigIdentityForWrite 仅在缺少类型时查竿定义。断件、断线和级联拆卸同时重置名称。
-func (s *Server) resolveRigIdentityForWrite(ctx context.Context, stored *proto.Value, itemID string, fallback rigNameFallback) (string, int64) {
+func (s *Server) resolveRigIdentityForWrite(ctx context.Context, q store.ItemQuery, stored *proto.Value, row *store.Item, fallback rigNameFallback) (string, int64) {
 	name, rt, ok := rigIdentity(stored)
 	if !ok {
-		rt = s.defaultRigTypeForRod(ctx, itemID)
+		rt = s.defaultRigForInstance(ctx, q, row)
 		if fallback == replaceRigName || name == "" {
 			name = rigNameForType(rt)
 		}

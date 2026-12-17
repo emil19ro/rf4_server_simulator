@@ -666,6 +666,7 @@ func (s *Server) biteBaitSnapshot(ctx context.Context, rod string) (string, bool
 
 // consumeBaitEvent 与库存更新共用一个事务，重复咬口、重推及重启不会再扣。
 func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event string, ids []string, cast bool) (baitChange, error) {
+	ctx = s.itemContext(ctx, uid)
 	var out baitChange
 	if s.DB == nil || rod == "" || event == "" {
 		return out, nil
@@ -734,7 +735,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 				continue
 			}
 		}
-		def, err := itemDefByNumericIDTx(ctx, tx, row.NumericID)
+		def, err := store.LookupItemDefForItem(ctx, tx, row)
 		if err != nil {
 			return out, err
 		}
@@ -795,7 +796,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 		}
 		refill := cast || def.ItemID == "fish_pieces" && hookPositionsIn(rigType, originalSlots) <= 1
 		if refill {
-			if err := s.rememberBaitRefillTx(ctx, tx, parent, row, originalSlots); err != nil {
+			if err := s.rememberBaitRefillTx(ctx, tx, parent, row, def, originalSlots); err != nil {
 				return out, err
 			}
 		}
@@ -977,6 +978,7 @@ func (s *Server) consumeCastBait(sess *Session, st *FishState) error {
 
 // reloadBaitForCast 只在下一次抛竿前补同种钩饵，不提前消耗搏鱼中的备用饵。
 func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (baitChange, error) {
+	ctx = s.itemContext(ctx, uid)
 	out, err := s.reloadSlotBait(ctx, uid, rod)
 	if err != nil {
 		return baitChange{}, err

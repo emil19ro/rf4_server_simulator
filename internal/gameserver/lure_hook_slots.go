@@ -26,7 +26,7 @@ func saveLureHookPositionsTx(ctx context.Context, tx *sql.Tx, guid string, posit
 // Reconcile by GUID, not compact array index. Unknown legacy positions cannot
 // be recovered; factory GUIDs carry an index, other legacy hooks use free slots.
 func loadLureHookPositionsTx(ctx context.Context, tx *sql.Tx, lure *store.Item, items []*proto.Value) ([]string, error) {
-	def, err := itemDefByNumericIDTx(ctx, tx, lure.NumericID)
+	def, err := store.LookupItemDefForItem(ctx, tx, lure)
 	if err != nil {
 		return nil, err
 	}
@@ -39,7 +39,7 @@ func loadLureHookPositionsTx(ctx context.Context, tx *sql.Tx, lure *store.Item, 
 }
 
 func (s *Server) loadLureHookPositions(ctx context.Context, lure *store.Item, items []*proto.Value) ([]string, error) {
-	def, err := s.DB.GetItemDef(ctx, lure.NumericID)
+	def, err := s.DB.GetItemDefForItem(ctx, lure)
 	if err != nil {
 		return nil, fmt.Errorf("lure definition unavailable: %w", err)
 	}
@@ -47,13 +47,17 @@ func (s *Server) loadLureHookPositions(ctx context.Context, lure *store.Item, it
 		return nil, fmt.Errorf("lure definition missing")
 	}
 	cfgs, _ := defAttrs(def)[lureHooksAttr].([]any)
+	return s.readLureHookPositions(ctx, lure, items, len(cfgs))
+}
+
+func (s *Server) readLureHookPositions(ctx context.Context, lure *store.Item, items []*proto.Value, capacity int) ([]string, error) {
 	raw, _, err := s.DB.KVGet(ctx, lureHookPositionsKey+lure.GUID)
 	// Purchased and legacy lures may not have a position record yet.
 	// Match the transactional reader: missing metadata uses factory positions.
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, err
 	}
-	return reconcileLureHookPositions(lure.GUID, len(cfgs), raw, items)
+	return reconcileLureHookPositions(lure.GUID, capacity, raw, items)
 }
 
 func reconcileLureHookPositions(lureGUID string, capacity int, raw string, items []*proto.Value) ([]string, error) {
@@ -151,14 +155,10 @@ func lureHookConfigs(def *store.ItemDef) ([]any, error) {
 
 // Project slot positions only into outgoing trees. No nulls are written to
 // FieldsJSON and no inventory items are created for empty positions.
-func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj *proto.Value) error {
+func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj *proto.Value, def *store.ItemDef) error {
 	idx := lureHookFieldIndex(row.WireClass)
 	if idx < 0 || idx >= len(obj.Fields) {
 		return fmt.Errorf("lure hook field missing")
-	}
-	def, err := s.DB.GetItemDef(ctx, row.NumericID)
-	if err != nil {
-		return fmt.Errorf("lure definition unavailable: %w", err)
 	}
 	cfgs, err := lureHookConfigs(def)
 	if err != nil {
@@ -175,7 +175,7 @@ func (s *Server) projectLureHookSlots(ctx context.Context, row *store.Item, obj 
 		}
 		return fmt.Errorf("lure hook array missing")
 	}
-	positions, err := s.loadLureHookPositions(ctx, row, list.Items)
+	positions, err := s.readLureHookPositions(ctx, row, list.Items, len(cfgs))
 	if err != nil {
 		return err
 	}

@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -246,6 +245,7 @@ func finalEventStageGiftItems(rows []*store.Item) []*store.Item {
 
 // grantEventStageGiftItemTx 沿用普通库存合并；目标堆容量不足时将当前奖励行另存为一堆。
 func grantEventStageGiftItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) (*store.Item, error) {
+	ctx = itemOwnerOnly(ctx, it.UID)
 	def, err := itemDefByItemIDTx(ctx, tx, it.ItemID)
 	if err != nil {
 		return nil, err
@@ -256,8 +256,8 @@ func grantEventStageGiftItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) 
 		if it.Qty < 1 || it.Qty > limit {
 			return nil, fmt.Errorf("阶段奖励数量超出数量槽范围: %s", it.ItemID)
 		}
-		target, err = findStackMergeTargetTx(ctx, tx, it.UID, it.Container, it.ItemID, it.FieldsJSON)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		target, err = findStackMergeTargetTx(ctx, tx, it, it.FieldsJSON)
+		if err != nil && err != sql.ErrNoRows {
 			return nil, err
 		}
 		if target != nil {
@@ -275,6 +275,7 @@ func grantEventStageGiftItemTx(ctx context.Context, tx *sql.Tx, it *store.Item) 
 // 同一经济事务提交；已发过返回 nil。播报名称按配置顺序取全部物品的静态中文名，同种物品只取一次，
 // 由调用方合并成一条发送。活动奖励是普通商品，不能复用资格奖杯的 house/奖赏分组。
 func (s *Server) grantEventStageGift(ctx context.Context, uid int64, plan *eventStageGiftPlan) ([]*store.Item, []string) {
+	ctx = itemOwnerOnly(s.itemContext(ctx, uid), uid)
 	// 已发阶段在构造物品前返回；事务内仍保留唯一键防止并发重复发放。
 	if _, ok, _ := s.DB.KVGet(ctx, eventStageGiftKey(uid, plan.Branch, plan.Stage)); ok {
 		return nil, nil

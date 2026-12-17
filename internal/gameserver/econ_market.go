@@ -2090,7 +2090,7 @@ func (s *Server) rodRigSetClipRow(ctx context.Context, row *store.Item, clipM in
 		stored = nil
 	}
 	comps := rigCompsOf(stored)
-	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	name, curType := s.resolveRigIdentityForWrite(ctx, s.DB.SQL, stored, row, keepRigNameIfPresent)
 	depth := rigF5Depth(stored, name, curType)
 	field.Op = "VAL"
 	field.Val = rigF5Rebuild(stored, name, curType, comps, depth, clipM)
@@ -2144,7 +2144,7 @@ func (s *Server) rodRigSetDepthRow(ctx context.Context, row *store.Item, depthCM
 		stored = nil
 	}
 	comps := rigCompsOf(stored)
-	name, curType := s.resolveRigIdentityForWrite(ctx, stored, row.ItemID, keepRigNameIfPresent)
+	name, curType := s.resolveRigIdentityForWrite(ctx, s.DB.SQL, stored, row, keepRigNameIfPresent)
 	field.Op = "VAL"
 	field.Val = rigF5Rebuild(stored, name, curType, comps, depthCM, rigClipOf(stored))
 	return s.saveItemFields(ctx, row, fields) == nil

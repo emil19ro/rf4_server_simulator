@@ -36,7 +36,7 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	if err != nil {
 		return nil, err
 	}
-	def, err := itemDefByNumericIDTx(ctx, tx, current.NumericID)
+	def, err := store.LookupItemDefForItem(ctx, tx, current)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +211,9 @@ func (s *Server) createMountedChildTx(ctx context.Context, tx *sql.Tx, src *stor
 	if err != nil {
 		return nil, err
 	}
+	if err := store.InheritItemOriginTx(ctx, tx, src, child); err != nil {
+		return nil, err
+	}
 	if err := insertItemTx(ctx, tx, child); err != nil {
 		return nil, err
 	}
@@ -279,7 +282,7 @@ func (s *Server) refundSplitChildTx(ctx context.Context, tx *sql.Tx, old *store.
 	if len(source) != 32 || !validRigGUID(source) || source == old.GUID {
 		return "", nil
 	}
-	def, err := itemDefByNumericIDTx(ctx, tx, old.NumericID)
+	def, err := store.LookupItemDefForItem(ctx, tx, old)
 	if err != nil {
 		return "", err
 	}
@@ -295,6 +298,15 @@ func (s *Server) refundSplitChildTx(ctx context.Context, tx *sql.Tx, old *store.
 	}
 	if src.NumericID != old.NumericID || src.Container != "backpack" || src.RigGUID != "" || src.Qty <= 0 {
 		return "", nil
+	}
+	if def.Origin != nil {
+		if src.ItemID != old.ItemID {
+			return "", nil
+		}
+		ok, err := def.Origin.CanMerge(ctx, tx, src.GUID)
+		if err != nil || !ok {
+			return "", err
+		}
 	}
 	if _, err := stackFields(src); err != nil {
 		return "", err

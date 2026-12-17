@@ -17,6 +17,7 @@ import (
 type slotBaitRefill struct {
 	Owner          string      `json:"owner"`
 	NumericID      int64       `json:"numeric_id"`
+	ItemID         string      `json:"item_id,omitempty"` // 扩展编号可能在下一次登录时分给另一件物品。
 	Recipe         string      `json:"recipe"`
 	PVASource      string      `json:"pva_source,omitempty"`
 	PVAIngredients [][3]string `json:"pva_ingredients,omitempty"`
@@ -152,7 +153,7 @@ func pvaRefillProportions(parts [][3]string, mats []string) [][3]string {
 	return recipe
 }
 
-func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait *store.Item, slots map[int64]rigComp) error {
+func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait *store.Item, def *store.ItemDef, slots map[int64]rigComp) error {
 	owner := rod
 	if bait.RigGUID != rod.GUID {
 		var err error
@@ -176,6 +177,9 @@ func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait
 	}
 	_, rt, _ := rigIdentity(protoFieldAt(fields, owner.WireClass, csRigObject))
 	r := slotBaitRefill{Owner: owner.GUID, NumericID: bait.NumericID, Slot: slot, RigType: rt}
+	if def.Origin != nil {
+		r.ItemID = def.ItemID
+	}
 	if slot.Category == catPVAStick {
 		r.PVASource = splitSourceGUID(bait)
 		r.PVAIngredients, err = s.pvaIngredientsTx(ctx, tx, bait)
@@ -255,12 +259,19 @@ func (s *Server) rememberBaitRefillTx(ctx context.Context, tx *sql.Tx, rod, bait
 }
 
 func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r slotBaitRefill) (*store.Item, error) {
-	const query = `SELECT ` + store.ItemCols + ` FROM item WHERE uid=? AND numeric_id=? AND container='backpack' AND COALESCE(rig_guid,'')='' AND qty>0`
+	query := `SELECT ` + store.ItemCols + ` FROM item WHERE uid=? AND container='backpack' AND COALESCE(rig_guid,'')='' AND qty>0`
+	var key any = r.NumericID
+	if r.ItemID == "" {
+		query += " AND numeric_id=?"
+	} else {
+		query += " AND item_id=?"
+		key = r.ItemID
+	}
 	if r.Slot.Category != catPVAStick {
-		return store.ScanItem(tx.QueryRowContext(ctx, query+` AND COALESCE((SELECT mats_json FROM groundbait_recipe WHERE instance_guid=item.guid),'')=? ORDER BY created_ts,guid LIMIT 1`, uid, r.NumericID, r.Recipe))
+		return store.ScanItem(tx.QueryRowContext(ctx, query+` AND COALESCE((SELECT mats_json FROM groundbait_recipe WHERE instance_guid=item.guid),'')=? ORDER BY created_ts,guid LIMIT 1`, uid, key, r.Recipe))
 	}
 	if r.PVASource != "" {
-		source, err := store.ScanItem(tx.QueryRowContext(ctx, query+" AND guid=?", uid, r.NumericID, r.PVASource))
+		source, err := store.ScanItem(tx.QueryRowContext(ctx, query+" AND guid=?", uid, key, r.PVASource))
 		if err != sql.ErrNoRows {
 			return source, err
 		}
@@ -275,7 +286,7 @@ func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r sl
 	if len(r.PVAIngredients) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	rows, err := tx.QueryContext(ctx, query+" ORDER BY created_ts,guid", uid, r.NumericID)
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY created_ts,guid", uid, key)
 	if err != nil {
 		return nil, err
 	}
@@ -302,6 +313,7 @@ func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r sl
 // reloadSlotBait 在同一事务提交库存转移、f5 投影与补充记录。
 // 任一写入失败全部回滚，不发送部分更新。
 func (s *Server) reloadSlotBait(ctx context.Context, uid int64, rodGUID string) (baitChange, error) {
+	ctx = s.itemContext(ctx, uid)
 	var out baitChange
 	tx, err := beginEconomyTx(ctx, s.DB)
 	if err != nil {
@@ -459,6 +471,9 @@ func (s *Server) reloadSlotBait(ctx context.Context, uid int64, rodGUID string) 
 		bumpCreatedTicks(cf, child.WireClass)
 		child.FieldsJSON, err = FieldsToJSON(cf)
 		if err != nil {
+			return baitChange{}, err
+		}
+		if err := store.InheritItemOriginTx(ctx, tx, source, &child); err != nil {
 			return baitChange{}, err
 		}
 		if err := insertItemTx(ctx, tx, &child); err != nil {

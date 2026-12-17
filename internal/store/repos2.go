@@ -351,7 +351,25 @@ func (d *DB) PlaceAccessInsert(ctx context.Context, uid int64, place, kind strin
 
 // InsertItem 新增物品行。
 func (d *DB) InsertItem(ctx context.Context, it *Item) error {
-	return requireItemWrite(d.SQL.ExecContext(ctx, `
+	if it.Origin == nil {
+		return insertItemRow(ctx, d.SQL, it)
+	}
+	return d.withTx(ctx, func(tx *sql.Tx) error { return InsertItemTx(ctx, tx, it) })
+}
+
+// InsertItemTx 先确认物品确实落库，再在同一事务中记录来源。
+func InsertItemTx(ctx context.Context, tx *sql.Tx, it *Item) error {
+	if err := insertItemRow(ctx, tx, it); err != nil {
+		return err
+	}
+	if it.Origin != nil {
+		return it.Origin.Record(ctx, tx, it.GUID, it.ItemID)
+	}
+	return nil
+}
+
+func insertItemRow(ctx context.Context, q SQLExecer, it *Item) error {
+	return requireItemWrite(q.ExecContext(ctx, `
 		INSERT INTO item(guid, uid, item_id, numeric_id, wire_class, type_id, container, slot,
 		                 rig_guid, qty, buy_price, fields_json, created_ts, durability, workmanship)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
@@ -451,6 +469,7 @@ func placeholders(prefix string, vals []string, suffix string) (string, []interf
 
 // ItemDef 物品定义行。
 type ItemDef struct {
+	Origin    ItemOrigin `json:"-"`
 	NumericID int64
 	ItemID    string
 	Category  int64
@@ -461,15 +480,7 @@ type ItemDef struct {
 
 // GetItemDef 按 numeric_id 取定义。
 func (d *DB) GetItemDef(ctx context.Context, numericID int64) (*ItemDef, error) {
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		FROM item_def WHERE numeric_id=?`, numericID)
-	def := &ItemDef{}
-	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
-		return nil, err
-	}
-	return def, nil
+	return LookupItemDef(ctx, d.SQL, numericID)
 }
 
 // ItemDefCategories 批量按 numeric_id 取品类（4/22 搏鱼推送热路径专用）。
@@ -479,6 +490,7 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
 	if len(numericIDs) == 0 {
 		return out, nil
 	}
+	scope := catalogScope(ctx)
 	const chunk = 500 // SQLite 变量上限余量
 	for start := 0; start < len(numericIDs); start += chunk {
 		end := start + chunk
@@ -500,50 +512,78 @@ func (d *DB) ItemDefCategories(ctx context.Context, numericIDs []int64) (map[int
 		}
 		for rows.Next() {
 			var id, cat int64
-			if err := rows.Scan(&id, &cat); err == nil {
+			if err := rows.Scan(&id, &cat); err != nil {
+				if scope.catalog == nil {
+					continue // 原版容忍损坏的品类行，扩展不能将读取失败误认成缺项。
+				}
+				rows.Close()
+				return nil, err
+			}
+			out[id] = cat
+		}
+		rows.Close()
+		if scope.catalog == nil {
+			continue
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		var missing []int64
+		for _, id := range part {
+			if _, ok := out[id]; !ok {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) == 0 {
+			continue
+		}
+		extra, err := scope.catalog.Categories(ctx, d.SQL, scope.owner, missing)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range missing {
+			if cat, ok := extra[id]; ok {
 				out[id] = cat
 			}
 		}
-		rows.Close()
 	}
 	return out, nil
 }
 
 // GetItemDefByItemID 按 systemID 取定义。
 func (d *DB) GetItemDefByItemID(ctx context.Context, itemID string) (*ItemDef, error) {
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		FROM item_def WHERE item_id=?`, itemID)
-	def := &ItemDef{}
-	if err := row.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind, &def.Brand, &def.AttrsJSON); err != nil {
-		return nil, err
-	}
-	return def, nil
+	return LookupItemDefByItemID(ctx, d.SQL, itemID)
 }
 
 // ListItemDefsByCategory 按品类读取全部物品定义。
 // 引线制作需要用普通主线的物理参数匹配对应的前导线定义。
 func (d *DB) ListItemDefsByCategory(ctx context.Context, category int64) ([]*ItemDef, error) {
-	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT numeric_id, COALESCE(item_id,''), COALESCE(category,0), COALESCE(kind,''),
-		       COALESCE(brand,''), COALESCE(attrs_json,'')
-		FROM item_def WHERE category=? ORDER BY numeric_id`, category)
+	rows, err := d.SQL.QueryContext(ctx, itemDefSelect+"WHERE category=? ORDER BY numeric_id", category)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-
 	var out []*ItemDef
 	for rows.Next() {
-		def := &ItemDef{}
-		if err := rows.Scan(&def.NumericID, &def.ItemID, &def.Category, &def.Kind,
-			&def.Brand, &def.AttrsJSON); err != nil {
+		def, err := scanItemDef(rows)
+		if err != nil {
+			rows.Close()
 			return nil, err
 		}
 		out = append(out, def)
 	}
-	return out, rows.Err()
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	scope := catalogScope(ctx)
+	if scope.catalog == nil {
+		return out, nil
+	}
+	extra, err := scope.catalog.ListByCategory(ctx, d.SQL, scope.owner, category)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, extra...), nil
 }
 
 // GetItemByGUID 取单个物品行。
@@ -657,12 +697,12 @@ func (d *DB) ShopItems(ctx context.Context, storeID string) ([]*ShopPrice, error
 
 // ShopItemGet 单 SKU 的最终价格/库存；商品不在该店生效货架时返回 sql.ErrNoRows。
 func (d *DB) ShopItemGet(ctx context.Context, storeID, itemID string) (*ShopPrice, error) {
-	shelf, err := d.effectiveShopShelf(ctx, storeID)
+	items, err := d.ShopItems(ctx, storeID)
 	if err != nil {
 		return nil, err
 	}
 	itemID = strings.TrimSpace(itemID)
-	for _, p := range shelf.Effective {
+	for _, p := range items {
 		if p.ItemID == itemID {
 			v := *p
 			return &v, nil

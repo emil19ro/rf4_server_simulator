@@ -31,7 +31,7 @@ func resolveBackpackItemTx(ctx context.Context, tx *sql.Tx, guid string) (*store
 	if err != nil {
 		return nil, nil, err
 	}
-	def, err := itemDefByNumericIDTx(ctx, tx, row.NumericID)
+	def, err := store.LookupItemDefForItem(ctx, tx, row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, nil
 	}
