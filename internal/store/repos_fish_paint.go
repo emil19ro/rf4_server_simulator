@@ -41,7 +41,7 @@ func decodeFixedPoints(raw string, shared bool) []paint.FixedPoint {
 }
 
 // FishPaintWeightLimit 返回该水域修复权重表中的最大预设值，仅作数据参考：
-// 2026-12-02 起鱼群设置权重上限统一为 paint.PaintWeightCap（199），预设只决定新配置初值。
+// 鱼群设置权重上限统一为 paint.PaintWeightCap（100，服务器静态原值），预设只决定新配置初值。
 func (d *DB) FishPaintWeightLimit(ctx context.Context, loc string) int {
 	var w int
 	if err := d.SQL.QueryRowContext(ctx, `SELECT MAX(weight) FROM brush_weight_preset WHERE loc=?`, loc).Scan(&w); err == nil && w > 0 {

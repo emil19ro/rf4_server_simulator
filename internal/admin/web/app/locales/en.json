@@ -2349,7 +2349,7 @@
  "admin.ecology.text_344": "Rare",
  "admin.ecology.text_345": "Common",
  "admin.ecology.text_346": "Rarity set to {v0}; weight unchanged",
- "admin.ecology.text_347": "Changes only the rarity marker, not the weight. All tier-based parameters follow this marker. Reference weight ranges: very rare 1–5, rare 6–12, common 13–199.",
+ "admin.ecology.text_347": "Changes only the rarity marker, not the weight. All tier-based parameters follow this marker. Reference weight ranges: very rare 1–5, rare 6–12, common 13–100.",
  "admin.ecology.text_348": "Ref {v0}",
  "admin.ecology.text_349": "Family (temporary shared hotspots)",
  "admin.ecology.text_350": "Enter a family name to join; clear it to leave and remove all temporary hotspots. Shared family hotspots count as normal hotspots for area budget, boost caps and catch rolls; depth bands, weight and own geometry stay per fish.",

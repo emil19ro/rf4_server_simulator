@@ -674,8 +674,12 @@ func (sv *Service) SavePaint(ctx context.Context, p *FishPaint, actor string) ([
 	// 后续落水检查/预算/封顶都基于夹后半径，自身点和继承的共享点必须同批处理。
 	sv.clampRadiusToMap(ctx, p)
 	limit := PaintWeightCap
-	if p.Weight < 1 || p.Weight > limit {
+	if p.Weight < 1 {
 		return nil, nil, bad("基础权重需在 1–" + strconv.Itoa(limit) + " 之间")
+	}
+	// 历史配置或老导出包可能带测试期 199 上限的值；落库前统一截到服务器静态上限。
+	if p.Weight > limit {
+		p.Weight = limit
 	}
 	for _, msg := range sv.warnHotspotWater(ctx, p) {
 		warnings = append(warnings, saveWarn("warn", "%s", msg))
@@ -820,7 +824,7 @@ func (sv *Service) SetZoneEnabled(ctx context.Context, loc, fishKey string, enab
 }
 
 // SetBoost 即时写一条鱼的热点区聚团强度（fish_active_boost 真源）。
-// 只有基础权重/格权重受 PaintWeightCap=199 限制；倍率本身不设固定上限，
+// 只有基础权重/格权重受 PaintWeightCap=100 限制；倍率本身不设固定上限，
 // 但已有热点区时按「非热点格折算后权重不得低于 1」动态封顶。
 func (sv *Service) SetBoost(ctx context.Context, loc, fishKey string, boost float64, actor string) error {
 	loc = strings.TrimSpace(loc)

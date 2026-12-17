@@ -1,6 +1,6 @@
 import { fishLabel, itemLabel, matchesFish, t, tr } from '../app/i18n.js';
 // 生态编辑器：在纸地图上维护每条鱼的权重、水深活动带、热点落饵点与水域。
-// 基础权重上限 199（输入框直接填数）；热点倍率 = 基础权重 × 生效倍率，只读展示，
+// 基础权重上限 100（服务器静态原值，输入框直接填数）；热点倍率 = 基础权重 × 生效倍率，只读展示，
 // 已有热点时按「热点外折算后不低于 1」动态封顶。
 // 坐标换算与 zones.js 同源：图像像素 = (世界-原点)*scale+offset，Z 轴翻转。
 import { h, api, post, toast, errText, btn, svg, callout, badge, segmented, tabs, dialog, webURL, getToken } from '../app/core.js';
@@ -105,8 +105,8 @@ const hexToRgb = (hex) => {
   hexRgbCache.set(key, v);
   return v;
 };
-// 基础权重上限 199；热点倍率按「热点外权重 ≥1」动态封顶，预设只决定新配置初值。
-const W_MAX = 199;
+// 基础权重上限 100（服务器静态原值）；热点倍率按「热点外权重 ≥1」动态封顶，预设只决定新配置初值。
+const W_MAX = 100;
 const clampW = (w) => Math.max(1, Math.min(W_MAX, Math.round(Number(w) || 1)));
 // 热点倍率 = 该鱼稀有度档位基础值 ÷ 该鱼昼夜四项系数和。
 // 极其罕见(权重<=5) 固定 6、罕见(权重<=12) 固定 8、普通(权重>12) 默认 15
@@ -129,7 +129,7 @@ const boostBaseOf = (boosts, boostBase, w, key) => {
   const r = effectiveRarityOf(boosts, key, w);
   return r === 1 ? RARITY_BASE_1 : r === 2 ? RARITY_BASE_2 : boostBase;
 };
-const RARITY_RANGE = { 1: '1–5', 2: '6–12', 4: '13–199' };
+const RARITY_RANGE = { 1: '1–5', 2: '6–12', 4: '13–100' };
 const RARITY_LABEL_KEY = { 1: 'admin.ecology.text_343', 2: 'admin.ecology.text_344', 4: 'admin.ecology.text_345' };
 // fish_active_boost.source 的默认导入前缀；无热点区时对默认行显示倍率 1，
 // 后台手改过（source 不是默认前缀）的值照常显示、照常参与热点权重计算。

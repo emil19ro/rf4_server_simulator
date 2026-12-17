@@ -175,9 +175,10 @@ const (
 	// 只约束一次写入的固定点数量，不影响人工在宿主半径内逐个输入。
 	// 999 是审核收紧后的口径（原 2000）：三处引用（handler/service/Validate）同判自动生效。
 	MaxHotspots = 999
-	// PaintWeightCap 是生态编辑器基础权重输入框与格子权重的统一上限（2026-12-02 拍板）。
+	// PaintWeightCap 是生态编辑器基础权重输入框与格子权重的统一上限。
+	// 取服务器静态原值 100（int），不是生态编辑器测试期临时放大的 199。
 	// 仍保留 AbsMaxWeight 作为结构体反序列化的粗安全网，业务写入以本上限为准。
-	PaintWeightCap = 199
+	PaintWeightCap = 100
 	AbsMaxWeight   = 5000
 )
 

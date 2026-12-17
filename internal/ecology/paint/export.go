@@ -252,8 +252,9 @@ func (sv *Service) ImportFishBundle(ctx context.Context, b *FishBundle, loc, act
 		for _, msg := range sv.warnHotspotWater(ctx, p) {
 			_ = sv.Deps.Audit(ctx, actor, "fish_paint_import_warning", loc, p.FishKey+": "+msg)
 		}
+		// 老导出包可能来自测试期 199 上限；导入时截断到服务器静态上限，不阻断整图导入。
 		if p.Weight > limit {
-			return nil, bad(p.FishKey + " 基础权重超过上限 " + strconv.Itoa(limit))
+			p.Weight = limit
 		}
 		if seen[p.FishKey] {
 			return nil, bad("鱼种重复: " + p.FishKey)

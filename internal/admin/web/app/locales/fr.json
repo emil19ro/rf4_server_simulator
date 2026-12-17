@@ -2349,7 +2349,7 @@
  "admin.ecology.text_344": "Rare",
  "admin.ecology.text_345": "Commun",
  "admin.ecology.text_346": "Rareté définie sur {v0} ; poids inchangé",
- "admin.ecology.text_347": "Ne modifie que le marqueur de rareté, pas le poids. Tous les paramètres dépendants du niveau suivent ce marqueur. Plages de poids : très rare 1–5, rare 6–12, commun 13–199.",
+ "admin.ecology.text_347": "Ne modifie que le marqueur de rareté, pas le poids. Tous les paramètres dépendants du niveau suivent ce marqueur. Plages de poids : très rare 1–5, rare 6–12, commun 13–100.",
  "admin.ecology.text_348": "Repère {v0}",
  "admin.ecology.text_349": "Famille (zones temporaires partagées)",
  "admin.ecology.text_350": "Saisissez un nom de famille pour rejoindre ; videz le champ pour quitter et supprimer les zones temporaires. Les zones partagées comptent comme des zones normales pour le budget de surface, la limite du multiplicateur et le calcul des prises ; profondeurs, poids et géométrie propre restent individuels.",

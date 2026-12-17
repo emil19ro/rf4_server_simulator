@@ -9,7 +9,7 @@
 | 列 | 含义 |
 |---|---|
 | `mode` | `global` 全域 / `area` 深度带区域 |
-| `weight` / `color` / `enabled` | 基础权重（1–199）、展示色、启用态 |
+| `weight` / `color` / `enabled` | 基础权重（1–100）、展示色、启用态 |
 | `group_name` / `zone_enabled` | 同科组名、该鱼热点总开关 |
 | `zone_depth_bands_json` | 活动区：`[[min,max],...]`，米制浮点、厘米精度 |
 | `zone_fixed_points_json` / `zone_shared_points_json` | 自身热点几何与同科临时热点 |

@@ -21,6 +21,7 @@ type testDeps struct {
 	replacedRows      []FishPaint
 	replacedBoosts    map[string]FishBoost
 	saveCalls         int
+	savedWeights      []int // SaveFishPaint 每次保存的基础权重副本
 	clearCalls        int
 	replaceCalls      int
 	waterCalls        int
@@ -66,6 +67,7 @@ func (d *testDeps) SetFishPaintFixedPoints(_ context.Context, _, _ string, point
 }
 func (d *testDeps) SaveFishPaint(_ context.Context, p *FishPaint, _ string) error {
 	d.saveCalls++
+	d.savedWeights = append(d.savedWeights, p.Weight)
 	d.savedFixedPoints = append(d.savedFixedPoints, append([]FixedPoint(nil), p.FixedPoints...))
 	d.savedSharedPoints = append(d.savedSharedPoints, append([]FixedPoint(nil), p.SharedPoints...))
 	return nil
