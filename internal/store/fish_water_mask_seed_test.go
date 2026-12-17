@@ -11,6 +11,10 @@ import (
 // 00121 内置水域标记种子（17 张水域 / 108,732 格）的全量摘要。
 const builtinWaterMaskDigest = "ba2cbb0ebc530eba963ac4ff4bb4bb9c9d959b9e5612f0af8a97f946ca415e16"
 
+// 00132 在 00121 种子之上为拉多加湖群岛追加方块外水域格 70,581 个。
+// 本文件锁定的是 00121 种子本身，叠加 00132 的测试期望值需加上这个增量。
+const ladogaExtendAddedCells = 70581
+
 func waterMaskDigest(t *testing.T, db *DB) (int, string) {
 	t.Helper()
 	rows, err := db.SQL.Query(
@@ -40,9 +44,10 @@ func waterMaskDigest(t *testing.T, db *DB) (int, string) {
 }
 
 // TestBuiltInWaterMaskSeed 锁定 00121 内置水域标记的规模、分类、深度范围与逐行摘要。
+// 用迁移到 00121 为止的库，避免后续 00132 拉多加扩展混入种子摘要。
 func TestBuiltInWaterMaskSeed(t *testing.T) {
 	t.Parallel()
-	db := openIntegrityTestDB(t)
+	db := openCatchHistoryDBAtVersion(t, 121)
 	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732)
 	assertCount(t, db, `SELECT COUNT(DISTINCT loc) FROM fish_water_mask`, 17)
 	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask WHERE loc='挪威海'`, 0)
@@ -73,7 +78,8 @@ func TestBuiltInWaterMaskSeedSkipsExistingMap(t *testing.T) {
 		WHERE loc='亚马河' AND gx=7 AND gz=7 AND depth=3.5`, 1)
 	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask WHERE loc='挪威海'`, 0)
 	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask WHERE loc='下通古斯卡河'`, 6595)
-	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732-6671+1)
+	// 全量迁移到最新后还包含 00132 的拉多加扩展格。
+	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732-6671+1+ladogaExtendAddedCells)
 }
 
 // TestBuiltInWaterMaskSeedRollsBackOnFailure 迁移登记失败时 00121 整批回滚：
@@ -100,7 +106,7 @@ func TestBuiltInWaterMaskSeedRollsBackOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	n, digest := waterMaskDigest(t, db)
-	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732-6671+1)
+	assertCount(t, db, `SELECT COUNT(*) FROM fish_water_mask`, 108732-6671+1+ladogaExtendAddedCells)
 	assertCount(t, db, `SELECT COUNT(*) FROM schema_migrations WHERE version=121`, 1)
 	if err := db.Migrate(); err != nil {
 		t.Fatalf("重复迁移应幂等: %v", err)
