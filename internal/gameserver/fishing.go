@@ -1754,47 +1754,62 @@ func (r *dbFishRoll) loadRoster(cctx context.Context, loc string) []*store.FishR
 }
 
 func (r *dbFishRoll) buildCandidates(cctx context.Context, roster []*store.FishRosterRow) {
-	s, statLoc := r.s, r.statLoc
+	keys, wts := fishRosterWeights(roster)
+	r.keys, r.wts = r.s.applyFishWeightOverrides(cctx, r.statLoc, keys, wts, r.strict, r.distribution)
+}
+
+// 按静态名册顺序构建本轮独立的候选切片，后续调权不修改缓存。
+func fishRosterWeights(roster []*store.FishRosterRow) ([]string, []float64) {
 	keys := make([]string, 0, len(roster))
 	wts := make([]float64, 0, len(roster))
 	for _, row := range roster {
 		keys = append(keys, row.FishKey)
 		wts = append(wts, row.Catches)
 	}
-	// 管理后台鱼口覆盖：静态名册保持不变，覆盖值和额外鱼种在运行时叠加。
-	// 若所有有效权重都被关成 0，则忽略整组覆盖，避免 weightedChoice 落到
-	// 最后一个已禁用的鱼种。
-	if s.DB != nil {
-		if ovs, oerr := s.DB.FishWeightOverrides(cctx, statLoc); oerr == nil && len(ovs) > 0 {
-			seen := make(map[string]int, len(keys))
-			for i, key := range keys {
-				seen[key] = i
-			}
-			base := append([]float64(nil), wts...)
-			hasPositive := false
-			for key, ov := range ovs {
-				i, ok := seen[key]
-				if !ok {
-					keys = append(keys, key)
-					wts = append(wts, 0)
-					i = len(wts) - 1
-					seen[key] = i
-				}
-				if !ov.Enabled || ov.Weight <= 0 {
-					wts[i] = 0
-					continue
-				}
-				wts[i] = ov.Weight
-				hasPositive = true
-			}
-			if !hasPositive && !r.strict && !r.distribution && s.tunableF("fish_weather_enabled", 0) != 1 {
-				copy(wts, base)
-				keys = keys[:len(roster)]
-				wts = wts[:len(roster)]
-			}
-		}
+	return keys, wts
+}
+
+func (s *Server) applyFishWeightOverrides(ctx context.Context, statLoc string, keys []string, wts []float64, strict, distribution bool) ([]string, []float64) {
+	if s.DB == nil {
+		return keys, wts
 	}
-	r.keys, r.wts = keys, wts
+	ovs, err := s.DB.FishWeightOverrides(ctx, statLoc)
+	if err != nil || len(ovs) == 0 {
+		return keys, wts
+	}
+	base := append([]float64(nil), wts...)
+	keys, wts, hasPositive := mergeFishWeightOverrides(keys, wts, ovs)
+	// 仅在三个开关均关闭且覆盖本身没有正权重时，恢复原权重并移除追加鱼种。
+	if !hasPositive && !strict && !distribution && s.tunableF("fish_weather_enabled", 0) != 1 {
+		copy(wts, base)
+		keys = keys[:len(base)]
+		wts = wts[:len(base)]
+	}
+	return keys, wts
+}
+
+func mergeFishWeightOverrides(keys []string, wts []float64, ovs map[string]store.FishWeightOverride) ([]string, []float64, bool) {
+	seen := make(map[string]int, len(keys))
+	for i, key := range keys {
+		seen[key] = i
+	}
+	hasPositive := false
+	for key, ov := range ovs {
+		i, ok := seen[key]
+		if !ok {
+			keys = append(keys, key)
+			wts = append(wts, 0)
+			i = len(wts) - 1
+			seen[key] = i
+		}
+		if !ov.Enabled || ov.Weight <= 0 {
+			wts[i] = 0
+			continue
+		}
+		wts[i] = ov.Weight
+		hasPositive = true
+	}
+	return keys, wts, hasPositive
 }
 
 func (r *dbFishRoll) markEmpty(reason string) {

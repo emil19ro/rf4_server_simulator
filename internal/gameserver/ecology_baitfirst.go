@@ -202,42 +202,10 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	if err != nil || len(roster) == 0 {
 		return nil, nil, nil, 0, false
 	}
-	keys := make([]string, 0, len(roster))
-	wts := make([]float64, 0, len(roster))
-	for _, r := range roster {
-		keys = append(keys, r.FishKey)
-		wts = append(wts, r.Catches)
-	}
+	keys, wts := fishRosterWeights(roster)
 	strict := s.tunableF("fish_bait_rules_enabled", 0) == 1
 	distributionEnabled := s.tunableF("fish_distribution_enabled", 0) == 1
-	if ovs, oerr := s.DB.FishWeightOverrides(ctx, statLoc); oerr == nil && len(ovs) > 0 {
-		seen := make(map[string]int, len(keys))
-		for i, key := range keys {
-			seen[key] = i
-		}
-		base := append([]float64(nil), wts...)
-		hasPositive := false
-		for key, ov := range ovs {
-			i, ok := seen[key]
-			if !ok {
-				keys = append(keys, key)
-				wts = append(wts, 0)
-				i = len(wts) - 1
-				seen[key] = i
-			}
-			if !ov.Enabled || ov.Weight <= 0 {
-				wts[i] = 0
-				continue
-			}
-			wts[i] = ov.Weight
-			hasPositive = true
-		}
-		if !hasPositive && !strict && !distributionEnabled && s.tunableF("fish_weather_enabled", 0) != 1 {
-			copy(wts, base)
-			keys = keys[:len(roster)]
-			wts = wts[:len(roster)]
-		}
-	}
+	keys, wts = s.applyFishWeightOverrides(ctx, statLoc, keys, wts, strict, distributionEnabled)
 	keys, wts, denomBase := s.baitFirstPointWeights(ctx, c, statLoc, keys, wts)
 	if len(keys) == 0 {
 		return nil, nil, map[string]baitfirst.Candidate{}, 0, true
