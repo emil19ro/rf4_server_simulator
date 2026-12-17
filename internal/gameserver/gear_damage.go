@@ -760,7 +760,13 @@ func (s *Server) detachHookBaitsTx(ctx context.Context, tx *sql.Tx, uid int64, r
 		}
 	}
 	// 指向断钩的所有映射都作废（包括饵已不在钓组的脏记录）。
+	// 宿主拟饵例外：它的 bait_hook 由 detachBrokenLureHookTx 里的
+	// syncLureBaitHookTx 按新活动钩统一更新（还有钩）或删除（断最后一钩）。
+	// 若在这里先删，后续 UPDATE 命中 0 行，断活动钩后宿主映射就丢了（P2-3）。
 	for baitGUID, mappedHook := range mapped {
+		if baitGUID == hostLureGUID {
+			continue
+		}
 		if mappedHook == hookGUID {
 			if _, derr := tx.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`, rodGUID, "bait_hook:"+baitGUID); derr != nil {
 				return nil, nil, derr

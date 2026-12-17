@@ -835,7 +835,8 @@ func (s *Server) lureHookRemoveCommit(ctx context.Context, plan *lureHookRemoveP
 //
 // 背景：换装钩断件曾只删 item 行、重建竿 f5，漏掉拟饵侧，导致幽灵钩在
 // 重登/4/5/14/2 的 ItemToTree(lure) 时复活，lureActiveHookGUID 指向已删钩。
-// 钩不在数组里时是幂等空操作（兼容直挂竿、重复上报、已手工卸钩）。
+// 钩不在数组里时不再静默返回：仍清过期投影并把 bait_hook 收敛回当前活动钩
+// （兼容重复上报、已手工卸钩等幂等场景，避免宿主映射悬空）。
 func (s *Server) detachBrokenLureHookTx(ctx context.Context, tx *sql.Tx, uid int64, lureGUID, hookGUID string) error {
 	if tx == nil || lureGUID == "" || hookGUID == "" {
 		return nil
@@ -848,60 +849,64 @@ func (s *Server) detachBrokenLureHookTx(ctx context.Context, tx *sql.Tx, uid int
 	if err != nil {
 		return err
 	}
-	idx := lureHookFieldIndex(lure.WireClass)
-	if idx < 0 || idx >= len(fields) {
-		return nil
-	}
-	list := fields[idx].Val
-	if list == nil || list.Kind != proto.KindArgs || len(list.Items) == 0 {
-		return nil
-	}
+	// 无钩数组 / 数组为空 / 钩已不在 f0 都是幂等路径，但都不能直接返回：
+	// detachHookBaitsTx 已跳过宿主，bait_hook 只能在这里统一收敛到当前活动钩。
+	items := []*proto.Value(nil)
 	ordinal := -1
-	for i := range list.Items {
-		if lureHookItemGUID(list.Items, i) == hookGUID {
-			ordinal = i
-			break
+	var hookList *proto.Value
+	idx := lureHookFieldIndex(lure.WireClass)
+	if idx >= 0 && idx < len(fields) {
+		if list := fields[idx].Val; list != nil && list.Kind == proto.KindArgs && len(list.Items) > 0 {
+			hookList = list
+			items = append(items, list.Items...)
+			for i := range items {
+				if lureHookItemGUID(items, i) == hookGUID {
+					ordinal = i
+					break
+				}
+			}
 		}
 	}
-	if ordinal < 0 {
-		return nil // 幂等：钩已不在拟饵数组里
-	}
-	items := append([]*proto.Value(nil), list.Items...)
-	positions, err := loadLureHookPositionsTx(ctx, tx, lure, items)
+	active, err := s.lureActiveOrdinalTx(ctx, tx, lure, len(items))
 	if err != nil {
 		return err
 	}
-	if err := replaceLureHookPosition(positions, hookGUID, "", 0); err != nil {
-		return err
-	}
-	if err := saveLureHookPositionsTx(ctx, tx, lureGUID, positions); err != nil {
-		return err
-	}
-	activeBefore, err := s.lureActiveOrdinalTx(ctx, tx, lure, len(items))
-	if err != nil {
-		return err
-	}
-	keptOld := make([]int, 0, len(items)-1)
-	for i := range items {
-		if i != ordinal {
-			keptOld = append(keptOld, i)
+	if ordinal >= 0 {
+		positions, perr := loadLureHookPositionsTx(ctx, tx, lure, items)
+		if perr != nil {
+			return perr
+		}
+		if perr := replaceLureHookPosition(positions, hookGUID, "", 0); perr != nil {
+			return perr
+		}
+		if perr := saveLureHookPositionsTx(ctx, tx, lureGUID, positions); perr != nil {
+			return perr
+		}
+		activeBefore := active
+		keptOld := make([]int, 0, len(items)-1)
+		for i := range items {
+			if i != ordinal {
+				keptOld = append(keptOld, i)
+			}
+		}
+		items = append(items[:ordinal], items[ordinal+1:]...)
+		active = lureActiveOrdinalAfterStrip(activeBefore, keptOld)
+		hookList.Items = items
+		fields[idx] = proto.Field{Op: "VAL", Val: hookList}
+		if err := setLureActiveOrdinalTx(ctx, tx, lure, active); err != nil {
+			return err
+		}
+		if err := updateItemFieldsTx(ctx, s.DB, tx, lure, fields); err != nil {
+			return err
 		}
 	}
-	items = append(items[:ordinal], items[ordinal+1:]...)
-	newActive := lureActiveOrdinalAfterStrip(activeBefore, keptOld)
-	list.Items = items
-	fields[idx] = proto.Field{Op: "VAL", Val: list}
-	if err := setLureActiveOrdinalTx(ctx, tx, lure, newActive); err != nil {
-		return err
-	}
-	if err := updateItemFieldsTx(ctx, s.DB, tx, lure, fields); err != nil {
-		return err
-	}
-	// 钩位数组里的钩若来自 rig_component 投影，也要一并清掉幽灵行。
+	// 钩位数组里的钩若来自 rig_component 投影，也要一并清掉幽灵行；
+	// 即使钩已不在 f0，过期投影仍可能残留，早退路径也要执行。
 	if _, err := tx.ExecContext(ctx, `DELETE FROM rig_component WHERE rig_guid=? AND slot=? AND guid=?`, lureGUID, catHook, hookGUID); err != nil {
 		return err
 	}
-	return syncLureBaitHookTx(ctx, tx, lureGUID, lureHookItemGUID(items, newActive))
+	// 所有路径都同步：断活动钩后 items 变短 / 变空，映射随之更新或删除。
+	return syncLureBaitHookTx(ctx, tx, lureGUID, lureHookItemGUID(items, active))
 }
 
 // syncLureBaitHookTx 把竿上的 bait_hook:<lure> 关联同步到当前活动钩。

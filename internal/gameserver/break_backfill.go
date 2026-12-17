@@ -234,7 +234,12 @@ func (s *Server) tryOverloadBackfill(ctx *Ctx, st *FishState, fish *RolledFish, 
 		st.reelWear.overloadDamage = 0
 	} else {
 		// 本尾已由服务端断件收尾：迟到的 17/9 是同一个物理事件的回声。
+		// 记住真实断件 GUID 与 f0 的两个来源（钩 StopFight / 主线 LineBroken），
+		// 回声帧要用同一部件、同一 f0 回包（P2-2 续修）。
 		st.reelWear.backfillDone = true
+		st.reelWear.backfillBreakGUID = outcome.BrokenGUID
+		st.reelWear.backfillStopFight = outcome.StopFight
+		st.reelWear.backfillLineBroken = outcome.LineBroken
 	}
 	st.mu.Unlock()
 	if protectedOrFailed {

@@ -336,19 +336,40 @@ func hDynamicRodBreak(ctx *Ctx) ([]byte, bool) {
 	settledPending := completedCatchPending(st)
 	serverBroke := st.Pending == nil && st.reelWear.backfillDone &&
 		rodBreakMatchesStateLocked(st, rodGUID)
+	// 补判断掉的部件与 f0 来源：迟到的 17/9 是同一物理事件回声，f1 要用
+	// 真实断件，f0 要带回钩的 StopFight 或主线的 LineBroken（P2-2 续修）。
+	// 只对"本轮补判"分支生效；已结算待入护窗口保持原处理（f0=0）。
+	echoStop := false
+	echoLineBroken := false
+	echoGUID := ""
+	if serverBroke && !settledPending {
+		echoStop = st.reelWear.backfillStopFight
+		echoLineBroken = st.reelWear.backfillLineBroken
+		echoGUID = st.reelWear.backfillBreakGUID
+	}
 	st.mu.Unlock()
 	if settledPending || serverBroke {
 		reason := "已结算渔获等待处理"
 		if serverBroke && !settledPending {
 			reason = "本轮已由服务端补判断件"
 		}
-		ctx.Log.Info("17/9 忽略迟到断件上报", "rod", shortGUID(rodGUID),
-			"part", shortGUID(brokenGUID), "reason", reason)
 		echo := brokenGUID
+		if serverBroke && !settledPending && echoGUID != "" {
+			if brokenGUID != "" && !strings.EqualFold(brokenGUID, echoGUID) {
+				ctx.Log.Info("17/9 回声断件 GUID 与补判记录不一致，按补判记录回包",
+					"reported", shortGUID(brokenGUID), "recorded", shortGUID(echoGUID))
+			}
+			echo = echoGUID
+		}
 		if echo == "" {
 			echo = rodGUID
 		}
-		obj, berr := buildGearBreakResult(&gearBreakOutcome{BrokenGUID: echo})
+		ctx.Log.Info("17/9 忽略迟到断件上报", "rod", shortGUID(rodGUID),
+			"part", shortGUID(brokenGUID), "reason", reason,
+			"echo", shortGUID(echo), "stop", echoStop || echoLineBroken)
+		obj, berr := buildGearBreakResult(&gearBreakOutcome{
+			BrokenGUID: echo, StopFight: echoStop, LineBroken: echoLineBroken,
+		})
 		if berr != nil {
 			return nil, false
 		}
@@ -437,6 +458,12 @@ func (s *Server) applyGearBreakState(ctx *Ctx, st *FishState, outcome *gearBreak
 		st.CastActive = false
 		st.Hooked = false
 		st.Resolved = true
+		// 本轮搏鱼终止：多钩队列里尚未结算的额外鱼一并作废，并复位接管标志。
+		// 否则迟到的 14/12 状态帧仍能按 GUID 认领 Extra 鱼、把 HookConfirmed
+		// 改成 true（用户实测：断钩后 f0=1/Pending 已清，Extra 鱼状态帧仍被接受）。
+		// 必须在同一把锁内清，和 Pending 的清理保持原子。
+		st.Extra = nil
+		st.HoldMulti = false
 		if !outcome.LineBroken && !outcome.ReelDamaged && !outcome.ComponentBroken {
 			st.GearGuid = ""
 		}

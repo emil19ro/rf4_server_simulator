@@ -77,11 +77,18 @@ type fightReelWear struct {
 	// overloadDamage 是服务端补判的超载积分（超载倍率 × 秒），overloadFish
 	// 记录它属于哪尾鱼；backfillClaim 是补判执行中的在途标记，防止并发帧重复
 	// 断件；backfillDone 标记本尾已由补判断件收尾（迟到的 17/9 是回声）。
-	// 三者都只是进程内状态，和 lastLoadAt 一样不进钓组 JSON 快照。
-	overloadDamage float64
-	overloadFish   string
-	backfillClaim  bool
-	backfillDone   bool
+	// backfillBreakGUID / backfillStopFight / backfillLineBroken 记住补判实际断掉的
+	// 部件和 f0 的两个来源：迟到的 17/9 是同一物理事件的回声，必须带回同一个
+	// f1（真实断件）与 f0（钩 StopFight 或主线 LineBroken），否则客户端停不下来
+	// 或回包指向别的部件（P2-2 续修）。
+	// 这些都是进程内状态，和 lastLoadAt 一样不进钓组 JSON 快照。
+	overloadDamage     float64
+	overloadFish       string
+	backfillClaim      bool
+	backfillDone       bool
+	backfillBreakGUID  string
+	backfillStopFight  bool
+	backfillLineBroken bool
 }
 
 // reset 清空本竿账本（新的一杆）。
