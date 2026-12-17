@@ -73,6 +73,15 @@ func (d *DB) FishActiveBoostInfoFor(ctx context.Context, loc, fishKey string) (b
 	if !errors.Is(err, sql.ErrNoRows) {
 		return 0, 0, "", false
 	}
+	// 没有显式倍率行时，只有仍保留生态配置的鱼才回退自动倍率。
+	// 删掉 fish_paint 后不能靠 fish_weight_override 再把默认倍率“复活”；
+	// 已有 fish_config_all 行仍在上面按 fishWeightForBoost 取服务器权重真源。
+	var paintWeight float64
+	if paintErr := d.SQL.QueryRowContext(ctx,
+		`SELECT CAST(weight AS REAL) FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).
+		Scan(&paintWeight); paintErr != nil || paintWeight <= 0 {
+		return 0, 0, "", false
+	}
 	weight, ok := d.fishWeightForBoost(ctx, loc, fishKey)
 	if !ok {
 		return 0, 0, "", false
@@ -125,6 +134,11 @@ func (d *DB) fishWeightForBoost(ctx context.Context, loc, fishKey string) (float
 	var weight float64
 	err := d.SQL.QueryRowContext(ctx,
 		`SELECT CAST(weight AS REAL) FROM fish_paint WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)
+	if errors.Is(err, sql.ErrNoRows) {
+		// 服务器鱼种权重表是接线真源；预设表只留给没有覆盖行的旧库兜底。
+		err = d.SQL.QueryRowContext(ctx,
+			`SELECT weight FROM fish_weight_override WHERE loc=? AND fish_key=? AND enabled=1 AND weight>0`, loc, fishKey).Scan(&weight)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		err = d.SQL.QueryRowContext(ctx,
 			`SELECT weight FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&weight)

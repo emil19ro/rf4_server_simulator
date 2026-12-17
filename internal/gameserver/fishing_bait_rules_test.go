@@ -234,7 +234,7 @@ func TestSwordfishRollRespectsSeaGuideLocation(t *testing.T) {
 	}
 	setBaitRuleSwitch(t, s, "1")
 	// 复现岸边实钓时的全图名册：只启用剑鱼，地点和拟饵须继续筛选。
-	if _, err := db.SQL.Exec(`INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
 		SELECT loc,fish_key,CASE fish_key WHEN 'x_gladius' THEN 1.63 ELSE 0 END,
 		       fish_key='x_gladius','test',0
 		FROM loc_wiki_fish WHERE loc='挪威海'`); err != nil {

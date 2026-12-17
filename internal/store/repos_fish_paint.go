@@ -53,33 +53,64 @@ func (d *DB) FishPaintWeightLimit(ctx context.Context, loc string) int {
 	return 100
 }
 
-// FishPaintPresetWeight 返回修复过的权重表里该鱼在该水域的预设权重（新配置初值）。
-// 找不到返回 ok=false，调用方按上限中位兜底。
+// FishPaintPresetWeight 返回服务器鱼种权重表里该鱼在该水域的权重（新配置初值）。
+// 覆盖表缺行时依次回退统计基线与静态渔获数；找不到返回 ok=false。
 func (d *DB) FishPaintPresetWeight(ctx context.Context, loc, fishKey string) (int, bool) {
-	var w int
-	if err := d.SQL.QueryRowContext(ctx,
-		`SELECT CAST(ROUND(weight) AS INTEGER) FROM brush_weight_preset WHERE loc=? AND fish_key=?`, loc, fishKey).Scan(&w); err == nil && w > 0 {
-		return w, true
+	var w float64
+	queries := []string{
+		`SELECT weight FROM fish_weight_override WHERE loc=? AND fish_key=? AND enabled=1 AND weight>0`,
+		`SELECT weight FROM fish_weight_base WHERE loc=? AND fish_key=? AND weight>0`,
+		`SELECT catches FROM loc_fish WHERE loc=? AND fish_key=? AND catches>0`,
+	}
+	for _, q := range queries {
+		if err := d.SQL.QueryRowContext(ctx, q, loc, fishKey).Scan(&w); err == nil {
+			if v := fishPresetWeightValue(w); v > 0 {
+				return v, true
+			}
+		}
 	}
 	return 0, false
 }
 
+// fishPresetWeightValue 把任意来源权重收敛到生态编辑器整数上限。
+func fishPresetWeightValue(w float64) int {
+	v := int(math.Round(w))
+	if v < 1 {
+		return 0
+	}
+	if v > paint.PaintWeightCap {
+		return paint.PaintWeightCap
+	}
+	return v
+}
+
 // FishPaintPresets 返回该水域全部预设权重，供后台前端给新配置取初值。
+// 真源是服务器鱼种权重表 fish_weight_override；缺行才回退统计基线或静态渔获数，
+// 不再使用早期人工生成的 brush_weight_preset。
 func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
 	out := map[string]int{}
-	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT fish_key, CAST(ROUND(weight) AS INTEGER) FROM brush_weight_preset WHERE loc=?`, loc)
-	if err != nil {
-		return out
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var k string
-		var w int
-		if rows.Scan(&k, &w) == nil {
-			out[k] = w
+	load := func(query string, args ...any) {
+		rows, err := d.SQL.QueryContext(ctx, query, args...)
+		if err != nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			var w float64
+			if rows.Scan(&k, &w) == nil {
+				if _, exists := out[k]; exists {
+					continue
+				}
+				if v := fishPresetWeightValue(w); v > 0 {
+					out[k] = v
+				}
+			}
 		}
 	}
+	load(`SELECT fish_key, weight FROM fish_weight_override WHERE loc=? AND enabled=1 AND weight>0`, loc)
+	load(`SELECT fish_key, weight FROM fish_weight_base WHERE loc=? AND weight>0`, loc)
+	load(`SELECT fish_key, catches FROM loc_fish WHERE loc=? AND catches>0`, loc)
 	return out
 }
 
@@ -200,6 +231,7 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 	if err := p.Validate(); err != nil {
 		return err
 	}
+	now := float64(time.Now().UnixNano()) / 1e9
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -217,8 +249,19 @@ func (d *DB) SaveFishPaint(ctx context.Context, p *FishPaint, who string) error 
 		   zone_pref_depth=excluded.zone_pref_depth,
 		   zone_shared_points_json=excluded.zone_shared_points_json`,
 		p.Loc, p.FishKey, p.Mode, p.Weight, p.Color,
-		boolInt(p.Enabled), float64(time.Now().UnixNano())/1e9, who, p.Group, boolInt(p.ZoneEnabled),
+		boolInt(p.Enabled), now, who, p.Group, boolInt(p.ZoneEnabled),
 		p.FixedPointsJSON(), p.DepthBandsJSON(), p.PrefDepth, p.SharedPointsJSON()); err != nil {
+		return err
+	}
+	// 生态编辑器改基础权重即改服务器人工覆盖权重；只更新权重，不碰 enabled，
+	// 避免把鱼种页里显式关闭的鱼重新打开。
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+		VALUES(?,?,?,1,?,?)
+		ON CONFLICT(loc,fish_key) DO UPDATE SET
+			weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
+		 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
+		p.Loc, p.FishKey, float64(p.Weight), now, who); err != nil {
 		return err
 	}
 	if err := d.refreshAutoFishActiveBoostTx(ctx, tx, p.Loc, p.FishKey, float64(p.Weight)); err != nil {
@@ -330,6 +373,15 @@ func (d *DB) ReplaceFishPaintLoc(ctx context.Context, loc string, rows []FishPai
 			loc, p.FishKey, p.Mode, p.Weight, p.Color,
 			boolInt(p.Enabled), now, who, p.Group, boolInt(p.ZoneEnabled),
 			fixed, bands, pref, shared); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+			VALUES(?,?,?,1,?,?)
+			ON CONFLICT(loc,fish_key) DO UPDATE SET
+				weight=excluded.weight, updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
+			 WHERE abs(fish_weight_override.weight-excluded.weight) > 1e-9`,
+			loc, p.FishKey, float64(p.Weight), now, who); err != nil {
 			return err
 		}
 	}
