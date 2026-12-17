@@ -1325,9 +1325,10 @@ func parseWorkshopOrder(tree *proto.Value) *workshopOrderInput {
 }
 
 type workshopOrderParts struct {
-	fields     []proto.Field
-	isReel     bool
-	conditions map[uint32]float64
+	fields      []proto.Field
+	isReel      bool
+	conditions  map[uint32]float64
+	guideBefore float64
 }
 
 func (srv *Server) loadWorkshopOrderParts(cctx context.Context, row *store.Item) *workshopOrderParts {
@@ -1341,7 +1342,8 @@ func (srv *Server) loadWorkshopOrderParts(cctx context.Context, row *store.Item)
 	for _, part := range srv.workshopParts(cctx, row, fields) {
 		conditions[part.Cat] = part.Cond
 	}
-	return &workshopOrderParts{fields: fields, isReel: isReel, conditions: conditions}
+	return &workshopOrderParts{fields: fields, isReel: isReel, conditions: conditions,
+		guideBefore: conditions[uint32(reelPartCatGuides)]}
 }
 
 type workshopOrderTotals struct {
@@ -1544,12 +1546,54 @@ func (srv *Server) checkWorkshopPayment(ctx *Ctx, cctx context.Context, req *wor
 	return true
 }
 
+// 搏鱼会把整竿耐久压到导环耐久，钓获还会独立扣减整竿。修导环只能解除前者。
+func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store.Item, parts *workshopOrderParts) (float64, error) {
+	before := parts.guideBefore
+	if row.Durability <= 0 || before <= 0 || before >= 1 || float32(row.Durability) > float32(before) {
+		return row.Durability, nil
+	}
+	guide, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatGuides)
+	guideLife := reelChildDurability(guide)
+	if !ok || guideLife <= before {
+		return row.Durability, nil
+	}
+	blank, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatRodBlank)
+	blankLife := reelChildDurability(blank)
+	if !ok || blankLife <= before {
+		return row.Durability, nil
+	}
+	// 按尾磨损可能已被后续受力磨损盖住，不能只看当前整竿与导环的差值。
+	var wear float64
+	err := srv.DB.SQL.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(before_durability - after_durability), 0)
+		FROM item_damage_log WHERE item_guid=? AND uid=? AND event=? AND before_durability > after_durability`,
+		row.GUID, row.UID, damageEventWear).Scan(&wear)
+	if err != nil {
+		return 0, err
+	}
+	// 旧档若有损伤记录解释不了的额外损耗，保留原值。按子件的 F32 精度比较。
+	if float32(row.Durability+wear) < float32(before) {
+		return row.Durability, nil
+	}
+	return max(row.Durability, min(blankLife, guideLife, 1-wear)), nil
+}
+
 func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *store.Item, parts *workshopOrderParts, bodyRepair, preview bool) (*store.Item, *store.ReelPerformance) {
 	fields, isReel := parts.fields, parts.isReel
-	// 版本戳必须严格递增，否则客户端会忽略更新后的物品树，工作坊停在转圈状态。
+	newDurability := row.Durability
 	if row.WireClass == "cnolibojkao" {
+		life, err := srv.rodDurabilityAfterGuideRepair(cctx, row, parts)
+		if err != nil {
+			ctx.Log.Warn("工坊读取竿本体磨损失败", "err", err)
+			return nil, nil
+		}
+		if life > row.Durability {
+			newDurability = life
+			setWireFloat(fields, row.WireClass, fieldIdxByCS(row.WireClass, csDurability), life)
+		}
 		srv.appendFactoryPartsToRig(cctx, proto.Obj(row.WireClass, uint32(row.TypeID), fields...))
 	}
+	// 版本戳必须严格递增，否则客户端会忽略更新后的物品树，工作坊停在转圈状态。
 	if !preview {
 		bumpCreatedTicks(fields, row.WireClass)
 	}
@@ -1567,7 +1611,6 @@ func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *st
 		}
 	}
 	snapshot.FieldsJSON = fj
-	newDurability := row.Durability
 	if isReel {
 		// 渔轮本体是内件聚合值：只有本体订单直接置满，其余场景由内件耐久重算。
 		if bodyRepair {

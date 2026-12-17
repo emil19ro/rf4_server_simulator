@@ -1,11 +1,121 @@
 package gameserver
 
 import (
+	"math"
 	"testing"
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
 )
+
+func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		stress, catches, instant, broken bool
+	}{
+		{name: "guides only", instant: true},
+		{name: "stress with worn blank", stress: true},
+		{name: "catch wear before and after stress", stress: true, catches: true, instant: true},
+		{name: "broken rod", broken: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, db := newStaticRigTestServer(t)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx := t.Context()
+			rod, _ := seedWornWorkshopRod(t, srv, db, 1, 1)
+			if _, err := db.EnsureProfile(ctx, rod.UID); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateBalance(ctx, rod.UID, 100000, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if tc.instant {
+				if err := db.TunableSet(ctx, WorkshopInstantKey, "1", "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := 1.0
+			if tc.stress {
+				if tc.catches {
+					srv.wearRigForCatchPersisted(ctx, rod.GUID)
+				}
+				srv.applyRodStressWear(ctx, rod.UID, rod.GUID, reelPartCounts{StressSecs: 600})
+				if tc.catches {
+					srv.wearRigForCatchPersisted(ctx, rod.GUID)
+					want = 1 - 2*0.0002
+				}
+			} else {
+				fields := snapshotFields(t, rod.FieldsJSON)
+				guide, _ := snapshotPart(t, srv, fields, reelPartCatGuides)
+				setReelChildDurability(guide, .75)
+				top := .75
+				if tc.broken {
+					top, want = 0, 0
+				}
+				setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csDurability), top)
+				if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, top, rod.Workmanship, rod.RigGUID); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := mustItem(t, db, rod.GUID)
+			fields := snapshotFields(t, before.FieldsJSON)
+			guide, def := snapshotPart(t, srv, fields, reelPartCatGuides)
+			blank, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+			blankLife := reelChildDurability(blank)
+			if tc.stress && !(reelChildDurability(guide) < blankLife && blankLife < 1) {
+				t.Fatal("受力后应有导环和竿坯磨损，且导环磨损更大")
+			}
+			want = math.Min(want, blankLife)
+			check := func(stage string, fields []proto.Field) {
+				t.Helper()
+				g, _ := snapshotPart(t, srv, fields, reelPartCatGuides)
+				b, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+				top := snapshotFloat(fields, rod.WireClass, csDurability)
+				if reelChildDurability(g) != 1 || reelChildDurability(b) != blankLife || top != float64(float32(want)) {
+					t.Errorf("%s 导环=%v 竿坯=%v 整竿=%v，期望 1 / %v / %v", stage, reelChildDurability(g), reelChildDurability(b), top, blankLife, want)
+				}
+			}
+			c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 3, Log: logging.Discard(),
+				Tree: snapshotWorkshopRequestPart(rod.GUID, 5, def.ItemID, 0)}
+			body, ok := hWorkshopPreview(c)
+			preview, _, err := proto.DecodeValue(body, 0, srv.Table())
+			if !ok || err != nil {
+				t.Fatalf("预览失败 %v", err)
+			}
+			check("预览", preview.Fields)
+			if row := mustItem(t, db, rod.GUID); row.Durability != before.Durability || row.FieldsJSON != before.FieldsJSON {
+				t.Fatal("预览修改了鱼竿")
+			}
+			c.Sub = 4
+			body, ok = hWorkshopOrder(c)
+			if !ok {
+				t.Fatal("导环维修失败")
+			}
+			if tc.instant {
+				reply, _, err := proto.DecodeValue(body, 0, srv.Table())
+				if err != nil {
+					t.Fatal(err)
+				}
+				check("秒修", reply.Fields)
+			} else {
+				if row := mustItem(t, db, rod.GUID); row.Durability != before.Durability {
+					t.Fatal("计时工单提前恢复耐久")
+				}
+				advanceWorkshopTest(t, c)
+			}
+			fresh := mustItem(t, db, rod.GUID)
+			if math.Abs(fresh.Durability-want) > 1e-8 {
+				t.Errorf("完工耐久=%v，期望 %v", fresh.Durability, want)
+			}
+			check("落库", snapshotFields(t, fresh.FieldsJSON))
+			tree, err := srv.ItemToTree(ctx, fresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+			check("重载", tree.Fields)
+		})
+	}
+}
 
 func TestWorkshopRodReplacementSurvivesSnapshot(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
