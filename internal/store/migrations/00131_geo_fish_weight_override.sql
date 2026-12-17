@@ -1,4 +1,4 @@
--- 602 行地理生态优化鱼权重：作为服务器鱼种人工覆盖权重，图内最大权重归一到 100。
+-- 602 行地理生态优化鱼权重：作为服务器鱼种人工覆盖权重，图内相对权重按同一分母参与判鱼；生态权重整数上限取服务器静态原值 100。
 -- 数据来源：fish_config_all_地理生态优化_全覆盖启用.csv。
 -- 静态渔获数 loc_fish.catches 与此处的统计基线 fish_weight_base 都不改，二者只作缺行兜底。
 -- 生态编辑器基础权重 fish_paint.weight 与旧预设 brush_weight_preset.weight 同步为同一整数值（1–100）。
@@ -663,7 +663,7 @@ UPDATE fish_active_boost
  WHERE fish_active_boost.loc = w.loc
    AND fish_active_boost.fish_key = w.fish_key
    AND fish_active_boost.source LIKE 'fish_config_all%'
-   -- 只处理本次真正改过权的鱼；没有静态名册/覆盖行的旧测试库不改历史种子值。
+   -- 只处理已有覆盖行的鱼（含 CSV 未列出但保留原权的鱼）；没有静态名册/覆盖行的旧测试库不改历史种子值。
    AND EXISTS (SELECT 1 FROM fish_weight_override o
                 WHERE o.loc=fish_active_boost.loc AND o.fish_key=fish_active_boost.fish_key);
 
