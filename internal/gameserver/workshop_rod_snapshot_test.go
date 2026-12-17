@@ -117,6 +117,46 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 	}
 }
 
+func TestWorkshopGuideRepairRestoresRodWithoutBlankPart(t *testing.T) {
+	srv, db := newStaticRigTestServer(t)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	const uid = int64(1000001)
+	rod, err := srv.CreateItem(ctx, uid, "pilkr_10209_88065", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateBalance(ctx, uid, 100000, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.TunableSet(ctx, WorkshopInstantKey, "1", "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.applyRodStressWear(ctx, uid, rod.GUID, reelPartCounts{StressSecs: 600})
+	before := mustItem(t, db, rod.GUID)
+	fields := snapshotFields(t, before.FieldsJSON)
+	guide, def := snapshotPart(t, srv, fields, reelPartCatGuides)
+	if def == nil || reelChildDurability(guide) >= 1 || before.Durability >= 1 {
+		t.Fatal("受力后应同时存在导环磨损和整竿损耗")
+	}
+	if _, _, _, ok := srv.selectedReelPart(ctx, fields, reelPartCatRodBlank); ok {
+		t.Fatal("该用例鱼竿应只带导环、没有竿坯部件")
+	}
+
+	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Log: logging.Discard(),
+		Tree: snapshotWorkshopRequestPart(rod.GUID, uint32(reelPartCatGuides), def.ItemID, 0)}
+	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+		t.Fatal("导环维修失败")
+	}
+	fresh := mustItem(t, db, rod.GUID)
+	if math.Abs(fresh.Durability-1) > 1e-8 {
+		t.Fatalf("修复唯一磨损件导环后整竿耐久=%v，期望 1", fresh.Durability)
+	}
+}
+
 func TestWorkshopRodReplacementSurvivesSnapshot(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	ctx := t.Context()

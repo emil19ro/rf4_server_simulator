@@ -1557,10 +1557,13 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 	if !ok || guideLife <= before {
 		return row.Durability, nil
 	}
-	blank, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatRodBlank)
-	blankLife := reelChildDurability(blank)
-	if !ok || blankLife <= before {
-		return row.Durability, nil
+	// 少数鱼竿没有竿坯出厂件，只靠导环参与整竿聚合；此时以满耐久作为上限。
+	blankLife := 1.0
+	if blank, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatRodBlank); ok {
+		blankLife = reelChildDurability(blank)
+		if blankLife <= before {
+			return row.Durability, nil
+		}
 	}
 	// 按尾磨损可能已被后续受力磨损盖住，不能只看当前整竿与导环的差值。
 	var wear float64
