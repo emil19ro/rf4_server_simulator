@@ -10,7 +10,7 @@ import (
 )
 
 // 鱼群设置分布（以鱼为中心）：后台给每条鱼配深度带/全域/深水模式，
-// 判鱼时作为逐鱼权重覆盖层，作用在图区名册之后。没配鱼群设置的鱼完全不受影响。
+// 判鱼时在水域名册与后台覆盖之后设置基础权重，再应用咬钩门与区域倍率。
 //
 // PR-4 判鱼链只走 WeightAt：热区一律按固定点+半径生效，活动区按深度带判定。
 // 水层判定深度只认 c.depthCM（厘米，/100 转米）或图一毫米真源 measuredWaterDepthM；
@@ -87,10 +87,9 @@ func fishPaintWeightFor(p store.FishPaint, c fishRollContext) float64 {
 	return paint.WeightAt(p, known, depthM)
 }
 
-// applyFishPaint 把鱼群设置分布作为逐鱼权重覆盖层作用到候选上：
-// 配置了鱼群设置的鱼，权重 = 鱼群设置值（global 全图 / deep 达水深阈值 / area 落点格权重）；
-// 没配置的鱼保持原权重不变。权重 0 的鱼剔除。
-// 返回 (keys, wts, changed)；changed=false 表示没有任何鱼配了鱼群设置，调用方什么都不用做。
+// applyFishPaint 在食性、水层和区域修正前设置本格的基础权重。
+// 只覆盖在水域中启用的鱼，不能让已禁用的鱼重新进入候选或分母。
+// changed 表示至少一条正权重候选应用了鱼群设置。
 func (s *Server) applyFishPaint(ctx context.Context, statLoc string, keys []string, wts []float64, c fishRollContext) ([]string, []float64, bool) {
 	paints := s.fishPaintFor(ctx, statLoc)
 	if len(paints) == 0 {
@@ -101,7 +100,7 @@ func (s *Server) applyFishPaint(ctx context.Context, statLoc string, keys []stri
 	outWts := make([]float64, 0, len(wts))
 	for i, key := range keys {
 		w := wts[i]
-		if p, ok := paints[key]; ok {
+		if p, ok := paints[key]; ok && w > 0 {
 			if pw := fishPaintWeightFor(p, c); pw >= 0 {
 				w = pw
 				changed = true

@@ -55,7 +55,7 @@ func TestConsumeItemQtyErrReportsWriteFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 3)
+	srv.mustSetStackCount(t, stack, 3)
 	fresh, err := db.GetItemByGUID(ctx, stack.GUID)
 	if err != nil || fresh == nil {
 		t.Fatalf("读回窝料堆失败: %v", err)
@@ -86,7 +86,7 @@ func TestConsumeItemQtyErrSyncsStackFieldMirror(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 3)
+	srv.mustSetStackCount(t, stack, 3)
 	if _, err := db.SQL.Exec(`INSERT INTO container_slot(uid,container,slot,guid) VALUES(?,0,7,?)`,
 		uid, stack.GUID); err != nil {
 		t.Fatalf("写入槽位行失败: %v", err)
@@ -132,7 +132,7 @@ func TestConsumeItemQtyErrDeletesExhaustedRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 1)
+	srv.mustSetStackCount(t, stack, 1)
 	if _, err := db.SQL.Exec(`INSERT INTO container_slot(uid,container,slot,guid) VALUES(?,0,7,?)`,
 		uid, stack.GUID); err != nil {
 		t.Fatalf("写入槽位行失败: %v", err)
@@ -183,7 +183,7 @@ func TestDynamicHanditemThrowAbortsWhenConsumeFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 2)
+	srv.mustSetStackCount(t, bait, 2)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait.GUID)
 	req := rigRequestTree(t, proto.Guid(hand.GUID),
 		wiregen.MustMakeObj("olieodeoaof", map[int]*proto.Value{0: proto.F32(10)}))
@@ -234,7 +234,7 @@ func TestHandThrowGroundbaitAbortsWhenConsumeFails(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 2)
+	srv.mustSetStackCount(t, stack, 2)
 	if cat, ok := srv.itemCategoryOf(ctx, stack); !ok || cat != catGroundbaitMix {
 		t.Fatalf("feedcompleted 品类 = %d (ok=%v)，期望手抛窝料 %d", cat, ok, catGroundbaitMix)
 	}

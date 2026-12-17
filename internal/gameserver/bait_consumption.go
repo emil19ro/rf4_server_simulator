@@ -30,6 +30,8 @@ type groundbaitUse struct {
 	// GUID 是这份窝料的物品实例。自制窝料没有独立 item_id，能不能吸引对口的鱼
 	// 全看这个实例当初是用什么原料做的。
 	GUID string `json:"guid,omitempty"`
+	// PVA 制作账只记干混合和网袋。入水时随回执保留棒内的实际用料。
+	Materials []string `json:"materials,omitempty"`
 }
 
 type baitedHookSet struct {
@@ -569,12 +571,49 @@ func (s *Server) baitedHookDef(ctx context.Context, group baitedHookSet) (*store
 	return nil, 0
 }
 
+// missingLureHooks 只拦截有自带钩位却已全部卸空的拟饵钓组。
+// 支线上的独立钩或另一枚拟饵的有效钩仍可用；彩珠等没有自带钩位。
+func (s *Server) missingLureHooks(ctx context.Context, comps map[int64]rigComp) bool {
+	if len(rigCompKeysOfCategory(comps, catHook)) > 0 {
+		return false
+	}
+	missing := false
+	for _, key := range rigCompKeysOfCategory(comps, catLure) {
+		guid := comps[key].GUID
+		if s.lureActiveHookGUID(ctx, guid) != "" {
+			return false
+		}
+		if missing {
+			continue
+		}
+		row, err := s.DB.GetItemByGUID(ctx, guid)
+		if err != nil || row == nil {
+			continue
+		}
+		def, err := s.itemDefForRow(ctx, row)
+		if err != nil {
+			continue
+		}
+		slots, err := lureHookConfigs(def)
+		missing = err == nil && len(slots) > 0
+	}
+	return missing
+}
+
 func (s *Server) canFishWithBait(ctx context.Context, uid int64, gearGUID string) bool {
 	if s.DB == nil || gearGUID == "" {
 		return true
 	}
 	rod, _ := s.DB.GetItemByGUID(ctx, gearGUID)
-	return rod == nil || rod.UID == uid && len(s.currentBaits(ctx, gearGUID)) > 0
+	if rod == nil {
+		return true
+	}
+	if rod.UID != uid {
+		return false
+	}
+	rigType, f5 := s.rigTypeAndObject(ctx, rod)
+	comps := rigCompsOf(f5)
+	return len(s.currentBaitsForRig(ctx, comps, rigType)) > 0 && !s.missingLureHooks(ctx, comps)
 }
 
 // baitUseRule 区分可食饵、重复使用的仿生饵及入水消耗的窝料。
@@ -740,11 +779,15 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 		if _, err := consumeItemQtyTx(ctx, tx, row, take); err != nil {
 			return out, err
 		}
-		if cast && (def.Category == 46 || def.Category == 30) {
-			// 挂在竿上的窝子（食笼/PVA 棒）入水即投放：这份料要进落点格子的窝料账本，
-			// 否则attraction 系统看不见它。
-			out.Groundbait = append(out.Groundbait, groundbaitUse{ItemID: def.ItemID, Units: 1,
-				Category: def.Category, GUID: row.GUID})
+		if cast && (def.Category == catGroundbaitMix || def.Category == catPVAStick) {
+			use := groundbaitUse{ItemID: def.ItemID, Units: 1, Category: def.Category, GUID: row.GUID}
+			if def.Category == catPVAStick {
+				use.Materials, err = pvaCastMaterials(ctx, tx, row)
+				if err != nil {
+					return out, err
+				}
+			}
+			out.Groundbait = append(out.Groundbait, use)
 		}
 		if row.Qty > 0 {
 			out.Updated = append(out.Updated, guid)

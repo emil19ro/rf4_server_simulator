@@ -45,7 +45,7 @@ func TestRodSwapRefreshesReturnedStack(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				s.setStackCount(ctx, item, 100)
+				s.mustSetStackCount(t, item, 100)
 				next = item.GUID
 			} else {
 				want -= tc.mounted

@@ -188,7 +188,7 @@ func (pt *fishPointContext) computeWeights(x, z float64) ([]fishPointWeight, flo
 			}
 		}
 		p, hasPaint := pt.paints[key]
-		if hasPaint {
+		if hasPaint && baseW > 0 {
 			if pw := paint.WeightAt(p, pt.depthKnown, pt.depth); pw >= 0 {
 				baseW = pw
 			}

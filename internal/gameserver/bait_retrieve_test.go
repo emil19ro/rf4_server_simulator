@@ -30,7 +30,7 @@ func TestTelescopicRetrieveReloadsBaitBeforeNextCast(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				s.setStackCount(t.Context(), spare, quantity-1)
+				s.mustSetStackCount(t, spare, quantity-1)
 			}
 			st := s.stateFor(sess.Userid)
 			for caught := int64(1); caught <= quantity; caught++ {

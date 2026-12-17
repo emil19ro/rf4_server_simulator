@@ -63,7 +63,7 @@ func TestHanditemLoadOneAndAutoReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 5)
+	srv.mustSetStackCount(t, stack, 5)
 
 	// 装填：只装 1 颗进弹弓，剩余 4 颗留背包。
 	body, ok := hHanditemSetComp(loadOneHanditemCompCtx(t, sess, hand.GUID, stack.GUID))
@@ -153,7 +153,7 @@ func TestHanditemLoadOneDisabledKeepsWholeStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, stack, 5)
+	srv.mustSetStackCount(t, stack, 5)
 
 	if _, ok := hHanditemSetComp(loadOneHanditemCompCtx(t, sess, hand.GUID, stack.GUID)); !ok {
 		t.Fatal("13/1 装填未处理")

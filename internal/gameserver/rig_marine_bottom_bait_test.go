@@ -180,8 +180,8 @@ func TestMarineSwitchUnloadsBaits(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.setStackCount(ctx, firstRow, 2)
-			s.setStackCount(ctx, sourceRow, sourceRow.Qty-1)
+			s.mustSetStackCount(t, firstRow, 2)
+			s.mustSetStackCount(t, sourceRow, sourceRow.Qty-1)
 			if !s.rigSetType(ctx, uid, rod.GUID, from) || len(rigCompKeysOfCategory(s.storedRigComponents(ctx, rod.GUID), catBait)) != 2 {
 				t.Fatal("reselecting the same rig unloaded bait")
 			}

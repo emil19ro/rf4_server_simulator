@@ -180,12 +180,11 @@ func (s *Server) baitFirstDenominatorBase(ctx context.Context, c fishRollContext
 	return ExportedBaitFirstDenomSum(keys, wts)
 }
 
-// baitFirstPointDenominator 返回本格在场鱼的基础权重之和，作为抽鱼分母。
-// 只经手涂格筛选：WeightAt=0 的本格不出，-1 保留为全域鱼。
-// 咬钩门、区域名册折算、热点、窝料、环境、食性等修正都不进分母，由分子链路各应用一次。
-func (s *Server) baitFirstPointDenominator(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64) float64 {
-	qk, qw, _ := s.applyFishPaint(ctx, statLoc, keys, wts, c)
-	return s.baitFirstDenominatorBase(ctx, c, qk, qw)
+// baitFirstPointWeights 用同一份点位基础权重计算分母并构造候选。
+// 咬钩门、区域名册和热点等修正随后只作用于分子。
+func (s *Server) baitFirstPointWeights(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64) ([]string, []float64, float64) {
+	keys, wts, _ = s.applyFishPaint(ctx, statLoc, keys, wts, c)
+	return keys, wts, s.baitFirstDenominatorBase(ctx, c, keys, wts)
 }
 
 // baitFirstCandidateTable 构造当前点位的四表候选与份额，供落饵整表抽鱼和
@@ -239,9 +238,10 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 			wts = wts[:len(roster)]
 		}
 	}
-	// 分母按 override 后的原始权重与本格手涂格计算，先于咬钩门、区域折算与热点，
-	// 门剔除的鱼仍计入分母。keys/wts 保持原样，供后续分子链路各折算一次。
-	denomBase := s.baitFirstPointDenominator(ctx, c, statLoc, keys, wts)
+	keys, wts, denomBase := s.baitFirstPointWeights(ctx, c, statLoc, keys, wts)
+	if len(keys) == 0 {
+		return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+	}
 	if gate := s.biteGateConfig(); gate.enabled {
 		keys, wts = s.applyBiteGates(ctx, keys, wts, c, gate, statLoc)
 		if len(keys) == 0 {
@@ -250,12 +250,6 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	}
 	if zk, zw, hit := s.applyFishZoneRoster(ctx, statLoc, keys, wts, c); hit {
 		keys, wts = zk, zw
-		if len(keys) == 0 {
-			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
-		}
-	}
-	if pk, pw, hit := s.applyFishPaint(ctx, statLoc, keys, wts, c); hit {
-		keys, wts = pk, pw
 		if len(keys) == 0 {
 			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
 		}

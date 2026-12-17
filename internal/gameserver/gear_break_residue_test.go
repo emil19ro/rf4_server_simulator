@@ -69,7 +69,7 @@ func TestHookBreakDetachesBaitAndRefundsStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, bait, 3)
+	srv.mustSetStackCount(t, bait, 3)
 	sess := newProbeSess(srv)
 	mountGearForTest(t, srv, sess, rod.GUID, line.GUID)
 	mountGearForTest(t, srv, sess, rod.GUID, hook.GUID)
@@ -134,7 +134,7 @@ func TestRodBreakClearsBaitSettingsAndLosesStack(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, bait, 3)
+	srv.mustSetStackCount(t, bait, 3)
 	sess := newProbeSess(srv)
 	mountGearForTest(t, srv, sess, rod.GUID, line.GUID)
 	mountGearForTest(t, srv, sess, rod.GUID, hook.GUID)
@@ -204,7 +204,7 @@ func TestReelBreakKeepsRigAndBaitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, bait, 3)
+	srv.mustSetStackCount(t, bait, 3)
 	sess := newProbeSess(srv)
 	mountGearForTest(t, srv, sess, rod.GUID, reel.GUID)
 	mountGearForTest(t, srv, sess, rod.GUID, line.GUID)
@@ -270,7 +270,7 @@ func TestBaitBreakClearsItsBaitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, bait, 3)
+	srv.mustSetStackCount(t, bait, 3)
 	sess := newProbeSess(srv)
 	mountGearForTest(t, srv, sess, rod.GUID, line.GUID)
 	mountGearForTest(t, srv, sess, rod.GUID, hook.GUID)

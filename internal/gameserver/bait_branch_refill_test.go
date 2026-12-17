@@ -30,7 +30,7 @@ func TestBaitRefillPrefersFullBundle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			s.setStackCount(ctx, large, tc.size+2)
+			s.mustSetStackCount(t, large, tc.size+2)
 			if _, err := db.SQL.ExecContext(ctx, "UPDATE item SET created_ts=1 WHERE guid=?", small); err != nil {
 				t.Fatal(err)
 			}
@@ -130,7 +130,7 @@ func TestPaternosterRebaitWaitsForMissingStock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, stock, 3)
+	s.mustSetStackCount(t, stock, 3)
 	s = newFishingRecoveryServer(t, db)
 	if _, err := s.reloadBaitForCast(ctx, 1000001, rod); err != nil {
 		t.Fatal(err)

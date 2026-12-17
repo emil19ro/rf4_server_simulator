@@ -427,8 +427,7 @@ func TestFamilyQtyWriteSyncsBothSlots(t *testing.T) {
 	}
 }
 
-// TestFamilyStackCountWritesBothSlots —— 复审 P1 的另一半：setStackCount /
-// setStackCountTx 改家族类数量时也必须同步两个槽。只写 csQty 会让 dnmfciolgep
+// 家族类改量必须同步两个槽。只写 csQty 会让 dnmfciolgep
 // 停在 attrs 常量上，堆叠整理的一致性断言会把正常行判成「数量字段不一致」。
 func TestFamilyStackCountWritesBothSlots(t *testing.T) {
 	t.Parallel()
@@ -479,7 +478,7 @@ func TestFamilyStackCountWritesBothSlots(t *testing.T) {
 		t.Fatalf("插入行: %v", err)
 	}
 
-	srv.setStackCount(ctx, row, 96)
+	srv.mustSetStackCount(t, row, 96)
 
 	fresh, err := db.GetItemByGUID(ctx, guid)
 	if err != nil || fresh == nil {
@@ -490,13 +489,13 @@ func TestFamilyStackCountWritesBothSlots(t *testing.T) {
 		t.Fatalf("解析字段: %v", err)
 	}
 	if n := u64Of(got[csIdx].Num); n != 96 {
-		t.Fatalf("setStackCount 后 csQty = %d，期望 96", n)
+		t.Fatalf("setStackCountTx 后 csQty = %d，期望 96", n)
 	}
 	if n := u64Of(got[metaIdx].Num); n != 96 {
-		t.Fatalf("setStackCount 后 dnmfciolgep = %d，期望同步为 96", n)
+		t.Fatalf("setStackCountTx 后 dnmfciolgep = %d，期望同步为 96", n)
 	}
 	if fresh.Qty != 96 {
-		t.Fatalf("setStackCount 后 item.qty = %d，期望 96", fresh.Qty)
+		t.Fatalf("setStackCountTx 后 item.qty = %d，期望 96", fresh.Qty)
 	}
 	// 堆叠整理的一致性断言：itemQtyValue（families 读 dnmfciolgep）必须等于 item.qty。
 	if v, okv := itemQtyValue(fresh.WireClass, got); !okv || int64(v) != fresh.Qty {

@@ -603,7 +603,20 @@ func (s *Server) biteDelayInWeather(st *FishState, weather fishingWeather, now t
 	if len(bonuses) > 0 {
 		bonus = bonuses[0]
 	}
+	return s.biteDelayWithSettings(st, weather, now, bonus, s.effectiveBiteDelaySettings(st))
+}
+
+// scheduledBiteDelay 用同一份有效配置决定排期和钩型修正。固定秒数不随钩号变化。
+func (s *Server) scheduledBiteDelay(sess *Session, st *FishState, now time.Time, bonus fishingSkillBonus) float64 {
 	cfg := s.effectiveBiteDelaySettings(st)
+	delay := s.biteDelayWithSettings(st, sess.weatherAt(st.Loc, now), now, bonus, cfg)
+	if cfg.fixed <= 0 {
+		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+	}
+	return delay
+}
+
+func (s *Server) biteDelayWithSettings(st *FishState, weather fishingWeather, now time.Time, bonus fishingSkillBonus, cfg biteDelaySettings) float64 {
 	if cfg.fixed > 0 {
 		return math.Max(0.05, cfg.fixed)
 	}
@@ -1468,6 +1481,10 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 		groups = s.baitedHookSetsForRig(ctx, gearGUID, comps, c.rigType)
 	}
 	if len(groups) == 0 {
+		// 拆掉最后一枚自带钩后，单钩回退也不能给无钩拟饵派鱼。
+		if s.missingLureHooks(ctx, comps) {
+			return nil
+		}
 		if comps != nil {
 			c.baits = s.currentBaitsForRig(ctx, comps, c.rigType)
 		}
@@ -1789,6 +1806,18 @@ func (r *dbFishRoll) markEmpty(reason string) {
 func (r *dbFishRoll) applyGates(cctx context.Context) bool {
 	s, statLoc := r.s, r.statLoc
 	keys, wts := r.keys, r.wts
+	// 鱼群设置只给出本格的基础权重，必须先于食性、水层和区域倍率。
+	// 预抽鱼已在候选表处理过鱼群设置，落地时不再覆盖。
+	if pk, pw, hit := s.applyFishPaint(cctx, statLoc, keys, wts, r.c); hit && r.c.forcedSpecies == "" {
+		keys, wts = pk, pw
+		if len(keys) == 0 {
+			r.markEmpty("鱼群设置分布（全被过滤）")
+			if r.c.gateBlocked != nil {
+				*r.c.gateBlocked = true
+			}
+			return false
+		}
+	}
 	// 硬性鱼口资格门（bite_gate_enabled，默认关）：拟饵不喂非掠食鱼、
 	// 天然饵按攻略+生态双票、水层超界只留极小杂口。剔空整杆走
 	// 「本轮无符合条件的鱼」重排。空因写进 c.audit（诊断日志用）。
@@ -1808,18 +1837,6 @@ func (r *dbFishRoll) applyGates(cctx context.Context) bool {
 		keys, wts = zk, zw
 		if len(keys) == 0 {
 			r.markEmpty("区域名册（独占区无交集）")
-			if r.c.gateBlocked != nil {
-				*r.c.gateBlocked = true
-			}
-			return false
-		}
-	}
-	// 生态编辑器：手涂权重覆盖 + 手涂热点零和聚团。二者都只改权重，
-	// 不增删鱼种；预抽鱼路径已在候选表里走过同一套链，不能重复作用。
-	if pk, pw, hit := s.applyFishPaint(cctx, statLoc, keys, wts, r.c); hit && r.c.forcedSpecies == "" {
-		keys, wts = pk, pw
-		if len(keys) == 0 {
-			r.markEmpty("鱼群设置分布（全被过滤）")
 			if r.c.gateBlocked != nil {
 				*r.c.gateBlocked = true
 			}
@@ -3740,8 +3757,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 			s.armBaitFirstCheckpointLocked(sess, st, now, 1, true)
 		}
 	} else {
-		delay := s.biteDelayInWeather(st, sess.weatherAt(st.Loc, now), now, bonus)
-		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+		delay := s.scheduledBiteDelay(sess, st, now, bonus)
 		// 路亚"操竿才给口"：玩家还没开始收线时不排 timer，等 14/7 里第一次出现
 		// 0x400 收线位，由 hFishingStep 调回来再排（见 lureWorking）。
 		if s.lureOneCastMode(st.RigType) && !lureWorking(st) {

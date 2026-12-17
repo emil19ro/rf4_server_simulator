@@ -18,8 +18,8 @@ func mountBaitForCountTest(t *testing.T, s *Server, rod, id string, qty int64) (
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.stackableItem(t.Context(), item) {
-		s.setStackCount(t.Context(), item, qty)
+	if s.stackableItem(t, item) {
+		s.mustSetStackCount(t, item, qty)
 	}
 	r := s.rigSetComponent(t.Context(), 1000001, rod, 0, item.GUID, 350,
 		rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true})
@@ -222,7 +222,7 @@ func TestDoubleCornRebaitWaitsForPair(t *testing.T) {
 	if err != nil || baitQuantity(stock) != 1 || stock.Container != "backpack" {
 		t.Fatalf("最后一颗应保留在背包，stock=%+v err=%v", stock, err)
 	}
-	s.setStackCount(ctx, stock, 2)
+	s.mustSetStackCount(t, stock, 2)
 	if _, err := s.reloadBaitForCast(ctx, 1000001, rod); err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestBaitMountExhaustWritesRebaitAndAutoRemountsSameCount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(t.Context(), stack, 7)
+	s.mustSetStackCount(t, stack, 7)
 	if _, err := s.reloadBaitForCast(t.Context(), 1000001, rod.GUID); err != nil {
 		t.Fatal(err)
 	}

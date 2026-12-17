@@ -33,7 +33,8 @@ func TestFishPointEndpoints(t *testing.T) {
             ('lake',0,0,3),('lake',1,0,4),('lake',2,0,3),('lake',3,0,9)`,
 		`INSERT INTO fish_paint(loc,fish_key,mode,weight,enabled,zone_enabled,zone_depth_bands_json,zone_fixed_points_json) VALUES
             ('lake','spot','area',20,1,1,'[[2,5]]','[{"x":4,"z":4,"radius":2,"shape":"lure","active":true}]'),
-            ('lake','plain','global',8,1,0,'[]','[]')`,
+            ('lake','plain','global',8,1,0,'[]','[]'),
+            ('lake','off','global',10,1,0,'[]','[]')`,
 		`INSERT INTO fish_ecology(fish_key,diet_json,diel_curve,diel_mask,enabled) VALUES
             ('spot','{"worm":0.9,"plant":0.7,"lure":0.1}','[0.5,0.5,0.5,0.5]',15,1),
             ('plain','{"lure":1,"plant":0}','[1,1,1,1]',15,1),

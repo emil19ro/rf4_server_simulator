@@ -57,23 +57,27 @@ type craftBatchSpec struct {
 }
 
 // craftBatchSpecFor 返回产物的批次规则。
-// 窝料一套固定出 60 个、PVA 棒按规格 60/30/12 个，受背包单格上限约束；
+// 窝料一套固定出 60 个。PVA 棒用已有干混合时按根制作，贩卖机按整套配料制作。
 // 拟饵/引线/PVA 网/奖板等整件产物一次只能做 1 件；其余按 maxCraftQty。
-func craftBatchSpecFor(def *store.ItemDef) craftBatchSpec {
+func craftBatchSpecFor(def *store.ItemDef, vending bool) craftBatchSpec {
 	if def == nil {
 		return craftBatchSpec{Limit: 1, Yield: 1}
 	}
 	switch def.Category {
 	case 46:
 		return craftBatchSpec{Limit: 60, Yield: 60}
-	case 30:
+	case catPVAStick:
+		spec := craftBatchSpec{Limit: 60, Yield: 1}
 		switch def.ItemID {
 		case "pva_stick_m":
-			return craftBatchSpec{Limit: 30, Yield: 30}
+			spec.Limit = 30
 		case "pva_stick_l":
-			return craftBatchSpec{Limit: 12, Yield: 12}
+			spec.Limit = 12
 		}
-		return craftBatchSpec{Limit: 60, Yield: 60}
+		if vending {
+			spec.Yield = spec.Limit
+		}
+		return spec
 	case 13, 15, 17, 61, 71:
 		return craftBatchSpec{Limit: 1, Yield: 1}
 	}
@@ -789,7 +793,8 @@ func (r *craftRun) resolveRequest() bool {
 		return false
 	}
 	r.demands = parseDemands(r.recipe.MaterialsJSON)
-	r.spec = craftBatchSpecFor(r.outputDef)
+	r.isVendCraft = vendRecipeReports(r.recipe.RecipeID)
+	r.spec = craftBatchSpecFor(r.outputDef, r.isVendCraft)
 	r.times = craftTimesFor(r.spec, r.req.Qty)
 	if len(r.demands) == 0 {
 		// 零材料配方尚未接入鱼获/熟饵等消耗，先限制单份，避免无成本批量产出。
@@ -844,7 +849,6 @@ func (r *craftRun) preloadData() bool {
 
 	// 贩卖机配方（*_vend）：机器按货架价卖料+搅拌一步完成，玩家不需要持有
 	// 原料。配料解析与定价读静态库/覆盖价，必须在经济事务开启前完成。
-	r.isVendCraft = vendRecipeReports(r.recipe.RecipeID)
 	if r.isVendCraft {
 		var verr error
 		r.vendCharges, verr = srv.resolveVendCharges(cctx, r.demands, r.req.Materials)
@@ -890,6 +894,7 @@ func (r *craftRun) consumeMaterialTx(tx *sql.Tx, row *store.Item, qty int64) (in
 				return 0, err
 			}
 			r.pvaFeedGUID = row.GUID
+			r.producedRow.Workmanship = row.Workmanship
 		}
 	}
 	return consumeItemQtyTx(r.cctx, tx, row, qty)
@@ -993,6 +998,30 @@ func (r *craftRun) consumeExplicitTx(tx *sql.Tx) bool {
 	return true
 }
 
+// 背包制棒的每个需求只选一堆，数量由配方和制作次数决定。
+// 干混合要从选中的 type 120 实例取配方，网袋可凭临时 GUID 回退到同款库存。
+func (r *craftRun) validPVAMaterialSlots(byGUID map[string]*store.Item) bool {
+	if len(r.req.Materials) != len(r.demands) {
+		return false
+	}
+	slots := slotsByDemand(r.req.Materials)
+	for _, demand := range r.demands {
+		selected := slots[demand.DemandID]
+		if len(selected) != 1 || selected[0].GUID == "" {
+			return false
+		}
+		row := byGUID[selected[0].GUID]
+		if demand.DemandID == "craft_mat_feed_dry" {
+			if row == nil || row.TypeID != 120 {
+				return false
+			}
+		} else if row != nil && !containsStr(demandAccepts(demand), row.ItemID) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *craftRun) consumeSlotsTx(tx *sql.Tx) bool {
 	cctx, uid, times := r.cctx, r.uid, r.times
 	if len(r.req.Materials) == 0 {
@@ -1011,6 +1040,9 @@ func (r *craftRun) consumeSlotsTx(tx *sql.Tx) bool {
 	byGUID := map[string]*store.Item{}
 	for _, it := range rows {
 		byGUID[it.GUID] = it
+	}
+	if r.producedRow.TypeID == 145 && !r.validPVAMaterialSlots(byGUID) {
+		return r.fail("PVA 制作材料槽与配方不符")
 	}
 	for _, slot := range r.req.Materials {
 		if slot.GUID == "" {
@@ -1214,6 +1246,9 @@ func (r *craftRun) materializeTx(tx *sql.Tx) bool {
 		if err := saveCrushedFeedIngredients(cctx, tx, producedRow, r.usedMats, r.crushedSources); err != nil {
 			return r.fail("窝料碎饵来源写入失败", "err", err)
 		}
+	}
+	if err := r.saveFeedQualityTx(tx); err != nil {
+		return r.fail("窝料工艺保存失败", "err", err)
 	}
 	if err := srv.savePVARecipeTx(cctx, tx, producedRow, r.pvaFeed, r.usedMats); err != nil {
 		return r.fail("PVA 配方保存失败", "err", err)
@@ -1701,7 +1736,7 @@ func hCraftCost(ctx *Ctx) ([]byte, bool) {
 	cctx := ctx.Sess.pushCtx()
 	if recipe := srv.resolveRecipe(cctx, req.Recipe); recipe != nil && vendRecipeReports(recipe.RecipeID) {
 		if def, derr := srv.DB.GetItemDefByItemID(cctx, recipe.OutputID); derr == nil && def != nil {
-			qty = craftTimesFor(craftBatchSpecFor(def), req.Qty)
+			qty = craftTimesFor(craftBatchSpecFor(def, true), req.Qty)
 		}
 		if charges, err := srv.resolveVendCharges(cctx, parseDemands(recipe.MaterialsJSON), req.Materials); err == nil {
 			if total, terr := srv.vendTotalPrice(cctx, charges, qty); terr == nil {

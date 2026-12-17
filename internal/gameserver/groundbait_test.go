@@ -250,7 +250,7 @@ func TestGroundbaitCatapultThrowDepositsSpot(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	s.setStackCount(ctx, stack, 5)
+	s.mustSetStackCount(t, stack, 5)
 	gbRecordRecipe(t, s, stack.GUID, []string{"mix_groundpeas", "feedadds_corn", "aroma_vanila"})
 	res, err := s.mountStack(ctx, uid, hand.GUID, stack.GUID, 46, 0, 1, splitOptions(true))
 	if err != nil {
@@ -309,7 +309,7 @@ func TestGroundbaitRecipeFollowsSplitMountableChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, stack, 5)
+	s.mustSetStackCount(t, stack, 5)
 	gbRecordRecipe(t, s, stack.GUID, []string{"mix_groundpeas", "feedadds_corn"})
 	parent, err := s.CreateItem(ctx, uid, "wh_pc_gb", "backpack", 1)
 	if err != nil {
@@ -390,7 +390,7 @@ func TestGroundbaitSpodDeductsOnSplashDown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	s.setStackCount(ctx, pot, 2)
+	s.mustSetStackCount(t, pot, 2)
 	// 客户端把槽 46 的窝料挂在打窝器上（实测 slot=46、extra=225）。
 	if _, err := s.DB.SQL.ExecContext(ctx,
 		`UPDATE item SET container='rig', slot=46, rig_guid=? WHERE guid=?`, rod.GUID, pot.GUID); err != nil {
@@ -628,7 +628,7 @@ func TestGroundbaitThrowFallsBackToPlayerCell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	s.setStackCount(ctx, stack, 5)
+	s.mustSetStackCount(t, stack, 5)
 	s.setHanditemLoadedRef(ctx, hand.GUID, stack.GUID)
 
 	st := s.stateFor(uid)
@@ -871,7 +871,7 @@ func TestGroundbaitHandThrowConsumesAndDeposits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	s.setStackCount(ctx, stack, 3)
+	s.mustSetStackCount(t, stack, 3)
 
 	st := s.stateFor(uid)
 	st.mu.Lock()

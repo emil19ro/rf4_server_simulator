@@ -344,7 +344,7 @@ func TestBaitFirstPointDenominatorSkipsZoneFolding(t *testing.T) {
 	// 无手涂格时断言分母等于原始基准和。
 	c := fishRollContext{loc: "level_900_rules", baits: []string{"rule_worm"}, now: time.Now(),
 		x: 100, z: 100, hasPos: true, cache: newFishingRollCache()}
-	got := s.baitFirstPointDenominator(ctx, c, "rules-test",
+	_, _, got := s.baitFirstPointWeights(ctx, c, "rules-test",
 		[]string{"c.roach", "frog"}, []float64{10, 10})
 	if math.Abs(got-20) > 1e-9 {
 		t.Fatalf("denom=%v, want 20 (原始基准和)，区域折算不应进分母", got)
@@ -489,4 +489,59 @@ func TestBaitFirstDenomFloor(t *testing.T) {
 			t.Errorf("enabled=%q raw=%q: got %g, want %g", tc.enabled, tc.raw, got, tc.want)
 		}
 	}
+}
+
+func TestFishPaintKeepsPointAdjustments(t *testing.T) {
+	s, db := seedFishZoneTest(t)
+	ctx := t.Context()
+	// 用两种鱼都接受的苍蝇，单独观察区域和食性倍率。
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO item_catalog(item_id,name_zh) VALUES('fly','苍蝇')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"c.roach", "frog"} {
+		p := store.FishPaint{Loc: "rules-test", FishKey: key, Mode: "global", Weight: 10, Color: "#fff", Enabled: true}
+		if err := db.SaveFishPaint(ctx, &p, "test"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveZoneForTest(t, db, store.FishZone{
+		Loc: "rules-test", Name: "拟鲤增益区", Kind: "grid_rect", GX0: 2, GZ0: 2, GX1: 4, GZ1: 4,
+		Mode: "boost", Boost: 3, KeepOthers: .5, Enabled: true,
+		Fish: []store.FishZoneFish{{FishKey: "c.roach", Weight: 2, Enabled: true}},
+	})
+	reloadZonesForTest(t, s)
+	check := func(x, roach, frog, denom float64) {
+		t.Helper()
+		c := fishRollContext{loc: "level_900_rules", baits: []string{"fly"}, now: weatherTimeAt(12),
+			x: x, z: 100, hasPos: true, cache: newFishingRollCache()}
+		_, _, by, base, _ := s.baitFirstCandidateTable(ctx, c, "rules-test", neutralFishingSkillBonus())
+		if math.Abs(by["c.roach"].Weight-roach) > 1e-9 || math.Abs(by["frog"].Weight-frog) > 1e-9 || base != denom {
+			t.Errorf("预抽权重为 %v，分母 %v，期望拟鲤 %v、青蛙 %v、分母 %v", by, base, roach, frog, denom)
+		}
+		// 指定落点查鱼在常规判鱼抽样前截取结果，直接核对份额，避免随机误差。
+		c.query = &fishQueryCapture{fish: "c.roach", grade: 1}
+		s.rollFishWithRules(c.loc, "fly", 0, neutralFishingSkillBonus(), c)
+		if want := roach / (roach + frog); math.Abs(c.query.selection-want) > 1e-9 {
+			t.Errorf("常规判鱼拟鲤份额为 %v，期望 %v", c.query.selection, want)
+		}
+	}
+	check(300, 10, 10, 20)
+	check(100, 60, 5, 20)
+	// 单票饵对青蛙只保留 10% 的权重。区域修正和食性折扣都只应进分子。
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_ecology(fish_key,diet_json,enabled) VALUES
+  ('c.roach','{"worm":0.9}',1),('frog','{"worm":0.1}',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.reloadFishEcologyCache(ctx); err != nil {
+		t.Fatal(err)
+	}
+	setBiteGateSwitch(t, s, "1")
+	setBaitRuleTunable(t, s, "bite_gate_diet_floor", "0.1")
+	check(100, 60, .5, 20)
+	// 水域内已停用的鱼不能再通过鱼群基础权重回到候选或分母中。
+	if _, err := db.SQL.Exec(`INSERT OR REPLACE INTO fish_weight_override(loc,fish_key,weight,enabled,updated_by,updated_ts)
+  VALUES('rules-test','c.roach',1,1,'test',0),('rules-test','frog',0,0,'test',0)`); err != nil {
+		t.Fatal(err)
+	}
+	check(100, 60, 0, 10)
 }

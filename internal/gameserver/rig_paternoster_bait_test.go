@@ -122,7 +122,7 @@ func TestPaternosterLandingRefillsFirstBranch(t *testing.T) {
 	uid := sess.Userid
 	rod := paternosterTestRod(t, s)
 	stock := splitTestItem(t, s, "fb_lugworm", 10)
-	s.setStackCount(ctx, stock, 10)
+	s.mustSetStackCount(t, stock, 10)
 	var baits [3]string
 	for i := range int64(3) {
 		mountArmHook(t, s, rod, 250+i)

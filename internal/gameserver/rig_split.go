@@ -158,20 +158,6 @@ func materializeHanditemChild(src *store.Item, one bool) (int64, string) {
 	return src.Qty, ""
 }
 
-// setStackCountFields 处理通用余量和小药等双槽。成品窝料还有独立的显示镜像。
-func setMountedCount(class string, fields []proto.Field, count int64) bool {
-	if m := qtyMirrorIdx(class); m >= len(fields) {
-		return false
-	}
-	if !setStackCountFields(class, fields, count) {
-		return false
-	}
-	if class == feedMixWireClass {
-		return setItemQty(class, fields, uint64(count))
-	}
-	return true
-}
-
 func stackFields(row *store.Item) ([]proto.Field, error) {
 	fields, err := FieldsFromJSON(row.FieldsJSON)
 	if err != nil {
@@ -196,7 +182,7 @@ func (s *Server) createMountedChildTx(ctx context.Context, tx *sql.Tx, src *stor
 		WireClass: src.WireClass, TypeID: src.TypeID, Container: "rig", RigGUID: parent, Qty: take,
 		Durability: src.Durability, Workmanship: src.Workmanship, CreatedTS: float64(time.Now().Unix()),
 	}
-	if !setMountedCount(src.WireClass, fields, take) {
+	if !setStackCountFields(src.WireClass, fields, take) {
 		return nil, fmt.Errorf("无法设置子件数量")
 	}
 	for cs, value := range map[string]string{csGUID: child.GUID, csSplitSource: source} {

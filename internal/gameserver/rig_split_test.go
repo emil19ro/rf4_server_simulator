@@ -240,7 +240,7 @@ func TestSplitMountSemantics(t *testing.T) {
 			ctx := t.Context()
 			parent := splitTestItem(t, s, "wh_pc_gb", 1)
 			src := splitTestItem(t, s, tc.id, 1)
-			s.setStackCount(ctx, src, tc.qty)
+			s.mustSetStackCount(t, src, tc.qty)
 			src = mustItem(t, db, src.GUID)
 			if tc.id == "feedcompleted" {
 				gbRecordRecipe(t, s, src.GUID, []string{"mix_groundpeas", "feedadds_corn"})
@@ -334,7 +334,7 @@ func TestSplitMountWithoutSourceField(t *testing.T) {
 			if fieldIdxByCS(src.WireClass, csSplitSource) >= 0 {
 				t.Fatal("测试物品不应声明来源堆字段")
 			}
-			s.setStackCount(ctx, src, 3)
+			s.mustSetStackCount(t, src, 3)
 			runRodSet(t, s, newProbeSess(s), rod, src.GUID, 0)
 
 			stock := mustItem(t, db, src.GUID)

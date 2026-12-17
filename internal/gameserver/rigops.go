@@ -21,6 +21,7 @@ package gameserver
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"math"
 	"sort"
@@ -953,16 +954,6 @@ func (s *Server) itemCategoryOf(ctx context.Context, it *store.Item) (int64, boo
 	return def.Category, true
 }
 
-// stackableItem 判断物品是否按个数堆叠。
-// 钓线和前导虽然也有相关字段，但该字段表示长度而不是数量。
-func (s *Server) stackableItem(ctx context.Context, it *store.Item) bool {
-	def, err := s.DB.GetItemDef(ctx, it.NumericID)
-	if err != nil || def == nil {
-		return false
-	}
-	return countableCategories[def.Category]
-}
-
 // stackCountOf 返回计件物品的当前数量；非计件或缺失时返回 1。
 func (s *Server) stackCountOf(ctx context.Context, it *store.Item) int64 {
 	fields, err := FieldsFromJSON(it.FieldsJSON)
@@ -985,47 +976,29 @@ func (s *Server) stackCountOf(ctx context.Context, it *store.Item) int64 {
 	return 1
 }
 
-// setStackCount 同步修改计件物品的字段数量和 qty 列。
-func (s *Server) setStackCount(ctx context.Context, row *store.Item, count int64) {
-	if count < 0 {
-		count = 0
-	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil {
-		return
-	}
-	setStackCountFields(row.WireClass, fields, count)
-	bumpCreatedTicks(fields, row.WireClass)
-	fj, jerr := FieldsToJSON(fields)
-	if jerr != nil {
-		return
-	}
-	_ = s.DB.UpdateItemFields(ctx, row.GUID, fj, count, row.Durability, row.Workmanship, row.RigGUID)
-}
-
-// setStackCountTx 是 setStackCount 的事务内版本：断件/拆组时把子实例的
-// 数量并回来源堆，必须与删除子实例同事务提交。
+// setStackCountTx 只更新事务私有的物品副本。调用方在提交后才能推送。
 func (s *Server) setStackCountTx(ctx context.Context, tx *sql.Tx, row *store.Item, count int64) error {
-	if row == nil || row.GUID == "" {
-		return fmt.Errorf("来源堆缺失")
+	if row == nil || !validRigGUID(row.GUID) || len(row.GUID) != 32 {
+		return fmt.Errorf("物品缺失或 GUID 无效")
 	}
-	if count < 0 {
-		count = 0
+	if _, err := hex.DecodeString(row.GUID); err != nil {
+		return fmt.Errorf("物品 GUID 无效: %w", err)
 	}
+	count = max(count, 0)
 	fields, err := FieldsFromJSON(row.FieldsJSON)
 	if err != nil {
 		return err
 	}
-	if !setMountedCount(row.WireClass, fields, count) {
+	if !setStackCountFields(row.WireClass, fields, count) {
 		return fmt.Errorf("数量字段无效: %s", row.ItemID)
 	}
 	bumpCreatedTicks(fields, row.WireClass)
-	fj, jerr := FieldsToJSON(fields)
-	if jerr != nil {
-		return jerr
+	fj, err := FieldsToJSON(fields)
+	if err != nil {
+		return fmt.Errorf("序列化物品字段: %w", err)
 	}
 	if err := s.DB.UpdateItemFieldsTx(ctx, tx, row.GUID, fj, count, row.Durability, row.Workmanship, row.RigGUID); err != nil {
-		return err
+		return fmt.Errorf("写入物品数量: %w", err)
 	}
 	row.FieldsJSON = fj
 	row.Qty = count
@@ -2059,10 +2032,17 @@ func registerRigHandlers(d *Dispatch) {
 // hRodPut 是 fire-and-forget。竿仍在水中，继续保留自己的鱼和计时器；
 // 放竿不修改背包或钓组，不能用全量物品同步重建客户端的水中装备。
 func hRodPut(ctx *Ctx) ([]byte, bool) {
-	st := ctx.Sess.Srv.fishingStateForRequest(ctx)
+	srv, uid := ctx.Sess.Srv, ctx.Sess.Userid
+	st := srv.fishingStateForRequest(ctx)
 	st.mu.Lock()
 	gear, pending, hooked := st.GearGuid, st.Pending, st.Hooked
 	st.mu.Unlock()
+	// 旧竿的延迟通知不能清掉新竿的加成。未知 GUID 也不能用请求路由的兜底竿。
+	guids := deepGUIDs(ctx.Tree)
+	if gear != "" && (len(guids) == 0 || strings.EqualFold(guids[0], gear)) &&
+		srv.currentSkillGear(ctx.Sess.pushCtx(), uid) == gear {
+		srv.saveSkillHand(uid, "")
+	}
 	fish := ""
 	if pending != nil {
 		fish = shortGUID(pending.FishGUID)

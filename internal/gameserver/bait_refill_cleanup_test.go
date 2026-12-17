@@ -19,7 +19,7 @@ func TestSlotBaitRefillClearedByRemoveAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, stock, 2)
+	s.mustSetStackCount(t, stock, 2)
 	change, err := s.reloadBaitForCast(ctx, 1000001, rod)
 	if err != nil {
 		t.Fatal(err)

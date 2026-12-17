@@ -19,8 +19,8 @@ func baitTestMount(t *testing.T, s *Server, rod, id string, qty, index int64) (s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.stackableItem(t.Context(), item) {
-		s.setStackCount(t.Context(), item, qty)
+	if s.stackableItem(t, item) {
+		s.mustSetStackCount(t, item, qty)
 	}
 	r := s.rigSetComponent(t.Context(), 1000001, rod, 0, item.GUID, index, rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true})
 	if r.Rejected || r.MountedGUID == "" {
@@ -122,7 +122,7 @@ func TestBaitConsumptionCombinationAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(t.Context(), bItem, 1)
+	s.mustSetStackCount(t, bItem, 1)
 	b := bItem.GUID
 	if err := db.SetItemRigLink(t.Context(), b, rod, 27); err != nil {
 		t.Fatal(err)
@@ -329,7 +329,7 @@ func TestBaitConsumptionLastReservedUnitReturnsAndZeroIsEmpty(t *testing.T) {
 	}
 	_, empty := baitTestMount(t, s, rod, "muckworm", 1, 350)
 	row, _ = db.GetItemByGUID(t.Context(), empty)
-	s.setStackCount(t.Context(), row, 0)
+	s.mustSetStackCount(t, row, 0)
 	if len(s.currentBaits(t.Context(), rod)) != 0 {
 		t.Fatal("zero quantity was interpreted as a full package")
 	}
@@ -487,7 +487,7 @@ func TestMountBaitRefreshesSourceStackForClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, item, 5)
+	s.mustSetStackCount(t, item, 5)
 	res := s.rigSetComponent(ctx, 1000001, rod, catBait, item.GUID, 350,
 		rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true})
 	if res.Rejected || res.MountedGUID == "" {
@@ -613,7 +613,7 @@ func TestBaitReloadSkipsLegacyRebaitWhenHookIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, source, 5)
+	s.mustSetStackCount(t, source, 5)
 	if err := db.UpsertRodSetting(ctx, rod, "rebait:0", "worm_01"); err != nil {
 		t.Fatal(err)
 	}
@@ -646,7 +646,7 @@ func TestBaitReloadInfersLegacyRebaitHookOnSingleHookRig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, source, 5)
+	s.mustSetStackCount(t, source, 5)
 	if err := db.UpsertRodSetting(ctx, rod, "rebait:0", "worm_01"); err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +690,7 @@ func TestBaitReloadSkipsLegacyRebaitOnMultiHookRig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.setStackCount(ctx, source, 5)
+	s.mustSetStackCount(t, source, 5)
 	if err := db.UpsertRodSetting(ctx, rod.GUID, "rebait:0", "worm_01"); err != nil {
 		t.Fatal(err)
 	}

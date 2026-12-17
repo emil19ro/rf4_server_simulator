@@ -207,7 +207,7 @@ func TestRigDetachSettlement(t *testing.T) {
 			s, db := newStaticRigTestServer(t)
 			rod := baitTestRod(t, s)
 			src := splitTestItem(t, s, tc.id, 1)
-			s.setStackCount(ctx, src, 5)
+			s.mustSetStackCount(t, src, 5)
 			slot, ok := s.itemCategoryOf(ctx, src)
 			if !ok {
 				t.Fatal("缺少物品定义")

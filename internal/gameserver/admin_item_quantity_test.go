@@ -17,7 +17,7 @@ func TestAdminSetItemQuantityCommandGuardsTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, stack, 3)
+	srv.mustSetStackCount(t, stack, 3)
 	srv.execAdminCmd(&AdminCommand{Op: "set_item_qty", UID: uid, GUIDs: []string{stack.GUID}, Qty: 5, Admin: "admin"})
 	updated, err := db.GetItemByGUID(ctx, stack.GUID)
 	if err != nil || updated == nil || updated.Qty != 5 || srv.stackCountOf(ctx, updated) != 5 {
@@ -48,7 +48,7 @@ func TestAdminSetItemQuantityCommandGuardsTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, foreign, 2)
+	srv.mustSetStackCount(t, foreign, 2)
 	srv.execAdminCmd(&AdminCommand{Op: "set_item_qty", UID: uid, GUIDs: []string{foreign.GUID}, Qty: 7, Admin: "admin"})
 	foreignAfter, _ := db.GetItemByGUID(ctx, foreign.GUID)
 	if foreignAfter == nil || foreignAfter.Qty != 2 {

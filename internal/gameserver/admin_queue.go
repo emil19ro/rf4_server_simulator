@@ -247,33 +247,54 @@ func (s *Server) execAdminSetItemQty(ctx context.Context, cmd *AdminCommand) {
 		}
 	}
 	for _, guid := range cmd.GUIDs {
-		row, err := s.DB.GetItemByGUID(ctx, guid)
-		if err != nil || row == nil || row.UID != cmd.UID {
-			s.log.Warn("管理指令：修改物品数量失败，实例不存在或归属不符", "uid", cmd.UID, "guid", guid)
-			auditOutcome("item_quantity_failed", guid, "missing_or_owner_mismatch")
-			continue
-		}
-		if row.Container == "rig" || row.RigGUID != "" {
-			s.log.Warn("管理指令：修改物品数量失败，挂载子实例禁止改量", "uid", cmd.UID, "guid", guid)
-			auditOutcome("item_quantity_failed", guid, "mounted_instance")
-			continue
-		}
-		if !s.stackableItem(ctx, row) || cmd.Qty < 1 || cmd.Qty > 1000000000 {
-			s.log.Warn("管理指令：修改物品数量失败，数量或物品类型无效", "uid", cmd.UID, "guid", guid, "qty", cmd.Qty)
-			auditOutcome("item_quantity_failed", guid, fmt.Sprintf("invalid_target_or_qty:%d", cmd.Qty))
-			continue
-		}
-		s.setStackCount(ctx, row, cmd.Qty)
-		updated, err := s.DB.GetItemByGUID(ctx, guid)
-		if err != nil || updated == nil || updated.Qty != cmd.Qty {
-			s.log.Warn("管理指令：读取已修改物品失败", "uid", cmd.UID, "guid", guid, "err", err)
-			auditOutcome("item_quantity_failed", guid, "write_readback_mismatch")
+		updated, detail, err := s.setAdminItemQty(ctx, cmd, guid)
+		if err != nil {
+			s.log.Warn("管理指令：修改物品数量失败", "uid", cmd.UID, "guid", guid, "qty", cmd.Qty, "err", err)
+			auditOutcome("item_quantity_failed", guid, detail)
 			continue
 		}
 		s.pushItemUpdate(cmd.UID, updated)
 		auditOutcome("item_quantity_done", guid, fmt.Sprintf("%s=%d", guid, cmd.Qty))
 		s.log.Info("管理指令：修改物品数量", "uid", cmd.UID, "guid", guid, "qty", cmd.Qty)
 	}
+}
+
+// 每个目标独立持锁、校验和提交。失败时返回既有审计原因，底层错误留给日志。
+func (s *Server) setAdminItemQty(ctx context.Context, cmd *AdminCommand, guid string) (*store.Item, string, error) {
+	const writeFailed = "write_readback_mismatch"
+	tx, err := beginRigTx(ctx, s.DB)
+	if err != nil {
+		return nil, writeFailed, fmt.Errorf("锁定库存: %w", err)
+	}
+	defer tx.Rollback()
+	row, err := getOwnedItemTx(ctx, tx, cmd.UID, guid)
+	if err != nil {
+		return nil, "missing_or_owner_mismatch", fmt.Errorf("读取本人实例: %w", err)
+	}
+	if row.Container == "rig" || row.RigGUID != "" {
+		return nil, "mounted_instance", errors.New("挂载子实例禁止改量")
+	}
+	def, err := itemDefByNumericIDTx(ctx, tx, row.NumericID)
+	if err != nil {
+		return nil, fmt.Sprintf("invalid_target_or_qty:%d", cmd.Qty), fmt.Errorf("读取物品定义: %w", err)
+	}
+	if !countableCategories[def.Category] || cmd.Qty < 1 || cmd.Qty > 1000000000 {
+		return nil, fmt.Sprintf("invalid_target_or_qty:%d", cmd.Qty), errors.New("数量或物品类型无效")
+	}
+	if err := s.setStackCountTx(ctx, tx, row, cmd.Qty); err != nil {
+		return nil, writeFailed, err
+	}
+	updated, err := getOwnedItemTx(ctx, tx, cmd.UID, guid)
+	if err != nil {
+		return nil, writeFailed, fmt.Errorf("回读修改后的物品: %w", err)
+	}
+	if updated.Qty != cmd.Qty || *updated != *row {
+		return nil, writeFailed, errors.New("物品数量或字段回读不一致")
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, writeFailed, fmt.Errorf("提交数量修改: %w", err)
+	}
+	return updated, "", nil
 }
 
 func (s *Server) execAdminDeleteItem(ctx context.Context, cmd *AdminCommand) {

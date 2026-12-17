@@ -218,26 +218,27 @@ func stackQtyFieldIdx(class string) int {
 	return fieldIdxByCS(class, csQty)
 }
 
-// setStackCountFields 把计件物品的剩余件数写进字段：csQty 是通用库存的权威槽，
-// metaQtyFamily 家族类同时还要写 meta 主槽（dnmfciolgep）——setItemQty 是双写的，
-// setStackCount/setStackCountTx 若只写单槽，家族行的两槽会脱节，堆叠整理的
-// 一致性断言（item_stack_consolidation 要求 itemQtyValue == item.qty）就会把
-// 正常行判成「数量字段不一致」。写不进去返回 false。
+// setStackCountFields 按绝对件数同步库存槽、meta 数量和成品窝料显示镜像。
+// 先检查整个布局，避免只写入其中一个槽。
 func setStackCountFields(class string, fields []proto.Field, count int64) bool {
-	if count < 0 {
-		count = 0
-	}
-	idx := stackQtyFieldIdx(class)
-	if idx < 0 || idx >= len(fields) {
+	if stackQtyFieldIdx(class) < 0 || validateQtyFields(class, fields) != nil {
 		return false
 	}
-	fields[idx].Num = ptrU64(uint64(count))
-	if metaQtyFamily(class) {
-		if m := itemQtyFieldIdx(class); m >= 0 && m < len(fields) && m != idx {
-			fields[m].Num = ptrU64(uint64(count))
+	return setItemQty(class, fields, uint64(max(count, 0)))
+}
+
+// setItemQty 写入的主槽和镜像都必须可写。旧存档中值为空的显示槽仍可补齐。
+func validateQtyFields(class string, fields []proto.Field) error {
+	primary := itemQtyFieldIdx(class)
+	if primary < 0 {
+		return fmt.Errorf("缺少数量字段")
+	}
+	for _, idx := range []int{primary, qtyMirrorIdx(class)} {
+		if idx >= 0 && (idx >= len(fields) || fields[idx].Op != fieldOpAt(class, idx)) {
+			return fmt.Errorf("数量字段 f%d 无效", idx)
 		}
 	}
-	return true
+	return nil
 }
 
 // itemStackQtyValue 与 stackQtyFieldIdx 配套的「剩余件数」读取：券读 dnmfciolgep，
@@ -274,9 +275,7 @@ func qtyMirrorIdx(class string) int {
 }
 
 // ensureFeedMixQty 把成品窝料的数量槽对齐行数量：setItemQty 双写权威槽
-// ljnnpokapig（csQty）与 UI 镜像 dnmfciolgep。只动 wire 不落库——合成路径
-// setStackCountFields 对非 metaQtyFamily 家族只单写 stackQty 槽，镜像槽
-// 落库为 null（存量毒行甚至两槽皆 null），树层补齐即可，存量行自动治愈。
+// ljnnpokapig（csQty）与 UI 镜像 dnmfciolgep。只动 wire，为存量行补齐缺失值。
 // f0..f2 成分数组槽的 null 物化不在本函数——那是 #537 projectFeedRecipe
 // 的职责（注册表码 50/52/51），此处不重复。
 func ensureFeedMixQty(it *store.Item, fields []proto.Field) {
@@ -1432,8 +1431,21 @@ func (s *Server) CreateItem(ctx context.Context, uid int64, itemID, container st
 	return it, nil
 }
 
-// buildGrantItem 复用 CreateItem 的按份构造逻辑，不写库。
+type itemBuildMode string
+
+const (
+	directItemBuild   itemBuildMode = "CreateItem"
+	preparedItemBuild itemBuildMode = "prepareNewItem"
+)
+
+// buildGrantItem 供 CreateItem 和 AddToStack 在入库前按原始份数构造。
 func (s *Server) buildGrantItem(ctx context.Context, uid int64, def *store.ItemDef, container string, units int64) (*store.Item, error) {
+	return s.buildItemInstance(ctx, uid, def, container, units, "", directItemBuild)
+}
+
+// buildItemInstance 按定义构造完整实例，不写库。物化和装配会读库，须在经济事务前完成。
+func (s *Server) buildItemInstance(ctx context.Context, uid int64, def *store.ItemDef, container string,
+	units int64, explicitGUID string, mode itemBuildMode) (*store.Item, error) {
 	cls, ok := resolveWireClass(def)
 	if !ok {
 		cls = wireClassEntry{fallbackWireClass, fallbackTypeID}
@@ -1444,20 +1456,13 @@ func (s *Server) buildGrantItem(ctx context.Context, uid int64, def *store.ItemD
 	}
 	s.applyDefAttrs(def, cls.Class, obj)
 
-	// 基类 13 字段按 cs 名写入
-	guid := NewItemGUID()
-	setHex := func(cs, v string) {
-		if idx := fieldIdxByCS(cls.Class, cs); idx >= 0 {
-			obj.Fields[idx].Hex = v
-		}
+	guid := explicitGUID
+	if guid == "" {
+		guid = NewItemGUID()
 	}
-	setNum := func(cs string, v uint64) {
-		if idx := fieldIdxByCS(cls.Class, cs); idx >= 0 {
-			obj.Fields[idx].Num = ptrU64(v)
-		}
-	}
-	setHex(csGUID, guid) // guid
-	setNum(csNumericID, uint64(def.NumericID))
+	b := wireObjBuilder{class: cls.Class, obj: obj}
+	b.setHexByCS(csGUID, guid)
+	b.setNumByCS(csNumericID, uint64(def.NumericID))
 	rowQty := int64(1)
 	// 数量槽：计件 = 定义单位量×units，item.qty 必须与字段同值；
 	// metaQtyFamily（竿架/提取物/香精）写权威槽 dnmfciolgep 并镜像总数槽，
@@ -1468,6 +1473,10 @@ func (s *Server) buildGrantItem(ctx context.Context, uid int64, def *store.ItemD
 			if defQty == 0 {
 				defQty = 1
 			}
+			// 仅事务预构造把计件品的非正份数按一份算，直接创建保留原值。
+			if mode == preparedItemBuild && units < 1 {
+				units = 1
+			}
 			fieldQty := defQty * uint64(units)
 			writeItemQty(cls.Class, obj, fieldQty)
 			rowQty = int64(fieldQty)
@@ -1476,7 +1485,7 @@ func (s *Server) buildGrantItem(ctx context.Context, uid int64, def *store.ItemD
 		// 一券一实例：数量槽固定 1，行数即张数。units 必须严格等于 1：
 		// 多张请走 grantItemUnits/prepareCouponRows；units<1 也不能白送一张。
 		if units != 1 {
-			return nil, fmt.Errorf("梦鱼券需按张建行，CreateItem 不支持 units=%d", units)
+			return nil, fmt.Errorf("梦鱼券需按张建行，%s 不支持 units=%d", mode, units)
 		}
 		writeItemQty(cls.Class, obj, 1)
 	}
@@ -1664,7 +1673,7 @@ func (s *Server) AddToStack(ctx context.Context, uid int64, itemID, container st
 	}
 	// 直接发放的碎饵没有来源，不能合入已有口味或规格的堆。
 	query, args := stackMergeTargetQuery(uid, container, itemID, "[]")
-	row, err := scanTxItem(tx.QueryRowContext(ctx, query+` ORDER BY slot, created_ts, guid LIMIT 1`, args...))
+	row, err := store.ScanItem(tx.QueryRowContext(ctx, query+` ORDER BY slot, created_ts, guid LIMIT 1`, args...))
 	merged := err == nil
 	if errors.Is(err, sql.ErrNoRows) {
 		row = fresh
@@ -1705,10 +1714,8 @@ func stackGrantFields(row *store.Item, units int64, merged bool) (int64, string,
 	if !ok {
 		return 0, "", fmt.Errorf("缺少剩余数量")
 	}
-	for _, idx := range []int{itemQtyFieldIdx(class), qtyMirrorIdx(class)} {
-		if idx >= 0 && (idx >= len(fields) || fields[idx].Op != fieldOpAt(class, idx)) {
-			return 0, "", fmt.Errorf("数量字段 f%d 无效", idx)
-		}
+	if err := validateQtyFields(class, fields); err != nil {
+		return 0, "", err
 	}
 	limit := bundleQuantityLimit(class)
 	var qty int64

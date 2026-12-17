@@ -95,12 +95,12 @@ func TestHanditemSwitchReAddsOldAmmoToBackpack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建旧窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, oldStack, 5)
+	srv.mustSetStackCount(t, oldStack, 5)
 	newStack, err := srv.CreateItem(ctx, 1000001, "feedcompleted", "backpack", 3)
 	if err != nil {
 		t.Fatalf("创建新窝料堆失败: %v", err)
 	}
-	srv.setStackCount(ctx, newStack, 7)
+	srv.mustSetStackCount(t, newStack, 7)
 
 	pushes := handitemPushReader(t, peer)
 
@@ -205,7 +205,7 @@ func TestHanditemThrowSelfcleanRemovesProjectileInstance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, stack, 3)
+	srv.mustSetStackCount(t, stack, 3)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, stack.GUID)
 
 	req := rigRequestTree(t, proto.Guid(hand.GUID),
@@ -263,7 +263,7 @@ func TestHanditemThrowKeepsProjectileWhenSelfcleanOff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.setStackCount(ctx, stack, 3)
+	srv.mustSetStackCount(t, stack, 3)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, stack.GUID)
 
 	req := rigRequestTree(t, proto.Guid(hand.GUID),

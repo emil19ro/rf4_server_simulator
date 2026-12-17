@@ -196,7 +196,7 @@ func TestDynamicHanditemThrowConsumesLoadedStack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 2)
+	srv.mustSetStackCount(t, bait, 2)
 	// 这段锁的是「f4 抛出物注入」这条链路本身，所以把开关显式打开。
 	// 出厂缺省已改成 0：实机看客户端自己就会画这一发抛投（设计稿 §17.2），
 	// 缺省不下发；缺省行为由本测试末尾那段守。
@@ -293,7 +293,7 @@ func TestDynamicHanditemThrowConsumesLoadedStack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建第二发装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait2, 2)
+	srv.mustSetStackCount(t, bait2, 2)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait2.GUID)
 	body, ok = hDynamicHanditemThrow(dynamicTestCtx(srv, req))
 	if !ok {
@@ -412,7 +412,7 @@ func TestDynamicHanditemThrowDistanceForceOverridesClientDistance(t *testing.T) 
 	if err != nil {
 		t.Fatalf("创建装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 2)
+	srv.mustSetStackCount(t, bait, 2)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait.GUID)
 	target := wiregen.MustMakeObj("olieodeoaof", map[int]*proto.Value{0: proto.F32(10)})
 	req := rigRequestTree(t, proto.Guid(hand.GUID), target)
@@ -484,7 +484,7 @@ func TestDynamicHanditemThrowLedgerSurvivesCallIDReuse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建装填物失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 2)
+	srv.mustSetStackCount(t, bait, 2)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait.GUID)
 	target := wiregen.MustMakeObj("olieodeoaof", map[int]*proto.Value{0: proto.F32(10)})
 	req := rigRequestTree(t, proto.Guid(hand.GUID), target)
@@ -569,7 +569,7 @@ func TestDynamicHanditemThrowLandingOverridesPoseBlock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 3)
+	srv.mustSetStackCount(t, bait, 3)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait.GUID)
 
 	st := srv.stateFor(uid)
@@ -668,7 +668,7 @@ func TestDynamicHanditemThrowLandingCell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建窝料失败: %v", err)
 	}
-	srv.setStackCount(ctx, bait, 2)
+	srv.mustSetStackCount(t, bait, 2)
 	srv.setHanditemLoadedRef(ctx, hand.GUID, bait.GUID)
 
 	st := srv.stateFor(uid)
