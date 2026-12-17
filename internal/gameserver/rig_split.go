@@ -14,7 +14,7 @@ import (
 // 所以退回、取用、父件引用和投影共用一个事务。
 func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID string, slot, extra, n int64, opts rigSetOpts) (*rigSetResult, error) {
 	hand := n > 0 && opts.HanditemFullStack && !opts.SplitStack
-	one := hand && s.tunableF("handitem_load_one", 1) != 0
+	batch := hand && s.tunableF("handitem_load_one", 1) != 0
 	var limit int
 	if slot == catLure {
 		row, err := s.DB.GetItemByGUID(ctx, itemGUID)
@@ -72,6 +72,16 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	}
 	ordinal, oldGUID := selectRigTarget(comps, rt, slot, itemGUID, extra, limit)
 	res := &rigSetResult{}
+	// 手持工具只有一个装填引用。换品类时旧弹药不在新物品的槽位中。
+	if hand && handitemWireClasses[current.WireClass] {
+		oldGUID = handitemLoadedGUIDFromRow(current)
+		ordinal = 0
+		if oldGUID != "" && oldGUID != itemGUID {
+			if err := expectOne(tx.ExecContext(ctx, "DELETE FROM rig_component WHERE rig_guid=? AND guid=?", parentGUID, oldGUID)); err != nil {
+				return nil, err
+			}
+		}
+	}
 	var prev *rigReleased
 	if oldGUID != "" && oldGUID != itemGUID {
 		prev, err = s.releaseRigComponentTx(ctx, tx, current, oldGUID)
@@ -106,7 +116,7 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	switch {
 	case n == 0 || oldGUID == itemGUID: // 已挂载子件重挂，不能再拆分。
 	case hand:
-		take, source = materializeHanditemChild(src, one)
+		take, source = materializeHanditemChild(src, batch)
 	default:
 		take, source = splitMountableChild(src, n)
 	}
@@ -150,10 +160,18 @@ func splitMountableChild(src *store.Item, n int64) (int64, string) {
 	return max(n, 1), src.GUID
 }
 
-// 手持工具即使只剩一份也要创建子件，换弹时独立退回背包。
-func materializeHanditemChild(src *store.Item, one bool) (int64, string) {
-	if one {
-		return 1, ""
+// 一发最多五颗香煮成饵，其他窝料一份。装填和扣料共用这个上限。
+func handitemBatchSize(itemID string) int64 {
+	if isBoilItemID(itemID) {
+		return 5
+	}
+	return 1
+}
+
+// 手持工具即使只剩一份也要创建子件。仅在原堆还有余量时保留其 GUID。
+func materializeHanditemChild(src *store.Item, batch bool) (int64, string) {
+	if n := handitemBatchSize(src.ItemID); batch && n < src.Qty {
+		return n, src.GUID
 	}
 	return src.Qty, ""
 }

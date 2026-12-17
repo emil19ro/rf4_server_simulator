@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"database/sql"
 	"encoding/binary"
 	"fmt"
 	"math"
@@ -42,7 +43,7 @@ func registerDynamicProtocolHandlers(d *Dispatch) {
 
 // hDynamicHanditemThrow 13/5 handitem/throw。
 // 请求 [手持物 Guid, olieodeoaof 投掷目标]，响应 805 lmbomkliaad。
-// 距离从目标 f0 的 f32 位模式读取；实际抛出时消耗 1 份已装填物。
+// 距离从目标 f0 的 f32 位模式读取；实际抛出时消耗一发已装填物。
 func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	if !srv.requireDB(ctx) {
@@ -80,27 +81,11 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 	}
 	clientDist := dist
 	dist = srv.handitemThrowDistance(dbctx, hand, clientDist)
-	baitItemID, baitGUID := "", ""
-	var baitMaterials []string
+	var got handitemThrowConsume
 	if loaded := handitemLoadedGUIDFromRow(hand); loaded != "" {
-		if row, rerr := srv.DB.GetItemByGUID(dbctx, loaded); rerr == nil && row != nil {
-			baitItemID, baitGUID = row.ItemID, row.GUID
-			if mats, merr := pvaCastMaterials(dbctx, srv.DB.SQL, row); merr != nil {
-				srv.log.Warn("弹弓 PVA 配方读取失败", "item", row.ItemID, "loaded", shortGUID(loaded), "err", merr)
-			} else {
-				baitMaterials = mats
-			}
-		}
+		got = srv.consumeHanditemLoadedForThrow(dbctx, hand, loaded)
 	}
-	var upserts []*proto.Value
-	var removed []string
-	consumed := false
-	if hand != nil {
-		got := srv.consumeHanditemLoadedForThrow(dbctx, handGUID)
-		upserts = got.upserts
-		removed = got.removed
-		consumed = got.consumed
-	}
+	upserts, removed := got.upserts, got.removed
 	// 13/5 没有瞄准方向。用上次抛竿方向和 805.f0 的实际下发距离估算落点。
 	var land throwLanding
 	if dist > 0 {
@@ -112,7 +97,7 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 			}
 		}
 	}
-	if consumed && baitItemID != "" {
+	if got.use.Units > 0 && got.use.ItemID != "" {
 		if uid := ctx.Sess.Userid; uid != 0 {
 			st := srv.stateFor(uid)
 			if st != nil {
@@ -125,8 +110,7 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 				ctx.Log.Info("手持工具窝料落点", "src", gbSrc, "x", gbX, "z", gbZ,
 					"has_pos", gbHas, "dist", dist)
 				srv.depositGroundbaitUse(ctx.Sess.pushCtx(), uid, gbLoc, gbX, gbZ, gbHas, gbSpot,
-					groundbaitUse{ItemID: baitItemID, Units: 1, GUID: baitGUID, Materials: baitMaterials},
-					"catapult", handitemThrowTxn(handGUID, ctx.Sess.ID, ctx.CallID))
+					got.use, "catapult", handitemThrowTxn(handGUID, ctx.Sess.ID, ctx.CallID))
 			}
 		}
 	}
@@ -792,23 +776,18 @@ func sonarRollContext(srv *Server, sess *Session, key string, now time.Time) fis
 type handitemThrowConsume struct {
 	upserts []*proto.Value
 	removed []string
-	// consumed 表示这一发真的扣掉了一份已装填物。扣料没写进库时为 false，
-	// 调用方不能再记窝账，否则库存没减、窝却白得了。
-	consumed bool
+	use     groundbaitUse // 扣料成功后才按实际消耗量记窝。
 }
 
-// consumeHanditemLoadedForThrow 消耗一份手持工具中的已装填物：
-// 只扣 1 份，未用尽更新子实例；用尽删除子实例并清手持物装填引用。
-// 弹弓只装 1 颗模式下（handitem_load_one=1），用尽后自动从背包补 1 颗同种饵，
-// 保持弹药格始终 1 颗 ready，可连抛；背包无来源堆时不补（弹药格空）。
-func (s *Server) consumeHanditemLoadedForThrow(ctx context.Context, parentGUID string) handitemThrowConsume {
+// 扣除前保存当前子实例的配方与来源，后续补填不能改变本发的窝账。
+func (s *Server) consumeHanditemLoadedForThrow(ctx context.Context, hand *store.Item, loaded string) handitemThrowConsume {
 	var out handitemThrowConsume
-	loaded := s.handitemLoadedGuid(ctx, parentGUID)
-	if loaded == "" || loaded == zeroGUID {
-		return out
-	}
+	parentGUID := hand.GUID
 	row, err := s.DB.GetItemByGUID(ctx, loaded)
 	if err != nil || row == nil {
+		if err != sql.ErrNoRows {
+			return out
+		}
 		s.setHanditemLoadedRef(ctx, parentGUID, "")
 		if parent, perr := s.DB.GetItemByGUID(ctx, parentGUID); perr == nil && parent != nil {
 			if tree, terr := s.itemTree(ctx, parent); terr == nil {
@@ -817,17 +796,28 @@ func (s *Server) consumeHanditemLoadedForThrow(ctx context.Context, parentGUID s
 		}
 		return out
 	}
-	itemID, uid := row.ItemID, row.UID // 扣料前记下，供用尽后按同种饵补填
-	if _, cerr := s.consumeItemQtyErr(ctx, row, 1); cerr != nil {
+	if row.UID != hand.UID || row.Container != "rig" || (row.RigGUID != "" && row.RigGUID != parentGUID) {
+		return out
+	}
+	mats, merr := pvaCastMaterials(ctx, s.DB.SQL, row)
+	if merr != nil {
+		s.log.Warn("弹弓 PVA 配方读取失败", "item", row.ItemID, "loaded", shortGUID(loaded), "err", merr)
+	}
+	source := splitSourceGUID(row)
+	n := int64(1)
+	if s.tunableF("handitem_load_one", 1) != 0 {
+		n = handitemBatchSize(row.ItemID)
+	}
+	taken, cerr := s.consumeItemQtyErr(ctx, row, n)
+	if cerr != nil {
 		// 扣料没写进库就不能当这一发已经扔出去了：既不加推送，也不自动补填。
 		s.log.Warn("手持工具扣料失败，本次抛投不生效", "parent", shortGUID(parentGUID),
 			"loaded", shortGUID(loaded), "err", cerr)
 		return out
 	}
-	out.consumed = true
-	left, err := s.DB.GetItemByGUID(ctx, loaded)
-	if err == nil && left != nil {
-		if tree, terr := s.itemTree(ctx, left); terr == nil {
+	out.use = groundbaitUse{ItemID: row.ItemID, Units: float64(taken), GUID: loaded, Materials: mats}
+	if row.Qty > 0 {
+		if tree, terr := s.itemTree(ctx, row); terr == nil {
 			out.upserts = append(out.upserts, tree)
 		}
 		return out
@@ -835,9 +825,9 @@ func (s *Server) consumeHanditemLoadedForThrow(ctx context.Context, parentGUID s
 	// 用完：清引用，被消耗的子实例 guid 进 f5。
 	s.setHanditemLoadedRef(ctx, parentGUID, "")
 	out.removed = append(out.removed, loaded)
-	// 自动补 1 颗：新子实例进 f3（客户端据此重建皮兜里的 ready 球），
+	// 自动补一发：新子实例进 f3（客户端据此重建皮兜里的 ready 球），
 	// res.UpdatedTrees 已含装好新引用的手持物与减 1 后的背包来源堆。
-	if res := s.reloadHanditemAfterThrow(ctx, uid, parentGUID, itemID); res != nil {
+	if res := s.reloadHanditemAfterThrow(ctx, hand, row, source); res != nil {
 		out.upserts = append(out.upserts, res.AddedTrees...)
 		out.upserts = append(out.upserts, res.UpdatedTrees...)
 		out.removed = append(out.removed, res.RemovedGUIDs...)
@@ -852,54 +842,24 @@ func (s *Server) consumeHanditemLoadedForThrow(ctx context.Context, parentGUID s
 	return out
 }
 
-// reloadHanditemAfterThrow 抛完一颗后从背包补 1 颗同种饵到手持工具，保持弹药格
-// 始终 1 颗 ready。仅在 handitem_load_one 开启且弹药格已空时生效；按 item_id 找
-// 背包里最早的同种来源堆，复用 rigSetComponent 整套装填 wiring（写装填引用、
-// 派生索引、快照素材）。找不到可补的来源堆时返回 nil。
-func (s *Server) reloadHanditemAfterThrow(ctx context.Context, uid int64, parentGUID, itemID string) *rigSetResult {
-	if s.DB == nil || uid == 0 || parentGUID == "" || parentGUID == zeroGUID || itemID == "" {
+// 同名窝料可以有不同配方和品质。原堆消失或旧档没有引用时停止补填。
+func (s *Server) reloadHanditemAfterThrow(ctx context.Context, hand, spent *store.Item, source string) *rigSetResult {
+	if !validRigGUID(source) || s.tunableF("handitem_load_one", 1) == 0 {
 		return nil
 	}
-	if s.tunableF("handitem_load_one", 1) == 0 {
-		return nil // 整堆模式不自动补填
-	}
-	if loaded := s.handitemLoadedGuid(ctx, parentGUID); loaded != "" && loaded != zeroGUID {
-		if row, _ := s.DB.GetItemByGUID(ctx, loaded); row != nil {
-			return nil // 弹药格还有料，不补
-		}
-	}
-	rows, err := s.DB.SQL.QueryContext(ctx,
-		`SELECT guid FROM item WHERE uid=? AND item_id=? AND container='backpack' AND qty>0 ORDER BY created_ts,guid`,
-		uid, itemID)
-	if err != nil {
+	src, err := s.DB.GetItemByGUID(ctx, source)
+	if err != nil || src == nil || src.UID != hand.UID || src.ItemID != spent.ItemID ||
+		src.NumericID != spent.NumericID || src.Container != "backpack" || src.RigGUID != "" || src.Qty <= 0 {
 		return nil
 	}
-	var candidates []string
-	for rows.Next() {
-		var g string
-		if serr := rows.Scan(&g); serr == nil {
-			candidates = append(candidates, g)
-		}
+	res := s.rigSetComponent(ctx, hand.UID, hand.GUID, 0, source, 0,
+		rigSetOpts{ParentType: familyHanditem, EnforceCategory: true, HanditemFullStack: true})
+	if res.Err != nil || res.Rejected || res.MountedGUID == "" {
+		return nil
 	}
-	rows.Close()
-	for _, g := range candidates {
-		row, rerr := s.DB.GetItemByGUID(ctx, g)
-		if rerr != nil || row == nil || s.stackCountOf(ctx, row) < 1 {
-			continue
-		}
-		res := s.rigSetComponent(ctx, uid, parentGUID, 0, g, 0,
-			rigSetOpts{ParentType: familyHanditem, EnforceCategory: true, HanditemFullStack: true})
-		if res.Err != nil {
-			return nil
-		}
-		if res.Rejected || res.MountedGUID == "" {
-			continue
-		}
-		s.log.Info("弹弓抛后自动补填", "parent", shortGUID(parentGUID), "item", itemID,
-			"src", shortGUID(g), "child", shortGUID(res.MountedGUID))
-		return res
-	}
-	return nil
+	s.log.Info("弹弓抛后自动补填", "parent", shortGUID(hand.GUID), "item", spent.ItemID,
+		"src", shortGUID(source), "child", shortGUID(res.MountedGUID))
+	return res
 }
 
 // throwProjectileGUID 读出抛出物实例的 GUID，供 f5 自清使用。

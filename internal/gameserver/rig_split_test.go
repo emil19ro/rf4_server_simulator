@@ -300,9 +300,7 @@ func TestSplitMountSemantics(t *testing.T) {
 			wantSource := ""
 			if tc.want < tc.qty {
 				checkQty(mustItem(t, db, src.GUID), tc.qty-tc.want)
-				if !tc.hand {
-					wantSource = src.GUID
-				}
+				wantSource = src.GUID
 				if result.SourceGUID != src.GUID || result.SourceTree == nil {
 					t.Fatal("缺少来源刷新")
 				}
@@ -383,7 +381,7 @@ func TestMountedChildSnapshot(t *testing.T) {
 		guid, parent, source string
 		qty                  int64
 	}{
-		{loaded.MountedGUID, hand.GUID, "", 1},
+		{loaded.MountedGUID, hand.GUID, src.GUID, 1},
 		{mounted.MountedGUID, rod, src.GUID, 2},
 		{src.GUID, "", "", 7},
 	} {

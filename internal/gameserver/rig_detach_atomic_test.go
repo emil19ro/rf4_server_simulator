@@ -280,11 +280,14 @@ func TestRigDetachHanditem(t *testing.T) {
 		t.Fatal("手持卸载失败后仍改变装填状态或响应成功")
 	}
 	splitExec(t, db, "DROP TRIGGER fail_hand")
-	if result := s.rigRemoveItemComponent(ctx, splitUID, hand.GUID, child); result == nil || result.ReturnedTree == nil || result.DeletedGUID != "" {
-		t.Fatal("手持物应独立退包")
+	if result := s.rigRemoveItemComponent(ctx, splitUID, hand.GUID, child); result == nil || result.SourceTree == nil || result.SourceGUID != src.GUID || result.DeletedGUID != child {
+		t.Fatal("卸载应合并原堆并通知移除装填子件")
 	}
-	row := assertBackpackRow(t, db, child, hand.GUID)
-	if row.Qty != 1 || mustItem(t, db, src.GUID).Qty != 4 || len(s.groundbaitInstanceMaterials(ctx, child)) != 1 || s.handitemLoadedGuid(ctx, hand.GUID) != "" {
+	if _, err := db.GetItemByGUID(ctx, child); err != sql.ErrNoRows {
+		t.Fatalf("子件未删除: %v", err)
+	}
+	row := assertBackpackRow(t, db, src.GUID, hand.GUID)
+	if row.Qty != 5 || len(s.groundbaitInstanceMaterials(ctx, src.GUID)) != 1 || s.handitemLoadedGuid(ctx, hand.GUID) != "" {
 		t.Fatal("手持物数量、配方或引用不符")
 	}
 }

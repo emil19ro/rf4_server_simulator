@@ -95,7 +95,8 @@ func TestHanditemSwitchReAddsOldAmmoToBackpack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("创建旧窝料堆失败: %v", err)
 	}
-	srv.mustSetStackCount(t, oldStack, 5)
+	// 原堆全部装入时无处合并，仍需覆盖独立退包的刷新顺序。
+	srv.mustSetStackCount(t, oldStack, 1)
 	newStack, err := srv.CreateItem(ctx, 1000001, "feedcompleted", "backpack", 3)
 	if err != nil {
 		t.Fatalf("创建新窝料堆失败: %v", err)

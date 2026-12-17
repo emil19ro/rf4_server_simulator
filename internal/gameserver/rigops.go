@@ -1100,7 +1100,7 @@ type rigSetOpts struct {
 	ParentType        int  // 命令族号（13/15/16/17），不是钓组种类
 	EnforceCategory   bool // 显式槽位 ≠ 物品品类时用 fits_slot 校验（17/3/单测路径）
 	SplitStack        bool // 计件物品挂载拆分（钓竿必须拆分；手持工具例外）
-	HanditemFullStack bool // 手持工具 13/x：创建装填子实例（缺省只装 1 份）
+	HanditemFullStack bool // 手持工具 13/x：创建装填子实例（缺省只装一发）
 }
 
 // rigSetResult 保存装配结果和 800 快照素材。
@@ -1808,7 +1808,7 @@ func (s *Server) buildDetachSnapshotAll(ctx context.Context, parentGUID string, 
 }
 
 // buildRigSnapshotFull 构造 15/x、16/x、13/x 返回的全量快照。
-func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64) *proto.Value {
+func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64, detached ...*rigDetachResult) *proto.Value {
 	out := proto.Args(proto.S("61"))
 	guids, _ := s.DB.ItemGUIDsByContainers(ctx, uid, []string{"backpack", "rig"})
 	for _, g := range guids {
@@ -1817,6 +1817,14 @@ func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64) *proto.Val
 				out.Items = append(out.Items, t)
 			}
 		}
+	}
+	// 合堆后旧装填物已不在全量列表里，客户端仍需明确移除它。
+	var removed []string
+	for _, r := range detached {
+		removed = append(removed, r.removedGUIDs()...)
+	}
+	if len(removed) > 0 {
+		return build800(out, proto.Args(proto.S("61")), proto.GuidArr(removed))
 	}
 	return build800(out, proto.Null(), proto.Null())
 }
@@ -2774,7 +2782,7 @@ func (s *Server) lureDetachTrees(ctx context.Context, lureGUID string, res *rigD
 }
 
 // hHanditemSetComp 处理 13/1：[容器, 父 GUID, 容器, 物品 GUID]。
-// 缺省只装 1 份，其余留背包，抛后自动补填；handitem_load_one=0 回退整堆装填。
+// 缺省只装一发，其余留背包，抛后自动补填；handitem_load_one=0 回退整堆装填。
 // 该命令无需客户端回包，
 // 物品变化通过 4/22 和 4/21 推送；响应仍保留完整增量结构。
 func hHanditemSetComp(ctx *Ctx) ([]byte, bool) {
@@ -2796,6 +2804,10 @@ func hHanditemSetComp(ctx *Ctx) ([]byte, bool) {
 	}
 	if res.hasMaterials() {
 		srv.pushHanditemInventory(ctx, res, itemGUID)
+		refresh := srv.tunableF("handitem_switch_refresh", 1) != 0
+		if refresh {
+			srv.queueReleasedStackRefresh(ctx, res.Released)
+		}
 		// 返回三段增量：f0 新子实例，f1 来源堆和父对象，f2 移除项。
 		// 不能返回全量快照。
 		snap := buildRigSnapshot800(res.AddedTrees, res.UpdatedTrees, res.RemovedGUIDs)
@@ -2803,7 +2815,7 @@ func hHanditemSetComp(ctx *Ctx) ([]byte, bool) {
 		// 下来的旧弹药只作为 f1 更新回传时，弹药格里仍留着它（2026-11-07 实测
 		// 连装两袋后格子里出现两份、切换看起来无效）。回包后用 4/21 移除 +
 		// 4/22 重加把它真正落回背包；tunable handitem_switch_refresh 缺省开。
-		if res.ReplacedToBackpack != "" && srv.tunableF("handitem_switch_refresh", 1) != 0 {
+		if res.ReplacedToBackpack != "" && refresh {
 			if prev, perr := srv.DB.GetItemByGUID(cctx, res.ReplacedToBackpack); perr == nil && prev != nil {
 				if t, terr := srv.itemTree(cctx, prev); terr == nil {
 					srv.queueStackRefresh(ctx, []string{res.ReplacedToBackpack}, []*proto.Value{t})
@@ -2860,22 +2872,7 @@ func hHanditemRemoveComp(ctx *Ctx) ([]byte, bool) {
 	if len(guids) > 1 {
 		itemGUID = guids[1]
 	}
-	cctx := ctx.Sess.pushCtx()
-	results, err := srv.detachRig(cctx, ctx.Sess.Userid, guids[0], rigDetachRequest{guid: itemGUID})
-	if err != nil {
-		ctx.Log.Warn("拆卸失败", "parent", shortGUID(guids[0]), "err", err)
-		return replyMountFailure(ctx)
-	}
-	var res *rigDetachResult
-	if len(results) > 0 {
-		res = results[0]
-	}
-	body, err := proto.EncodeValue(srv.buildRigSnapshotFull(cctx, ctx.Sess.Userid), ctx.Sess.Table())
-	if err != nil {
-		return nil, false
-	}
-	srv.queueSourceStackRefresh(ctx, res)
-	return body, true
+	return srv.detachHanditem(ctx, guids[0], rigDetachRequest{guid: itemGUID})
 }
 
 // hHanditemRemoveAll 处理 13/3，返回全量快照。
@@ -2888,17 +2885,21 @@ func hHanditemRemoveAll(ctx *Ctx) ([]byte, bool) {
 	if len(guids) < 1 {
 		return emptyArgsBody(), true
 	}
+	return srv.detachHanditem(ctx, guids[0], rigDetachRequest{all: true})
+}
+
+func (s *Server) detachHanditem(ctx *Ctx, parent string, req rigDetachRequest) ([]byte, bool) {
 	cctx := ctx.Sess.pushCtx()
-	results, err := srv.detachRig(cctx, ctx.Sess.Userid, guids[0], rigDetachRequest{all: true})
+	results, err := s.detachRig(cctx, ctx.Sess.Userid, parent, req)
 	if err != nil {
-		ctx.Log.Warn("拆卸失败", "parent", shortGUID(guids[0]), "err", err)
+		ctx.Log.Warn("拆卸失败", "parent", shortGUID(parent), "err", err)
 		return replyMountFailure(ctx)
 	}
-	body, err := proto.EncodeValue(srv.buildRigSnapshotFull(cctx, ctx.Sess.Userid), ctx.Sess.Table())
+	body, err := proto.EncodeValue(s.buildRigSnapshotFull(cctx, ctx.Sess.Userid, results...), ctx.Sess.Table())
 	if err != nil {
 		return nil, false
 	}
-	srv.queueSourceStackRefresh(ctx, results...)
+	s.queueSourceStackRefresh(ctx, results...)
 	return body, true
 }
 
