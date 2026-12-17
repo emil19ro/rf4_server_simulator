@@ -2,6 +2,86 @@ package gameserver
 
 import "testing"
 
+func TestPVABatchUsesSelectedMaterials(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	ctx := t.Context()
+	for i, tc := range []struct {
+		name, size              string
+		request                 uint64
+		dry, mesh, extraMesh    int64
+		want, dryLeft, meshLeft int64
+	}{
+		{"干混合有余料", "l", 1, 14, 60, 0, 2, 4, 58},
+		{"干混合不够一根", "l", 1, 4, 60, 0, 0, 4, 60},
+		{"网袋不够一批", "m", 1, 60, 7, 0, 7, 46, 0},
+		{"临时网袋编号跨堆", "m", 0, 60, 7, 8, 15, 30, 0},
+		{"指定三根", "s", 3, 60, 60, 0, 3, 57, 57},
+		{"指定三根但网袋不够", "s", 3, 60, 2, 0, 0, 60, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := int64(1050100 + i)
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			other := feedTestSeed(t, s, uid, "feed_dry", 60, []string{"mix_combi"})
+			dry := feedTestSeed(t, s, uid, "feed_dry", tc.dry, []string{"mix_groundpeas"})
+			mesh := feedTestSeed(t, s, uid, "hvz_pva_material", tc.mesh, nil)
+			meshGUID := mesh.GUID
+			if tc.extraMesh > 0 {
+				feedTestSeed(t, s, uid, "hvz_pva_material", tc.extraMesh, nil)
+				meshGUID = NewItemGUID()
+			}
+			slots := []craftSlot{
+				{ItemID: "craft_feed_pva_material", GUID: meshGUID, Species: "hvz_pva_material"},
+				{ItemID: "craft_mat_feed_dry", GUID: dry.GUID},
+			}
+			if ok := craftOKSlots(t, s, uid, "craft_feed_pva_"+tc.size, slots, tc.request); ok != (tc.want > 0) {
+				t.Fatalf("制作成功=%v，预期产出 %d 根", ok, tc.want)
+			}
+			if row, err := db.GetItemByGUID(ctx, other.GUID); err != nil || row == nil || row.Qty != 60 {
+				t.Fatalf("未选择的干混合被扣除: %+v %v", row, err)
+			}
+			for id, want := range map[string]int64{
+				"pva_stick_" + tc.size: tc.want,
+				"feed_dry":             60 + tc.dryLeft,
+				"hvz_pva_material":     tc.meshLeft,
+			} {
+				if got := countOfItem(t, s, ctx, uid, id); got != want {
+					t.Errorf("%s 库存 %d，预期 %d", id, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestPVABatchGrantFailureRollsBack(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	ctx := t.Context()
+	const uid = 1050110
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	dry := feedTestSeed(t, s, uid, "feed_dry", 60, []string{"mix_combi"})
+	mesh := feedTestSeed(t, s, uid, "hvz_pva_material", 12, nil)
+	if _, err := db.SQL.ExecContext(ctx, `CREATE TRIGGER fail_pva_batch BEFORE INSERT ON item
+		WHEN NEW.item_id='pva_stick_l' BEGIN SELECT RAISE(ABORT,'PVA grant failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if craftOKSlots(t, s, uid, "craft_feed_pva_l", []craftSlot{
+		{ItemID: "craft_mat_feed_dry", GUID: dry.GUID},
+		{ItemID: "craft_feed_pva_material", GUID: mesh.GUID},
+	}, 1) {
+		t.Fatal("入库失败却返回制作成功")
+	}
+	for id, want := range map[string]int64{"feed_dry": 60, "hvz_pva_material": 12, "pva_stick_l": 0} {
+		if got := countOfItem(t, s, ctx, uid, id); got != want {
+			t.Errorf("入库失败后 %s 库存 %d，预期 %d", id, got, want)
+		}
+	}
+}
+
 func TestPVAMaterialSlots(t *testing.T) {
 	db := openRecipeTestDB(t)
 	s := newSkillsCraftServer(t, db)
