@@ -37,8 +37,7 @@ var fishFightArchetypes = map[string]fishFightArchetype{
 	// 6.5~20s、持续逃窜段 5~23s。此前借 perch 池是淡水小杂鱼剧本（主搏仅
 	// 4.5~8s、逃窜权重 1~2%、98% 时间 0.3~0.7s 碎潜水），实测 84.2kg meagre
 	// 全程 19s 被匀速拖回、14/8 遥测零负步（2026-11-16 搏鱼秒起调查）。张力
-	// 列按 pull/池基准 uniform 缩放，时长/速度/权重保持池原值，故大鱼直接
-	// 继承官方海鱼的搏斗节奏。
+	// 列按 pull/池基准统一缩放。刺鱼段沿用海鱼原值，搏鱼段按鱼种调节。
 	"marine": {Burst: 1.22, Duration: 1.02, Rest: 0.90, Stamina: 1.18, RestPower: 0.52, CurvePool: "merlang"},
 	"eel":    {Burst: 1.16, Duration: 0.78, Rest: 0.68, Stamina: 0.92, RestPower: 0.46, CurvePool: "a.sleeper"},
 	"apex":   {Burst: 1.58, Duration: 1.05, Rest: 1.05, Stamina: 1.55, RestPower: 0.56, CurvePool: "e.chub"},
@@ -93,32 +92,6 @@ func fishFightArchetypeFor(species string) fishFightArchetype {
 		return fishFightArchetypes["marine"]
 	default:
 		return fishFightArchetypes["default"]
-	}
-}
-
-// tuneFightManeuver 是模拟服的动作调校。只改动作权重、时长和游速，保留
-// 抓包池的张力比例与阶段优先级。客户端选段和水层条件见
-// docs/analysis-fish-fight-physics-fish-ai-2026-11-07.md §1.2、§1.4。
-func tuneFightManeuver(species, pool string, baseTension float64, row *[19]float64) {
-	switch {
-	case species == "n.pike" && pool == "n.pike":
-		switch row[0] {
-		case 306:
-			// 仅近水面可用，客户端将时长乘 0.01，洗鳃持续约 0.12～0.24 秒。
-			row[1], row[2], row[3] = 0.4, 12, 24
-		case 305:
-			row[1] = 0.08
-		}
-	case (species == "chartus_kuoriius" || species == "a_char") && pool == "e.chub" && row[0] == 302:
-		// 借池的三种下潜按张力区间区分。把部分短潜权重转给跨过基准
-		// 张力的中档段，以低游速持续对抗；保留弱短潜和强冲刺。
-		if row[9] < baseTension {
-			row[1] -= 0.20
-		} else if row[8] < baseTension {
-			row[1] += 0.20
-			row[2], row[3] = 2.5, 5
-			row[4], row[5] = 0.2, 0.45
-		}
 	}
 }
 
