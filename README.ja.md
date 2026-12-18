@@ -25,7 +25,7 @@
 3. Windows 完全パッケージの初期設定では `admin` / `admin123` を使います。[管理画面](http://127.0.0.1:9500/admin/)でプレイヤーごとにアカウントを作成します。管理者用とゲーム用のアカウントは別です。**LAN に公開する前に管理者の初期パスワードを変更し、`config.yaml` の互換用アカウントも変更または無効化してください。** [アカウントの管理](docs/registration-and-accounts.md)
 4. RF4 Hub で友達のゲームに参加する項目を選択し、招待を貼り付けてプレイヤーアカウントでログインします。
 
-**更新前にサーバーを停止し、バックアップを取ってください。** 新版を空のフォルダーに展開し、初回起動前に旧版の `data/` を丸ごとコピーします。`server_data/` は新版のものを使います。使用済みのセーブフォルダー同士を統合したり、`-wal` や `-shm` を手動で削除したりしないでください。[バックアップ](docs/deploy.md#数据) · [復元手順](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
+**更新前にサーバーを停止し、バックアップを取ってください。** 旧フォルダーを残し、Hub に元のサーバー ZIP を読み込んで環境を作成します。外部サーバーを登録し、進行状況の移行を選びます。管理済みのデータは「セーブとバックアップ」で移行元と移行先を確認してください。進行状況を確認するまでバックアップを残し、`-wal` と `-shm` は手動で削除しないでください。プレビュー版はローカルサービスで検索し、テスト用のセーブを別に作成します。 [バックアップ](docs/deploy.md#数据) · [復元手順](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md)
 
 ## 現在すぐに遊べる内容
 
@@ -56,7 +56,7 @@
 
 ## コミュニティの水域と Mod
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) はオフライン用の Mod フレームワーク、開発者向け SDK、サーバー用のパッチを提供します。Windows 完全パッケージには起動用の RF4 Hub が含まれます。独自の水域で遊ぶには、クライアントとサーバーの両方で **OFCM 0.9.0** に対応する必要があります。手動でビルドする際は[指定のサーバーリビジョン](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)を使ってください。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) はオフライン用の Mod フレームワーク、開発者向け SDK、サーバー用のパッチを提供します。サーバー ZIP に含まれるのは RF4 Hub の互換ツールのみです。アプリ本体は別途ダウンロードしてください。独自の水域で遊ぶには、クライアントとサーバーの両方で **OFCM 0.9.0** に対応する必要があります。手動でビルドする際は[指定のサーバーリビジョン](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)を使ってください。
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) では[コミュニティ Mod](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods) の依存関係と競合をインストール前に確認できます。ホストは[配置管理画面](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)で追加魚種の釣り場や釣具を販売する店舗を選べます。信頼できる Mod をオフラインのシミュレーター環境でのみ使用してください。
 

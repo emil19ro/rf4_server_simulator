@@ -6,7 +6,7 @@ import re
 import sys
 
 ASSET_RE = re.compile(
-    r"^(?:RF4Hub-Compatibility-.*-windows-amd64|RF4-Hub-(?:v\d+\.\d+\.\d+|preview-[0-9A-Za-zT-]+)-win-x64)\.zip$"
+    r"^RF4-Hub-(?:v\d+\.\d+\.\d+|preview-[0-9A-Za-zT-]+)-win-x64\.zip$"
 )
 
 
@@ -27,9 +27,9 @@ def select(releases, channel):
                 continue
         else:
             raise ValueError("channel must be stable or preview")
-        assets = [a for a in release.get("assets", []) if ASSET_RE.match(str(a.get("name") or ""))]
-        desktop = [a for a in assets if a["name"] == f"RF4-Hub-{tag}-win-x64.zip"]
-        assets = desktop or [a for a in assets if a["name"].startswith("RF4Hub-Compatibility-")]
+        assets = [a for a in release.get("assets", [])
+                  if ASSET_RE.match(str(a.get("name") or ""))
+                  and a["name"] == f"RF4-Hub-{tag}-win-x64.zip"]
         if len(assets) != 1:
             continue
         item = dict(release)

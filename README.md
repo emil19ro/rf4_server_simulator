@@ -25,7 +25,7 @@
 3. 完整包的默认管理员为 `admin` / `admin123`，仅供本机首次设置。从[管理后台](http://127.0.0.1:9500/admin/)的「玩家账号」给每位玩家建号。管理账号和游戏账号分开使用。**开放到局域网之前，请修改默认管理员密码，并更改或停用 `config.yaml` 中的兼容登录账号。** [账号说明](docs/registration-and-accounts.md)
 4. Hub 会自动填入本机地址 `127.0.0.1:443`，首次按提示选择 `rf4_x64.exe`，用玩家账号登录。兼容登录组件会校验证书并准备 hosts 和游戏会话，Windows 可能请求授权。
 
-**升级前先停服并备份。** 把新版解压到新目录，在首次启动前复制旧版完整的 `data/`，保留新版自带的 `server_data/`。不要合并两个已运行过的存档目录，也不要手动删除 `-wal` 和 `-shm` 文件。[数据与备份](docs/deploy.md#数据) · [升级与恢复](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
+**升级前先停服并备份。** 保留旧目录，在 Hub 中导入原始服务 ZIP 并创建环境。外部旧服先在「外部环境」登记并选择「迁移进度」。受管存档或备份可在「存档与备份 → 存档迁移」核对来源和目标。验证进度前保留备份，不要手动删除 `-wal` 或 `-shm`。预览版需先在「本地服务」选「检查预览版」，请另建测试档。 [数据与备份](docs/deploy.md#数据) · [升级与恢复](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md)
 
 ## 现在可以玩什么
 
@@ -56,7 +56,7 @@
 
 ## 社区地图与 Mod
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) 提供离线 Mod 框架、作者 SDK 和服务端 Overlay。Windows 完整包内置的是 RF4 Hub 启动工具。要玩独立水域，请为客户端和服务端配齐支持 **OFCM 0.9.0** 的组件。手动构建须使用 [Overlay 锁定的上游提交](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) 提供离线 Mod 框架、作者 SDK 和服务端 Overlay。Windows 服务包仅附带兼容组件，RF4 Hub 桌面程序请另行下载。要玩独立水域，请为客户端和服务端配齐支持 **OFCM 0.9.0** 的组件。手动构建须使用 [Overlay 锁定的上游提交](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)。
 
 在 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) 里可以预览依赖和冲突，再安装[社区作品](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods)。额外鱼种和渔具安装后，服主可在 [Mod 投放管理中心](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)指定钓区和商店。只在离线模拟环境使用可信 Mod。
 

@@ -118,6 +118,8 @@ bash .github/scripts/stage-windows-quickstart.sh "${STAGE}" "${VERSION}" "${COMM
 cat > "${RELEASE_NOTES}" <<EOF
 # rf4_server_simulator ${VERSION}
 
+支持客户端版本：4.0.25034
+
 - 分支：main
 - Commit：${COMMIT_SHA}
 - 短 Commit ID：${SHORT_SHA}

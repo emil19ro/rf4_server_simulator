@@ -221,7 +221,7 @@ if ($RF4HubZip) {
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
         Fail 'embedding RF4 Hub needs python (tools/stage_rf4hub_compatibility.py)'
     }
-    & python (Join-Path $root 'tools\stage_rf4hub_compatibility.py') $rf4hubFull $OutDir
+    & python (Join-Path $root 'tools\stage_rf4hub_compatibility.py') --local $rf4hubFull $OutDir
     if ($LASTEXITCODE -ne 0) { Fail "embed RF4 Hub failed (exit $LASTEXITCODE)" }
     Write-OK 'RF4 Hub client embedded (launcher.exe / join.exe / join-config-key.exe / bin\join.json)'
 }

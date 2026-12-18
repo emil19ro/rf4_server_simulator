@@ -209,6 +209,8 @@ go build -trimpath -ldflags "-s -w -X 'rf4server/internal/buildinfo.Version=<语
 
 ## 数据
 
+使用 RF4 Hub 时，先停服、备份并保留旧目录。在「本地服务」检查对应通道，导入原始服务 ZIP 并创建环境。导入 ZIP 不会读取另行解压目录中的 `data/`。外部旧服先在「外部环境」登记并选择「迁移进度」。受管存档或备份可在「存档与备份 → 存档迁移」核对来源和目标。仅在 Hub 确认兼容时迁移，验证进度前保留原档和备份，不要手动删除 `-wal` 或 `-shm`。预览版需主动「检查预览版」，请另建测试档。
+
 主数据库是一个 SQLite 文件，通常为 `data/rf4server.db`，由 gameserver、gateway 和管理后台进程共享使用，并启用 WAL 模式。
 
 静态目录存储在 `server_data/static.sqlite3` 中，运行时以只读方式挂载。隔离模型详见 [static_runtime_isolation.md](static_runtime_isolation.md)。

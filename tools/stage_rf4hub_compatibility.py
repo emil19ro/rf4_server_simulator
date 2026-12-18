@@ -17,19 +17,6 @@ RF4HUB_FILES = ("launcher.exe", JOIN_EXE, "join-config-key.exe")
 OPTIONAL_DOCS = {"LICENSE": "LICENSE-RF4HUB"}
 
 
-def _member_for(zf, name):
-    suffix = PurePosixPath("bin") / name
-    matches = [
-        member
-        for member in zf.namelist()
-        if not member.endswith(("/", "\\"))
-        and PurePosixPath(member.replace("\\", "/")).parts[-2:] == suffix.parts
-    ]
-    if len(matches) != 1:
-        raise ValueError(f"RF4HUB package must contain exactly one bin/{name}")
-    return matches[0]
-
-
 def _copy_member(zf, member, destination):
     destination.parent.mkdir(parents=True, exist_ok=True)
     with zf.open(member) as source, destination.open("wb") as target:
@@ -192,7 +179,7 @@ def _write_json(path, value):
         target.write("\n")
 
 
-def stage(package, target):
+def stage(package, target, *, local=False):
     package = Path(package).resolve()
     target = Path(target).resolve()
     if not package.is_file():
@@ -206,19 +193,24 @@ def stage(package, target):
         if bad:
             raise ValueError(f"RF4HUB package contains a corrupt entry: {bad}")
 
-        members = {name: _member_for(zf, name) for name in RF4HUB_FILES}
-        launcher_parts = PurePosixPath(members["launcher.exe"].replace("\\", "/")).parts
-        if len(launcher_parts) < 2:
-            raise ValueError("RF4HUB launcher must be under bin/")
-        root_parts = launcher_parts[:-2]
-        package_root = PurePosixPath(*root_parts) if root_parts else PurePosixPath()
-        if any(PurePosixPath(m.replace("\\", "/")).parts[:-2] != root_parts for m in members.values()):
-            raise ValueError("RF4 Hub components must share one bin directory")
-        package_members = {
-            member.replace("\\", "/"): member
-            for member in zf.namelist()
-            if not member.endswith(("/", "\\"))
-        }
+        package_members = {}
+        for member in zf.namelist():
+            normalized = member.replace("\\", "/")
+            if normalized.endswith("/"):
+                continue
+            if normalized in package_members:
+                raise ValueError(f"duplicate RF4 Hub entry: {normalized}")
+            package_members[normalized] = member
+
+        package_root = PurePosixPath("RF4-Hub/compatibility")
+        if local and "rf4hub-compatibility.json" in package_members:
+            package_root = PurePosixPath()
+        members = {}
+        for name in RF4HUB_FILES:
+            expected = str(package_root / "bin" / name)
+            if expected not in package_members:
+                raise ValueError(f"missing RF4 Hub component: {expected}")
+            members[name] = package_members[expected]
 
         # This schema distinguishes Hub builds from legacy launcher archives.
         # The package digest and trusted release source are checked separately.
@@ -283,11 +275,14 @@ def stage(package, target):
 
 
 def main(argv):
+    local = argv[1:2] == ["--local"]
+    if local:
+        argv = argv[1:]
     if len(argv) != 3:
-        print("usage: stage_rf4hub_compatibility.py <RF4Hub-Compatibility-windows-amd64.zip> <server-stage>", file=sys.stderr)
+        print("usage: stage_rf4hub_compatibility.py [--local] <RF4-Hub.zip> <server-stage>", file=sys.stderr)
         return 2
     try:
-        stage(argv[1], argv[2])
+        stage(argv[1], argv[2], local=local)
     except (OSError, subprocess.CalledProcessError, ValueError, zipfile.BadZipFile) as exc:
         print(str(exc), file=sys.stderr)
         return 1

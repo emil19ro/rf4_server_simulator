@@ -4,6 +4,7 @@ import json
 import os
 import tempfile
 import unittest
+import warnings
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -35,7 +36,7 @@ RFC8032_VECTORS = (
 )
 
 
-def make_package(path, root="RF4Hub-Compatibility-preview", separator="/", join_name="join.exe", schema=2):
+def make_package(path, root="RF4-Hub/compatibility", separator="/", join_name="join.exe", schema=2, injection=False):
     prefix = f"{root}{separator}" if root else ""
     with zipfile.ZipFile(path, "w") as archive:
         for name, body in {
@@ -44,9 +45,10 @@ def make_package(path, root="RF4Hub-Compatibility-preview", separator="/", join_
             "join-config-key.exe": b"join-key",
         }.items():
             archive.writestr(f"{prefix}bin{separator}{name}", body)
-        archive.writestr(f"{prefix}rf4hub-compatibility.json", json.dumps({
-            "schema": schema, "process_injection": False,
-        }))
+        manifest = {"schema": schema}
+        if injection is not None:
+            manifest["process_injection"] = injection
+        archive.writestr(f"{prefix}rf4hub-compatibility.json", json.dumps(manifest))
         archive.writestr(f"{prefix}README.md", b"# RF4HUB\n")
         archive.writestr(f"{prefix}LICENSE", b"MIT\n")
         archive.writestr(f"{prefix}快速开始.txt", b"start\n")
@@ -68,13 +70,53 @@ class StageRF4HubCompatibilityTest(unittest.TestCase):
             self.assertFalse(list(target.glob("*.cmd")))
             self.assertFalse(list(target.glob("*快速开始*")))
 
+    def test_rejects_non_boolean_or_missing_injection_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package, target = Path(tmp) / "hub.zip", Path(tmp) / "out"
+            for value in (True, None, 0, "false"):
+                with self.subTest(value=value):
+                    make_package(package, root="RF4-Hub/compatibility", injection=value)
+                    with self.assertRaisesRegex(ValueError, "unsupported"):
+                        stage(package, target)
+                    self.assertFalse((target / "bin").exists())
+
+    def test_exact_desktop_root_and_unambiguous_manifest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package, target = Path(tmp) / "hub.zip", Path(tmp) / "out"
+            for prefix in ("RF4-Hub/archive", "archive/compatibility", "RF4-Hub/./compatibility",
+                           "RF4Hub-Compatibility-preview", ""):
+                with self.subTest(root=prefix):
+                    make_package(package, root=prefix)
+                    with self.assertRaises(ValueError):
+                        stage(package, target)
+                    self.assertFalse((target / "bin").exists())
+            make_package(package, root="RF4-Hub/compatibility")
+            with warnings.catch_warnings(), zipfile.ZipFile(package, "a") as z:
+                # Windows zipfile normalizes these separators while writing the fixture.
+                warnings.filterwarnings("ignore", "Duplicate name:", UserWarning)
+                z.writestr(r"RF4-Hub\compatibility\rf4hub-compatibility.json",
+                           '{"schema":2,"process_injection":false}')
+            with self.assertRaises(ValueError):
+                stage(package, target)
+            self.assertFalse((target / "bin").exists())
+
+    def test_rejects_duplicate_component_before_copying(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package, target = Path(tmp) / "hub.zip", Path(tmp) / "out"
+            make_package(package)
+            with self.assertWarns(UserWarning), zipfile.ZipFile(package, "a") as z:
+                z.writestr("RF4-Hub/compatibility/bin/join.exe", b"second")
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                stage(package, target)
+            self.assertFalse((target / "bin").exists())
+
     def test_rejects_legacy_login_before_copying(self):
         with tempfile.TemporaryDirectory() as tmp:
             package = Path(tmp) / "old.zip"
             target = Path(tmp) / "server"
             for options in ({"join_name": "RF4 开源版启动器.exe"}, {"schema": 1}):
                 with self.subTest(options=options):
-                    make_package(package, **options)
+                    make_package(package, root="RF4-Hub/compatibility", **options)
                     with self.assertRaises(ValueError):
                         stage(package, target)
                     self.assertFalse((target / "bin").exists())
@@ -84,11 +126,11 @@ class StageRF4HubCompatibilityTest(unittest.TestCase):
             root = Path(tmp)
             package = root / "RF4Hub-Compatibility-preview-windows-amd64.zip"
             target = root / "server"
-            make_package(package)
+            make_package(package, root="RF4-Hub/compatibility")
 
             env = {
                 "RF4HUB_RELEASE_TAG": "preview-test",
-                "RF4HUB_ASSET_NAME": package.name,
+                "RF4HUB_ASSET_NAME": "RF4-Hub-preview-test-win-x64.zip",
             }
             with mock.patch.dict(os.environ, env, clear=False):
                 stage(package, target)
@@ -134,7 +176,7 @@ class StageRF4HubCompatibilityTest(unittest.TestCase):
             target = root / "server"
             make_package(package, root="", separator="\\")
 
-            stage(package, target)
+            stage(package, target, local=True)
 
             self.assertTrue((target / "bin" / "launcher.exe").is_file())
             self.assertTrue((target / "docs" / "RF4Hub-Compatibility-join-exe.md").is_file())

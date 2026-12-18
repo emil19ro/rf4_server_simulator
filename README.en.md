@@ -25,7 +25,7 @@ Rig your rods, find a fishing spot, land a trophy and fill café orders. Progres
 3. The Windows bundle starts with `admin` / `admin123` for local setup. Create a player account for each person in the [admin panel](http://127.0.0.1:9500/admin/). Admin and player accounts are separate. **Before allowing LAN access, change the default admin password and change or disable the compatibility login in `config.yaml`.** [Account guide](docs/registration-and-accounts.md)
 4. Open RF4 Hub, choose Join a friend, paste the host’s invitation and sign in with your player account.
 
-**Stop the server and back up your files before upgrading.** Extract the new bundle into a fresh directory. Copy the entire old `data/` folder before the first launch and keep the new `server_data/`. Never merge two live save directories or manually remove `-wal` or `-shm` files. [Data and backups](docs/deploy.md#数据) · [Recovery guide](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
+**Stop the server and back up your files before upgrading.** Keep the old folder. Import the original server ZIP in Hub and create an environment. Register an external server and choose Migrate progress. For managed saves or backups, use Save migration under Saves and backups. Verify the source, destination and progress. Keep your backup and never delete `-wal` or `-shm` manually. For previews, check for preview releases under Local services and use a separate test save. [Data and backups](docs/deploy.md#数据) · [Recovery guide](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md)
 
 ## What you can play today
 
@@ -56,7 +56,7 @@ Some probabilities, ecology and economic rules are local approximations. Event q
 
 ## Community waters and mods
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) provides the offline mod framework, authoring SDK and server overlay. The Windows bundle includes RF4 Hub for launching the game. Independent waters additionally require **OFCM 0.9.0** support on both client and server. For a manual build, use the [pinned server revision](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) provides the offline mod framework, authoring SDK and server overlay. The server ZIP includes compatibility tools only. Download the RF4 Hub desktop app separately. Independent waters additionally require **OFCM 0.9.0** support on both client and server. For a manual build, use the [pinned server revision](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) checks dependencies and conflicts before installing [community mods](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). Hosts can [assign extra fish to specific zones and equipment to shops](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md). Use trusted mods only in offline simulator environments.
 

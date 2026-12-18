@@ -5,7 +5,7 @@ set -euo pipefail
 
 TAG="${1:-}"
 COMMIT_SHA="${2:-}"
-if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "usage: $0 <vX.Y.Z tag> <40-character-commit-sha>" >&2
   exit 2
 fi
@@ -124,6 +124,8 @@ bash .github/scripts/stage-windows-quickstart.sh "${STAGE}" "${VERSION}" "${COMM
 cat > "${RELEASE_NOTES}" <<EOF
 # rf4_server_simulator ${VERSION}
 
+支持客户端版本：4.0.25034
+
 - Commit：${COMMIT_SHA}
 - 短 Commit ID：${SHORT_SHA}
 - 构建时间（UTC）：${BUILD_TS}
@@ -147,7 +149,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 
 ## 最近提交
 
-$(git log --invert-grep --grep='^chore(release):' --format='- @%h %s')
+$(git log --invert-grep --grep='^chore(release):' -20 --format='- @%h %s')
 EOF
 cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 

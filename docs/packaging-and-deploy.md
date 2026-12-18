@@ -152,9 +152,13 @@ rf4_server_simulator-<version>-windows-amd64/
 **后果**：新版读到缺表/缺列的旧静态资料，启动直接失败。
 
 `server_data/static.sqlite3` 是**只读静态资料**，必须用新版自带的。
-换版本只搬 `data/`。
+手工部署换版本只搬 `data/`。
 
-### 红线 4：升级 `data/` 时必须「先复制、再启动」
+### 红线 4：按部署方式迁移进度
+
+使用 RF4 Hub 时，先停服、备份并保留旧目录。在「本地服务」检查对应通道，导入原始服务 ZIP 并创建环境。导入 ZIP 不会读取另行解压目录中的 `data/`。外部旧服先在「外部环境」登记并选择「迁移进度」。受管存档或备份可在「存档与备份 → 存档迁移」核对来源和目标。仅在 Hub 确认兼容时迁移，验证进度前保留原档和备份，不要手动删除 `-wal` 或 `-shm`。预览版需主动「检查预览版」，请另建测试档。
+
+**以下仅限手工部署，必须先复制、再启动。**
 
 **后果**：`database disk image is malformed`，服务起不来。
 
@@ -282,4 +286,4 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 
 > 本文档随代码演进；改红线或流程要走 spec 并需维护者评审，不要由 AI 自行放宽。
 > 本轮改动的依据与测试接缝见
-> [specs/changes/packaging-and-deploy-doc/spec.md](../specs/changes/packaging-and-deploy-doc/spec.md)。
+> [RF4 Hub 兼容组件来源](../specs/changes/rf4hub-compatibility-source/spec.md)。

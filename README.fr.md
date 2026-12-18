@@ -25,7 +25,7 @@ Préparez vos montages, trouvez un bon poste, capturez des poissons trophées et
 3. Pour la configuration locale initiale, utilisez `admin` / `admin123` dans l’archive Windows. Créez un compte par joueur dans le [panneau d’administration](http://127.0.0.1:9500/admin/). Les comptes d’administration et de jeu sont distincts. **Avant d’autoriser l’accès réseau, changez le mot de passe administrateur par défaut et modifiez ou désactivez le compte de compatibilité dans `config.yaml`.** [Gestion des comptes](docs/registration-and-accounts.md)
 4. Dans RF4 Hub, choisissez Rejoindre un ami, collez son invitation et connectez-vous avec votre compte joueur.
 
-**Avant toute mise à jour, arrêtez le serveur et faites une sauvegarde.** Extrayez la nouvelle version dans un dossier vide. Copiez l’ancien dossier `data/` en entier avant le premier démarrage et gardez le nouveau `server_data/`. Ne fusionnez pas deux dossiers de sauvegarde déjà utilisés et ne supprimez pas les fichiers `-wal` ou `-shm` à la main. [Sauvegardes](docs/deploy.md#数据) · [Restauration](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
+**Avant toute mise à jour, arrêtez le serveur et faites une sauvegarde.** Conservez le dossier d’origine. Importez le ZIP original du serveur dans Hub et créez un environnement. Enregistrez le serveur externe et choisissez la migration de la progression. Pour une sauvegarde déjà gérée, utilisez la migration dans Sauvegardes et copies de secours. Vérifiez la source, la destination et la progression. Gardez la copie de secours et ne supprimez jamais `-wal` ou `-shm` à la main. Recherchez les préversions dans les services locaux et créez une partie de test séparée. [Sauvegardes](docs/deploy.md#数据) · [Restauration](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/docs/migration-from-ofcl.md)
 
 ## Ce que vous pouvez jouer dès maintenant
 
@@ -56,7 +56,7 @@ Certaines probabilités et règles écologiques ou économiques sont des approxi
 
 ## Plans d’eau et mods communautaires
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) fournit le cadre de développement de mods hors ligne, un SDK et un correctif serveur. L’archive Windows inclut le lanceur RF4 Hub. Les plans d’eau indépendants nécessitent en plus la prise en charge d’**OFCM 0.9.0** côté client et côté serveur. Pour une compilation manuelle, utilisez la [révision du serveur indiquée](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) fournit le cadre de développement de mods hors ligne, un SDK et un correctif serveur. Le ZIP serveur ne contient que les outils de compatibilité de RF4 Hub. Téléchargez l’application séparément. Les plans d’eau indépendants nécessitent en plus la prise en charge d’**OFCM 0.9.0** côté client et côté serveur. Pour une compilation manuelle, utilisez la [révision du serveur indiquée](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) vérifie les dépendances et les conflits avant l’installation des [mods communautaires](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). L’hôte peut [choisir les zones de pêche et les magasins](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md) qui accueilleront les nouvelles espèces et le matériel. Utilisez uniquement des mods de confiance dans un environnement de simulation hors ligne.
 

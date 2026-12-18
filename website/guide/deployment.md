@@ -9,7 +9,7 @@ description: Windows、Docker 与源码部署
 
 ## Windows 完整包
 
-适合大多数玩家，包含服务端和对应通道的 RF4 Hub 客户端工具。
+服务包包含对应通道的兼容组件，桌面应用单独下载。
 
 1. 下载 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，解压桌面包并打开 RF4Hub.exe。
 2. 选择包含 rf4_x64.exe 的 4.0.25034 游戏目录，由 Hub 匹配服务，或导入原始服务 ZIP。
@@ -78,6 +78,6 @@ bin\admin.exe -config config.yaml
 - `config.yaml`：本地配置。
 - `certs/`：本地证书和私钥。
 
-升级前先停止服务，再完整备份以上内容。不要上传或分享数据库、证书私钥、token 或个人路径。
+使用 RF4 Hub 时，先停服、备份并保留旧目录。在「本地服务」检查对应通道，导入原始服务 ZIP 并创建环境。导入 ZIP 不会读取另行解压目录中的 `data/`。外部旧服先在「外部环境」登记并选择「迁移进度」。受管存档或备份可在「存档与备份 → 存档迁移」核对来源和目标。仅在 Hub 确认兼容时迁移，验证进度前保留原档和备份，不要手动删除 `-wal` 或 `-shm`。预览版需主动「检查预览版」，请另建测试档。不要上传或分享数据库、证书私钥、token 或个人路径。
 
 完整说明见 [部署指南](https://github.com/OpenFisherCommunity/rf4_server_simulator/blob/main/docs/deploy.md)。

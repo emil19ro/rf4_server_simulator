@@ -45,6 +45,10 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate client version in manual release notes
+        if: github.event_name == 'release'
+        run: python3 tools/check_release_notes.py "$GITHUB_EVENT_PATH"
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -67,7 +71,8 @@ jobs:
           RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
           RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
           RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
-        run: bash .github/scripts/build-release.sh "${{ github.event.release.tag_name || github.ref_name }}" "$GITHUB_SHA"
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: bash .github/scripts/build-release.sh "$TAG" "$GITHUB_SHA"
 
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。
       - name: Publish release (tag push)

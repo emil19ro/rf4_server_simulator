@@ -59,7 +59,7 @@ jobs:
             bash -n "$script"
           done
           bash .github/scripts/test-stage-windows-quickstart.sh
-          (cd tools && python3 -m unittest test_select_rf4hub_release.py test_stage_rf4hub_compatibility.py)
+          (cd tools && python3 -m unittest test_select_rf4hub_release.py test_stage_rf4hub_compatibility.py test_check_release_notes.py)
 
       - name: powershell contract
         shell: pwsh
