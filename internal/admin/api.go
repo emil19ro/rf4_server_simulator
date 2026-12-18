@@ -28,6 +28,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 
 	"rf4server"
+	"rf4server/internal/buildinfo"
 	"rf4server/internal/config"
 	"rf4server/internal/ecology/paint"
 	"rf4server/internal/gameserver"
@@ -189,6 +190,8 @@ func NewServer(cfg config.Admin, db *store.DB, log logger, webFS fs.FS) *Server 
 	// 玩家账号管理：管理员在这里创建普通玩家账号（玩家不能自助注册）。
 	// 注意：这些路由走后台 JWT 鉴权，与玩家账号（gw_account）完全无关——
 	// 玩家用户名/密码在 /api/login 上必然校验失败，因此无法登录后台。
+	mux.HandleFunc("POST /api/room/invite", auth(s.handleRoomInvite))
+	mux.HandleFunc("GET /api/room", auth(s.handleRoom))
 	mux.HandleFunc("GET /api/accounts", auth(s.handleAccountList))
 	mux.HandleFunc("POST /api/accounts", auth(s.handleAccountCreate))
 	mux.HandleFunc("POST /api/accounts/bind", auth(s.handleAccountBind))
@@ -382,7 +385,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleDashboard(w http.ResponseWriter, r *http.Request) {
 	// 默认口令/默认签名密钥的告警在总览页直接可见，不必翻日志；匿名请求也需要看到。
 	language, _ := langFromRequest(r)
-	payload := map[string]any{"pg": "up", "warnings": s.cfg.WeakWarningsForLanguage(language)}
+	payload := map[string]any{"pg": "up", "admin_build": map[string]string{"component": "rf4ss-admin", "version": buildinfo.Version, "commit": buildinfo.GitCommit}, "warnings": s.cfg.WeakWarningsForLanguage(language)}
 	if u := s.updatePayload(); u != nil {
 		payload["update"] = u
 	}

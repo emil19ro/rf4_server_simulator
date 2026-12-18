@@ -16,6 +16,11 @@ check_case() {
 
   local quickstart="${stage}/快速开始.txt"
   [[ -f "${quickstart}" ]]
+  "${PYTHON:-python3}" - "${stage}/rf4ss-build.json" "$channel" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding='utf8') as f: m=json.load(f)
+assert (m['component'],m['channel'],m['version'],m['game'])==('rf4ss',sys.argv[2],'test-version','4.0.25034')
+PY
   [[ ! -f "${stage}/启动服务器.cmd" ]]
   [[ ! -f "${stage}/加入服务器.cmd" ]]
 

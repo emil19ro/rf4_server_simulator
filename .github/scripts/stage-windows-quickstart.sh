@@ -15,6 +15,13 @@ if [[ "${CHANNEL}" != "stable" && "${CHANNEL}" != "preview" ]]; then
 fi
 
 mkdir -p "${STAGE}"
+"${PYTHON:-python3}" - "${STAGE}" "${VERSION}" "${COMMIT_SHA}" "${CHANNEL}" <<'PY'
+import json, pathlib, sys
+root, version, commit, channel = sys.argv[1:]
+identity = dict(schema=1, component="rf4ss", version=version, commit=commit, channel=channel,
+                game="4.0.25034", capabilities=["build-info", "room-invite-v1"])
+pathlib.Path(root, "rf4ss-build.json").write_text(json.dumps(identity, indent=2)+"\n", encoding="utf-8")
+PY
 
 channel_note=""
 if [[ "${CHANNEL}" == "preview" ]]; then
@@ -62,9 +69,10 @@ docs\\                   详细文档
 二、可信局域网
 ================================================
 房主在纯净环境选择「局域网联机 → 开启局域网服务」。本次禁用默认玩家密码和自助注册。
-在管理后台给每位玩家建号，点击「局域网邀请」里与朋友同网的 IP 复制邀请。
+新版 Hub 在房间里登录管理账号，选择或创建普通玩家，复制十分钟有效的一次性邀请。
+邀请仅私发给对应玩家，不要发到群里。可撤销未使用的邀请。旧版仍可在管理后台建号并复制局域网地址邀请。
 加入者打开 RF4Hub.exe，选择「新手与联机指引 → 加入朋友」，粘贴邀请，
-选择 rf4_x64.exe，用服主在后台给你建的玩家账号登录。无需开启本机服务。
+选择游戏。带一次性邀请可直接登录，旧邀请用服主在后台给你建的玩家账号登录。无需开启本机服务。
 只接受可信房主的邀请。登录窗口负责证书和 Hosts，连接异常时打开「连接诊断」。
 房主结束后点击「关闭环境」。不要分享私钥、登录缓存或存档。
 

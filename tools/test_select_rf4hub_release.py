@@ -28,6 +28,15 @@ class SelectRF4HubReleaseTest(unittest.TestCase):
         )
         self.assertEqual(got["asset_name"], "RF4-Hub-v0.4.4-win-x64.zip")
 
+    def test_stable_prefers_desktop_to_legacy_update(self):
+        entry = release("v0.5.0", False, 501)
+        desktop = {"name": "RF4-Hub-Desktop-v0.5.0-win-x64.zip", "digest": "sha256:" + "a" * 64}
+        entry["assets"].append(desktop)
+        self.assertEqual(select(entry, "stable")["asset_name"], desktop["name"])
+        entry["assets"].append(desktop)
+        with self.assertRaises(ValueError):
+            select(entry, "stable")
+
     def test_preview_prefers_matching_desktop_over_kit_and_component(self):
         tag = "preview-abcdef012345"
         item = release(tag, True, 500, asset="RF4Hub-Compatibility-test-windows-amd64.zip")

@@ -34,7 +34,7 @@ readarray -t SELECTED < <(python3 - "${TMP}/selected.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     d = json.load(f)
-for key in ("release_tag", "asset_name", "asset_api_url", "browser_download_url", "published_at"):
+for key in ("release_tag", "asset_name", "asset_api_url", "browser_download_url", "published_at", "digest"):
     print(d.get(key) or "")
 PY
 )
@@ -51,6 +51,10 @@ curl -fsSL --retry 3 \
 unzip -tq "${OUT_ZIP}" >/dev/null
 SHA256="$(sha256sum "${OUT_ZIP}" | awk '{print $1}')"
 
+if [[ "${SELECTED[5]}" != "sha256:${SHA256}" ]]; then
+  echo "RF4 Hub release digest missing or mismatched" >&2
+  exit 1
+fi
 python3 - "${TMP}/rf4hub-release.json" "${CHANNEL}" "${RELEASE_TAG}" "${ASSET_NAME}" "${BROWSER_URL}" "${SHA256}" "${PUBLISHED_AT}" <<'PY'
 import json, sys
 path, channel, tag, asset, url, sha, published = sys.argv[1:8]

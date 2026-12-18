@@ -30,6 +30,13 @@ def select(releases, channel):
         assets = [a for a in release.get("assets", [])
                   if ASSET_RE.match(str(a.get("name") or ""))
                   and a["name"] == f"RF4-Hub-{tag}-win-x64.zip"]
+        # New stable releases ship a separate bundle for pre-integration
+        # updaters. Only the Desktop asset exposes the server tools directly.
+        if channel == "stable" and re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+            desktop = [a for a in release.get("assets", [])
+                       if a.get("name") == f"RF4-Hub-Desktop-{tag}-win-x64.zip"]
+            if desktop:
+                assets = desktop
         if len(assets) != 1:
             continue
         item = dict(release)
@@ -51,6 +58,7 @@ def select(releases, channel):
         "release_tag": release.get("tag_name"),
         "published_at": release.get("published_at"),
         "asset_name": asset.get("name"),
+        "digest": asset.get("digest"),
         "asset_api_url": asset.get("url"),
         "browser_download_url": asset.get("browser_download_url"),
     }

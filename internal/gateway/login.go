@@ -594,11 +594,23 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	login := strings.TrimSpace(r.PostForm.Get("login"))
 	password := strings.TrimSpace(r.PostForm.Get("password"))
-	if login == "" || password == "" {
-		writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
-		return
+	var userid int64
+	var ok bool
+	if r.PostForm.Has("room_ticket") {
+		if db, valid := s.store.(*SQLiteStore); valid && login != "" && !r.PostForm.Has("password") {
+			userid, ok = db.DB.RedeemRoomInvite(r.Context(), login, r.PostForm.Get("room_ticket"), time.Now())
+		}
+		if !ok {
+			writeJoinLoginError(w, http.StatusUnauthorized, "invalid or expired invitation")
+			return
+		}
+	} else {
+		if login == "" || password == "" {
+			writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
+			return
+		}
+		userid, ok = s.authenticateCredentials(r.Context(), r.RemoteAddr, login, password)
 	}
-	userid, ok := s.authenticateCredentials(r.Context(), r.RemoteAddr, login, password)
 	if !ok || userid <= 0 {
 		loginErrors.Inc()
 		s.log.Warn("启动器登录被拒绝", "remote", r.RemoteAddr, "login", login)
