@@ -405,7 +405,8 @@ func build800(f0, f1, f2 *proto.Value) *proto.Value {
 	})
 }
 
-// 3/31 的 GUID 段包含读取或构树失败的物品，不能从成功的树反推。
+// loadContainerItemTrees 按查询顺序构树。3/31 的 f2 需要原始 GUID，
+// 即使某件物品读取或构树失败，也只跳过它的物品树。
 func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containers []string,
 	build func(context.Context, *store.Item) (*proto.Value, error)) (*proto.Value, []string) {
 	rows, guids, err := s.DB.ListSnapshotItems(ctx, uid, containers)
@@ -426,7 +427,8 @@ func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containe
 	return trees, guids
 }
 
-// 3/30 与世界交互分段发送背包、装备，保留各自的编码失败处理。
+// encodeBackpackRigSnapshot 供 3/30 和世界交互共用，保留背包与装备
+// 分别查询和编码失败处理。
 func (s *Server) encodeBackpackRigSnapshot(sess *Session) ([]byte, error) {
 	ctx := sess.pushCtx()
 	bp, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"backpack"}, s.ItemToTree)
