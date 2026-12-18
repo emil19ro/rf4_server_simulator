@@ -51,6 +51,46 @@ func TestStartTicketRentIgnoresRentMinutesTunable(t *testing.T) {
 	}
 }
 
+// 第一张船票的回调结束前，后续候选可能已被移动或转交。不能按旧快照继续操作。
+func TestBackpackTicketRechecksOwnershipAndContainer(t *testing.T) {
+	srv, db := newRigTestServer(t)
+	sess, _ := newTunnelProbe(t, srv)
+	ctx := t.Context()
+	const class = "bplepbfgpmk"
+	rent := wiregen.MustMakeObj("lcjcffibmbi", map[int]*proto.Value{2: proto.U32(1), 3: proto.U32(1440)})
+	ticket := wiregen.MustMakeObj(class, map[int]*proto.Value{
+		fieldIdxByCS(class, "knpoijanngk"): proto.U32(1),
+		fieldIdxByCS(class, "bkmnbppciao"): rent,
+	})
+	fj, err := FieldsToJSON(ticket.Fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for slot := range 4 {
+		row := &store.Item{GUID: NewItemGUID(), UID: sess.Userid, WireClass: class, TypeID: boatTicketTypeID, Container: "backpack", Slot: int64(slot), Qty: 1, FieldsJSON: fj}
+		if err := db.InsertItem(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, row.GUID)
+	}
+	var visited []string
+	sess.forEachBackpackTicket(1, func(c context.Context, ticket rentalTicket) {
+		visited = append(visited, ticket.guid)
+		if ticket.guid == ids[0] {
+			if _, err := db.SQL.ExecContext(c, "UPDATE item SET container='house' WHERE guid=?", ids[1]); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.SQL.ExecContext(c, "UPDATE item SET uid=uid+1 WHERE guid=?", ids[2]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	if len(visited) != 2 || visited[0] != ids[0] || visited[1] != ids[3] {
+		t.Fatalf("访问了已转移的票或漏掉有效票: %v", visited)
+	}
+}
+
 // 同一背包依次经历验票清理、剩余时间刷新、到期取消和再次验票。
 func TestBackpackRentalTickets(t *testing.T) {
 	srv, db := newRigTestServer(t)

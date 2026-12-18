@@ -300,8 +300,6 @@ func (s *Session) startKeepalive() {
 				if s.consumeTripTimes(time.Now()) {
 					s.Push2_1()
 				}
-				// 每 6 拍（约 30 秒）刷新一次已租用船票的剩余分钟，
-				// 让客户端的到期提示随时间递减（客户端自身不会重算）。
 				// 每 6 拍（约 30 秒）清理一次已到期的租用船票。
 				// 注意：只做"到期移除"，不反复重建物品，避免客户端 UI 卡死。
 				s.keepaliveTicks++

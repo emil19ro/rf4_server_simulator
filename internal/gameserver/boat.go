@@ -210,49 +210,13 @@ func (s *Server) markPlayerBoarded(ctx *Ctx, tree *proto.Value) {
 	}
 }
 
-// pickStationTicket 按站点在背包里挑一张未租用的船票（不写租用状态）。
-func (s *Server) pickStationTicket(ctx *Ctx, station uint64) *proto.Value {
-	cctx, cancel := ctx.Sess.newPushContext()
-	defer cancel()
-	guids, err := s.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"backpack"})
-	if err != nil {
-		ctx.Log.Warn("3/7 按站点选票：读背包失败", "err", err)
+// backpackTicket 在使用前重读候选，跳过查询后已转交、移出或失效的船票。
+func (s *Session) backpackTicket(ctx context.Context, guid string) *store.Item {
+	row, err := s.Srv.DB.GetItemByGUID(ctx, guid)
+	if err != nil || row == nil || row.UID != s.Userid || row.Container != "backpack" || row.TypeID != boatTicketTypeID {
 		return nil
 	}
-	for _, g := range guids {
-		row, rerr := s.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.UID != ctx.Sess.Userid || row.TypeID != boatTicketTypeID {
-			continue
-		}
-		def, derr := s.DB.GetItemDef(cctx, row.NumericID)
-		if derr != nil {
-			def = nil
-		}
-		if station > 0 && def != nil {
-			if st, ok := defAttrU64(def, boatTicketStationAttr); ok && st != station {
-				continue
-			}
-		}
-		// 票只能在其购买地图使用，跨地图时视为没有可用票。
-		if !s.ticketLevelOK(ctx, def) {
-			continue
-		}
-		// 必须在这里就写入租用状态：客户端构造租用记录时读的是票对象里的
-		// knpoijanngk，等它选完再写已经来不及（那时记录已失败）。
-		rented := s.startTicketRent(ctx, row, def)
-		tree, terr := s.ItemToTree(cctx, row)
-		if terr != nil {
-			continue
-		}
-		if rented {
-			ctx.Log.Info("3/7 按站点选票：已开始租用", "guid", shortGUID(g), "item", row.ItemID)
-		}
-		ctx.Sess.Push(4, 21, proto.Args524(proto.GuidArr([]string{row.GUID})))
-		ctx.Sess.Push(4, 22, proto.Args(proto.S("61"), tree))
-		s.markPlayerBoarded(ctx, tree)
-		return tree
-	}
-	return nil
+	return row
 }
 
 // startTicketRent 写入"已租用"状态并落库；返回是否发生改动。
@@ -368,14 +332,14 @@ func isZeroGUID(g string) bool {
 func (s *Server) activeRentalTicket(ctx *Ctx, station uint64) *proto.Value {
 	cctx, cancel := ctx.Sess.newPushContext()
 	defer cancel()
-	guids, err := s.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"backpack"})
+	guids, err := s.DB.ItemGUIDsByContainerType(cctx, ctx.Sess.Userid, "backpack", boatTicketTypeID)
 	if err != nil {
 		return nil
 	}
 	now := uint64(proto.WindowsFiletimeNow())
 	for _, g := range guids {
-		row, rerr := s.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.UID != ctx.Sess.Userid || row.TypeID != boatTicketTypeID {
+		row := ctx.Sess.backpackTicket(cctx, g)
+		if row == nil {
 			continue
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
@@ -490,14 +454,14 @@ func (s *Session) forEachBackpackTicket(usage uint64, fn func(context.Context, r
 	}
 	cctx, cancel := s.newPushContext()
 	defer cancel()
-	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
+	guids, err := s.Srv.DB.ItemGUIDsByContainerType(cctx, s.Userid, "backpack", boatTicketTypeID)
 	if err != nil {
 		return
 	}
 	nowMin := uint64(time.Now().Unix() / 60)
 	for _, g := range guids {
-		row, rerr := s.Srv.DB.GetItemByGUID(cctx, g)
-		if rerr != nil || row == nil || row.TypeID != boatTicketTypeID {
+		row := s.backpackTicket(cctx, g)
+		if row == nil {
 			continue
 		}
 		fields, ferr := FieldsFromJSON(row.FieldsJSON)
