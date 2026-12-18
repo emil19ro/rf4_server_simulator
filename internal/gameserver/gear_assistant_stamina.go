@@ -146,7 +146,9 @@ func (s *Server) maybeReportStamina(ctx *Ctx, st *FishState, now time.Time) {
 	}
 	if !flagCached {
 		// 读库在锁外：失败不写缓存，下一条 14/8 再试。
-		on, err := readKVFlag(ctx.Sess.pushCtx(), s.DB.SQL, staminaReportKey(uid))
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		on, err := readKVFlag(pushCtx, s.DB.SQL, staminaReportKey(uid))
+		cancelPush()
 		if err != nil {
 			return
 		}

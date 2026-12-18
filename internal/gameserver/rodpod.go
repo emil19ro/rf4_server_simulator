@@ -179,7 +179,9 @@ func rodPodArgsOf(tree *proto.Value) (guid string, ints []int64, obj *proto.Valu
 // rodPodRowFor 取本会话拥有、且确实是竿架的物品行。
 func rodPodRowFor(ctx *Ctx, guid string) (*store.Item, []proto.Field, bool) {
 	srv := ctx.Sess.Srv
-	row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), guid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	row, err := srv.DB.GetItemByGUID(pushCtx, guid)
+	cancelPush()
 	if err != nil || row == nil || row.UID != ctx.Sess.Userid || row.WireClass != rodPodWireClass {
 		return nil, nil, false
 	}
@@ -220,7 +222,9 @@ func hRodPodSetSlot(ctx *Ctx) ([]byte, bool) {
 	}
 	items[slot] = normalizeRodPodSlot(obj)
 	fields[idx] = proto.FVal("VAL", buildRodPodSlotsArray(items))
-	if err := ctx.Sess.Srv.saveItemFields(ctx.Sess.pushCtx(), row, fields); err != nil {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := ctx.Sess.Srv.saveItemFields(pushCtx, row, fields); err != nil {
 		ctx.Log.Warn("18/1 竿位设置保存失败", "竿架", shortGUID(guid), "竿位", slot, "err", err)
 		return nil, true
 	}
@@ -249,7 +253,9 @@ func hRodPodSetMaster(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	fields[idx].Num = ptrU64(value)
-	if err := ctx.Sess.Srv.saveItemFields(ctx.Sess.pushCtx(), row, fields); err != nil {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := ctx.Sess.Srv.saveItemFields(pushCtx, row, fields); err != nil {
 		ctx.Log.Warn("18/2 竿架主设置保存失败", "竿架", shortGUID(guid), "err", err)
 		return nil, true
 	}

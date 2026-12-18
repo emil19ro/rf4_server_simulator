@@ -198,6 +198,12 @@ func (d *Dispatch) lockReceipt(key store.RequestReceiptKey) func() {
 // dispatchRequest 是入站请求的统一执行入口。DB 可用时按
 // (token 哈希, main, sub, call_id) 抢占回执；相同 key 与 body 只执行一次。
 func (s *Server) dispatchRequest(ctx *Ctx) {
+	defer func() {
+		if ctx.cancelAfterResponse != nil {
+			ctx.cancelAfterResponse()
+			ctx.cancelAfterResponse = nil
+		}
+	}()
 	if s.DB == nil {
 		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
 		result := s.dispatch.executeRequest(ctx, true)

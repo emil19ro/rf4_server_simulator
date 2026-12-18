@@ -219,7 +219,8 @@ func (s *Server) tryBaitDig(ctx *Ctx) ([]byte, bool) {
 	if len(guids) == 0 {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	var tool *store.Item
 	for _, guid := range guids {
 		row, err := s.DB.GetItemByGUID(cctx, guid)
@@ -426,7 +427,9 @@ func (s *Server) replyBaitDigResult(ctx *Ctx, previews, trees []*proto.Value, ma
 		6: items,
 		7: items,
 	})
-	obj.Fields[3].Val = s.buildSingleSkill312(ctx.Sess.pushCtx(), ctx.Sess.Userid, captureBaitSkillID)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	obj.Fields[3].Val = s.buildSingleSkill312(pushCtx, ctx.Sess.Userid, captureBaitSkillID)
+	cancelPush()
 	body, err := proto.EncodeValue(obj, ctx.Sess.Table())
 	if err != nil {
 		ctx.Log.Warn("挖饵 803 编码失败", "err", err)
@@ -463,7 +466,9 @@ func masteryGainValue(skillID int64, gain float64) *proto.Value {
 }
 
 func (s *Session) Push2_4SkillTree(why string) {
-	tree, err := s.Srv.BuildSkillTree311(s.pushCtx(), s.Userid, ^uint64(0))
+	pushCtx, cancelPush := s.newPushContext()
+	tree, err := s.Srv.BuildSkillTree311(pushCtx, s.Userid, ^uint64(0))
+	cancelPush()
 	if err != nil {
 		s.log.Warn("2/4 技能树构造失败", "why", why, "err", err)
 		return

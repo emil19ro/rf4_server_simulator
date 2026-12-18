@@ -73,7 +73,9 @@ func hMailList(ctx *Ctx) ([]byte, bool) {
 	if len(ints) > 1 {
 		limit = int64(ints[1])
 	}
-	mails, err := ctx.Sess.Srv.DB.MailList(ctx.Sess.pushCtx(), ctx.Sess.Userid, true)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	mails, err := ctx.Sess.Srv.DB.MailList(pushCtx, ctx.Sess.Userid, true)
+	cancelPush()
 	if err != nil {
 		return nil, false
 	}
@@ -205,8 +207,14 @@ func hMailGet(ctx *Ctx) ([]byte, bool) {
 		if id == 0 {
 			continue
 		}
-		if m, err := ctx.Sess.Srv.DB.MailGet(ctx.Sess.pushCtx(), ctx.Sess.Userid, id); err == nil && m != nil {
-			out.Items = append(out.Items, ctx.Sess.Srv.buildMail11062(ctx.Sess.pushCtx(), m))
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		m, err := ctx.Sess.Srv.DB.MailGet(pushCtx, ctx.Sess.Userid, id)
+		cancelPush()
+		if err == nil && m != nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			mail := ctx.Sess.Srv.buildMail11062(pushCtx, m)
+			cancelPush()
+			out.Items = append(out.Items, mail)
 			if isAssistantReply(m) {
 				replyIDs = append(replyIDs, m.ID)
 			}
@@ -222,7 +230,9 @@ func hMailGet(ctx *Ctx) ([]byte, bool) {
 		if err != nil {
 			return nil, false
 		}
-		if _, err := ctx.Sess.Srv.DB.SQL.ExecContext(ctx.Sess.pushCtx(), `UPDATE mail SET read=1
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if _, err := ctx.Sess.Srv.DB.SQL.ExecContext(pushCtx, `UPDATE mail SET read=1
 			WHERE uid=? AND sender IN (?,?) AND read=0 AND kind=0
 			AND COALESCE(items_json,'')='' AND COALESCE(attachment_snapshot_version,0)=0
 			AND id IN (SELECT value FROM json_each(?))`,
@@ -256,7 +266,8 @@ func hMailSendMessage(ctx *Ctx) ([]byte, bool) {
 		return srv.receiveGearAssistant(ctx, text)
 	}
 	if toUID > 0 && toUID != ctx.Sess.Userid {
-		cctx := ctx.Sess.pushCtx()
+		cctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		tx, err := beginEconomyTx(cctx, srv.DB)
 		var mailID int64
 		if err == nil {
@@ -442,7 +453,8 @@ func hMailSendItem(ctx *Ctx) ([]byte, bool) {
 	if count < 1 {
 		count = 1
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	row, err := srv.DB.GetItemByGUID(cctx, guids[0])
 	if err != nil || row == nil || row.UID != uid || row.Container != "backpack" {
 		body, _ := proto.EncodeValue(out, ctx.Sess.Table())
@@ -556,7 +568,8 @@ func isHex32(v string) bool {
 //
 // (0, nil, nil) 表示没有可领取的未读邮件，属于正常空操作。
 func (s *Server) acceptMails(ctx *Ctx, ids []int64) (int, []*store.Item, error) {
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	uid := ctx.Sess.Userid
 	type claimPlan struct {
 		id              int64
@@ -821,7 +834,9 @@ func hMailAcceptAll(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
 		return nil, false
 	}
-	mails, err := ctx.Sess.Srv.DB.MailList(ctx.Sess.pushCtx(), ctx.Sess.Userid, true)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	mails, err := ctx.Sess.Srv.DB.MailList(pushCtx, ctx.Sess.Userid, true)
+	cancelPush()
 	if err != nil {
 		// 读不到未读列表时不能回 null 成功：玩家会以为"已经全部领完"。
 		ctx.Log.Warn("19/4 读取未读邮件失败", "err", err)
@@ -848,7 +863,9 @@ func hMailRemove(ctx *Ctx) ([]byte, bool) {
 	}
 	for _, g := range deepGUIDs(ctx.Tree) {
 		if id := mailGUIDToID(g); id > 0 {
-			_ = ctx.Sess.Srv.DB.MailDelete(ctx.Sess.pushCtx(), ctx.Sess.Userid, id)
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			_ = ctx.Sess.Srv.DB.MailDelete(pushCtx, ctx.Sess.Userid, id)
+			cancelPush()
 		}
 	}
 	return []byte{0x00}, true
@@ -858,7 +875,9 @@ func hMailRemoveAll(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
 		return nil, false
 	}
-	_ = ctx.Sess.Srv.DB.MailDeleteAll(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	_ = ctx.Sess.Srv.DB.MailDeleteAll(pushCtx, ctx.Sess.Userid)
+	cancelPush()
 	return []byte{0x00}, true
 }
 
@@ -867,7 +886,9 @@ func hMailInfo(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
 		return nil, false
 	}
-	mails, err := ctx.Sess.Srv.DB.MailList(ctx.Sess.pushCtx(), ctx.Sess.Userid, true)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	mails, err := ctx.Sess.Srv.DB.MailList(pushCtx, ctx.Sess.Userid, true)
+	cancelPush()
 	if err != nil {
 		return nil, false
 	}

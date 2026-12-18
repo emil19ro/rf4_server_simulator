@@ -29,7 +29,8 @@ func hStoreList(ctx *Ctx) ([]byte, bool) {
 			}
 		}
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	out := proto.Args(proto.S("140"))
 	items, err := srv.DB.ShopItems(cctx, storeID)
 	if err != nil {
@@ -154,7 +155,8 @@ func hStoreBuy(goldCol bool) Handler {
 		if body, handled := srv.tryBuyWalletAtm(ctx, storeID, itemID, goldCol); handled {
 			return body, true
 		}
-		cctx := ctx.Sess.pushCtx()
+		cctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		price, err := srv.storePrice(cctx, storeID, itemID, offer, goldCol)
 		if err != nil {
 			ctx.Log.Warn("商店拒绝购买", "store", storeID, "item", itemID, "gold", goldCol, "err", err)

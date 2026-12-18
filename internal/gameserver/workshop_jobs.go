@@ -186,7 +186,9 @@ func (s *Server) projectActiveWorkshop(ctx context.Context, row *store.Item, out
 }
 
 func workshopCurrentItem(c *Ctx, row *store.Item, newJob *workshopJob, played int64) ([]byte, bool) {
-	out, err := c.Sess.Srv.ItemToTree(c.Sess.pushCtx(), row)
+	pushCtx, cancelPush := c.Sess.newPushContext()
+	out, err := c.Sess.Srv.ItemToTree(pushCtx, row)
+	cancelPush()
 	if err != nil {
 		return nil, false
 	}
@@ -199,13 +201,16 @@ func workshopCurrentItem(c *Ctx, row *store.Item, newJob *workshopJob, played in
 }
 
 func (s *Session) workshopProgress(item string, seconds int64) {
-	name := s.Srv.chatItemName(s.pushCtx(), item)
+	pushCtx, cancelPush := s.newPushContext()
+	name := s.Srv.chatItemName(pushCtx, item)
+	cancelPush()
 	minutes := workshopMinutes(seconds)
 	s.pushSystemChat(fmt.Sprintf(s.Srv.chatText("workshop.remaining"), name, minutes/60, minutes%60))
 }
 
 func (s *Session) workshopPending(c *Ctx, guid string) (bool, error) {
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	job, err := s.Srv.workshopJob(ctx, s.Userid, guid)
 	if err != nil || job == nil {
 		return false, err
@@ -227,7 +232,12 @@ func (s *Session) workshopPending(c *Ctx, guid string) (bool, error) {
 
 func queueWorkshop(c *Ctx, row, result *store.Item, perf *store.ReelPerformance, lines int, silver, gold int64, useGold bool) ([]byte, bool) {
 	s := c.Sess
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer func() {
+		if cancel != nil {
+			cancel()
+		}
+	}()
 	seconds := workshopSeconds(lines)
 	if err := s.flushPlaytime(time.Now()); err != nil {
 		return nil, false
@@ -299,6 +309,11 @@ func queueWorkshop(c *Ctx, row, result *store.Item, perf *store.ReelPerformance,
 		return nil, false
 	}
 	c.Log.Info("工坊已接单", "guid", shortGUID(row.GUID), "parts", lines, "online_seconds", seconds, "silver", silver, "gold", gold)
+	// 秒修通知在回执写出后才查物品名，沿用接单的目录和剩余时限。
+	if instant {
+		c.cancelAfterResponse = cancel
+		cancel = nil
+	}
 	c.AfterResponse(func() {
 		s.Push2_1() // 档案及按新基准计算的 4/22 在修物品
 		if instant {
@@ -315,7 +330,8 @@ func (s *Session) tickWorkshop(now time.Time) {
 	if s == nil || s.closed.Load() || s.Srv == nil || s.Srv.DB == nil || s.Userid == 0 {
 		return
 	}
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	db := s.Srv.DB
 	rows, err := db.KVValuesGlob(ctx, workshopKey(s.Userid, "*"))
 	if err != nil {

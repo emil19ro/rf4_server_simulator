@@ -103,7 +103,7 @@ func TestBaitDigLookupTimeoutKeepsShovel(t *testing.T) {
 			_ = conn.Close()
 		}()
 		status, _ = digOnce(t, srv, shovel.GUID)
-		// 推进虚拟时钟，确保连接已归还，分解分支若创建了第二个 pushCtx 也能退出。
+		// 推进虚拟时钟，确保占用的连接已归还。
 		time.Sleep(6 * time.Second)
 	})
 	if status != 0 {

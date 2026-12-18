@@ -79,7 +79,8 @@ func hItemMove(ctx *Ctx) ([]byte, bool) {
 	if rewardDst {
 		dst = "house"
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	houseCap := int64(houseContainerCapacity)
 	if dst == "house" {
 		// 目标物理落库始终是 house（容器 10）；客户端传来的 14 只是奖赏
@@ -170,7 +171,9 @@ func hItemRemove(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	guids := deepGUIDs(ctx.Tree)
-	removed, fish, err := srv.removeItemsAndRepairRigs(ctx.Sess.pushCtx(), ctx.Sess.Userid, guids)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	removed, fish, err := srv.removeItemsAndRepairRigs(pushCtx, ctx.Sess.Userid, guids)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("物品移除失败", "err", err)
 		ctx.ReplyFailure("System.IO.IOException", "物品未能移除，请重试")
@@ -219,8 +222,12 @@ func hItemUse(ctx *Ctx) ([]byte, bool) {
 	guids := deepGUIDs(ctx.Tree)
 	out := proto.Args(proto.S("61"))
 	if len(guids) > 0 {
-		if row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), guids[0]); err == nil {
-			if tree, terr := srv.ItemToTree(ctx.Sess.pushCtx(), row); terr == nil {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if row, err := srv.DB.GetItemByGUID(pushCtx, guids[0]); err == nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			defer cancelPush()
+			if tree, terr := srv.ItemToTree(pushCtx, row); terr == nil {
 				out.Items = append(out.Items, tree)
 			}
 		}
@@ -279,7 +286,8 @@ func hPlaceBuyoutTx(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	uid := ctx.Sess.Userid
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	// 购买路径的失败必须回明确的业务错误：返回 nil,false 会落到兜底合成
 	// 的全零 307，客户端可能把零值档案当成成功。
 	fail := func(msg string) ([]byte, bool) {
@@ -494,7 +502,8 @@ func hBuyHouseTx(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	// 房屋不产生背包物品：所有权由 place_access(kind='house') 承载并经
 	// 档案 307 的 f20 下发（见 profilebuild.go）。
 	tx, err := beginEconomyTx(cctx, srv.DB)
@@ -650,7 +659,9 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 	}
 	uid := ctx.Sess.Userid
 	place, gold, price := parsePlaceTripArgs(ctx.Tree)
-	durSec := srv.currentTripDurationSec(ctx.Sess.pushCtx())
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	durSec := srv.currentTripDurationSec(pushCtx)
+	cancelPush()
 	if !validLevelKey(place) || price <= 0 {
 		ctx.Log.Warn("3/38 参数无效", "place", place, "gold", gold, "price", price)
 		ctx.ReplyFailure("System.InvalidOperationException", "钓鱼游购买参数无效")
@@ -684,7 +695,8 @@ func hPlaceTripTx(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	tx, err := beginEconomyTx(cctx, srv.DB)
 	if err != nil {
 		ctx.Log.Warn("3/38 开启事务失败", "err", err)

@@ -41,7 +41,9 @@ func (s *Server) useMembershipItem(ctx *Ctx) ([]byte, bool) {
 		return fail("物品使用未完成，请重试")
 	}
 
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	var err error
 	tx, err = beginEconomyTx(cctx, s.DB)
 	if err != nil {

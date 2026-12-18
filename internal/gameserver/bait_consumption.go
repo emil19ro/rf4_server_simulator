@@ -909,7 +909,9 @@ func (s *Server) consumeHookedBait(sess *Session, f *RolledFish, rod string) err
 	if sess == nil || f == nil || !f.BaitsKnown {
 		return nil
 	}
-	change, err := s.consumeBaitEvent(sess.pushCtx(), sess.Userid, rod, f.FishGUID, strings.Fields(f.BaitGUIDs), false)
+	pushCtx, cancelPush := sess.newPushContext()
+	change, err := s.consumeBaitEvent(pushCtx, sess.Userid, rod, f.FishGUID, strings.Fields(f.BaitGUIDs), false)
+	cancelPush()
 	if err != nil {
 		return err
 	}
@@ -923,8 +925,10 @@ func (s *Server) consumeNibbleBait(sess *Session, f *RolledFish, rod string) err
 	if sess == nil || f == nil || !f.BaitsKnown {
 		return nil
 	}
-	change, err := s.consumeBaitEvent(sess.pushCtx(), sess.Userid, rod,
+	pushCtx, cancelPush := sess.newPushContext()
+	change, err := s.consumeBaitEvent(pushCtx, sess.Userid, rod,
 		f.FishGUID+":nibble", strings.Fields(f.BaitGUIDs), false)
+	cancelPush()
 	if err != nil {
 		return err
 	}
@@ -945,7 +949,9 @@ func (s *Server) consumeCastBait(sess *Session, st *FishState) error {
 	for len(queue) > 0 && len(seen) <= 64 {
 		parent := queue[0]
 		queue = queue[1:]
-		rows, err := s.DB.ListRigComponents(sess.pushCtx(), parent)
+		pushCtx, cancelPush := sess.newPushContext()
+		rows, err := s.DB.ListRigComponents(pushCtx, parent)
+		cancelPush()
 		if err != nil {
 			return err
 		}
@@ -958,7 +964,9 @@ func (s *Server) consumeCastBait(sess *Session, st *FishState) error {
 			queue = append(queue, row.GUID)
 		}
 	}
-	change, err := s.consumeBaitEvent(sess.pushCtx(), sess.Userid, rod, fmt.Sprintf("%s:%d", rod, cast.UnixNano()), ids, true)
+	pushCtx, cancelPush := sess.newPushContext()
+	change, err := s.consumeBaitEvent(pushCtx, sess.Userid, rod, fmt.Sprintf("%s:%d", rod, cast.UnixNano()), ids, true)
+	cancelPush()
 	if err == nil {
 		sess.pushBaitChange(change)
 		s.depositCastGroundbait(sess, st, change, fmt.Sprintf("%s:%d", rod, cast.UnixNano()))
@@ -1223,7 +1231,9 @@ func (s *Session) prepareBaitForCast(st *FishState, rod string) error {
 	if busy || s.Srv.DB == nil || rod == "" {
 		return nil
 	}
-	change, err := s.Srv.reloadBaitForCast(s.pushCtx(), s.Userid, rod)
+	pushCtx, cancelPush := s.newPushContext()
+	change, err := s.Srv.reloadBaitForCast(pushCtx, s.Userid, rod)
+	cancelPush()
 	if err == nil {
 		s.pushBaitChange(change)
 	}

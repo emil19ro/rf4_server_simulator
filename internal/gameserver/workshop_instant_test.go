@@ -150,7 +150,15 @@ func TestWorkshopInstantReplayRefreshesCurrentState(t *testing.T) {
 			} else {
 				checkItem(120)
 			}
-			nextMailTestPush(t, h, 24, 27)
+			chat := nextMailTestPush(t, h, 24, 27)
+			if instant {
+				// 秒修通知在应答后查库。提前取消会让物品名退化为编号。
+				var name string
+				if err := db.SQL.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(name_zh,''), name) FROM item_catalog WHERE item_id=?`, row.ItemID).Scan(&name); err != nil || name == row.ItemID {
+					t.Fatalf("测试装备缺少显示名: %q, %v", name, err)
+				}
+				assertChatContains(t, chat.Items[0].Fields[1].StrOr(), name)
+			}
 			paid, err := db.GetProfile(ctx, row.UID)
 			if err != nil || paid.Silver >= 1000000 {
 				t.Fatal("未扣费", err)

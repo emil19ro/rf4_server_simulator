@@ -619,7 +619,9 @@ func (s *Server) scheduledBiteDelay(sess *Session, st *FishState, now time.Time,
 	cfg := s.effectiveBiteDelaySettings(st)
 	delay := s.biteDelayWithSettings(st, sess.weatherAt(st.Loc, now), now, bonus, cfg)
 	if cfg.fixed <= 0 {
-		delay *= s.hookBiteDelayFactorForRig(sess.pushCtx(), sess.Userid, st.GearGuid)
+		pushCtx, cancelPush := sess.newPushContext()
+		delay *= s.hookBiteDelayFactorForRig(pushCtx, sess.Userid, st.GearGuid)
+		cancelPush()
 	}
 	return delay
 }
@@ -3560,8 +3562,12 @@ func (s *Session) Push14_14(f *RolledFish, hookGUID, gearGuid string, rigType in
 	// 分母用 conditionParamsForUID 的有效上限（含竿/轮加成），
 	// 不能用基础 conditionParams().EnergyMax，否则装备抬上限后玩家永远“满精力”。
 	if penalty := s.Srv.fishStaminaEnergyPenalty(); penalty > 0 {
-		params := s.Srv.conditionParamsForUID(s.pushCtx(), s.Userid)
-		ratio := energyRatioForCap(s.Srv.currentPlayerCondition(s.pushCtx(), s.Userid).Primary, params.EnergyMax)
+		pushCtx, cancelPush := s.newPushContext()
+		params := s.Srv.conditionParamsForUID(pushCtx, s.Userid)
+		cancelPush()
+		pushCtx, cancelPush = s.newPushContext()
+		ratio := energyRatioForCap(s.Srv.currentPlayerCondition(pushCtx, s.Userid).Primary, params.EnergyMax)
+		cancelPush()
 		stamina = scaleFishStaminaForEnergy(stamina, ratio, penalty)
 	}
 	initialStamina := s.Srv.fishF6For(f)
@@ -3665,14 +3671,19 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	st.mu.Lock()
 	gear := st.GearGuid
 	st.mu.Unlock()
-	if reelGUID := s.rigBrokenReelGUID(sess.pushCtx(), sess.Userid, gear); reelGUID != "" {
+	pushCtx, cancelPush := sess.newPushContext()
+	reelGUID := s.rigBrokenReelGUID(pushCtx, sess.Userid, gear)
+	cancelPush()
+	if reelGUID != "" {
 		if s.log != nil {
 			s.log.Info("排咬钩被拒：渔线轮已损坏", "rod", shortGUID(gear), "reel", shortGUID(reelGUID))
 		}
 		return false
 	}
 	now := time.Now()
-	bonus := s.fishingBonus(sess.pushCtx(), sess.Userid, st.RigType, st.GearGuid)
+	pushCtx, cancelPush = sess.newPushContext()
+	bonus := s.fishingBonus(pushCtx, sess.Userid, st.RigType, st.GearGuid)
+	cancelPush()
 	// 饵效控速：新杆（resetCast）按当前饵重算对口分；补排/脱钩重排复用本杆缓存。
 	pace := s.computePaceState(sess, st, resetCast)
 	st.mu.Lock()
@@ -4303,7 +4314,10 @@ func (s *Server) pushPendingBite(sess *Session, st *FishState, f *RolledFish, ge
 	if sess == nil || st == nil || f == nil {
 		return
 	}
-	if reelGUID := s.rigBrokenReelGUID(sess.pushCtx(), sess.Userid, gear); reelGUID != "" {
+	pushCtx, cancelPush := sess.newPushContext()
+	reelGUID := s.rigBrokenReelGUID(pushCtx, sess.Userid, gear)
+	cancelPush()
+	if reelGUID != "" {
 		if s.log != nil {
 			s.log.Info("14/14 被拒：渔线轮已损坏", "rod", shortGUID(gear),
 				"reel", shortGUID(reelGUID), "fish", shortGUID(f.FishGUID))

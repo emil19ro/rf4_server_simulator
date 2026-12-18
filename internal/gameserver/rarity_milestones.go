@@ -209,7 +209,9 @@ func (s *Session) ensureRarityMilestonesOnce() {
 		return
 	}
 	s.SetState(stateKey, true)
-	items := s.Srv.ensureRarityMilestones(s.pushCtx(), s.Userid)
+	pushCtx, cancelPush := s.newPushContext()
+	items := s.Srv.ensureRarityMilestones(pushCtx, s.Userid)
+	cancelPush()
 	if len(items) > 0 {
 		s.log.Info("登录巡检补发稀有鱼里程碑奖座", "count", len(items))
 	}

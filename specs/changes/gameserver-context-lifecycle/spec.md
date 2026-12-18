@@ -1,6 +1,6 @@
 # gameserver 操作上下文的释放
 
-Status: in-progress
+Status: done
 
 ## Problem Statement
 

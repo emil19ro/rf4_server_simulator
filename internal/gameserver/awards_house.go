@@ -117,7 +117,8 @@ func (s *Session) syncAwardGroupOnce() {
 	if s.awardsSynced {
 		return
 	}
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	rows, err := s.Srv.playerRewardItems(ctx, s.Userid)
 	if err != nil {
 		return
@@ -145,7 +146,8 @@ func (s *Session) pushAwardItems(items []*store.Item) {
 	if s == nil || s.Srv == nil || len(items) == 0 {
 		return
 	}
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	trees := make([]*proto.Value, 0, len(items))
 	for _, it := range items {
 		if it == nil {

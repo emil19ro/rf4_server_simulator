@@ -113,7 +113,8 @@ func (s *Session) consumeTripTimes(now time.Time) bool {
 	if s == nil || s.Srv == nil || s.Srv.DB == nil {
 		return false
 	}
-	cctx := s.pushCtx()
+	cctx, cancel := s.newPushContext()
+	defer cancel()
 	states, err := s.Srv.DB.TripStates(cctx, s.Userid)
 	if err != nil || len(states) == 0 {
 		return false

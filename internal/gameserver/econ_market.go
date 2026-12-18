@@ -319,7 +319,8 @@ func hMarketRate(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	uid := ctx.Sess.Userid
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	now := float64(time.Now().Unix())
 	sellMapKey := srv.currentLevel(uid)
 	out := proto.Args(proto.S("111"))
@@ -366,7 +367,8 @@ func hMarketSell(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	uid := ctx.Sess.Userid
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	now := float64(time.Now().Unix())
 	guids := uniqueStrings(deepGUIDs(ctx.Tree))
 
@@ -649,7 +651,8 @@ func hWorkshopList(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	rows, err := srv.DB.ListRepairItems(cctx, ctx.Sess.Userid)
 	if err != nil {
 		rows = nil
@@ -1098,7 +1101,8 @@ func hWorkshopDiag(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	guid := ""
 	if gs := deepGUIDs(ctx.Tree); len(gs) > 0 {
 		guid = gs[0]
@@ -1213,7 +1217,8 @@ func workshopOrder(ctx *Ctx, preview bool) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	req := parseWorkshopOrder(ctx.Tree)
 	if req == nil {
 		return nil, false
@@ -1651,7 +1656,8 @@ func hWorkshopRepair(useGold bool) Handler {
 		if !srv.requireDB(ctx) {
 			return nil, false
 		}
-		cctx := ctx.Sess.pushCtx()
+		cctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		storeID, guid, slots, clientCost := parseRepairRequest(ctx.Tree)
 		if guid == "" {
 			return nil, false // 交给兜底链
@@ -1923,7 +1929,9 @@ func hRodSetDepth(ctx *Ctx) ([]byte, bool) {
 	}
 	var row *store.Item
 	if srv.DB != nil {
-		row = srv.ownedRodRow(ctx.Sess.pushCtx(), ctx.Sess.Userid, rodGUID)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row = srv.ownedRodRow(pushCtx, ctx.Sess.Userid, rodGUID)
+		cancelPush()
 		if row == nil {
 			ctx.Log.Warn("17/12 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
 			return nil, true
@@ -1933,8 +1941,16 @@ func hRodSetDepth(ctx *Ctx) ([]byte, bool) {
 	st.mu.Lock()
 	if srv.DB != nil {
 		// 归属初检不能代替锁内重读：取竿/备抛可能刚刚修复了 f5。
-		row = srv.ownedRodRow(ctx.Sess.pushCtx(), ctx.Sess.Userid, rodGUID)
-		if row == nil || !srv.rodRigSetDepthRow(ctx.Sess.pushCtx(), row, depthCM) {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row = srv.ownedRodRow(pushCtx, ctx.Sess.Userid, rodGUID)
+		cancelPush()
+		saved := false
+		if row != nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			saved = srv.rodRigSetDepthRow(pushCtx, row, depthCM)
+			cancelPush()
+		}
+		if !saved {
 			st.mu.Unlock()
 			ctx.Log.Warn("17/12 竿钓深写入失败", "竿", shortGUID(rodGUID))
 			return nil, true
@@ -1957,9 +1973,14 @@ func hRodSetDrag(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	ctx.Log.Info("17/14 设置摩擦", "竿", shortGUID(rodGUID), "值", value)
-	if srv.DB != nil && !srv.setOwnedRodSetting(ctx.Sess.pushCtx(), ctx.Sess.Userid,
-		rodGUID, reelDragSettingKey, value, 6) {
-		ctx.Log.Warn("17/14 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
+	if srv.DB != nil {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		saved := srv.setOwnedRodSetting(pushCtx, ctx.Sess.Userid,
+			rodGUID, reelDragSettingKey, value, 6)
+		cancelPush()
+		if !saved {
+			ctx.Log.Warn("17/14 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
+		}
 	}
 	// 摩擦档位变了：本竿缓存的泄力/锁轮承力必须重取，当前锁轮过载段也从头重新爬升。
 	if st := srv.fishingStateForRod(ctx.Sess.Userid, rodGUID); st != nil {
@@ -1982,8 +2003,11 @@ func hRodSetSpeed(ctx *Ctx) ([]byte, bool) {
 	}
 	ctx.Log.Info("17/15 设置收线速度", "竿", shortGUID(rodGUID), "值", value)
 	if srv.DB != nil {
-		if !srv.setOwnedRodSetting(ctx.Sess.pushCtx(), ctx.Sess.Userid,
-			rodGUID, reelSpeedSettingKey, value, 7) {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		saved := srv.setOwnedRodSetting(pushCtx, ctx.Sess.Userid,
+			rodGUID, reelSpeedSettingKey, value, 7)
+		cancelPush()
+		if !saved {
 			ctx.Log.Warn("17/15 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
 			return nil, true
 		}
@@ -2055,13 +2079,20 @@ func hRodSetClip(ctx *Ctx) ([]byte, bool) {
 	clipM = clampReelClipM(clipM)
 	ctx.Log.Info("17/13 设置轮管卡", "竿", shortGUID(rodGUID), "卡米", clipM)
 	if srv.DB != nil {
-		row := srv.ownedRodRow(ctx.Sess.pushCtx(), ctx.Sess.Userid, rodGUID)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row := srv.ownedRodRow(pushCtx, ctx.Sess.Userid, rodGUID)
+		cancelPush()
 		if row == nil {
 			ctx.Log.Warn("17/13 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
 			return nil, true
 		}
-		_ = srv.DB.UpsertRodSetting(ctx.Sess.pushCtx(), rodGUID, reelClipSettingKey, strconv.FormatInt(clipM, 10))
-		if !srv.rodRigSetClipRow(ctx.Sess.pushCtx(), row, clipM) {
+		pushCtx, cancelPush = ctx.Sess.newPushContext()
+		_ = srv.DB.UpsertRodSetting(pushCtx, rodGUID, reelClipSettingKey, strconv.FormatInt(clipM, 10))
+		cancelPush()
+		pushCtx, cancelPush = ctx.Sess.newPushContext()
+		saved := srv.rodRigSetClipRow(pushCtx, row, clipM)
+		cancelPush()
+		if !saved {
 			ctx.Log.Info("17/13 竿实例无钓组字段，仅记竿设置", "竿", shortGUID(rodGUID))
 		} else {
 			// 客户端贴卡截停读竿树 153.f5：设卡后必须把更新后的竿树推回，

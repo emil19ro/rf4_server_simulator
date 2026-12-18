@@ -610,7 +610,8 @@ func (s *Session) Push2_1() {
 }
 
 func (s *Session) pushProfileWithWorkshopItem(guid string) {
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	base := s.Srv.profileClockBase(ctx, s.Userid)
 	p, err := s.Srv.BuildProfile307W(ctx, s.Userid, base)
 	if err != nil {
@@ -627,7 +628,9 @@ func (s *Session) pushProfileWithWorkshopItem(guid string) {
 // f0 表示当前可用技能点；客户端用前后差值显示新增点数。
 // 多级连升只发送一次，fromLevel 仅用于日志。
 func (s *Session) Push2_6(fromLevel int64) {
-	tree, err := s.Srv.BuildSkillTree311(s.pushCtx(), s.Userid, ^uint64(0)) // f0=自然可用点
+	pushCtx, cancelPush := s.newPushContext()
+	tree, err := s.Srv.BuildSkillTree311(pushCtx, s.Userid, ^uint64(0)) // f0=自然可用点
+	cancelPush()
 	if err != nil {
 		s.log.Warn("2/6 构造失败", "err", err)
 		return
@@ -656,7 +659,8 @@ func (s *Session) Push4_21(guids []string) {
 // 断竿会把配件摘回背包，而 11028 的移除清单会让客户端删掉这些本地物品，
 // 必须靠这条推送把它们按背包状态重新装回来。
 func (s *Session) Push4_22Items(extraGUIDs []string) {
-	pctx := s.pushCtx()
+	pctx, cancel := s.newPushContext()
+	defer cancel()
 	items, err := s.Srv.buildFightItems(pctx, s.Userid, true)
 	if err != nil {
 		return
@@ -679,7 +683,8 @@ func (s *Session) Push4_22FightSync(gear string, extraGUIDs []string) {
 	if gear == "" {
 		return
 	}
-	pctx := s.pushCtx()
+	pctx, cancel := s.newPushContext()
+	defer cancel()
 	// 多竿语义：gear 由调用方给定为本次结算/中鱼的那根竿，
 	// 不读"手持竿"状态，buildFightItemsForGear 也不触碰钓鱼状态。
 	items, err := s.Srv.buildFightItemsForGear(pctx, s.Userid, gear, true)
@@ -885,7 +890,8 @@ func (s *Session) Push4_22Trees(trees []*proto.Value) {
 // Push4_22ItemGUIDs 只推指定背包物品的最新树。
 // 吃饵、剪线等背包数量变化走这条通道；不要把竿/线混进背包更新。
 func (s *Session) Push4_22ItemGUIDs(guids []string) {
-	pctx := s.pushCtx()
+	pctx, cancel := s.newPushContext()
+	defer cancel()
 	var trees []*proto.Value
 	seen := map[string]bool{}
 	for _, g := range guids {
@@ -909,7 +915,9 @@ func (s *Session) Push4_22ItemGUIDs(guids []string) {
 
 // Push4_22Full 搏鱼全量同步：args("61")[157竿, 140线]。
 func (s *Session) Push4_22Full() {
-	items, err := s.Srv.buildFightItems(s.pushCtx(), s.Userid, true)
+	pushCtx, cancelPush := s.newPushContext()
+	items, err := s.Srv.buildFightItems(pushCtx, s.Userid, true)
+	cancelPush()
 	if err != nil || len(items) == 0 {
 		return
 	}
@@ -950,7 +958,9 @@ func markHookMounted(v *proto.Value) {
 // Push4_22Hook 刺中后单钩同步：args("61")[131钩]。
 // mounted=true 时钩 flags 附挂竿位（官方口径：四钓法中鱼钩均带挂竿位）。
 func (s *Session) Push4_22Hook(mounted bool, gears ...string) {
-	items, err := s.Srv.buildFightItems(s.pushCtx(), s.Userid, false, gears...)
+	pushCtx, cancelPush := s.newPushContext()
+	items, err := s.Srv.buildFightItems(pushCtx, s.Userid, false, gears...)
+	cancelPush()
 	if err != nil || len(items) == 0 {
 		return
 	}
@@ -972,7 +982,9 @@ func (s *Session) Push4_22HookGUID(hookGUID string, mounted bool) bool {
 	if s == nil || s.Srv == nil || hookGUID == "" {
 		return false
 	}
-	tree := s.Srv.buildHookTreeByGUID(s.pushCtx(), hookGUID)
+	pushCtx, cancelPush := s.newPushContext()
+	tree := s.Srv.buildHookTreeByGUID(pushCtx, hookGUID)
+	cancelPush()
 	if tree == nil {
 		return false
 	}
@@ -998,21 +1010,19 @@ func (s *Session) pushFightHookMounted(gear string, fish *RolledFish) {
 	// 线末端钩保持原推送形状：路亚内置钩要走拟饵容器树，改成裸钩会让客户端
 	// 钩组实例缺失（保持力 ×0.05 → 秒脱）。只有“咬钩的钩不是线末端钩”时才
 	// 按 GUID 单独推倒钓臂钩。
-	if fish != nil && fish.HookGUID != "" &&
-		!strings.EqualFold(fish.HookGUID, s.Srv.mountedHookGuid(s.pushCtx(), gear)) {
-		if s.Push4_22HookGUID(fish.HookGUID, true) {
+	if fish != nil && fish.HookGUID != "" {
+		ctx, cancel := s.newPushContext()
+		mounted := s.Srv.mountedHookGuid(ctx, gear)
+		cancel()
+		if !strings.EqualFold(fish.HookGUID, mounted) && s.Push4_22HookGUID(fish.HookGUID, true) {
 			return
 		}
 	}
 	s.Push4_22Hook(true, gear)
 }
 
-// pushCtx 推送上下文（超时保护）。
-func (s *Session) pushCtx() context.Context {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	go func() {
-		<-ctx.Done()
-		cancel()
-	}()
-	return s.Srv.itemContext(ctx, s.Userid)
+// newPushContext 在独立的数据库操作上绑定当前玩家目录，由使用方在操作结束时取消。
+func (s *Session) newPushContext() (context.Context, context.CancelFunc) {
+	ctx, cancel := newDBContext()
+	return s.Srv.itemContext(ctx, s.Userid), cancel
 }

@@ -49,7 +49,8 @@ func hPlayerRewards2015(ctx *Ctx) ([]byte, bool) {
 		return encodeArgsCode(ctx, "185")
 	}
 	srv := ctx.Sess.Srv
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	rows, err := srv.playerRewardItems(cctx, ctx.Sess.Userid)
 	if err != nil {
 		ctx.Log.Error("3/16 奖赏查询失败", "err", err)

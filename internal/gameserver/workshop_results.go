@@ -25,7 +25,8 @@ func hWorkshopRedeem(c *Ctx) ([]byte, bool) {
 	}
 	// 刚好在倒计时结束和下一次保活之间进店，也应看到本次结果。
 	s.tickWorkshop(time.Now())
-	ctx := s.pushCtx()
+	ctx, cancel := s.newPushContext()
+	defer cancel()
 	db := s.Srv.DB
 	prefix := workshopResultKey(s.Userid, "")
 	rows, err := db.KVEntriesGlob(ctx, prefix+"*")
@@ -74,7 +75,8 @@ func hWorkshopRedeem(c *Ctx) ([]byte, bool) {
 			if s.Closed() {
 				return
 			}
-			ctx := s.pushCtx()
+			ctx, cancel := s.newPushContext()
+			defer cancel()
 			for _, n := range notices {
 				if _, err := db.KVDeleteIfValue(ctx, n.key, n.value); err != nil {
 					s.log.Warn("清理工坊完工提示失败", "err", err)

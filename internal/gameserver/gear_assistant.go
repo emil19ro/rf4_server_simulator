@@ -182,7 +182,8 @@ func (s *Server) gearMenuClear(uid int64) {
 
 // gearAssistantReplyText 只回一条消息、不改任何设置，用于帮助、未知与二级菜单显示。
 func (s *Server) gearAssistantReplyText(ctx *Ctx, uid int64, reply string) ([]byte, bool) {
-	c := ctx.Sess.pushCtx()
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	tx, err := beginEconomyTx(c, s.DB)
 	if err != nil {
 		ctx.ReplyFailure("System.IO.IOException", s.chatText(msgGearSaveFailed))
@@ -198,7 +199,11 @@ func (s *Server) gearAssistantReplyText(ctx *Ctx, uid int64, reply string) ([]by
 		ctx.ReplyFailure("System.IO.IOException", s.chatText(msgGearSaveFailed))
 		return nil, true
 	}
-	ctx.AfterResponse(func() { s.notifyMail(ctx.Sess.pushCtx(), uid, mailID) })
+	ctx.AfterResponse(func() {
+		mailCtx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
+		s.notifyMail(mailCtx, uid, mailID)
+	})
 	return []byte{0}, true
 }
 
@@ -274,7 +279,9 @@ func (s *Server) gearReadFlag(c context.Context, uid int64, feature string) (boo
 
 // gearSubShow 显示二级菜单（可选先显示说明），不改设置。
 func (s *Server) gearSubShow(ctx *Ctx, uid int64, feature string, prefix ...string) ([]byte, bool) {
-	enabled, err := s.gearReadFlag(ctx.Sess.pushCtx(), uid, feature)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	enabled, err := s.gearReadFlag(pushCtx, uid, feature)
+	cancelPush()
 	if err != nil {
 		ctx.ReplyFailure("System.IO.IOException", s.chatText(msgGearReadFailed))
 		return nil, true
@@ -296,7 +303,8 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 		s.overloadProtectionMu.Lock()
 		defer s.overloadProtectionMu.Unlock()
 	}
-	c := ctx.Sess.pushCtx()
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	tx, err := beginEconomyTx(c, s.DB)
 	if err != nil {
 		ctx.ReplyFailure("System.IO.IOException", s.chatText(msgGearSaveFailed))
@@ -359,7 +367,11 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 			}
 		}
 	}
-	ctx.AfterResponse(func() { s.notifyMail(ctx.Sess.pushCtx(), uid, mailID) })
+	ctx.AfterResponse(func() {
+		mailCtx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
+		s.notifyMail(mailCtx, uid, mailID)
+	})
 	return []byte{0}, true
 }
 

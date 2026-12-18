@@ -311,7 +311,9 @@ func (s *Server) returnStorePurchase(ctx *Ctx) ([]byte, bool) {
 	if storeID == "" || !validRigGUID(guid) {
 		return fail(errors.New("无效退货参数"))
 	}
-	c, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	key, sha := requestReceiptKey(ctx)
 	receiptKey := fmt.Sprintf("store-return:%d:%s:%d:%d:%d", uid, key.TokenHash, key.Main, key.Sub, key.CallID)
 	var err error

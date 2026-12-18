@@ -29,11 +29,20 @@ func hProfile(ctx *Ctx) ([]byte, bool) {
 	}
 	// 历史塑封卡册的技能点补发：修复前塑封只发奖座、不加点。先补再建档，
 	// 保证本次登录的技能树（5/1）一开始就带着补出来的点。
-	ctx.Sess.Srv.ensureDeckLaminatePoints(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	ctx.Sess.Srv.ensureDeckLaminatePoints(pushCtx, ctx.Sess.Userid)
+	cancelPush()
 	// 稀有鱼 / 超级稀有鱼鱼种数里程碑：覆盖离线期间跨档与历史存档，幂等。
-	pushRarityMilestoneItems(ctx.Sess, ctx.Sess.Srv.ensureRarityMilestones(ctx.Sess.pushCtx(), ctx.Sess.Userid))
-	base := ctx.Sess.Srv.profileClockBase(ctx.Sess.pushCtx(), ctx.Sess.Userid)
-	p, err := ctx.Sess.Srv.BuildProfile307W(ctx.Sess.pushCtx(), ctx.Sess.Userid, base)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	milestones := ctx.Sess.Srv.ensureRarityMilestones(pushCtx, ctx.Sess.Userid)
+	cancelPush()
+	pushRarityMilestoneItems(ctx.Sess, milestones)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	base := ctx.Sess.Srv.profileClockBase(pushCtx, ctx.Sess.Userid)
+	cancelPush()
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	p, err := ctx.Sess.Srv.BuildProfile307W(pushCtx, ctx.Sess.Userid, base)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("3/1 构造失败", "err", err)
 		return nil, false
@@ -45,7 +54,10 @@ func hProfile(ctx *Ctx) ([]byte, bool) {
 	ctx.Sess.resetWorkshopClock(base)
 	// 水域奖杯补发：覆盖「离线期间集齐」与「本补丁上线前就已经集齐」的水域。
 	// 幂等，已发过的水域只查一次 kv 标记就跳过。
-	ctx.Sess.pushWaterwayTrophies(ctx.Sess.Srv.ensureWaterwayTrophies(ctx.Sess.pushCtx(), ctx.Sess.Userid))
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	trophies := ctx.Sess.Srv.ensureWaterwayTrophies(pushCtx, ctx.Sess.Userid)
+	cancelPush()
+	ctx.Sess.pushWaterwayTrophies(trophies)
 	return body, true
 }
 
@@ -71,7 +83,8 @@ func hItemCount(ctx *Ctx) ([]byte, bool) {
 	}
 	container, _ := ctx.ArgInt(0)
 	var used, cap, capMember int64
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	// 奖赏物品先落房屋：展示位列表只读房屋容器（4/1/4/4/5 的 10），
 	// 留在背包的奖赏不会出现在「选择物件」里。幂等，只搬一次。
 	if moved, merr := srv.ensureAwardsInHouse(cctx, ctx.Sess.Userid); merr != nil {
@@ -137,7 +150,8 @@ func hItemGUIDs(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	container, _ := ctx.ArgInt(0)
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	if moved, merr := srv.ensureAwardsInHouse(cctx, ctx.Sess.Userid); merr != nil {
 		ctx.Log.Warn("奖赏移入房屋失败", "err", merr)
 	} else if moved > 0 {
@@ -206,7 +220,8 @@ func hItemDetails(ctx *Ctx) ([]byte, bool) {
 	}
 	container, _ := ctx.ArgInt(0)
 	guids := deepGUIDs(ctx.Tree)
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	out := proto.Args(proto.S("61"))
 	if container == containerKeepnet {
 		srv.retryCompletedCatchRecovery(ctx.Sess)
@@ -325,7 +340,9 @@ func hSkillsGet(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	tree, err := srv.BuildSkillTree311(ctx.Sess.pushCtx(), ctx.Sess.Userid, ^uint64(0))
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	tree, err := srv.BuildSkillTree311(pushCtx, ctx.Sess.Userid, ^uint64(0))
+	cancelPush()
 	if err != nil {
 		ctx.Log.Error("技能树构建失败（回兜底空包会卡客户端登录）", "err", err)
 		return nil, false
@@ -344,7 +361,10 @@ func hShortcutSnapshot(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	body, err := proto.EncodeValue(srv.BuildShortcutList(ctx.Sess.pushCtx(), ctx.Sess.Userid), ctx.Sess.Table())
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	shortcuts := srv.BuildShortcutList(pushCtx, ctx.Sess.Userid)
+	cancelPush()
+	body, err := proto.EncodeValue(shortcuts, ctx.Sess.Table())
 	if err != nil {
 		return nil, false
 	}
@@ -363,7 +383,9 @@ func hShortcutBind(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	g := guids[0]
-	if err := srv.DB.BindShortcut(ctx.Sess.pushCtx(), ctx.Sess.Userid, int64(slot), g); err != nil {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := srv.DB.BindShortcut(pushCtx, ctx.Sess.Userid, int64(slot), g); err != nil {
 		ctx.ReplyFailure("System.ArgumentException", "快捷栏物品不可用")
 		return nil, true
 	}
@@ -384,7 +406,9 @@ func hShortcutUnbind(ctx *Ctx) ([]byte, bool) {
 		ctx.ReplyFailure("System.ArgumentException", "快捷栏解绑参数无效")
 		return nil, true
 	}
-	if err := srv.DB.BindShortcut(ctx.Sess.pushCtx(), ctx.Sess.Userid, int64(slot), ""); err != nil {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := srv.DB.BindShortcut(pushCtx, ctx.Sess.Userid, int64(slot), ""); err != nil {
 		ctx.ReplyFailure("System.InvalidOperationException", "快捷栏解绑未保存")
 		return nil, true
 	}
@@ -430,7 +454,8 @@ func (s *Server) loadContainerItemTrees(ctx context.Context, uid int64, containe
 // encodeBackpackRigSnapshot 供 3/30 和世界交互共用，保留背包与装备
 // 分别查询和编码失败处理。
 func (s *Server) encodeBackpackRigSnapshot(sess *Session) ([]byte, error) {
-	ctx := sess.pushCtx()
+	ctx, cancel := sess.newPushContext()
+	defer cancel()
 	bp, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"backpack"}, s.ItemToTree)
 	rg, _ := s.loadContainerItemTrees(ctx, sess.Userid, []string{"rig"}, s.ItemToTree)
 	return proto.EncodeValue(build800(bp, rg, proto.Null()), sess.Table())
@@ -453,7 +478,9 @@ func hRigSyncRig(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	rg, rguids := srv.loadContainerItemTrees(ctx.Sess.pushCtx(), ctx.Sess.Userid, []string{"rig"}, srv.ItemToTree)
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	rg, rguids := srv.loadContainerItemTrees(cctx, ctx.Sess.Userid, []string{"rig"}, srv.ItemToTree)
 	ga := proto.GuidArr(rguids)
 	body, err := proto.EncodeValue(build800(proto.Null(), rg, ga), ctx.Sess.Table())
 	if err != nil {
@@ -526,7 +553,8 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
 func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
 	srv := ctx.Sess.Srv
 	uid := ctx.Sess.Userid
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	cost := int64(0)
 	if charge {
 		cost = placeTravelCost(level)
@@ -648,12 +676,17 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 	sess.rememberWeather(key, nowUnix)
 	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
 	// 3/38 购买事务中启表。
-	if sess.Srv.startTripTimers(sess.pushCtx(), sess.Userid, key) {
+	pushCtx, cancelPush := sess.newPushContext()
+	started := sess.Srv.startTripTimers(pushCtx, sess.Userid, key)
+	cancelPush()
+	if started {
 		sess.Push2_1()
 	}
 	// 装备包与地图同步：进入有效钓鱼游地图发放，切离的地图回收
 	// （官方生命周期"进图发放/离图回收"，见 trip_equip.go）。
-	sess.Srv.syncTripEquipment(sess.pushCtx(), sess.Userid, key)
+	pushCtx, cancelPush = sess.newPushContext()
+	sess.Srv.syncTripEquipment(pushCtx, sess.Userid, key)
+	cancelPush()
 	ctx.Log.Info("1/14 travel", "level", key, "scene", scene, "spot", spot)
 	return body, true
 }
@@ -674,7 +707,9 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	}
 
 	level, scene, spot := spawnLevelKey, sceneForLevel(spawnLevelKey), int64(0)
-	saved, err := srv.DB.GetPlayerLocation(sess.pushCtx(), uid)
+	pushCtx, cancelPush := sess.newPushContext()
+	saved, err := srv.DB.GetPlayerLocation(pushCtx, uid)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("1/13 读取上次位置失败，回出生地图", "err", err)
 	} else if saved != nil && validLevelKey(saved.LevelKey) {
@@ -696,9 +731,14 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	// tripLevelLocked 判断。只有上次地图明确依赖已到期钓鱼游且之后没有
 	// 新银币票流水时才回出生图。带 key 的真正进入交给 settleTravel：
 	// 买断/有效钓鱼游/房屋免票，否则扣银币门票。
-	if !charge && srv.loginRestoreTripExpired(sess.pushCtx(), uid, level) {
-		ctx.Log.Info("1/13 上次地图钓鱼游已到期，回出生地图", "level", level)
-		level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
+	if !charge {
+		pushCtx, cancelPush := sess.newPushContext()
+		expired := srv.loginRestoreTripExpired(pushCtx, uid, level)
+		cancelPush()
+		if expired {
+			ctx.Log.Info("1/13 上次地图钓鱼游已到期，回出生地图", "level", level)
+			level, scene, spot = spawnLevelKey, sceneForLevel(spawnLevelKey), 0
+		}
 	}
 
 	nowUnix := time.Now().Unix()
@@ -718,11 +758,16 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 	srv.moveLocationMember(uid, oldLevel, level)
 	sess.rememberWeather(level, nowUnix)
 	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
-	if srv.startTripTimers(sess.pushCtx(), uid, level) {
+	pushCtx, cancelPush = sess.newPushContext()
+	started := srv.startTripTimers(pushCtx, uid, level)
+	cancelPush()
+	if started {
 		sess.Push2_1()
 	}
 	// 装备包与地图同步：落点=有效钓鱼游地图 → 发放；其他地图残留 → 回收。
-	srv.syncTripEquipment(sess.pushCtx(), uid, level)
+	pushCtx, cancelPush = sess.newPushContext()
+	srv.syncTripEquipment(pushCtx, uid, level)
+	cancelPush()
 	ctx.Log.Info("1/13 下发出生地图", "level", level, "scene", scene, "spot", spot, "bytes", len(body))
 	return body, true
 }
@@ -771,7 +816,8 @@ func hSetQuivertip(ctx *Ctx) ([]byte, bool) {
 	if rodGUID == "" || tip == "" {
 		return nil, false // 交给兜底
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	row := srv.ownedRodRow(cctx, ctx.Sess.Userid, rodGUID)
 	if row == nil {
 		ctx.Log.Warn("17/5 竿不属于当前玩家，已忽略", "竿", shortGUID(rodGUID))
@@ -863,7 +909,10 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	// 未保存过 17/15 时按新竿 f5.f7 的默认值处理，避免客户端显示 15、
 	// 服务端判鱼却按 0（无 trolling 加成）导致状态不一致。
 	reelSpeed := defaultReelSpeed
-	if saved, ok := srv.rodReelSpeedSetting(ctx.Sess.pushCtx(), gear); ok {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	saved, ok := srv.rodReelSpeedSetting(pushCtx, gear)
+	cancelPush()
+	if ok {
 		reelSpeed = saved
 	}
 	// 新竿/换钓组后的第一杆：先按实际竿行算 rigType 再做路亚族的重置与种子，
@@ -888,7 +937,9 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	// pace 复合分——落水瞬间饵在设计泳层，之后由 14/7 运动位动态修正并受该值
 	// 钳制；动作权重按主导拟饵（最深）的类型计。
 	if rigTypeLureFamily[rigType] {
-		dive, lureType := srv.lureCoreForGear(ctx.Sess.pushCtx(), gear)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		dive, lureType := srv.lureCoreForGear(pushCtx, gear)
+		cancelPush()
 		st.mu.Lock()
 		if dive > 0 {
 			st.LureDive = dive
@@ -916,7 +967,10 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	}
 	// 水域装备限制：当前地图禁用的竿不可抛投准备（与 17/7 同一套拦截，
 	// 客户端直发 14/1 时兜底）。rigType 已按竿行提前判定（复审 P2）。
-	if reason := srv.placeRodViolation(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear); reason != "" {
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	reason := srv.placeRodViolation(pushCtx, ctx.Sess.Userid, gear)
+	cancelPush()
+	if reason != "" {
 		st.mu.Lock()
 		st.GearGuid = ""
 		st.mu.Unlock()
@@ -929,7 +983,10 @@ func hCastPrepare(ctx *Ctx) ([]byte, bool) {
 	// 轮子耐久归零即损坏，但它不像断竿那样从手上消失，客户端仍会发 14/1。
 	// 这里必须拦住，否则损坏的轮子还能继续抛投上鱼。
 	// 不清 GearGuid：竿确实还在手上，留着它 14/2 才能回出"请先修理"的提示。
-	if reelGUID := srv.rigBrokenReelGUID(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear); reelGUID != "" {
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	reelGUID := srv.rigBrokenReelGUID(pushCtx, ctx.Sess.Userid, gear)
+	cancelPush()
+	if reelGUID != "" {
 		ctx.Log.Info("14/1 被拒：渔线轮已损坏", "rod", shortGUID(gear), "reel", shortGUID(reelGUID))
 		if body := castReady158(ctx, "", depthCM, 0); body != nil {
 			return body, true
@@ -980,7 +1037,9 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	castX, castZ, hasCastPos := castLandingPosition(ctx.Tree, st.Loc)
 	st.GearGuid = gear
 	st.CastPosX, st.CastPosZ, st.HasCastPos = castX, castZ, hasCastPos
-	row, _ := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), gear)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	row, _ := srv.DB.GetItemByGUID(pushCtx, gear)
+	cancelPush()
 	broken := row != nil && row.Durability <= 0
 	if broken {
 		st.GearGuid = ""
@@ -995,7 +1054,10 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	// （17/7 已拦正常路径，这里兜底已装配好才切图的情况）。
 	// 官服语义：装配放行、抛竿拦；用 136 (kOperationResult_WrongRegion)
 	// 弹正规文案，避免普通异常名落到「内部错误」。
-	if reason := srv.placeRigViolation(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear); reason != "" {
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	reason := srv.placeRigViolation(pushCtx, ctx.Sess.Userid, gear)
+	cancelPush()
+	if reason != "" {
 		st.mu.Lock()
 		st.GearGuid = ""
 		st.mu.Unlock()
@@ -1004,7 +1066,10 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	// 14/1 给的是力度上限，客户端被拒后仍可能直发 14/2，这里再拦一道。
-	if reelGUID := srv.rigBrokenReelGUID(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear); reelGUID != "" {
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	reelGUID := srv.rigBrokenReelGUID(pushCtx, ctx.Sess.Userid, gear)
+	cancelPush()
+	if reelGUID != "" {
 		ctx.Log.Info("14/2 被拒：渔线轮已损坏", "rod", shortGUID(gear), "reel", shortGUID(reelGUID))
 		ctx.ReplyFailure("System.InvalidOperationException", "渔线轮已损坏，请先修理")
 		return nil, true
@@ -1026,7 +1091,9 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 	// 这里只做真实请求诊断，不能把本杆力度写回下一杆的上限。
 	requestedM := throwDistance(ctx.Tree)
 	action := uint32(findObjNthByte(ctx.Tree, "olieodeoaof", 0))
-	profile := srv.castDistanceForRig(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear, rigType)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	profile := srv.castDistanceForRig(pushCtx, ctx.Sess.Userid, gear, rigType)
+	cancelPush()
 	actionMaxM := profile.DistanceM * castActionFactor(action)
 	powerRatio := 0.0
 	if actionMaxM > 0 {
@@ -1037,7 +1104,9 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		"action_factor", math.Round(castActionFactor(action)*1000)/1000,
 		"power_ratio", math.Round(powerRatio*1000)/1000)
 	// 主线版本会无条件记录当前饵，供路亚咬钩规则和持久化状态使用。
-	bait := srv.currentBait(ctx.Sess.pushCtx(), gear)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	bait := srv.currentBait(pushCtx, gear)
+	cancelPush()
 	// 实际落点距离供后续咬钩快照给资格判定；不能用 castProf.DistanceM
 	//（钓具理论最大距离），否则 5m 短抛也会满足「抛投 ≥30m」。
 	//
@@ -1119,10 +1188,13 @@ func hCast(ctx *Ctx) ([]byte, bool) {
 		})
 	}
 	// 抛投已受理（含够不到水面的空杆）：扣本次抛投精力，动作写入总是落库。
-	srv.spendEnergy(ctx.Sess.pushCtx(), ctx.Sess.Userid, srv.conditionParams().CastEnergyCost)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	srv.spendEnergy(pushCtx, ctx.Sess.Userid, srv.conditionParams().CastEnergyCost)
+	cancelPush()
 
 	// 响应 800.f0 返回当前钓组 157 对象，包含完整竿树和重建后的 f5。
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	out := proto.Args(proto.S("61"))
 	if tree := srv.buildRigObject(cctx, ctx.Sess.Userid, gear); tree != nil {
 		out.Items = append(out.Items, tree)
@@ -1534,7 +1606,9 @@ func hFishingPull(ctx *Ctx) ([]byte, bool) {
 	srv := ctx.Sess.Srv
 	// 搏鱼抬杆/小刺扣精力：14/9 无官服拒绝样本，只扣不拒（搏鱼中拒绝会破坏
 	// 鱼战状态一致性）。
-	srv.spendEnergy(ctx.Sess.pushCtx(), ctx.Sess.Userid, srv.conditionParams().PullEnergyCost)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	srv.spendEnergy(pushCtx, ctx.Sess.Userid, srv.conditionParams().PullEnergyCost)
+	cancelPush()
 	st := srv.fishingStateForRequest(ctx)
 	st.mu.Lock()
 	wasHooked := st.Hooked
@@ -1966,7 +2040,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 				}
 			} else {
 				srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
-				srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)
+				pushCtx, cancelPush := ctx.Sess.newPushContext()
+				srv.recordHuntEscape(pushCtx, ctx.Sess.Userid, loc, spot, pending)
+				cancelPush()
 				srv.notifyFishEscape(ctx.Sess, pending, "脱钩离开")
 				ctx.Log.Info("14/12 搏鱼脱钩，按真脱钩播报", "f0", f0)
 			}
@@ -2020,7 +2096,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	cancelDB()
 	if hooked && pending != nil && !alreadyResolved {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
-		srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		srv.recordHuntEscape(pushCtx, ctx.Sess.Userid, loc, spot, pending)
+		cancelPush()
 		srv.notifyFishEscape(ctx.Sess, pending, "脱钩离开")
 		ctx.Log.Info("14/12 未知帧已中鱼跑鱼，按真脱钩播报", "f0", f0)
 	} else {
@@ -2079,7 +2157,9 @@ func hFishStats(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	tree, err := srv.buildStats321(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	tree, err := srv.buildStats321(pushCtx, ctx.Sess.Userid)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("3/2 统计构造失败", "err", err)
 		return nil, false

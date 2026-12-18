@@ -93,7 +93,8 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 	} else if len(guids) == 1 {
 		want = guids[0]
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	st := s.fishingStateForRequest(ctx)
 	st.finishMu.Lock()
 	defer st.finishMu.Unlock()
@@ -170,7 +171,10 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 			sess := ctx.Sess
 			ctx.AfterResponse(func() {
 				for _, e := range extraKept {
-					sess.Push(4, 22, proto.Args(proto.S("61"), s.keepnetItemTree(sess.pushCtx(), e, e.KeepLevel)))
+					pushCtx, cancelPush := sess.newPushContext()
+					tree := s.keepnetItemTree(pushCtx, e, e.KeepLevel)
+					cancelPush()
+					sess.Push(4, 22, proto.Args(proto.S("61"), tree))
 				}
 			})
 			ctx.Log.Info("14/5 多钩一并入护", "rod", shortGUID(rodGUID),
@@ -345,7 +349,8 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 	// 807.f1 的 811 礼物行：仅在本次放生真实升级且发放了礼物时非 null。
 	giftRows := proto.Null()
 	if pending != nil {
-		cctx := ctx.Sess.pushCtx()
+		cctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		// 只有蓝冠鱼可以命名，已命名的鱼不能改名。
 		// 命名条件不满足时按普通放生处理，并记录日志。
 		if name := releaseFishName(ctx.Tree); name != "" {
@@ -483,8 +488,12 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 	}
 	// 响应 807：{null, [811礼物行], 307, null, null, null}；未升级时 f1=null
 	//（官服未升级放流样本形态，见 monitor docs/LEVEL_UP_GIFT_CARDS.md）。
-	profileTree, err := s.BuildProfile307W(ctx.Sess.pushCtx(), uid,
-		s.profileClockBase(ctx.Sess.pushCtx(), uid))
+	profileCtx, cancelProfile := ctx.Sess.newPushContext()
+	clockCtx, cancelClock := ctx.Sess.newPushContext()
+	base := s.profileClockBase(clockCtx, uid)
+	cancelClock()
+	profileTree, err := s.BuildProfile307W(profileCtx, uid, base)
+	cancelProfile()
 	if err != nil {
 		profileTree = proto.Null()
 	}

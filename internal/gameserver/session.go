@@ -265,7 +265,9 @@ func (s *Session) startKeepalive() {
 	s.advanceGroundbaitClock()
 	// 状态条在线钟：登录/重连时冻结离线跨度（饱食度停扣、精力停恢复），
 	// 会话期间由每拍 pushKeepalive 的读路径按时间差推进。
-	s.Srv.resumePlayerConditionClock(s.pushCtx(), s.Userid)
+	pushCtx, cancelPush := s.newPushContext()
+	s.Srv.resumePlayerConditionClock(pushCtx, s.Userid)
+	cancelPush()
 	interval := s.Srv.cfg.KeepaliveInterval()
 	go func() {
 		timer := time.NewTimer(500 * time.Millisecond)
@@ -312,7 +314,10 @@ func (s *Session) startKeepalive() {
 					s.Srv.maybePushDrinkReport(s, time.Now())
 					// 有已启表的钓鱼游时同步推档案：客户端徽章的剩余时间
 					// 只在档案对象替换时重算，不推就一直显示旧值。
-					if s.hasTickingTrips(s.pushCtx()) {
+					pushCtx, cancelPush := s.newPushContext()
+					ticking := s.hasTickingTrips(pushCtx)
+					cancelPush()
+					if ticking {
 						s.Push2_1()
 					}
 				}
@@ -379,7 +384,9 @@ func (s *Session) closeLocal(reason string) bool {
 	s.consumeTripTimes(time.Now())
 	if s.Srv != nil {
 		// 下线即离开所有地图：钓鱼游装备包全部回收（重登进图再发放）。
-		s.Srv.recallAllTripEquipment(s.pushCtx(), s.Userid)
+		pushCtx, cancelPush := s.newPushContext()
+		s.Srv.recallAllTripEquipment(pushCtx, s.Userid)
+		cancelPush()
 	}
 	if s.log != nil {
 		s.log.Info("会话关闭", "reason", reason)

@@ -268,7 +268,9 @@ func (sess *Session) advanceGroundbaitClock() {
 	if !sess.Srv.groundbaitEnabled() {
 		return
 	}
-	_ = sess.Srv.groundbaitGameHours(sess.pushCtx(), sess.Userid)
+	pushCtx, cancelPush := sess.newPushContext()
+	_ = sess.Srv.groundbaitGameHours(pushCtx, sess.Userid)
+	cancelPush()
 }
 
 // 背包制棒的扣料记录只有干混合与网袋，配方在内嵌的干混合实例里。
@@ -1091,7 +1093,8 @@ func (s *Server) depositCastGroundbait(sess *Session, st *FishState, change bait
 	st.mu.Lock()
 	loc, x, z, has, spot, rigType := st.Loc, st.CastPosX, st.CastPosZ, st.HasCastPos, st.Spot, st.RigType
 	st.mu.Unlock()
-	ctx := sess.pushCtx()
+	ctx, cancel := sess.newPushContext()
+	defer cancel()
 	for i, use := range change.Groundbait {
 		s.depositGroundbaitUse(ctx, sess.Userid, loc, x, z, has, spot, use,
 			groundbaitChannelFor(use.Category, rigType), fmt.Sprintf("%s#%d", eventKey, i))

@@ -558,7 +558,8 @@ func (s *Server) computePaceState(sess *Session, st *FishState, force bool) fish
 	if uid == 0 && sess != nil {
 		uid = sess.Userid
 	}
-	ctx := sess.pushCtx()
+	ctx, cancel := sess.newPushContext()
+	defer cancel()
 	score, groups, lureGroups := s.rodPaceGroups(ctx, gear, loc, rigType)
 	factor, prob, lureProb, tier := s.paceTierFor(score)
 	ground := 1.0
@@ -731,7 +732,9 @@ func (s *Server) paceLureActionRearm(sess *Session, st *FishState) {
 	ground := st.PaceGround
 	st.PaceRearmAt = time.Now()
 	st.mu.Unlock()
-	bonus := s.fishingBonus(sess.pushCtx(), sess.Userid, rigType, gear)
+	pushCtx, cancelPush := sess.newPushContext()
+	bonus := s.fishingBonus(pushCtx, sess.Userid, rigType, gear)
+	cancelPush()
 	pace, _, _ := s.paceLureStateForGroups(groups, baitScore, lureType, lureAction, ground)
 	st.mu.Lock()
 	// 复核：等待期间鱼可能已 Pending（timer 到点、客户端确认），

@@ -197,7 +197,8 @@ func (s *Server) tryOverloadBackfill(ctx *Ctx, st *FishState, fish *RolledFish, 
 		return
 	}
 	uid := ctx.Sess.Userid
-	bg := ctx.Sess.pushCtx()
+	bg, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	dec, err := s.resolveGearBreak(bg, uid, gear, "")
 	if err != nil || dec.GUID == "" {
 		return

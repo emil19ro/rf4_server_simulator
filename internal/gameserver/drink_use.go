@@ -41,7 +41,9 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("饮用未完成", "err", err)
 		return fail("饮用未完成，请重试")
 	}
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	// tunableF 首次装载有 2 秒超时的表查询，不能发生在持锁事务内
 	//（查询等待锁会超时并静默回退默认值）；统一在开事务前取好状态机参数，
 	// 并叠加当前装备的精力上限/恢复加成。

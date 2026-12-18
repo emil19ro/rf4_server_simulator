@@ -130,7 +130,8 @@ func hTackleAid(ctx *Ctx) ([]byte, bool) {
 		kind = "spin"
 		name = "纺车竿渔具"
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	place := srv.currentLevel(ctx.Sess.Userid)
 	items, ok := srv.tackleAidItemsFor(cctx, place, kind)
 	if !ok || len(items) == 0 {

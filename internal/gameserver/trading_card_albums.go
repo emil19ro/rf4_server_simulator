@@ -73,7 +73,9 @@ type cardAlbumReceipt struct {
 }
 
 func (s *Server) changeTradingCardAlbum(ctx *Ctx, deckKey, deckGUID, cardGUID string, add bool) ([]byte, error) {
-	c, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	if cardGUID == "" || cardGUID == zeroGUID {
 		return nil, fmt.Errorf("请选择已有卡片")
 	}

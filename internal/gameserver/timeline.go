@@ -69,7 +69,8 @@ func craftTemplatesTree(ctx *Ctx) *proto.Value {
 	if srv == nil || srv.DB == nil {
 		return proto.Args(proto.S("97"))
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	rows, err := srv.DB.ListCraftTemplates(cctx, ctx.Sess.Userid)
 	if err != nil {
 		ctx.Log.Warn("9/5 模板列表读取失败", "err", err)
@@ -293,14 +294,22 @@ func hFog(ctx *Ctx) ([]byte, bool) {
 		// 分支奖杯兜底：覆盖功能上线前已完成的历史分支，幂等；
 		// 新发奖杯推 4/22，奖赏面板下次打开（3/16）即可见。
 		srv := ctx.Sess.Srv
-		for _, cup := range srv.ensureQualificationCups(ctx.Sess.pushCtx(), ctx.Sess.Userid) {
+		cupsCtx, cancel := ctx.Sess.newPushContext()
+		cups := srv.ensureQualificationCups(cupsCtx, ctx.Sess.Userid)
+		cancel()
+		for _, cup := range cups {
 			srv.pushAwardUpdate(ctx.Sess.Userid, cup)
 		}
 		// 阶段礼物兜底：覆盖发放功能上线前已达标的历史阶段（kv 幂等）。
-		for _, row := range srv.ensureEventStageGifts(ctx.Sess.pushCtx(), ctx.Sess.Userid) {
+		giftsCtx, cancel := ctx.Sess.newPushContext()
+		gifts := srv.ensureEventStageGifts(giftsCtx, ctx.Sess.Userid)
+		cancel()
+		for _, row := range gifts {
 			srv.pushItemUpdate(ctx.Sess.Userid, row)
 		}
-		obj = srv.build5003(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		obj = srv.build5003(pushCtx, ctx.Sess.Userid)
+		cancelPush()
 	} else {
 		obj = (*Server)(nil).build5003FromStates(nil, build5012([]uint32{0}, seasonEndFiletime(0)))
 	}

@@ -35,7 +35,8 @@ func (s *Server) tradingCardItemGUIDs(ctx context.Context, uid int64) []string {
 
 // resyncTradingCards 收藏册全量先删后推（一代，见文件头注释）。
 func (s *Server) resyncTradingCards(sess *Session, uid int64) {
-	ctx := sess.pushCtx()
+	ctx, cancel := sess.newPushContext()
+	defer cancel()
 	guids := s.tradingCardItemGUIDs(ctx, uid)
 	if len(guids) == 0 {
 		return

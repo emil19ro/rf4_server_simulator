@@ -474,7 +474,10 @@ func (s *Session) conditionEnvForSession(now time.Time, p conditionParams) condi
 	} else {
 		env.Sun = isDaylightGameMinute(gameMinuteOfDayAt(now))
 	}
-	if state, err := s.Srv.DB.GetCampfireState(s.pushCtx(), s.Userid); err == nil && state != nil &&
+	pushCtx, cancelPush := s.newPushContext()
+	state, getErr := s.Srv.DB.GetCampfireState(pushCtx, s.Userid)
+	cancelPush()
+	if getErr == nil && state != nil &&
 		state.ExpiresFT > int64(proto.WindowsFiletimeNow()) {
 		// 篝火加成只对同一地点/钓点生效；玩家离开后不能继续享受。
 		env.Campfire = loc != "" && state.Loc == loc && state.Spot == spot
@@ -655,7 +658,9 @@ func hKitchenEat(ctx *Ctx) ([]byte, bool) {
 	if !p.Enabled {
 		return []byte{0x00}, true
 	}
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	// 官服口径：免费餐每游戏日一次（一天=游戏时间，见 Further Notes [决策]）；
 	// 冷却中回官服结果码 16，客户端弹 kOperationResult_FoodAidAvailableOnceADay 文案。
 	gameDay := gameDayNumberAt(time.Now())

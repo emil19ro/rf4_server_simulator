@@ -21,7 +21,8 @@ func hChangeName(ctx *Ctx) ([]byte, bool) {
 	if name == "" {
 		return nil, false // 交给兜底链
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	if _, err := srv.DB.SQL.ExecContext(cctx,
 		`UPDATE profile SET name=?, updated_ts=? WHERE uid=?`,
 		name, float64(time.Now().Unix()), ctx.Sess.Userid); err != nil {
@@ -40,7 +41,9 @@ func hChangeRegion(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	if region, has := argFirstStrOrInt(ctx.Tree); has {
-		if _, err := srv.DB.SQL.ExecContext(ctx.Sess.pushCtx(),
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if _, err := srv.DB.SQL.ExecContext(pushCtx,
 			`UPDATE profile SET region=?, updated_ts=? WHERE uid=?`,
 			region, float64(time.Now().Unix()), ctx.Sess.Userid); err != nil {
 			ctx.Log.Warn("3/21 换区落库失败", "err", err)
@@ -82,7 +85,8 @@ func hVerifyEmail(ctx *Ctx) ([]byte, bool) {
 			email = t
 		}
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	if email != "" {
 		if _, err := srv.DB.SQL.ExecContext(cctx,
 			`UPDATE profile SET email=?, updated_ts=? WHERE uid=?`,
@@ -98,8 +102,12 @@ func hVerifyEmail(ctx *Ctx) ([]byte, bool) {
 
 // replyProfile307 构造并返回数据库中的完整档案 307，供 3/20、3/21、3/23 共用。
 func replyProfile307(ctx *Ctx) ([]byte, bool) {
-	tree, err := ctx.Sess.Srv.BuildProfile307W(ctx.Sess.pushCtx(), ctx.Sess.Userid,
-		ctx.Sess.Srv.profileClockBase(ctx.Sess.pushCtx(), ctx.Sess.Userid))
+	profileCtx, cancelProfile := ctx.Sess.newPushContext()
+	clockCtx, cancelClock := ctx.Sess.newPushContext()
+	base := ctx.Sess.Srv.profileClockBase(clockCtx, ctx.Sess.Userid)
+	cancelClock()
+	tree, err := ctx.Sess.Srv.BuildProfile307W(profileCtx, ctx.Sess.Userid, base)
+	cancelProfile()
 	if err != nil {
 		ctx.Log.Warn("307 构造失败", "err", err)
 		return nil, false

@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"log/slog"
 	"strconv"
 	"sync"
@@ -25,6 +26,9 @@ type Ctx struct {
 
 	// afterResponse 在响应帧真正写出后按顺序执行，用于“先回包、再推送”的协议顺序。
 	afterResponse []func()
+
+	// 跨越应答的操作由 dispatch 收尾，即使回执失败、回调未执行也要释放。
+	cancelAfterResponse context.CancelFunc
 }
 
 // Key 命令键 "main/sub"。

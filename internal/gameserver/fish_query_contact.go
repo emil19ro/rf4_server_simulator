@@ -295,14 +295,17 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 	if !ctx.ExpectResponse {
 		return nil, true
 	}
-	queryCtx, cancel := context.WithTimeout(ctx.Sess.pushCtx(), fishQueryBudget)
-	defer cancel()
+	parent, cancelPush := ctx.Sess.newPushContext()
+	queryCtx, cancelQuery := context.WithTimeout(parent, fishQueryBudget)
 	text = strings.TrimSpace(text)
 	reply := fishQueryHelp
 	if len([]rune(text)) <= 100 {
 		reply = s.fishQueryReply(queryCtx, ctx.Sess, text)
 	}
-	c := ctx.Sess.pushCtx()
+	cancelQuery()
+	cancelPush()
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	tx, err := beginEconomyTx(c, s.DB)
 	if err != nil {
 		ctx.ReplyFailure("System.IO.IOException", "查询回复保存失败")
@@ -317,6 +320,10 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 		ctx.ReplyFailure("System.IO.IOException", "查询回复保存失败")
 		return nil, true
 	}
-	ctx.AfterResponse(func() { s.notifyMail(ctx.Sess.pushCtx(), ctx.Sess.Userid, id) })
+	ctx.AfterResponse(func() {
+		mailCtx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
+		s.notifyMail(mailCtx, ctx.Sess.Userid, id)
+	})
 	return []byte{0}, true
 }

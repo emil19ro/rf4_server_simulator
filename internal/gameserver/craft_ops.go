@@ -689,7 +689,8 @@ func hCraft(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	r := craftRun{ctx: ctx, srv: srv, cctx: cctx}
 	if !r.resolveRequest() {
 		return srv.replyCraftResult(ctx, false, nil, nil, nil)
@@ -1590,7 +1591,8 @@ func hCraftMine2(ctx *Ctx) ([]byte, bool) {
 	if len(guids) == 0 {
 		return nil, false // 没有 GUID 时交给兜底链
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	tx, err := beginEconomyTx(cctx, srv.DB)
 	if err != nil {
 		ctx.Log.Warn("9/3 开启事务失败", "err", err)
@@ -1757,7 +1759,8 @@ func hCraftCost(ctx *Ctx) ([]byte, bool) {
 		qty = 1
 	}
 	silver := int64(0)
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	if recipe := srv.resolveRecipe(cctx, req.Recipe); recipe != nil && vendRecipeReports(recipe.RecipeID) {
 		if def, derr := srv.DB.GetItemDefByItemID(cctx, recipe.OutputID); derr == nil && def != nil {
 			qty = craftTimesFor(craftBatchSpecFor(def, true), req.Qty)
@@ -1819,7 +1822,8 @@ func hCraftAddTemplate(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 
 	tmpl, ok := craftTemplateFromRequest(ctx.Tree)
 	if !ok {
@@ -1890,7 +1894,9 @@ func hCraftDeleteTemplate(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("9/7 请求形状不认识或缺少模板 GUID，按失败关闭不执行删除")
 		return []byte{0x00}, true
 	}
-	deleted, err := srv.DB.DeleteCraftTemplate(ctx.Sess.pushCtx(), ctx.Sess.Userid, guid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	deleted, err := srv.DB.DeleteCraftTemplate(pushCtx, ctx.Sess.Userid, guid)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Error("9/7 模板删除失败", "err", err, "guid", guid)
 	}

@@ -101,7 +101,8 @@ func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
 	houseKey := ""
 	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
 		var err error
-		cctx := ctx.Sess.pushCtx()
+		cctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		decks, err = s.playerTradingDecks(cctx, uid)
 		if err != nil {
 			ctx.ReplyFailure("System.IO.IOException", s.chatText(msgCardAlbumReadFailed))
@@ -116,7 +117,9 @@ func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
 		career := s.careerStatCards(cctx, uid)
 		clock322 = buildStats322W(s.profileClockBase(cctx, uid), cafeOrders,
 			career.brokenRods, career.brokenReels, career.competitions, career.wins)
-		if st, err := s.buildStats321(ctx.Sess.pushCtx(), uid); err != nil {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if st, err := s.buildStats321(pushCtx, uid); err != nil {
 			ctx.Log.Warn("24/18 鱼统计构造失败，按空统计下发", "uid", uid, "err", err)
 		} else {
 			stats321 = st

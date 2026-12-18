@@ -2048,13 +2048,19 @@ func hRodPut(ctx *Ctx) ([]byte, bool) {
 	st.mu.Unlock()
 	// 旧竿的延迟通知不能清掉新竿的加成。未知 GUID 也不能用请求路由的兜底竿。
 	guids := deepGUIDs(ctx.Tree)
-	if gear != "" && (len(guids) == 0 || strings.EqualFold(guids[0], gear)) &&
-		srv.currentSkillGear(ctx.Sess.pushCtx(), uid) == gear {
-		effects, _ := srv.effectiveFishingSkills(ctx.Sess.pushCtx(), uid, gear)
-		srv.saveSkillHand(uid, "")
-		// 17/8 无响应，直接清除客户端技能树中上一支竿的临时加成。
-		if len(effects.GearMastery) > 0 || len(effects.GearNodes) > 0 {
-			ctx.Sess.Push2_4SkillTree("放竿")
+	if gear != "" && (len(guids) == 0 || strings.EqualFold(guids[0], gear)) {
+		pushCtx, cancel := ctx.Sess.newPushContext()
+		current := srv.currentSkillGear(pushCtx, uid)
+		cancel()
+		if current == gear {
+			effectsCtx, cancelEffects := ctx.Sess.newPushContext()
+			effects, _ := srv.effectiveFishingSkills(effectsCtx, uid, gear)
+			cancelEffects()
+			srv.saveSkillHand(uid, "")
+			// 17/8 无响应，直接清除客户端技能树中上一支竿的临时加成。
+			if len(effects.GearMastery) > 0 || len(effects.GearNodes) > 0 {
+				ctx.Sess.Push2_4SkillTree("放竿")
+			}
 		}
 	}
 	fish := ""
@@ -2087,8 +2093,13 @@ func hHanditemPrepare(ctx *Ctx) ([]byte, bool) {
 	rigType := st.RigType
 	st.mu.Unlock()
 	if rigType == 0 && cur != "" {
-		if row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), cur); err == nil && row != nil {
-			rigType = srv.rigTypeOfItem(ctx.Sess.pushCtx(), row)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row, getErr := srv.DB.GetItemByGUID(pushCtx, cur)
+		cancelPush()
+		if getErr == nil && row != nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			rigType = srv.rigTypeOfItem(pushCtx, row)
+			cancelPush()
 			st.mu.Lock()
 			st.RigType = rigType
 			st.mu.Unlock()
@@ -2115,8 +2126,13 @@ func hHanditemSetDist(ctx *Ctx) ([]byte, bool) {
 	rigType := st.RigType
 	st.mu.Unlock()
 	if rigType == 0 && gear != "" {
-		if row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), gear); err == nil && row != nil {
-			rigType = srv.rigTypeOfItem(ctx.Sess.pushCtx(), row)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row, getErr := srv.DB.GetItemByGUID(pushCtx, gear)
+		cancelPush()
+		if getErr == nil && row != nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			rigType = srv.rigTypeOfItem(pushCtx, row)
+			cancelPush()
 			st.mu.Lock()
 			st.RigType = rigType
 			st.mu.Unlock()
@@ -2139,9 +2155,13 @@ func castReady158(ctx *Ctx, gear string, depthCM int64, rigType int64) []byte {
 	}
 	hookGUID := ""
 	if gear != "" {
-		hookGUID = ctx.Sess.Srv.mountedHookGuid(ctx.Sess.pushCtx(), gear)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		hookGUID = ctx.Sess.Srv.mountedHookGuid(pushCtx, gear)
+		cancelPush()
 	}
-	profile := ctx.Sess.Srv.castDistanceForRig(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear, rigType)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	profile := ctx.Sess.Srv.castDistanceForRig(pushCtx, ctx.Sess.Userid, gear, rigType)
+	cancelPush()
 	obj := wiregen.MustMakeObj("lfnjkiffphn", map[int]*proto.Value{
 		0: proto.Guid(guidOrZero(gear)),
 		1: proto.U32(proto.F32Bits(float32(profile.DistanceM))),
@@ -2208,7 +2228,8 @@ func guidOrZero(h string) string {
 // prepareCastRodLocked 在同一把竿锁内保留旧档钓深、校正钓组，再取最终的鱼层输入。
 // 17/12 也持此锁写 f5。尖梢更新的 4/22 必须由调用方在解锁后推送。
 func (s *Server) prepareCastRodLocked(ctx *Ctx, st *FishState, gear string) (row *store.Item, tipRepaired bool, err error) {
-	dbCtx := ctx.Sess.pushCtx()
+	dbCtx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	row, err = s.DB.GetItemByGUID(dbCtx, gear)
 	if err != nil || row == nil || row.Durability <= 0 {
 		return row, false, err
@@ -2285,10 +2306,14 @@ func hRodTake(ctx *Ctx) ([]byte, bool) {
 		}
 		return nil, false
 	}
-	row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), gear)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	row, err := srv.DB.GetItemByGUID(pushCtx, gear)
+	cancelPush()
 	category, categoryKnown := int64(0), false
 	if row != nil {
-		category, categoryKnown = srv.itemCategoryOf(ctx.Sess.pushCtx(), row)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		category, categoryKnown = srv.itemCategoryOf(pushCtx, row)
+		cancelPush()
 	}
 	if err != nil || row == nil || row.UID != ctx.Sess.Userid || row.Durability <= 0 || !categoryKnown || category != gearCatRod {
 		st.mu.Lock()
@@ -2302,7 +2327,10 @@ func hRodTake(ctx *Ctx) ([]byte, bool) {
 	}
 	// 水域装备限制：当前地图禁用的竿不可取（客户端库存格已灰置时
 	// 正常走不到这里，兜底直发消息的情况）。
-	if reason := srv.placeRodViolation(ctx.Sess.pushCtx(), ctx.Sess.Userid, gear); reason != "" {
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	reason := srv.placeRodViolation(pushCtx, ctx.Sess.Userid, gear)
+	cancelPush()
+	if reason != "" {
 		st.mu.Lock()
 		st.GearGuid = ""
 		st.mu.Unlock()
@@ -2329,7 +2357,11 @@ func hRodTake(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	ctx.AfterResponse(func() { ctx.Sess.Push2_4SkillTree("取竿") })
-	ctx.Log.Info("取竿", "rod", shortGUID(gear), "hook", shortGUID(srv.mountedHookGuid(ctx.Sess.pushCtx(), gear)))
+	rodLabel := shortGUID(gear)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	hook := srv.mountedHookGuid(pushCtx, gear)
+	cancelPush()
+	ctx.Log.Info("取竿", "rod", rodLabel, "hook", shortGUID(hook))
 	return body, true
 }
 
@@ -2355,7 +2387,8 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
 	} else if len(ints) > 1 {
 		extra = int64(ints[1])
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	// 注意：官服允许装配限制渔轮（>6000 型在铜壶可装但不可抛），
 	// 这里不做水域装备校验；拦截统一放在 14/2 抛竿入口。
 	res := srv.rigSetComponent(cctx, ctx.Sess.Userid, parentGUID, 0, itemGUID, extra,
@@ -2414,7 +2447,8 @@ func hRodRemoveComp(ctx *Ctx) ([]byte, bool) {
 		extra = int64(ints[2])
 	}
 	parentGUID := guids[0]
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	// 级联拆下的支线子件必须和引线一起进同一个 800 快照，
 	// 否则客户端只在竿树上看到它们消失，背包却不刷新。
 	results, err := srv.detachRig(cctx, ctx.Sess.Userid, parentGUID, rigDetachRequest{slot: slot, guid: itemGUID, extra: extra})
@@ -2460,7 +2494,8 @@ func hRigRemoveAll(ctx *Ctx) ([]byte, bool) {
 		return emptyArgsBody(), true
 	}
 	parentGUID := guids[0]
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	results, err := srv.detachRig(cctx, ctx.Sess.Userid, parentGUID, rigDetachRequest{all: true})
 	if err != nil {
 		ctx.Log.Warn("拆卸失败", "parent", shortGUID(parentGUID), "err", err)
@@ -2487,7 +2522,8 @@ func hRigRemoveAll(ctx *Ctx) ([]byte, bool) {
 // 并落库，保证 4/22 的树严格新于 f1，重建不再依赖竞态。
 func (s *Server) pushRodModelRefresh(ctx *Ctx, rodGUID string) {
 	ctx.AfterResponse(func() {
-		pctx := ctx.Sess.pushCtx()
+		pctx, cancel := ctx.Sess.newPushContext()
+		defer cancel()
 		// 延迟刷新不能把并发换装之前的 f5 写回。
 		if err := s.bumpRodVersion(pctx, ctx.Sess.Userid, rodGUID); err != nil {
 			s.log.Warn("装配已提交，竿版本刷新失败", "rod", shortGUID(rodGUID), "err", err)
@@ -2515,7 +2551,8 @@ func hRigSetType(ctx *Ctx) ([]byte, bool) {
 			rigType = v
 		}
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	released, ok, err := srv.setPlayerRigType(cctx, ctx.Sess.Userid, rodGUID, rigType)
 	if err != nil {
 		ctx.Log.Warn("换型失败", "rod", shortGUID(rodGUID), "err", err)
@@ -2545,7 +2582,8 @@ func hRigBaitMount(ctx *Ctx) ([]byte, bool) {
 	if len(guids) < 1 {
 		return emptyArgsBody(), true
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	if len(ints) > 1 {
 		rodGUID := guids[0]
 		if srv.ownedRodRow(cctx, ctx.Sess.Userid, rodGUID) == nil {
@@ -2587,7 +2625,8 @@ func hLureSetComp(ctx *Ctx) ([]byte, bool) {
 		extra = int64(ints[len(ints)-1])
 	}
 	ctx.Log.Info("15/1 拟饵换钩请求", "lure", shortGUID(guids[0]), "hook", shortGUID(guids[1]), "ints", ints)
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	res := srv.rigSetComponent(cctx, ctx.Sess.Userid, guids[0], 0, guids[1], extra,
 		rigSetOpts{ParentType: familyLure, EnforceCategory: true, SplitStack: true})
 	if res.Err != nil {
@@ -2639,7 +2678,8 @@ func hReelSetComp(ctx *Ctx) ([]byte, bool) {
 	if len(guids) < 2 {
 		return emptyArgsBody(), true
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	res := srv.rigSetComponent(cctx, ctx.Sess.Userid, guids[0], 0, guids[1], 0,
 		rigSetOpts{ParentType: familyReel, EnforceCategory: true, SplitStack: true})
 	if res.Err != nil {
@@ -2693,7 +2733,8 @@ func hRigRemoveCompFamily(ctx *Ctx, refreshRodModel bool) ([]byte, bool) {
 	if len(ints) > 2 {
 		extra = int64(ints[2])
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	results, err := srv.detachRig(cctx, ctx.Sess.Userid, guids[0], rigDetachRequest{slot: slot, guid: itemGUID, extra: extra})
 	if err != nil {
 		ctx.Log.Warn("拆卸失败", "parent", shortGUID(guids[0]), "err", err)
@@ -2793,7 +2834,8 @@ func hHanditemSetComp(ctx *Ctx) ([]byte, bool) {
 		return srv.rigFullSnapshotBody(ctx), true
 	}
 	parentGUID, itemGUID := guids[0], guids[1]
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	res := srv.rigSetComponent(cctx, ctx.Sess.Userid, parentGUID, 0, itemGUID, 0,
 		rigSetOpts{ParentType: familyHanditem, EnforceCategory: true,
 			SplitStack: false, HanditemFullStack: true})
@@ -2839,8 +2881,12 @@ func (s *Server) pushHanditemInventory(ctx *Ctx, res *rigSetResult, sourceGUID s
 	upd := res.UpdatedTrees
 	rem := res.RemovedGUIDs
 	if sourceGUID != "" {
-		if src, err := s.DB.GetItemByGUID(ctx.Sess.pushCtx(), sourceGUID); err == nil && src != nil {
-			if t, terr := s.itemTree(ctx.Sess.pushCtx(), src); terr == nil {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if src, err := s.DB.GetItemByGUID(pushCtx, sourceGUID); err == nil && src != nil {
+			pushCtx, cancelPush := ctx.Sess.newPushContext()
+			defer cancelPush()
+			if t, terr := s.itemTree(pushCtx, src); terr == nil {
 				upd = append(append([]*proto.Value{}, upd...), t)
 			}
 		}
@@ -2887,7 +2933,8 @@ func hHanditemRemoveAll(ctx *Ctx) ([]byte, bool) {
 }
 
 func (s *Server) detachHanditem(ctx *Ctx, parent string, req rigDetachRequest) ([]byte, bool) {
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	results, err := s.detachRig(cctx, ctx.Sess.Userid, parent, req)
 	if err != nil {
 		ctx.Log.Warn("拆卸失败", "parent", shortGUID(parent), "err", err)
@@ -2903,7 +2950,9 @@ func (s *Server) detachHanditem(ctx *Ctx, parent string, req rigDetachRequest) (
 
 // rigFullSnapshotBody 返回全量快照；编码失败时返回空 args。
 func (s *Server) rigFullSnapshotBody(ctx *Ctx) []byte {
-	snap := s.buildRigSnapshotFull(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	snap := s.buildRigSnapshotFull(pushCtx, ctx.Sess.Userid)
+	cancelPush()
 	body, err := proto.EncodeValue(snap, ctx.Sess.Table())
 	if err != nil {
 		return emptyArgsBody()

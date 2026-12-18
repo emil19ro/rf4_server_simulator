@@ -117,7 +117,8 @@ func hCampfireStart(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	now := time.Now()
 	nowFT := int64(proto.WindowsFiletimeNow())
 	st := srv.stateFor(ctx.Sess.Userid)

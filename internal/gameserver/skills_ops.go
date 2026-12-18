@@ -306,7 +306,9 @@ func (s *Server) useSkillBook(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	var err error
 	tx, err = beginEconomyTx(cctx, s.DB)
 	if err != nil {
@@ -634,7 +636,9 @@ func hSkillLearn(ctx *Ctx) ([]byte, bool) {
 		return nil, false // cat_id / node_id 缺失 → PASS
 	}
 	catID, nodeID := int64(ints[0]), int64(ints[1])
-	ok, reason := srv.skillLearn(ctx.Sess.pushCtx(), ctx.Sess.Userid, catID, nodeID)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	ok, reason := srv.skillLearn(pushCtx, ctx.Sess.Userid, catID, nodeID)
+	cancelPush()
 	if ok {
 		ctx.Log.Info("5/2 学习 OK", "cat", catID, "node", nodeID)
 	} else {
@@ -657,7 +661,9 @@ func hSkillReset(ctx *Ctx) ([]byte, bool) {
 			node := int64(ints[1])
 			nodeID = &node
 		}
-		if err := srv.resetSkillNodes(ctx.Sess.pushCtx(), ctx.Sess.Userid, catID, nodeID); err != nil {
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		defer cancelPush()
+		if err := srv.resetSkillNodes(pushCtx, ctx.Sess.Userid, catID, nodeID); err != nil {
 			ctx.Log.Warn("5/3 重置写库失败", "cat", catID, "node", nodeID, "err", err)
 		} else {
 			ctx.Log.Info("5/3 重置完成", "cat", catID, "node", nodeID)
@@ -672,7 +678,9 @@ func hSkillResetAll(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	if err := srv.resetSkillNodes(ctx.Sess.pushCtx(), ctx.Sess.Userid, 0, nil); err != nil {
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := srv.resetSkillNodes(pushCtx, ctx.Sess.Userid, 0, nil); err != nil {
 		ctx.Log.Warn("5/4 全部重置写库失败", "err", err)
 	} else {
 		ctx.Log.Info("5/4 已重置全部技能")
@@ -682,7 +690,9 @@ func hSkillResetAll(ctx *Ctx) ([]byte, bool) {
 
 // replySkillTree 构造并编码 311 全量技能树；f0 是当前自然可用技能点。
 func (s *Server) replySkillTree(ctx *Ctx) ([]byte, bool) {
-	tree, err := s.BuildSkillTree311(ctx.Sess.pushCtx(), ctx.Sess.Userid, ^uint64(0))
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	tree, err := s.BuildSkillTree311(pushCtx, ctx.Sess.Userid, ^uint64(0))
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("5/x 技能树构造失败", "err", err)
 		return nil, false // 树构造失败，交给兜底链

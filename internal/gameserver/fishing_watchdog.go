@@ -96,11 +96,17 @@ func (s *Server) recoverStalledBites(now time.Time) {
 		gear := st.GearGuid
 		st.mu.Unlock()
 
-		if reelGUID := s.rigBrokenReelGUID(sess.pushCtx(), ref.uid, gear); reelGUID != "" {
+		pushCtx, cancelPush := sess.newPushContext()
+		reelGUID := s.rigBrokenReelGUID(pushCtx, ref.uid, gear)
+		cancelPush()
+		if reelGUID != "" {
 			s.logWatchdogSkip(st, ref.uid, gear, "渔线轮已损坏("+shortGUID(reelGUID)+")")
 			continue
 		}
-		if !s.canFishWithBait(sess.pushCtx(), ref.uid, gear) {
+		pushCtx, cancelPush = sess.newPushContext()
+		canFish := s.canFishWithBait(pushCtx, ref.uid, gear)
+		cancelPush()
+		if !canFish {
 			s.logWatchdogSkip(st, ref.uid, gear, "钩上无饵")
 			continue // 钩上无饵：咬钩到点本来就会按空竿处理，不补排
 		}
@@ -131,7 +137,10 @@ func (s *Server) rescueRejectedBiteSchedule(sess *Session, st *FishState) bool {
 	if !stalled {
 		return false
 	}
-	if reelGUID := s.rigBrokenReelGUID(sess.pushCtx(), sess.Userid, gear); reelGUID != "" {
+	pushCtx, cancelPush := sess.newPushContext()
+	reelGUID := s.rigBrokenReelGUID(pushCtx, sess.Userid, gear)
+	cancelPush()
+	if reelGUID != "" {
 		if s.log != nil {
 			s.log.Warn("嘬饵否决后自愈 arm 跳过：渔线轮已损坏", "rod", shortGUID(gear),
 				"reel", shortGUID(reelGUID))
@@ -140,7 +149,10 @@ func (s *Server) rescueRejectedBiteSchedule(sess *Session, st *FishState) bool {
 	}
 	// 钩上已无饵（典型：嘬饵否决把最后一份饵扣光）：排上去的 timer 到点只会走
 	// 空竿分支，等于每次自愈都给这根竿添一次无意义空转，且留下「补排被拒」的噪声。
-	if !s.canFishWithBait(sess.pushCtx(), sess.Userid, gear) {
+	pushCtx, cancelPush = sess.newPushContext()
+	canFish := s.canFishWithBait(pushCtx, sess.Userid, gear)
+	cancelPush()
+	if !canFish {
 		if s.log != nil {
 			s.log.Warn("嘬饵否决后自愈 arm 跳过：钩上无饵", "rod", shortGUID(gear))
 		}

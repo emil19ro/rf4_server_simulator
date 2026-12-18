@@ -388,7 +388,8 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	s.settleFightReelWearState(dbCtx, st, uid, "14/4")
 	cancelDB()
 
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	castProf := s.castDistanceForRig(cctx, uid, gearGUID, rigType)
 	hasFish := pending != nil && hooked
 

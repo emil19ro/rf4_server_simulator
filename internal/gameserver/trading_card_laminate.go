@@ -134,7 +134,9 @@ func hTradingCardLaminate(ctx *Ctx) ([]byte, bool) {
 		return nil, true
 	}
 	s := ctx.Sess.Srv
-	c, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	deckGUID := ctx.Tree.ArgItem(0).GuidHex()
 	if deckGUID == "" || deckGUID == zeroGUID {
 		ctx.ReplyFailure("System.ArgumentException", "卡册塑封参数无效")

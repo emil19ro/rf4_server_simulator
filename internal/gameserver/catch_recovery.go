@@ -53,7 +53,10 @@ func (s *Server) recoverCompletedCatch(uid int64, notify *Session) error {
 				notify.pushWaterwayTrophies([]*store.Item{trophy})
 			}
 			if notify != nil {
-				notify.Push(4, 22, proto.Args(proto.S("61"), s.keepnetItemTree(notify.pushCtx(), entry, entry.KeepLevel)))
+				pushCtx, cancelPush := notify.newPushContext()
+				tree := s.keepnetItemTree(pushCtx, entry, entry.KeepLevel)
+				cancelPush()
+				notify.Push(4, 22, proto.Args(proto.S("61"), tree))
 			}
 		}
 	}

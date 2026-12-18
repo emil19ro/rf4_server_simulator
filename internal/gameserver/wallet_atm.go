@@ -34,7 +34,9 @@ func (s *Server) tryBuyWalletAtm(ctx *Ctx, storeID, itemID string, goldCol bool)
 	if !isATM {
 		return nil, false
 	}
-	def, err := s.DB.GetItemDefByItemID(ctx.Sess.pushCtx(), itemID)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	def, err := s.DB.GetItemDefByItemID(pushCtx, itemID)
+	cancelPush()
 	if err != nil || def == nil || def.Category != atmWalletCategory {
 		return nil, false
 	}
@@ -46,7 +48,9 @@ func (s *Server) tryBuyWalletAtm(ctx *Ctx, storeID, itemID string, goldCol bool)
 		ctx.ReplyFailure("System.InvalidOperationException", message)
 		return nil, true
 	}
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	ints := treeInts(ctx.Tree)
 	var offer uint64
 	if len(ints) > 0 {

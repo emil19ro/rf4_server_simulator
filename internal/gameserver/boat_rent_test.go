@@ -97,6 +97,20 @@ func TestBackpackRentalTickets(t *testing.T) {
 	other := add(boatTicketTypeID+1, 1, rent(25))
 	expired := add(boatTicketTypeID, 1, rent(25))
 
+	// 整批船票共用一次查询预算，回调全部完成后立即释放。
+	var batch context.Context
+	var visited int
+	sess.forEachBackpackTicket(1, func(c context.Context, _ rentalTicket) {
+		if c.Err() != nil || (batch != nil && c != batch) {
+			t.Fatal("同一批船票必须共享有效的上下文")
+		}
+		batch = c
+		visited++
+	})
+	if visited != 2 || batch.Err() != context.Canceled {
+		t.Fatalf("船票遍历结束后应取消上下文，实际访问 %d 张", visited)
+	}
+
 	checkBag := func(want ...*store.Item) {
 		t.Helper()
 		got, err := db.ListItemsByContainer(ctx, sess.Userid, "backpack")

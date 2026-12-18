@@ -30,7 +30,9 @@ func (s *Server) useGiftBox(ctx *Ctx) ([]byte, bool) {
 		return nil, false
 	}
 	guid := strings.ToLower(arg.Hex)
-	cctx, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	// 分类用只读查询：不是礼盒就不拦（无副作用，落回通用分支）。
 	row, err := s.DB.GetItemByGUID(cctx, guid)
 	if err != nil || row == nil || row.UID != uid {

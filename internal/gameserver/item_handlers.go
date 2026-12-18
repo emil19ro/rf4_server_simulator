@@ -64,7 +64,8 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 			"guids", len(guids))
 		return srv.rigSnapshot800(ctx), true
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	changed := 0
 	resync := 0
 	pushGuids := make([]string, 0, len(guids))
@@ -277,7 +278,8 @@ func hItemSetSlot(ctx *Ctx) ([]byte, bool) {
 		return nil, true // GUID 为空时直接忽略
 	}
 	guid := guids[0]
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	row, err := srv.DB.GetItemByGUID(cctx, guid)
 	if err != nil || row == nil || row.UID != ctx.Sess.Userid {
 		ctx.Log.Info("4/10 物品不存在，忽略", "guid", shortGUID(guid))

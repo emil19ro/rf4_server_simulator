@@ -31,7 +31,9 @@ func hTradingCardSell(ctx *Ctx) ([]byte, bool) {
 		clientQuote = ctx.Tree.ArgItem(1).U64Val()
 	}
 	s := ctx.Sess.Srv
-	c, uid := ctx.Sess.pushCtx(), ctx.Sess.Userid
+	c, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	uid := ctx.Sess.Userid
 	key, sha := requestReceiptKey(ctx)
 	receiptKey := fmt.Sprintf("card-sell:%d:%s:%d:%d:%d", uid, key.TokenHash, key.Main, key.Sub, key.CallID)
 	tx, err := beginEconomyTx(c, s.DB)

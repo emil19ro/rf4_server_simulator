@@ -261,7 +261,8 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 // 损伤日志、主线长度扣减的口径与 17/9 完全一致，不另写一套。
 func (s *Server) biteOffLeader(ctx *Ctx, st *FishState, fish *RolledFish, leaderGUID string, leaderCat int64, leaderKg float64) {
 	uid := ctx.Sess.Userid
-	pushCtx := ctx.Sess.pushCtx()
+	pushCtx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	rodGUID := st.GearGuid
 
 	var outcome *gearBreakOutcome

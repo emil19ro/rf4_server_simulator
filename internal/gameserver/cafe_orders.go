@@ -165,7 +165,8 @@ func hCafeLots(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	scene, level := srv.cafeScene(cctx, ctx.Sess.Userid, ctx.Tree)
 	out := proto.Args(proto.S("110"))
 	if scene != "" {
@@ -211,7 +212,8 @@ func hCafeSubmit(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	scene, _ := srv.cafeScene(cctx, ctx.Sess.Userid, ctx.Tree)
 	if scene == "" || ctx.Tree == nil || ctx.Tree.ArgItem(1) == nil || ctx.Tree.ArgItem(2) == nil || ctx.Tree.ArgItem(2).Kind != proto.KindGuidArr {
 		return encodeMarketSellOfferResult(ctx, 0, 1)

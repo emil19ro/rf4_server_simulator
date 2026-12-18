@@ -86,7 +86,8 @@ func hCheckTicket(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	guids := deepGUIDs(ctx.Tree)
 	ints := treeIntsDeep(ctx.Tree)
 
@@ -211,7 +212,8 @@ func (s *Server) markPlayerBoarded(ctx *Ctx, tree *proto.Value) {
 
 // pickStationTicket 按站点在背包里挑一张未租用的船票（不写租用状态）。
 func (s *Server) pickStationTicket(ctx *Ctx, station uint64) *proto.Value {
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	guids, err := s.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"backpack"})
 	if err != nil {
 		ctx.Log.Warn("3/7 按站点选票：读背包失败", "err", err)
@@ -337,7 +339,9 @@ func (s *Server) startTicketRent(ctx *Ctx, row *store.Item, def *store.ItemDef) 
 	if jerr != nil {
 		return false
 	}
-	if uerr := db.UpdateItemFields(ctx.Sess.pushCtx(), row.GUID, fj, row.Qty, row.Durability,
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if uerr := db.UpdateItemFields(pushCtx, row.GUID, fj, row.Qty, row.Durability,
 		row.Workmanship, row.RigGUID); uerr != nil {
 		ctx.Log.Warn("3/7 租用状态落库失败", "guid", shortGUID(row.GUID), "err", uerr)
 		return false
@@ -362,7 +366,8 @@ func isZeroGUID(g string) bool {
 // startTicketRent 写入租用状态时会把到期时间对齐到租期结束，因此这一个
 // 条件就同时覆盖了"已租用"和"未过期"。
 func (s *Server) activeRentalTicket(ctx *Ctx, station uint64) *proto.Value {
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	guids, err := s.DB.ItemGUIDsByContainers(cctx, ctx.Sess.Userid, []string{"backpack"})
 	if err != nil {
 		return nil
@@ -444,7 +449,9 @@ func (s *Server) repairActiveTicketAnchor(ctx *Ctx, row *store.Item, fields []pr
 	if err != nil {
 		return fields
 	}
-	if err := s.DB.UpdateItemFields(ctx.Sess.pushCtx(), row.GUID, fj, row.Qty, row.Durability,
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	defer cancelPush()
+	if err := s.DB.UpdateItemFields(pushCtx, row.GUID, fj, row.Qty, row.Durability,
 		row.Workmanship, row.RigGUID); err != nil {
 		ctx.Log.Warn("3/7 修复船票世界时钟锚点失败", "guid", shortGUID(row.GUID), "err", err)
 		return fields
@@ -481,7 +488,8 @@ func (s *Session) forEachBackpackTicket(usage uint64, fn func(context.Context, r
 	if s.Srv == nil || s.Srv.DB == nil {
 		return
 	}
-	cctx := s.pushCtx()
+	cctx, cancel := s.newPushContext()
+	defer cancel()
 	guids, err := s.Srv.DB.ItemGUIDsByContainers(cctx, s.Userid, []string{"backpack"})
 	if err != nil {
 		return

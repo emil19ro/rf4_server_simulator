@@ -323,7 +323,8 @@ func (s *Server) buildTravelBodyAt(sess *Session, key string, nowUnix int64) ([]
 		return nil, fmt.Errorf("dob 解码: %w", err)
 	}
 	// 护网快照 800：args(61)[护网鱼...] + null + null
-	ctx := sess.pushCtx()
+	ctx, cancel := sess.newPushContext()
+	defer cancel()
 	list, err := s.DB.KeepnetList(ctx, sess.Userid)
 	if err != nil {
 		list = nil

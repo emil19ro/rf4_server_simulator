@@ -25,11 +25,15 @@ func (s *Server) maybePushDrinkReport(sess *Session, now time.Time) bool {
 	if s == nil || sess == nil || s.DB == nil || sess.Userid <= 0 || sess.Closed() {
 		return false
 	}
-	on, err := readKVFlag(sess.pushCtx(), s.DB.SQL, drinkReportKey(sess.Userid))
+	pushCtx, cancelPush := sess.newPushContext()
+	on, err := readKVFlag(pushCtx, s.DB.SQL, drinkReportKey(sess.Userid))
+	cancelPush()
 	if err != nil || !on {
 		return false
 	}
-	statuses, err := s.DB.DrinkBonusStatuses(sess.pushCtx(), sess.Userid)
+	pushCtx, cancelPush = sess.newPushContext()
+	statuses, err := s.DB.DrinkBonusStatuses(pushCtx, sess.Userid)
+	cancelPush()
 	if err != nil {
 		return false
 	}

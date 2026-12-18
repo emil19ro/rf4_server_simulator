@@ -17,7 +17,9 @@ func pushKeepalive(sess *Session) {
 	ft := uint64(proto.WindowsFiletimeNow())
 	now := time.Now()
 	env := sess.conditionEnvForSession(now, sess.Srv.conditionParams())
-	obj := sess.Srv.buildPose308Env(sess.pushCtx(), sess.Userid, env)
+	pushCtx, cancelPush := sess.newPushContext()
+	obj := sess.Srv.buildPose308Env(pushCtx, sess.Userid, env)
+	cancelPush()
 	obj.Fields[7].Num = ptrU64(ft)
 	sess.Push(2, 2, proto.Args524(obj))
 }

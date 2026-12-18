@@ -72,7 +72,8 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 		}
 	}
 	// 同一次读取确定投掷工具和装填引用，配方仍绑定实际消耗的子实例。
-	dbctx := ctx.Sess.pushCtx()
+	dbctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	var hand *store.Item
 	if dist > 0 && handGUID != "" && handGUID != zeroGUID {
 		if row, err := srv.DB.GetItemByGUID(dbctx, handGUID); err == nil && row != nil && row.UID == ctx.Sess.Userid {
@@ -109,8 +110,10 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 				// 现场一眼能分清楚，调参不用再猜。
 				ctx.Log.Info("手持工具窝料落点", "src", gbSrc, "x", gbX, "z", gbZ,
 					"has_pos", gbHas, "dist", dist)
-				srv.depositGroundbaitUse(ctx.Sess.pushCtx(), uid, gbLoc, gbX, gbZ, gbHas, gbSpot,
+				pushCtx, cancelPush := ctx.Sess.newPushContext()
+				srv.depositGroundbaitUse(pushCtx, uid, gbLoc, gbX, gbZ, gbHas, gbSpot,
 					got.use, "catapult", handitemThrowTxn(handGUID, ctx.Sess.ID, ctx.CallID))
+				cancelPush()
 			}
 		}
 	}
@@ -121,7 +124,9 @@ func hDynamicHanditemThrow(ctx *Ctx) ([]byte, bool) {
 	withLanding := srv.tunableF("handitem_throw_pose_pos", 0) != 0
 	var pose *proto.Value
 	if withPose {
-		pose = srv.buildPose308(ctx.Sess.pushCtx(), ctx.Sess.Userid)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		pose = srv.buildPose308(pushCtx, ctx.Sess.Userid)
+		cancelPush()
 		if withLanding && land.OK {
 			pose = throwLandingPose308(land)
 		}
@@ -366,7 +371,9 @@ func hDynamicRodBreak(ctx *Ctx) ([]byte, bool) {
 
 	if srv.DB != nil && rodGUID != zeroGUID && ctx.DecodeOK {
 		lineOutM := rodBreakLineOutM(ctx.Body)
-		outcome, err := srv.breakLineOrRodWithLineOut(ctx.Sess.pushCtx(), ctx.Sess.Userid, rodGUID, brokenGUID, lineOutM)
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		outcome, err := srv.breakLineOrRodWithLineOut(pushCtx, ctx.Sess.Userid, rodGUID, brokenGUID, lineOutM)
+		cancelPush()
 		if err == nil {
 			if outcome.OverloadProtected {
 				ctx.ReplyFailure("System.OperationCanceledException", srv.chatText(msgGearBreakCanceled))
@@ -573,7 +580,9 @@ func hRodCutLine(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("17/10 剪线被拒：当前没有放线", "rod", shortGUID(rodGUID))
 		return snapshot()
 	}
-	outcome, err := srv.cutLineTx(ctx.Sess.pushCtx(), ctx.Sess.Userid, rodGUID, cutM)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	outcome, err := srv.cutLineTx(pushCtx, ctx.Sess.Userid, rodGUID, cutM)
+	cancelPush()
 	if err != nil {
 		ctx.Log.Warn("17/10 剪线失败", "rod", shortGUID(rodGUID), "cut_m", cutM, "err", err)
 		return snapshot()
@@ -595,8 +604,12 @@ func hRodCutLine(ctx *Ctx) ([]byte, bool) {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 		srv.notifyFishEscape(ctx.Sess, pending, "剪线跑鱼")
 	}
-	ctx.Log.Info("17/10 剪线", "rod", shortGUID(rodGUID), "cut_m", cutM,
-		"line_loss_m", outcome.LineLossM, "line_left", srv.rodLineLengthLeft(ctx.Sess.pushCtx(), rodGUID),
+	rod := shortGUID(rodGUID)
+	pushCtx, cancelPush = ctx.Sess.newPushContext()
+	left := srv.rodLineLengthLeft(pushCtx, rodGUID)
+	cancelPush()
+	ctx.Log.Info("17/10 剪线", "rod", rod, "cut_m", cutM,
+		"line_loss_m", outcome.LineLossM, "line_left", left,
 		"removed", len(outcome.RemovedGUIDs))
 	removed := append([]string(nil), outcome.RemovedGUIDs...)
 	stackRefresh := append([]string(nil), outcome.StackRefreshGUIDs...)
@@ -652,10 +665,15 @@ func hDynamicRewardEntry(ctx *Ctx) ([]byte, bool) {
 	}
 	visibility, hasVisibility := firstBoolValue(ctx.Tree)
 	if srv := ctx.Sess.Srv; srv != nil && srv.DB != nil && guid != "" && guid != zeroGUID {
-		if row, err := srv.DB.GetItemByGUID(ctx.Sess.pushCtx(), guid); err == nil && row != nil && row.UID == ctx.Sess.Userid &&
+		pushCtx, cancelPush := ctx.Sess.newPushContext()
+		row, getErr := srv.DB.GetItemByGUID(pushCtx, guid)
+		cancelPush()
+		if getErr == nil && row != nil && row.UID == ctx.Sess.Userid &&
 			row.WireClass == "enikeammfen" && row.TypeID == 2015 {
 			if hasVisibility {
-				if err := setRewardVisibility(ctx.Sess.pushCtx(), srv.DB, row, visibility); err != nil {
+				pushCtx, cancelPush := ctx.Sess.newPushContext()
+				defer cancelPush()
+				if err := setRewardVisibility(pushCtx, srv.DB, row, visibility); err != nil {
 					ctx.Log.Error("3/40 奖赏可见性写库失败", "guid", shortGUID(guid), "err", err)
 					return nil, false
 				}
@@ -704,7 +722,8 @@ func hDynamicEquippedItems(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	cctx := ctx.Sess.pushCtx()
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	rows, err := srv.DB.ListItemsByContainer(cctx, ctx.Sess.Userid, "rig")
 	if err != nil {
 		return nil, false
@@ -729,7 +748,9 @@ func hDynamicEquippedItems(ctx *Ctx) ([]byte, bool) {
 func hDynamicSonar(ctx *Ctx) ([]byte, bool) {
 	key := argFirstStr(ctx.Tree)
 	c := sonarRollContext(ctx.Sess.Srv, ctx.Sess, key, time.Now())
-	obj, err := ctx.Sess.Srv.sonarResponse(ctx.Sess.pushCtx(), key, c)
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	obj, err := ctx.Sess.Srv.sonarResponse(pushCtx, key, c)
+	cancelPush()
 	if err != nil {
 		return nil, false
 	}
@@ -764,7 +785,8 @@ func sonarRollContext(srv *Server, sess *Session, key string, now time.Time) fis
 		gearGUID := st.GearGuid
 		st.mu.Unlock()
 		if gearGUID != "" && srv.DB != nil {
-			cctx := sess.pushCtx()
+			cctx, cancel := sess.newPushContext()
+			defer cancel()
 			c.baits = srv.currentBaits(cctx, gearGUID)
 			c.hook = srv.loadGearSpecForRig(cctx, srv.rigGearIDs(cctx, sess.Userid, gearGUID), gearGUID)
 		}
@@ -1075,7 +1097,8 @@ func hHandThrowGroundbait(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	pushCtx := ctx.Sess.pushCtx()
+	pushCtx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
 	guid := handThrowItemGUID(ctx.Tree)
 	if guid == "" {
 		return nil, false
@@ -1140,7 +1163,9 @@ func (s *Server) depositHandThrownGroundbait(ctx *Ctx, itemID, guid string, mate
 		return
 	}
 	ctx.Log.Info("手抛窝料落点", "src", gbSrc, "x", gbX, "z", gbZ, "has_pos", gbHas, "dist", dist)
-	s.depositGroundbaitUse(ctx.Sess.pushCtx(), uid, gbLoc, gbX, gbZ, gbHas, gbSpot,
+	pushCtx, cancelPush := ctx.Sess.newPushContext()
+	s.depositGroundbaitUse(pushCtx, uid, gbLoc, gbX, gbZ, gbHas, gbSpot,
 		groundbaitUse{ItemID: itemID, Units: portions, GUID: guid, Materials: materials},
 		"hand", fmt.Sprintf("hand:%s:%d:%d", itemID, ctx.Sess.ID, ctx.CallID))
+	cancelPush()
 }
