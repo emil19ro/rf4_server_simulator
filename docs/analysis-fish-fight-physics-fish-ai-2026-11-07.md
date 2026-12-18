@@ -202,6 +202,6 @@ fcalbphgmjk = true（脱钩）。gfgapohfogm.bachphcpjff 里该标志 → 原因
 1. `ndmfaiddmhj.kejedhafmmj()/cmiggaknepg()/afbdfgplfii()/nnpkmkiclhg()` 方法体在反编译中丢失（仅 Fish.cs:1073-1107 调用点），期望速度与 param1 的精确换算未确认。
 2. BodyMotor.cs:349 的 `obj54` 变量被反编译器吞掉，按上下文推断 = real14（期望速度）。
 3. `affmmoiodac` 三个 0..1 度量 `pjonppibhbl / mfgmldbfaad / pipffmcoolh` 与 `gjhiologibj.hmedeknmdgc / pcilaefoclj / oblfcknojkn / jlkphadoecp / meaopokeiod` 的精确定义（距离/深度/张力的具体归一化）未确认；文中语义均为多点用法反推（如 400 组权重条件、kejihbadeej 用法、lkdpgdhoclm 用法）。
-4. `bhnjkmgknoe`（104）内置默认行转角列两值同为 −1.0（恒硬左转），是否有意未确认（服务端曲线行会覆盖）。
+4. `bhnjkmgknoe`（104）内置默认行转角列两值同为 −1.0（负向俯仰），是否有意未确认（服务端曲线行会覆盖）。
 5. `jlofffeogbi`（302/306 深度相关乘子）精确定义未确认（从两处相反的用法推断为"接近水面程度"类度量）。
 6. 309 后段 `AddForce` 的完整弹道参数（`mfconjhnjmp/njimlmganam` 30..85°）只确认数值范围，物理含义（跃出角）未确认。
