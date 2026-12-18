@@ -54,19 +54,19 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      - name: Resolve latest OFCL stable package
-        id: ofcl
+      - name: Resolve latest RF4HUB stable package
+        id: rf4hub
         env:
-          OFCL_RELEASE_TOKEN: ${{ secrets.OFCL_RELEASE_TOKEN }}
-        run: bash .github/scripts/fetch-ofcl-release.sh stable "$RUNNER_TEMP/ofcl-stable.zip"
+          RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
+        run: bash .github/scripts/fetch-rf4hub-release.sh stable "$RUNNER_TEMP/rf4hub-stable.zip"
 
       - name: Build release package
         id: package
         env:
-          OFCL_PACKAGE: ${{ steps.ofcl.outputs.package_path }}
-          OFCL_RELEASE_TAG: ${{ steps.ofcl.outputs.release_tag }}
-          OFCL_ASSET_NAME: ${{ steps.ofcl.outputs.asset_name }}
-          OFCL_SHA256: ${{ steps.ofcl.outputs.sha256 }}
+          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
+          RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
+          RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
+          RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
         run: bash .github/scripts/build-release.sh "${{ github.event.release.tag_name || github.ref_name }}" "$GITHUB_SHA"
 
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。

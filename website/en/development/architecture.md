@@ -5,7 +5,7 @@ description: Gateway, game server, storage, and admin relationships
 
 # Architecture
 
-The standard runtime uses the OFCL launcher to supervise `seed`, `gameserver`, `gateway`, and `admin`. The game client logs in over HTTPS and connects to the gateway over realtime TCP.
+The standard runtime uses the RF4 Hub launcher to supervise `seed`, `gameserver`, `gateway`, and `admin`. The game client logs in over HTTPS and connects to the gateway over realtime TCP.
 
 ## Component relationships
 
@@ -27,7 +27,7 @@ SQLite player database
    +
 Read-only static database
 
-OFCL launcher :9500
+RF4 Hub launcher :9500
    │ Process supervision / logs / health
    └─ Admin proxy /admin/
 ```
@@ -38,7 +38,7 @@ OFCL launcher :9500
 - **gameserver** owns gameplay rules, economic transactions, persistence, and response contracts.
 - **store** owns database access, migrations, static-library isolation, and transactions.
 - **admin** owns the management API and embedded interface.
-- **OFCL** owns the client entry point, process supervision, LAN connection, and diagnostics.
+- **RF4 Hub** owns the client entry point, process supervision, LAN connection, and diagnostics.
 
 ## Reliability rules
 

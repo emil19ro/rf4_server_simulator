@@ -6,13 +6,13 @@
 
 只想本地游玩时，无需安装 Go 或自行编译：
 
-1. 下载[正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)中的 Windows x64 ZIP 并完整解压，不要选择 `Source code`。若需体验最新合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择 Preview；预览版的功能和风险以该版发布说明为准。
-2. 阅读包内 `QuickStart.txt`。发布包提供本地开发证书 `certs/server.crt`，将公钥证书安装到本机「受信任的根证书颁发机构」。它只用于本地测试，不要分享私钥。
-3. 以管理员权限编辑 Windows 的 `%SystemRoot%\System32\drivers\etc\hosts`，将 `api.rf4game.ru` 和 `api.rf4game.com` 指向 `127.0.0.1`；也可在 launcher 控制中心切换 hosts 指向，写入时同样需要管理员权限。客户端在其他电脑运行时，应改为网关的可信局域网地址，详见[客户端接入](#客户端接入)。
-4. 双击 `Start-Server.cmd` 或运行 `bin\launcher.exe`，等待自动初始化与健康检查完成。打开 `http://127.0.0.1:9500/`，在「运行控制」中保存 `rf4_x64.exe` 的绝对路径，再点击「启动游戏」。
-5. 在同一控制中心进入管理后台。Windows 发布包默认管理员为 `admin` / `admin123`，应在配置中修改；自行从模板部署时以 `admin.username` 和 `admin.password` 为准。
+1. 下载[正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)中的 Windows x64 ZIP 并保留原始文件，不要选择 `Source code`。若需体验最新合入的功能，可在[全部发布](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases)中选择 Preview；预览版的功能和风险以该版发布说明为准。玩家建议同时使用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，由 Hub 管理服务包、登录和环境。
+2. 阅读包内 `快速开始.txt`，或直接在 RF4 Hub 打开「新手与联机指引」。Hub 是玩家唯一推荐入口，无需手动运行内部程序。
+3. 在 RF4 Hub 导入游戏和服务包，点击「启动游戏」。Hub 会等待自动初始化与健康检查完成，再打开登录窗口。管理后台可从「服务状态」进入。服务端、日志、证书、Hosts、账号和局域网连接都由 Hub 串联。
+4. 本地游玩使用 `127.0.0.1:443`。账号优先用管理后台「玩家账号」里建的那个；账号库未命中时，`gateway.login_account` / `login_password`（模板默认 `player` / `player123`）作为旧部署兼容账号仍可登录，**开放到局域网前必须改掉**。局域网联机填写服主提供的地址。首次未自动找到客户端时按提示选择 `rf4_x64.exe`。不要把 `certs/server.key` 发给其他人。
+5. 从控制中心进入管理后台。Windows 发布包默认管理员为 `admin` / `admin123`；自行从模板部署时以 `admin.username` 和 `admin.password` 为准。修改默认账号、密码或端口后，需要重启服务端。
 
-普通玩家使用 `加入服务器.cmd` 时不需要手工安装证书或编辑 hosts。若你改用控制中心直接启动游戏，或需要排查安全软件拦截、自定义端口/域名等问题，仍可按[客户端接入](#客户端接入)手动配置；手动添加的 hosts 条目需要手动恢复，不要删除其他程序维护的行。
+普通玩家使用 RF4 Hub 登录窗口 时不需要手工安装证书或编辑 hosts。若你改用控制中心直接启动游戏，或需要排查安全软件拦截、自定义端口/域名等问题，仍可按[客户端接入](#客户端接入)手动配置；手动添加的 hosts 条目需要手动恢复，不要删除其他程序维护的行。
 
 launcher 的托盘用绿、黄、红分别表示全部运行、部分运行、全部停止，可打开控制中心、进入管理后台、启停服务或退出。控制中心还提供单进程启停与重启、实时日志和构建版本信息；服务崩溃后会按指数退避自动重启。日志同时落盘到仓库根 `logs/`（`gameserver.log`、`gateway.log`、`launcher.log`），面板显示的是内存环形日志，进程退出后只有落盘文件还在。落盘日志按大小轮转，单份 8 MiB、保留 3 份。
 
@@ -27,7 +27,7 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 | `gateway` | 443/TCP | HTTPS 登录端点。 |
 | `gateway` | 9341/TCP | 游戏客户端实时连接。 |
 | `gameserver` | 9401/TCP | 网关到游戏服务器的内部隧道。仅绑定到可信网络接口。 |
-| `launcher`（OFCL） | 9500/TCP | 随 rf4ss 发布包嵌入的本地控制中心，同时代理管理后台 `/admin/`。 |
+| `launcher`（RF4 Hub） | 9500/TCP | 随 rf4ss 发布包嵌入的本地控制中心，同时代理管理后台 `/admin/`。 |
 | `gateway` | 9501/TCP | 健康检查、就绪检查、指标和性能分析。 |
 | `gameserver` | 9502/TCP | 健康检查、就绪检查、指标和性能分析。 |
 
@@ -36,7 +36,7 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 ## 前置条件
 
 - 从源码构建时，需要 Go 1.27.3 或更高版本。
-- 完整 Windows 发布包会自动嵌入 OFCL 的 `launcher.exe`、`RF4 开源版启动器.exe` 和 `join-config-key.exe`；服务端命令可在 Go 支持的其他平台上构建。
+- 完整 Windows 发布包会自动嵌入 RF4 Hub 的 `launcher.exe`、`join.exe` 和 `join-config-key.exe`；服务端命令可在 Go 支持的其他平台上构建。
 - 具备绑定 443 端口的权限。
 - 配置的端口没有被其他进程占用。
 
@@ -47,29 +47,29 @@ powershell -ExecutionPolicy Bypass -File .\build.ps1
 Copy-Item config.example.yaml config.yaml
 ```
 
-也可使用 `make build`。源码构建只生成 rf4ss 服务端二进制，产物默认位于 `bin/`。正式版/预览版工作流会额外下载最新 OFCL 包并嵌入客户端程序；本地如果要从源码组装完整包，请使用 GitHub Actions 产物或自行取得 [OFCL](https://github.com/OpenFisherCommunity/OFCL) 的最新标准包。依赖为纯 Go 实现，SQLite 驱动使用 `modernc.org/sqlite`，无需 CGO。开发验证命令见[贡献指南](../CONTRIBUTING.md)；协议语料回环可运行 `make corpus`，本地没有语料文件时会自动跳过。
+也可使用 `make build`。源码构建只生成 rf4ss 服务端二进制，产物默认位于 `bin/`。正式版/预览版工作流会额外下载最新 RF4 Hub 包并嵌入客户端程序；本地如果要从源码组装完整包，请使用 GitHub Actions 产物或自行取得 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) 的最新标准包。依赖为纯 Go 实现，SQLite 驱动使用 `modernc.org/sqlite`，无需 CGO。开发验证命令见[贡献指南](../CONTRIBUTING.md)；协议语料回环可运行 `make corpus`，本地没有语料文件时会自动跳过。
 
 ### 从两份源码组装可运行目录
 
-只 clone 本仓库时没有 `launcher.exe`/`RF4 开源版启动器.exe`（它们在 OFCL 仓库），只 clone OFCL 时没有服务端，两者都无法单独跑起来。把 OFCL 检出放在本仓库同级目录后运行：
+只 clone 本仓库时没有 `launcher.exe`/`join.exe`（它们在 RF4 Hub 仓库），只 clone RF4 Hub 时没有服务端，两者都无法单独跑起来。把 RF4 Hub 检出放在本仓库同级目录后运行：
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run-local.ps1
+pwsh -NoProfile -File .\tools\run-local.ps1
 ```
 
-脚本走的是发布工作流同一条装配路径（`package-server.ps1 -OFCLZip` → `stage_ofcl_package.py`），产出 `dist\ofcl-local\`：服务端四个程序和 OFCL 的 `launcher.exe`/`RF4 开源版启动器.exe` 都在 `bin\`，`certs\join-config.key` 与 `bin\join.json` 已按本机登录端口生成并配对，`config.yaml` 由模板派生并替换了三个占位密钥，`seed` 已跑过一次。之后双击 `dist\ofcl-local\bin\launcher.exe`，需要联机客户端时运行同目录的 `RF4 开源版启动器.exe`。
+脚本走的是发布工作流同一条装配路径（`package-server.ps1 -RF4HubZip` → `stage_rf4hub_compatibility.py`），产出 `dist\rf4hub-local\`：服务端四个程序和 RF4 Hub 的 `launcher.exe`/`join.exe` 都在 `bin\`，`certs\join-config.key` 与 `bin\join.json` 已按本机登录端口生成并配对，`config.yaml` 由模板派生并替换了三个占位密钥，`seed` 已跑过一次。之后双击 `dist\rf4hub-local\bin\launcher.exe`，需要联机客户端时运行同目录的 `join.exe`。
 
 常用参数：
 
-- `-OFCLRepo <目录>`：OFCL 检出不在同级目录时指定。
+- `-RF4HubRepo <目录>`：RF4 Hub 检出不在同级目录时指定。
 - `-OutDir <目录>`：换输出目录，必须位于本仓库 `dist\` 之下（脚本会先清空它，见下方说明）。
 - `-PortOffset 2000`：整套监听端口平移 2000（443→2443、9500→11500 …），用来和已运行实例并存；此时控制中心要用 `bin\launcher.exe -panel-addr 127.0.0.1:11500` 启动。
-- `-NoBuild`：完全不编译。复用本仓库 `bin\` 的服务端程序和已有的 `dist\OFCL-Launcher-Latest.zip`，因此不要求 Go 工具链，也不会重新打包 OFCL；缺任一项会直接报错，而不是退回旧产物。
+- `-NoBuild`：完全不编译。复用本仓库 `bin\` 的服务端程序和已有的 `dist\RF4Hub-Compatibility-Latest.zip`，因此不要求 Go 工具链，也不会重新打包 RF4 Hub；缺任一项会直接报错，而不是退回旧产物。
 - `-Run`：装完直接拉起控制中心。
 
-需要 Python 3（`tools/stage_ofcl_package.py`）生成并配对 `certs\join-config.key` 与 `bin\join.json`；不需要 OpenSSL，本机没有 `openssl` 时会用内置实现生成 Ed25519 密钥。装配出的 `build-manifest.json` 里 `build_mode` 为 `reuse-bin` 时，说明服务端程序来自 `bin\`（`reused_bin` 记录来源目录），不是本次源码编译的产物。
+需要 Python 3（`tools/stage_rf4hub_compatibility.py`）生成并配对 `certs\join-config.key` 与 `bin\join.json`；不需要 OpenSSL，本机没有 `openssl` 时会用内置实现生成 Ed25519 密钥。装配出的 `build-manifest.json` 里 `build_mode` 为 `reuse-bin` 时，说明服务端程序来自 `bin\`（`reused_bin` 记录来源目录），不是本次源码编译的产物。
 
-`-OutDir` 只允许落在本仓库 `dist\` 之下：脚本装配前会递归清空输出目录，限制范围是为了避免路径误填删掉仓库、OFCL 检出或用户数据。确实要输出到别处时，直接调用 `tools\package-server.ps1` 并不要加 `-Clean`。
+`-OutDir` 只允许落在本仓库 `dist\` 之下：脚本装配前会递归清空输出目录，限制范围是为了避免路径误填删掉仓库、RF4 Hub 检出或用户数据。确实要输出到别处时，直接调用 `tools\package-server.ps1` 并不要加 `-Clean`。
 
 `join.json` 的 `config_url` 跟随 `gateway.login_addr` 的端口，`config_key` 取自 `certs/join-config.key`；两者必须配对，否则 join 会报「签名密钥标识与信任公钥不匹配」。改过端口或密钥后重新跑一次脚本即可。
 
@@ -88,14 +88,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run-local.ps1
 
 - `config.example.yaml` 是入库模板；实际使用 `config.yaml`，不得提交运行配置。
 - `sqlite.path` 指向玩家库；`sqlite.static_path` 指向运行期只读的静态目录。
-- `launcher.game_path` 保存客户端路径，`launcher.game_region` 在配置模板中默认为 `EN`（本 fork 面向英文客户端；中文客户端改为 `CN`，并同步 `gateway.region`）。
+- `launcher.game_path` 保存客户端路径，`launcher.game_region` 默认为 `CN`。
 - 环境变量如 `RF4_SQLITE_PATH`、`RF4_SQLITE_STATIC_PATH`、`RF4_LOG_LEVEL`、`RF4_GAME_CLIENT_PATH` 可覆盖对应设置，完整列表见[配置模板](../config.example.yaml)。
 
 YAML 文件中的管理员用户名和密码会在启动时应用。账户不存在时会创建账户；已有账户的密码不同时会重置为配置中的密码。
 
 ### 按账号记住游戏语言
 
-网关和 OFCL 登录器都支持此功能时，玩家在「加入服务器」窗口选择语言，再点击启动游戏。第一次升级后请在菜单里明确选一次。以后在同一服务器使用同一账号，即使更换电脑或使用缓存登录，也会恢复该账号的游戏地区。更换语言同样在菜单选择后启动游戏。登录器界面仍沿用本机设置。
+网关和 RF4 Hub 登录器都支持此功能时，玩家在「加入服务器」窗口选择语言，再点击启动游戏。第一次升级后请在菜单里明确选一次。以后在同一服务器使用同一账号，即使更换电脑或使用缓存登录，也会恢复该账号的游戏地区。更换语言同样在菜单选择后启动游戏。登录器界面仍沿用本机设置。
 
 登录器在启动前同步玩家的选择。手动指定的地区参数优先于语言选项。共用电脑时不要给所有人设置同一条语言或地区覆盖参数。没有账号偏好时，游戏登录按客户端上报的有效地区、语言对应的地区、续登时的上次地区、`gateway.region` 依次回退。旧登录器不上传账号偏好。
 
@@ -113,17 +113,17 @@ bin\seed.exe -config config.yaml
 
 ## 启动
 
-### 启动器（由 OFCL 提供）
+### 启动器（由 RF4 Hub 提供）
 
 ```text
 bin\launcher.exe
 ```
 
-`launcher.exe` 由 OFCL 构建并随 rf4ss 发布包嵌入。首次使用时，launcher 会运行 `seed.exe` 初始化数据库，启动 `gameserver`、`gateway` 和 `admin.exe`，执行健康检查，并重启已退出的进程。统一入口为 `http://127.0.0.1:9500`，管理后台通过 `/admin/` 代理。
+`launcher.exe` 由 RF4 Hub 构建并随 rf4ss 发布包嵌入。首次使用时，launcher 会运行 `seed.exe` 初始化数据库，启动 `gameserver`、`gateway` 和 `admin.exe`，执行健康检查，并重启已退出的进程。统一入口为 `http://127.0.0.1:9500`，管理后台通过 `/admin/` 代理。
 
 ### 从控制中心启动游戏
 
-这是备用入口。第一次使用、还没有可信登录会话时，请优先使用 `加入服务器.cmd`（`bin\RF4 开源版启动器.exe`），由登录器准备证书、hosts 和 `Session.dat`。
+这是备用入口。第一次使用、还没有可信登录会话时，请优先使用 RF4 Hub 的登录窗口，由登录器准备证书、hosts 和 `Session.dat`。
 
 需要直接启动已有客户端时，在统一控制中心的“运行控制”页填写 `rf4_x64.exe` 的绝对路径并保存。路径会写入当前 `config.yaml` 的：
 
@@ -141,13 +141,9 @@ D:\Games\RF4EN\Game\rf4_x64.exe -region CN
 
 只接受本机同源页面调用，路径必须是存在的绝对路径，且文件名为 `rf4_x64.exe`。
 
-### 登录器（由 OFCL 提供）
+### 登录与联机
 
-```text
-bin\RF4 开源版启动器.exe
-```
-
-`RF4 开源版启动器.exe` 是 Windows 完整包的标准游戏入口。它使用随包的 `bin/join.json` 连接本机网关，校验签名配置和证书，准备 hosts 与登录会话，然后启动游戏。局域网或远程联机时，在同一界面切换到对应模式并填写服务器地址。首次运行如出现 UAC，请允许其完成证书、hosts 或会话写入。
+单机由 Hub 绑定本机地址并校验配置。房主选纯净环境，点击「局域网联机 → 开启局域网服务」，在管理后台建号并复制局域网邀请。客人打开 Hub 的「新手与联机指引 → 加入朋友」并粘贴邀请。端口为 TCP 443 和 9341。登录窗口处理证书、hosts 与会话，遇到问题请打开「连接诊断」。
 
 ### 手动启动
 
@@ -271,9 +267,9 @@ db.close()'
 
 然后完成以下工作：
 1. 阅读 README.md、config.yaml 和 docs/deploy.md，说明你将执行的操作。
-2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、admin.exe 和 seed.exe；完整发布包还应包含 OFCL 的 launcher.exe、RF4 开源版启动器.exe、join-config-key.exe 与 join.json。
+2. 构建项目，确认 bin 下生成 gateway.exe、gameserver.exe、admin.exe 和 seed.exe；完整发布包还应包含 RF4 Hub 的 launcher.exe、join.exe、join-config-key.exe 与 join.json。
 3. 检查 config.yaml 中 gateway.tunnel.psk 与 game.tunnel.psk 一致，sqlite.static_path 指向 server_data/static.sqlite3。
 4. 启动 bin\launcher.exe，检查 http://127.0.0.1:9500、http://127.0.0.1:9500/#admin 以及各服务健康检查。
-5. 完整 Windows 包优先运行 bin\RF4 开源版启动器.exe 完成证书、hosts、登录会话和游戏启动；只有该路径失败或我明确要求手动配置时，才备份 hosts、生成并信任证书。
+5. 使用 RF4 Hub 的登录窗口 完成证书、hosts、登录会话和游戏启动；只有该路径失败或我明确要求手动配置时，才备份 hosts、生成并信任证书。
 6. 只做构建和运行配置修复，不改变业务逻辑。每一步告诉我执行内容、结果和失败原因；需要管理员权限时先停下让我确认。
 ```

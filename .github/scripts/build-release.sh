@@ -13,9 +13,9 @@ if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "usage: $0 <vX.Y.Z tag> <40-character-commit-sha>" >&2
   exit 2
 fi
-OFCL_PACKAGE="${OFCL_PACKAGE:-${3:-}}"
-if [[ -z "${OFCL_PACKAGE}" || ! -f "${OFCL_PACKAGE}" ]]; then
-  echo "OFCL_PACKAGE is required (argument 3 or environment)" >&2
+RF4HUB_PACKAGE="${RF4HUB_PACKAGE:-${3:-}}"
+if [[ -z "${RF4HUB_PACKAGE}" || ! -f "${RF4HUB_PACKAGE}" ]]; then
+  echo "RF4HUB_PACKAGE is required (argument 3 or environment)" >&2
   exit 2
 fi
 
@@ -89,7 +89,7 @@ sed \
   config.example.yaml > "${STAGE}/config.yaml"
 
 python3 tools/stage_preview.py "${STAGE}"
-bash .github/scripts/stage-ofcl-package.sh "${OFCL_PACKAGE}" "${STAGE}"
+bash .github/scripts/stage-rf4hub-compatibility.sh "${RF4HUB_PACKAGE}" "${STAGE}"
 
 # 制品内自带的 version.json：结构与仓库根完全一致（schema/stable/preview），
 # 只把本次构建写进 stable 通道，根文件里另一个通道原样带过去。
@@ -119,65 +119,37 @@ with open(dst, "w", encoding="utf-8") as f:
     f.write("\n")
 PY
 
-cat > "${STAGE}/QuickStart.txt" <<EOF
-rf4_server_simulator ${VERSION} - Quick start
-
-Commit: ${COMMIT_SHA}
-Supported client version: 4.0.25034
-
-1. Install the certificate
-   Double-click certs\server.crt and choose "Install Certificate".
-   Store location: "Current User" or "Local Machine".
-   Place it in "Trusted Root Certification Authorities".
-   This certificate is for local testing only - never use it for a public server.
-
-2. Edit hosts
-   Edit as administrator:
-   C:\Windows\System32\drivers\etc\hosts
-   Add:
-   127.0.0.1 api.rf4game.ru
-   127.0.0.1 api.rf4game.com
-
-3. Start
-   Double-click "Start-Server.cmd", or run bin\launcher.exe.
-   Control center: http://127.0.0.1:9500 (run control + admin console)
-   Default admin: admin / admin123
-
-4. Notes
-   - The first start creates the data folder and imports the static data.
-   - Do not upload or share config.yaml, certs or data.
-EOF
-
-printf '@echo off\r\ncd /d "%%~dp0"\r\nstart "" "bin\\launcher.exe"\r\n' > "${STAGE}/Start-Server.cmd"
+bash .github/scripts/stage-windows-quickstart.sh "${STAGE}" "${VERSION}" "${COMMIT_SHA}" stable
 
 cat > "${RELEASE_NOTES}" <<EOF
 # rf4_server_simulator ${VERSION}
 
-- Commit: ${COMMIT_SHA}
-- Short commit ID: ${SHORT_SHA}
-- Build time (UTC): ${BUILD_TS}
-- Built by: GitHub Actions
+- Commit：${COMMIT_SHA}
+- 短 Commit ID：${SHORT_SHA}
+- 构建时间（UTC）：${BUILD_TS}
+- 构建方式：GitHub Actions
 
-## Package contents
+## 包内内容
 
-- Windows x64 executables and launcher
-- config.yaml and config.example.yaml
-- server_data static assets
-- certs local development certificate
-- README, LICENSE, docs
-- QuickStart.txt, Start-Server.cmd
-- version.json (same structure as the repository root; this build writes the stable channel)
+- Windows x64 可执行程序与 launcher
+- 自动嵌入的 RF4HUB 客户端工具（launcher / join / join-config-key）
+- config.yaml 和 config.example.yaml
+- server_data 静态资产
+- certs 本地开发证书
+- README、LICENSE、docs
+- 快速开始.txt（玩家统一从 RF4 Hub 进入）
+- version.json（结构同仓库根：本次构建写进 stable 通道）
 
-## Feedback
+## 问题反馈
 
-- Community groups (QQ): 379233540, 225460820, 1128152596, 1134665746, 1135201674 (groups 1/2/3 are full)
-- GitHub Issues: https://github.com/${GITHUB_REPOSITORY:-OpenFisherCommunity/rf4_server_simulator}/issues
+- 交流群：379233540、225460820、1128152596、1134665746、1135201674（1/2/3 群已满）
+- GitHub Issues：https://github.com/${GITHUB_REPOSITORY:-OpenFisherCommunity/rf4_server_simulator}/issues
 
-## Recent commits
+## 最近提交
 
 $(git log --invert-grep --grep='^chore(release):' --format='- @%h %s')
 EOF
-cp "${RELEASE_NOTES}" "${STAGE}/Release-Notes.md"
+cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 
 if find "${STAGE}" -type f \( -name 'rf4server.db' -o -name '*.db-wal' -o -name '*.db-shm' \) | grep -q .; then
   echo "refusing to package runtime save files" >&2

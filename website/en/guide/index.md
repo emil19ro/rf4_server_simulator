@@ -19,7 +19,7 @@ This guide is for players and trusted-LAN administrators who want to run `rf4_se
 ## Before starting
 
 - Use client version **4.0.25034**.
-- The Windows bundle prepares hosts through `加入服务器.cmd`; configure them manually only for Docker, source builds, or special network setups.
+- The Windows bundle prepares hosts through RF4 Hub; configure them manually only for Docker, source builds, or special network setups.
 - Treat the generated certificate as local test material and never share the private key.
 - Replace default admin credentials and secrets before exposing the service to a LAN.
 - Back up `data/`, `config.yaml`, and `certs/` before updating.
@@ -33,7 +33,7 @@ The standard Windows bundle starts and supervises:
 3. `gateway` handles login, realtime sessions, frames, encryption, and keepalive.
 4. `admin` provides the administration API and embedded interface.
 
-The local control center defaults to `http://127.0.0.1:9500/`. After the services are ready, use `加入服务器.cmd` (`bin\RF4 开源版启动器.exe`) to sign in and launch the game; `启动服务器.cmd` only manages the server and admin interface.
+Use RF4 Hub to start the game and open the admin panel.
 
 ## Continue reading
 

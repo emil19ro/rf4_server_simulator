@@ -1,9 +1,9 @@
 ﻿# 一键启动服务端：按依赖顺序直跑 seed → gameserver → gateway → admin。
 #
-# 本脚本不依赖 OFCL launcher，默认在当前控制台窗口内启动并守护各进程
+# 本脚本不依赖 RF4HUB launcher，默认在当前控制台窗口内启动并守护各进程
 # （日志仍写入 logs/），全部就绪后自动打开默认浏览器访问管理后台。
 #
-# 本脚本是源码仓库/仅服务端开发包入口，不是玩家完整包里的“启动服务器.cmd”。
+# 此脚本仅供源码开发者使用，玩家请从 RF4 Hub 启动。
 #
 # 用法：
 #   powershell -NoProfile -ExecutionPolicy Bypass -File tools/start-server.ps1

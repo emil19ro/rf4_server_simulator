@@ -9,13 +9,12 @@ description: Windows、Docker 与源码部署
 
 ## Windows 完整包
 
-适合大多数玩家，包含服务端和对应通道的 OFCL 客户端工具。
+适合大多数玩家，包含服务端和对应通道的 RF4 Hub 客户端工具。
 
-1. 从 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) 下载 Windows ZIP。
-2. 完整解压，不要直接在压缩包内运行。
-3. 阅读包内 `快速开始.txt`；它是该版本唯一的新手操作顺序。
-4. 运行 `启动服务器.cmd` 或 `bin\launcher.exe`，打开 `http://127.0.0.1:9500/` 并等待服务就绪。
-5. 运行 `加入服务器.cmd` 或 `bin\RF4 开源版启动器.exe` 登录并启动游戏。本地默认使用 `127.0.0.1:443` 和 `player` / `player123`。
+1. 下载 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，解压桌面包并打开 RF4Hub.exe。
+2. 选择包含 rf4_x64.exe 的 4.0.25034 游戏目录，由 Hub 匹配服务，或导入原始服务 ZIP。
+3. 新建环境并点击「启动游戏」。使用玩家账号登录，管理账号只用于后台。
+4. 联机时，房主选择纯净环境，点击「局域网联机 → 开启局域网服务」，在后台建号并复制邀请。客人选择「新手与联机指引 → 加入朋友」并粘贴邀请，无需开服。
 
 ## Docker Compose
 
@@ -47,7 +46,7 @@ bin\gateway.exe -config config.yaml
 bin\admin.exe -config config.yaml
 ```
 
-源码构建和 `开发打包服务端.cmd` 只生成服务端工具，不包含 OFCL launcher/join，也不生成可供普通玩家直接使用的完整 Windows 包。需要管理后台时，另开终端运行 `bin\admin.exe`，默认地址为 `http://127.0.0.1:8080/`。完整发布包中的 launcher、join 和客户端诊断工具来自 [OFCL](https://github.com/OpenFisherCommunity/OFCL)。
+源码构建和 `开发打包服务端.cmd` 只生成服务端工具，不包含 RF4 Hub launcher/join，也不生成可供普通玩家直接使用的完整 Windows 包。需要管理后台时，另开终端运行 `bin\admin.exe`，默认地址为 `http://127.0.0.1:8080/`。完整发布包中的 launcher、join 和客户端诊断工具来自 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB)。
 
 ## 默认端口
 

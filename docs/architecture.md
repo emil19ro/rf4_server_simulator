@@ -2,7 +2,7 @@
 
 ## 组件关系
 
-标准 Windows 发布包由 OFCL 的 launcher 统一监督 seed、gameserver、gateway 和 admin，launcher 通过 `/admin/` 代理管理后台。打包工作流自动把对应通道的最新 OFCL 客户端工具嵌入服务端 zip。玩家数据使用本地 SQLite，无需另外安装数据库或消息中间件。
+标准 Windows 发布包由 RF4 Hub 的 launcher 统一监督 seed、gameserver、gateway 和 admin，launcher 通过 `/admin/` 代理管理后台。打包工作流自动把对应通道的最新 RF4 Hub 客户端工具嵌入服务端 zip。玩家数据使用本地 SQLite，无需另外安装数据库或消息中间件。
 
 ```text
 游戏客户端
@@ -23,14 +23,14 @@
           + server_data/static.sqlite3
                  （运行期只读）
                     ▲
-┌──────────── OFCL launcher :9500 ─────────┐
+┌──────────── RF4 Hub launcher :9500 ─────────┐
 │ 进程监管 / 运行控制 / 日志 / 后台反向代理 │
 └─────────────────────────────────────────┘
 ```
 
 - **gateway** 是客户端入口，维护会话加密与传输顺序，在 ACK 后向 gameserver 转发请求，并处理连接保活和重连接管。
 - **gameserver** 执行玩法逻辑、经济事务、状态持久化和响应契约校验。管理指令通过共享 SQLite 中的指令队列消费。
-- **OFCL launcher / admin** 提供本机控制中心和 Control Deck 管理后台。launcher 由 OFCL 构建并嵌入发布包；admin 使用 JWT 与内嵌 SPA。标准启动方式不单独占用 8080 端口。容器部署使用独立管理进程，其入口见 [Docker Compose 指南](../docker/README.md)和 [Docker 单容器指南](../DOCKER.md)。
+- **RF4 Hub launcher / admin** 提供本机控制中心和 Control Deck 管理后台。launcher 由 RF4 Hub 构建并嵌入发布包；admin 使用 JWT 与内嵌 SPA。标准启动方式不单独占用 8080 端口。容器部署使用独立管理进程，其入口见 [Docker Compose 指南](../docker/README.md)和 [Docker 单容器指南](../DOCKER.md)。
 
 配置、默认端口与手动启动命令统一见[部署指南](deploy.md)，静态目录与玩家数据的隔离见[静态数据隔离](static_runtime_isolation.md)。
 
@@ -77,4 +77,4 @@ internal/admin                      管理 API + 内嵌 SPA
 docs/                               部署、实现、玩法与开发资料
 ```
 
-完整发布包中的 `bin/launcher.exe`、`bin/RF4 开源版启动器.exe` 和 `bin/join-config-key.exe` 来自 OFCL Release/Preview，不在本仓库维护第二份源码。
+完整发布包中的 `bin/launcher.exe`、`bin/join.exe` 和 `bin/join-config-key.exe` 来自 RF4 Hub Release/Preview，不在本仓库维护第二份源码。

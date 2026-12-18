@@ -10,7 +10,7 @@ Server notifications and the gear assistant support Chinese, Russian, and Englis
 | `launcher.game_region` | Client `-region` and its own localized templates | `RF4_GAME_CLIENT_REGION` |
 
 These settings control server chat and the control center's launch defaults.
-With an updated OFCL login tool and gateway, choose a language in the join
+With an updated RF4 Hub login tool and gateway, choose a language in the join
 window and start the game once. The gateway remembers the game region per
 account, including on reconnect. This does not change the language of server
 notifications or install additional language resources in the client.

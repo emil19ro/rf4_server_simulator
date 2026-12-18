@@ -13,40 +13,40 @@
 发布用的**完整包**只有一条合法链路：
 
 ```text
-OFCL 仓库 Release/Preview
-        │  产出 OFCL-<version>-windows-amd64.zip
-        │  （只含客户端工具；规范见 OFCL 仓库 docs/packaging.md）
+RF4 Hub 仓库 Release/Preview
+        │  产出 RF4-Hub-<version>-win-x64.zip
+        │  （仅读取 compatibility/ 下的组件，见 RF4_HUB/compatibility/docs/packaging.md）
         ↓
 rf4ss 的 build-release.sh / build-preview.sh
-        │  通过 OFCL_RELEASE_TOKEN 下载上面的包
-        │  解压并把 bin/launcher.exe、bin/RF4 开源版启动器.exe、bin/join-config-key.exe
+        │  按对应通道（私有仓库使用 RF4HUB_COMPATIBILITY_TOKEN） 下载上面的包
+        │  解压并把 bin/launcher.exe、bin/join.exe、bin/join-config-key.exe
         │  嵌进服务端 stage
         ↓
 rf4_server_simulator-<version>-windows-amd64.zip   ← 用户下载这个
 ```
 
-**例外（不算「自己拼」）**：本地开发用 `tools/run-local.ps1` 从**同级的 OFCL 检出**
+**例外（不算「自己拼」）**：本地开发用 `tools/run-local.ps1` 从**同级的 RF4 Hub 检出**
 装配可运行目录。它走的是发布工作流同一条装配路径
-（`tools/package-server.ps1 -OFCLZip` → `tools/stage_ofcl_package.py`），
-产物在 `dist\ofcl-local\`，只用于本机开发与联调，**不作为发布物分发**
+（`tools/package-server.ps1 -RF4HubZip` → `tools/stage_rf4hub_compatibility.py`），
+产物在 `dist\rf4hub-local\`，只用于本机开发与联调，**不作为发布物分发**
 （见 [部署指南](deploy.md) 的「从两份源码组装可运行目录」与
-[打包与 OFCL 嵌入](release.md)）。发布仍然只能走上面那条流水线。
+[打包与 RF4 Hub 嵌入](release.md)）。发布仍然只能走上面那条流水线。
 
-**禁止的反向操作**：不要从 rf4ss 里反向拼 OFCL 包，不要把 OFCL 源码复制进
+**禁止的反向操作**：不要从 rf4ss 里反向拼 RF4 Hub 包，不要把 RF4 Hub 源码复制进
 rf4ss 仓库，不要手工把两个仓库的文件混在一个目录里发出去。
 
-原因：两边各有自己的 `version.json`、构建脚本和发布工作流；手工拼接会造出一个
+原因：两边各有自己的构建脚本和发布工作流；手工拼接会造出一个
 版本号、构建信息、信任配置都说不清楚的包，出问题时无法定位。
 
 两个仓库的职责边界：
 
-| 事项 | OFCL | rf4ss |
+| 事项 | RF4 Hub | rf4ss |
 | --- | --- | --- |
-| `launcher.exe` / `RF4 开源版启动器.exe` / `join-config-key.exe` | 构建 | 只嵌入 |
+| `launcher.exe` / `join.exe` / `join-config-key.exe` | 构建 | 只嵌入 |
 | 服务端程序（`seed`/`gameserver`/`gateway`/`admin`） | 不构建 | 构建 |
 | `bin/join.json` 与 `certs/join-config.key` 的生成 | 不生成 | 生成 |
 | 数据迁移保护 | 冷启动前备份 `data/`，库损坏时清理旁路、重试并回滚；调用 `seed.exe` 执行迁移 | 实现迁移与静态导入 |
-| `快速开始.txt` / `启动服务器.cmd` | 不生成 | 生成 |
+| `快速开始.txt` | 不生成 | 生成 |
 | 完整 Windows 包 | 不产出 | 产出 |
 
 ---
@@ -59,30 +59,25 @@ rf4ss 仓库，不要手工把两个仓库的文件混在一个目录里发出�
 
 ```text
 rf4_server_simulator-<version>-windows-amd64/
-├── 启动服务器.cmd              ← 服务端入口，启动 bin\launcher.exe
-├── 加入服务器.cmd              ← 玩家入口，启动 bin\RF4 开源版启动器.exe
 ├── 快速开始.txt                ← 面向用户的操作指引（含红线）
 ├── 发布说明.md                 ← 本版本的发布说明
 ├── config.yaml                 ← 发布流水线由 config.example.yaml 派生（发布必需）
 ├── config.example.yaml         ← 配置模板
 ├── version.json                ← 发布通道与版本信息
-├── ofcl-package.json           ← OFCL 包清单：release tag、包名、sha256、入口
+├── rf4hub-compatibility.json           ← RF4 Hub 包清单：release tag、包名、sha256、入口
 ├── README.md / LICENSE         ← 仓库根文档
-├── README-OFCL.md              ← OFCL 自带的 README（嵌入时改名，仅当 OFCL 包内有）
-├── LICENSE-OFCL                ← OFCL 自带的 LICENSE（嵌入时改名，仅当 OFCL 包内有）
-├── OFCL-快速开始.txt            ← OFCL 自带的快速开始（嵌入时改名，可能不存在）
-├── OFCL-发布说明.md             ← OFCL 自带的发布说明（嵌入时改名，可能不存在）
+├── LICENSE-RF4HUB                ← RF4 Hub 自带的 LICENSE（嵌入时改名，仅当 RF4 Hub 包内有）
 ├── docs/
 │   ├── ...                     ← 仓库文档副本（docs/*.md）
-│   └── OFCL-join-exe.md        ← OFCL 的 join 说明（嵌入时改名，可能不存在）
+│   └── RF4Hub-Compatibility-join-exe.md        ← RF4 Hub 的 join 说明（嵌入时改名，可能不存在）
 ├── bin/
 │   ├── seed.exe                ← 建库/迁移；launcher 自动调用（手动流程见红线 6）
 │   ├── gameserver.exe          ← 游戏逻辑
 │   ├── gateway.exe             ← 登录 + 实时连接（443 / 9341）
 │   ├── admin.exe               ← 管理后台
-│   ├── launcher.exe            ← OFCL：进程监督 + 控制中心(9500)
-│   ├── RF4 开源版启动器.exe                ← OFCL：登录并启动游戏
-│   ├── join-config-key.exe     ← OFCL：从私钥导出配置公钥
+│   ├── launcher.exe            ← RF4 Hub：进程监督 + 控制中心(9500)
+│   ├── join.exe                ← RF4 Hub：登录并启动游戏
+│   ├── join-config-key.exe     ← RF4 Hub：从私钥导出配置公钥
 │   └── join.json               ← 本机服务端可信配置（发布时生成，不要改）
 ├── certs/
 │   ├── server.crt              ← HTTPS 证书（发布流水线生成，发布必需）
@@ -97,7 +92,7 @@ rf4_server_simulator-<version>-windows-amd64/
 
 - `data/`：由 `seed`/各进程在首次启动后生成（`rf4server.db` 主库、`-wal`/`-shm`
   旁路文件）。本仓库会写 `data/backups/records/`（渔获记录备份，
-  `internal/store/record_restore.go`）；OFCL launcher 还会在冷启动迁移前写
+  `internal/store/record_restore.go`）；RF4 Hub launcher 还会在冷启动迁移前写
   `data/backups/data-<UTC时间>/` 迁移快照与 `manifest.json`，保留最近 3 份。
 - `logs/`：各进程启动后自行创建，用于排查问题。
 
@@ -114,12 +109,12 @@ rf4_server_simulator-<version>-windows-amd64/
 | --- | --- | --- | --- |
 | `config.yaml` | `build-release.sh` / `build-preview.sh` 用 `config.example.yaml` 派生并替换 3 个占位密钥 | **必须有** | **禁止**（可能已换成你的密码、端口、PSK） |
 | `certs/server.crt`、`certs/server.key` | 同上，openssl 自签名 | **必须有** | **禁止**（可能已被你重新生成） |
-| `certs/join-config.key` | `tools/stage_ofcl_package.py` | **必须有** | **禁止** |
-| `bin/join.json` | `tools/stage_ofcl_package.py`（由上面私钥推出公钥） | **必须有** | **禁止** |
+| `certs/join-config.key` | `tools/stage_rf4hub_compatibility.py` | **必须有** | **禁止** |
+| `bin/join.json` | `tools/stage_rf4hub_compatibility.py`（由上面私钥推出公钥） | **必须有** | **禁止** |
 | `data/` 及 `-wal`/`-shm`、`data/backups/` | `seed`、各进程与 launcher 数据保护 | **不能有**（脚本只拒 `rf4server.db`/`*.db-wal`/`*.db-shm`，`backups/` 需人工确认） | **禁止**（玩家存档、账号与迁移快照） |
 | `logs/` | 各进程启动后自建 | **不能有**（脚本不检查，人工确认） | **禁止**（含本机路径与报错细节） |
-| `bin/.rf4-join/` | `RF4 开源版启动器.exe` 运行时缓存 | **不能有** | **禁止** |
-| `%LOCALAPPDATA%\rf4-join\` | `RF4 开源版启动器.exe` 登录凭据（`login.bin`、证书缓存） | 不在包内 | 与本机用户绑定，不随包 |
+| `bin/.rf4-join/` | `join.exe` 运行时缓存 | **不能有** | **禁止** |
+| `%LOCALAPPDATA%\rf4-join\` | `join.exe` 登录凭据（`login.bin`、证书缓存） | 不在包内 | 与本机用户绑定，不随包 |
 
 一句话：**官方流水线产物可以整包转发；你自己启动过、改过任何配置或密钥的目录，
 只能自己留着。**
@@ -134,9 +129,9 @@ rf4_server_simulator-<version>-windows-amd64/
 
 正确做法是分发官方 Release 产物，不要分发自己跑过的目录——**这是唯一可靠的防线**。
 
-`RF4 开源版启动器.exe` 的登录令牌与证书只写本机用户缓存（主落点为
+`join.exe` 的登录令牌与证书只写本机用户缓存（主落点为
 `%LOCALAPPDATA%\rf4-join\`），凭据目录候选**不包含** `exe/.rf4-join`。启动时会
-清理旧版残留在可执行文件目录里的登录凭据，OFCL 打包脚本也会在打包前后清
+清理旧版残留在可执行文件目录里的登录凭据，RF4 Hub 打包脚本也会在打包前后清
 `.rf4-join`。这层防护降低误分发风险，但不改变下面的红线：运行过的完整目录仍然
 包含本机配置、证书或存档，不能整包转发。
 
@@ -163,7 +158,7 @@ rf4_server_simulator-<version>-windows-amd64/
 
 **后果**：`database disk image is malformed`，服务起不来。
 
-正确顺序（详见 OFCL 仓库的「跨版本升级与数据迁移」）：
+正确顺序（详见 RF4 Hub 仓库的「跨版本升级与数据迁移」）：
 
 ```text
 1. 完全退出旧版
@@ -188,7 +183,7 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 
 **后果**：客户端无法验证服务端配置签名，登录直接失败。
 
-它由 `tools/stage_ofcl_package.py` 在打包时用本机 `certs/join-config.key`
+它由 `tools/stage_rf4hub_compatibility.py` 在打包时用本机 `certs/join-config.key`
 推导出公钥生成，是**每台服务端唯一**的信任锚。
 
 ### 红线 6：走完整包 + launcher 流程时，不要手工跑 `seed.exe`
@@ -196,7 +191,7 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 **后果**：与 launcher 的监督流程抢同一次初始化，可能两个进程同时迁移、
 留下不一致状态。
 
-这条只约束**完整 Windows 包 + `启动服务器.cmd`/`launcher.exe`** 的路径：
+这条只约束**完整 Windows 包 + RF4 Hub** 的路径：
 `seed.exe` 由 launcher 在启动时自动调用（`prepareServer`），需要重新初始化就用
 控制中心的重启。
 
@@ -208,7 +203,7 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 
 **后果**：端口占用、进程互相踩、反复重启。
 
-统一从 `启动服务器.cmd` 一个入口进。
+统一从 `RF4Hub.exe` 一个入口进。
 
 ---
 
@@ -259,9 +254,9 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 | 用户怎么用、注意事项 | `快速开始.txt`（由 `.github/scripts/stage-windows-quickstart.sh` 生成） | README 里塞操作步骤 |
 | 完整包文件落点、发布红线、AI 打包约束 | 本文件 | `快速开始.txt`（太长没人看） |
 | 玩家侧红线 | `快速开始.txt` 第四节 | 本文件（编号与玩家侧不同，交叉引用请带文件与节名） |
-| 发布流水线的实现与 secret | [打包与 OFCL 嵌入](release.md) | 各处零散注释 |
-| OFCL 客户端工具自己的打包规则 | OFCL 仓库 `docs/` 下的 `packaging.md` | 本文件（会漂移） |
-| 升级顺序与故障修复 | OFCL 仓库的「跨版本升级与数据迁移」 | 各处零散注释 |
+| 发布流水线的实现与 secret | [打包与 RF4 Hub 嵌入](release.md) | 各处零散注释 |
+| RF4 Hub 客户端工具自己的打包规则 | RF4 Hub 仓库 `docs/` 下的 `packaging.md` | 本文件（会漂移） |
+| 升级顺序与故障修复 | RF4 Hub 仓库的「跨版本升级与数据迁移」 | 各处零散注释 |
 | 协议与玩法契约 | `specs/capabilities/` | 代码注释里 |
 | 为什么这么决定 | `docs/adr/` 或 `specs/changes/<slug>/spec.md` | 提交信息里 |
 
@@ -276,12 +271,12 @@ launcher 冷启动迁移前会把整份 `data/` 备份到 `data/backups/data-<UT
 [ ] 包内没有 data/（含 backups/）、没有 logs/、没有 bin/.rf4-join/
 [ ] 包内没有 rf4server.db / *.db-wal / *.db-shm（脚本会拒，但有则先查为什么）
 [ ] bin/ 下服务端程序（seed/gameserver/gateway/admin）齐全
-[ ] 包内没有 OFCL 的 launcher.exe/RF4 开源版启动器.exe/join-config-key.exe 之外多余的客户端工具
+[ ] 包内没有 RF4 Hub 的 launcher.exe/join.exe/join-config-key.exe 之外多余的客户端工具
 [ ] 快速开始.txt 存在且包含红线章节
 [ ] server_data/static.sqlite3 是本版本自带的
 [ ] version.json 的版本与 git tag / 通道一致
-[ ] ofcl-package.json 的 source_release_tag 与 OFCL 侧一致，
-    source_asset_sha256 与所用 OFCL zip 一致
+[ ] rf4hub-compatibility.json 的 source_release_tag 与 RF4 Hub 侧一致，
+    source_asset_sha256 与所用 RF4 Hub zip 一致
 [ ] README.md、LICENSE、docs/、发布说明.md 都在（stage_preview.py 与 release 脚本负责）
 ```
 

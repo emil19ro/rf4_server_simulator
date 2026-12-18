@@ -14,18 +14,18 @@ Préparez vos montages, trouvez un bon poste, capturez des poissons trophées et
 
 | Objectif | Par où commencer |
 | --- | --- |
-| Héberger une partie sous Windows | Téléchargez [l’archive stable complète](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). Elle contient le centre de contrôle et le lanceur [OFCL](https://github.com/OpenFisherCommunity/OFCL/blob/main/README.fr.md). Aucune installation de Go ni compilation nécessaire. |
-| Rejoindre un ami | Exécutez `加入服务器.cmd` en mode réseau local. Utilisez l’adresse, le port et le compte joueur fournis par l’hôte. Seul l’hôte doit lancer le serveur. |
+| Héberger une partie sous Windows | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · Ouvrez RF4Hub.exe et sélectionnez le dossier du jeu. Créez un environnement sans mods et cliquez sur Jouer. |
+| Rejoindre un ami | Dans RF4 Hub, choisissez Rejoindre un ami, collez son invitation et connectez-vous avec votre compte joueur. |
 | Séparer les parties avec et sans mods | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prépare le serveur et gère les composants, les mods et les sauvegardes dans des environnements distincts. |
 
 ### Archive Windows complète
 
-1. Dans Assets, téléchargez le fichier qui se termine par `-windows-amd64.zip` et extrayez-le en entier. Évitez les archives de code source. Consultez le fichier `快速开始.txt` livré avec votre version.
-2. Sur le PC hôte, lancez `启动服务器.cmd` et attendez la fin de l’initialisation du [centre de contrôle](http://127.0.0.1:9500/). Pour jouer aussi sur ce PC, suivez l’étape 4.
+1. Ouvrez RF4Hub.exe et sélectionnez le dossier du jeu. Créez un environnement sans mods et cliquez sur Jouer.
+2. Pour héberger une partie en réseau local, démarrez le serveur LAN, créez les comptes joueurs et copiez l’invitation.
 3. Pour la configuration locale initiale, utilisez `admin` / `admin123` dans l’archive Windows. Créez un compte par joueur dans le [panneau d’administration](http://127.0.0.1:9500/admin/). Les comptes d’administration et de jeu sont distincts. **Avant d’autoriser l’accès réseau, changez le mot de passe administrateur par défaut et modifiez ou désactivez le compte de compatibilité dans `config.yaml`.** [Gestion des comptes](docs/registration-and-accounts.md)
-4. Lancez `加入服务器.cmd`. Sur le PC hôte, indiquez `127.0.0.1:443`. Sélectionnez `rf4_x64.exe` si nécessaire et connectez-vous avec le compte joueur. OFCL vérifie le certificat et prépare le fichier hosts et la session. Windows peut demander une autorisation. Le raccourci `.cmd` fonctionne avec l’ancien `join.exe` et le nouveau `RF4 开源版启动器.exe`.
+4. Dans RF4 Hub, choisissez Rejoindre un ami, collez son invitation et connectez-vous avec votre compte joueur.
 
-**Avant toute mise à jour, arrêtez le serveur et faites une sauvegarde.** Extrayez la nouvelle version dans un dossier vide. Copiez l’ancien dossier `data/` en entier avant le premier démarrage et gardez le nouveau `server_data/`. Ne fusionnez pas deux dossiers de sauvegarde déjà utilisés et ne supprimez pas les fichiers `-wal` ou `-shm` à la main. [Sauvegardes](docs/deploy.md#数据) · [Restauration](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
+**Avant toute mise à jour, arrêtez le serveur et faites une sauvegarde.** Extrayez la nouvelle version dans un dossier vide. Copiez l’ancien dossier `data/` en entier avant le premier démarrage et gardez le nouveau `server_data/`. Ne fusionnez pas deux dossiers de sauvegarde déjà utilisés et ne supprimez pas les fichiers `-wal` ou `-shm` à la main. [Sauvegardes](docs/deploy.md#数据) · [Restauration](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
 
 ## Ce que vous pouvez jouer dès maintenant
 
@@ -50,13 +50,13 @@ Consultez les [versions d’aperçu](https://github.com/OpenFisherCommunity/rf4_
 
 - **Localisation des poissons.** [L’assistant](docs/fish-query-water.md) tient compte des zones en eau et des lieux de capture vérifiés pour affiner ses conseils. [L’éditeur d’écosystème](docs/ecology-editor.md) permet de régler les populations, les plages de profondeur, la profondeur préférée et les points de concentration.
 - **Combat et matériel.** Le comportement varie davantage selon l’espèce, du brochet qui secoue la tête à l’omble qui résiste en profondeur. L’usure du blank influe sur la casse de la canne. L’hôte peut activer la réparation instantanée à l’atelier.
-- **Comptes et administration.** Les administrateurs peuvent associer un compte à une sauvegarde existante, appliquer une exclusion temporaire et rechercher poissons et appâts en plusieurs langues. Avec une version compatible d’OFCL, le jeu retrouve la région choisie par le joueur.
+- **Comptes et administration.** Les administrateurs peuvent associer un compte à une sauvegarde existante, appliquer une exclusion temporaire et rechercher poissons et appâts en plusieurs langues. Avec une version compatible d’RF4 Hub, le jeu retrouve la région choisie par le joueur.
 
 Certaines probabilités et règles écologiques ou économiques sont des approximations locales. Les quêtes événementielles ne sont que partiellement couvertes. Les autres versions du client restent à vérifier.
 
 ## Plans d’eau et mods communautaires
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) fournit le cadre de développement de mods hors ligne, un SDK et un correctif serveur. L’archive Windows inclut le lanceur OFCL. Les plans d’eau indépendants nécessitent en plus la prise en charge d’**OFCM 0.9.0** côté client et côté serveur. Pour une compilation manuelle, utilisez la [révision du serveur indiquée](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) fournit le cadre de développement de mods hors ligne, un SDK et un correctif serveur. L’archive Windows inclut le lanceur RF4 Hub. Les plans d’eau indépendants nécessitent en plus la prise en charge d’**OFCM 0.9.0** côté client et côté serveur. Pour une compilation manuelle, utilisez la [révision du serveur indiquée](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) vérifie les dépendances et les conflits avant l’installation des [mods communautaires](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). L’hôte peut [choisir les zones de pêche et les magasins](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md) qui accueilleront les nouvelles espèces et le matériel. Utilisez uniquement des mods de confiance dans un environnement de simulation hors ligne.
 
@@ -70,7 +70,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 La console d'administration Docker est disponible à l'adresse `http://127.0.0.1:8080/`. Le client doit être configuré et démarré séparément. Voir le [guide Docker Compose](docker/README.md) pour les plateformes prises en charge, les sauvegardes et l'accès du client. Une [option mono-conteneur](DOCKER.md) est également disponible.
 
-Les scripts `start-server.cmd` et `package-server.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils OFCL launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
+Les scripts `start-server.cmd` et `package-server.cmd` à la racine du dépôt sont réservés aux développeurs. Ils nécessitent Go **1.27.3+**, n'intègrent pas les outils RF4 Hub launcher/join et ne remplacent pas l'archive Windows complète produite par Release/Preview. Pour compiler, configurer et démarrer manuellement, lisez le [guide de déploiement](docs/deploy.md).
 
 ## Communauté
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Embed an OFCL client package into an rf4ss release stage."""
+"""Embed an RF4HUB client package into an rf4ss release stage."""
 
 from pathlib import Path, PurePosixPath
 import base64
@@ -12,14 +12,9 @@ import sys
 import zipfile
 
 
-JOIN_EXE = "RF4 开源版启动器.exe"
-OFCL_FILES = ("launcher.exe", JOIN_EXE, "join-config-key.exe")
-OPTIONAL_DOCS = {
-    "README.md": "README-OFCL.md",
-    "LICENSE": "LICENSE-OFCL",
-    "快速开始.txt": "OFCL-快速开始.txt",
-    "发布说明.md": "OFCL-发布说明.md",
-}
+JOIN_EXE = "join.exe"
+RF4HUB_FILES = ("launcher.exe", JOIN_EXE, "join-config-key.exe")
+OPTIONAL_DOCS = {"LICENSE": "LICENSE-RF4HUB"}
 
 
 def _member_for(zf, name):
@@ -30,11 +25,8 @@ def _member_for(zf, name):
         if not member.endswith(("/", "\\"))
         and PurePosixPath(member.replace("\\", "/")).parts[-2:] == suffix.parts
     ]
-    # Older OFCL releases used join.exe. Always stage the current filename.
-    if not matches and name == JOIN_EXE:
-        return _member_for(zf, "join.exe")
     if len(matches) != 1:
-        raise ValueError(f"OFCL package must contain exactly one bin/{name}")
+        raise ValueError(f"RF4HUB package must contain exactly one bin/{name}")
     return matches[0]
 
 
@@ -59,10 +51,10 @@ def _derive_public_key(key_path):
 # ---- 无 OpenSSL 时的纯 Python 实现 ----
 #
 # 为什么需要：上面两个函数硬依赖 openssl 命令行，而 Windows 默认不带它
-# （本地常见环境 `openssl` 不在 PATH，嵌入 OFCL 这一步会直接失败）。
+# （本地常见环境 `openssl` 不在 PATH，嵌入 RF4HUB 这一步会直接失败）。
 # 组装发布包不该要求先装 OpenSSL。
 #
-# 格式口径与 OpenSSL 保持一致，否则 OFCL 侧读不懂：
+# 格式口径与 OpenSSL 保持一致，否则 RF4HUB 侧读不懂：
 #   私钥 = PKCS#8（DER，未加密），算法 OID 1.3.101.112（Ed25519）
 #   公钥 = SubjectPublicKeyInfo（DER），同一 OID + 32 字节原始公钥
 # 两边都是固定前缀 + 32 字节种子/公钥，可以精确构造，不需要通用 ASN.1 编码器。
@@ -200,43 +192,44 @@ def _write_json(path, value):
         target.write("\n")
 
 
-def join_entrypoint_bytes():
-    return (
-        "@echo off\r\n"
-        "setlocal\r\n"
-        "chcp 65001 >nul\r\n"
-        'cd /d "%~dp0"\r\n'
-        f'if not exist "bin\\{JOIN_EXE}" (\r\n'
-        f"  echo [错误] 找不到 bin\\{JOIN_EXE}，请确认已完整解压 Windows 发布包。\r\n"
-        "  pause\r\n"
-        "  exit /b 1\r\n"
-        ")\r\n"
-        f'start "" "bin\\{JOIN_EXE}"\r\n'
-    ).encode("utf-8")
-
-
 def stage(package, target):
     package = Path(package).resolve()
     target = Path(target).resolve()
     if not package.is_file():
-        raise ValueError(f"OFCL package not found: {package}")
+        raise ValueError(f"RF4HUB package not found: {package}")
 
+    sha = _sha256(package)
+    if os.environ.get("RF4HUB_SHA256") and os.environ["RF4HUB_SHA256"].lower() != sha:
+        raise ValueError("RF4 Hub package checksum mismatch")
     with zipfile.ZipFile(package) as zf:
         bad = zf.testzip()
         if bad:
-            raise ValueError(f"OFCL package contains a corrupt entry: {bad}")
+            raise ValueError(f"RF4HUB package contains a corrupt entry: {bad}")
 
-        members = {name: _member_for(zf, name) for name in OFCL_FILES}
+        members = {name: _member_for(zf, name) for name in RF4HUB_FILES}
         launcher_parts = PurePosixPath(members["launcher.exe"].replace("\\", "/")).parts
         if len(launcher_parts) < 2:
-            raise ValueError("OFCL launcher must be under bin/")
+            raise ValueError("RF4HUB launcher must be under bin/")
         root_parts = launcher_parts[:-2]
         package_root = PurePosixPath(*root_parts) if root_parts else PurePosixPath()
+        if any(PurePosixPath(m.replace("\\", "/")).parts[:-2] != root_parts for m in members.values()):
+            raise ValueError("RF4 Hub components must share one bin directory")
         package_members = {
             member.replace("\\", "/"): member
             for member in zf.namelist()
             if not member.endswith(("/", "\\"))
         }
+
+        # This schema distinguishes Hub builds from legacy launcher archives.
+        # The package digest and trusted release source are checked separately.
+        manifest_path = str(package_root / "rf4hub-compatibility.json")
+        manifest_entry = package_members.get(manifest_path)
+        if not manifest_entry or zf.getinfo(manifest_entry).file_size > 65536:
+            raise ValueError("missing or oversized RF4 Hub compatibility manifest")
+        manifest = json.loads(zf.read(manifest_entry).decode("utf-8-sig"))
+        if (not isinstance(manifest, dict) or manifest.get("schema") != 2
+                or manifest.get("process_injection") is not False):
+            raise ValueError("unsupported RF4 Hub login component version")
 
         bin_dir = target / "bin"
         cert_dir = target / "certs"
@@ -256,7 +249,7 @@ def stage(package, target):
         join_doc = str(package_root / "docs" / "join-exe.md")
         if join_doc in package_members:
             member = package_members[join_doc]
-            _copy_member(zf, member, docs_dir / "OFCL-join-exe.md")
+            _copy_member(zf, member, docs_dir / "RF4Hub-Compatibility-join-exe.md")
 
     key_path = cert_dir / "join-config.key"
     # 有 openssl 就用它（与历史产物完全一致）；没有就走纯 Python 实现。
@@ -277,23 +270,21 @@ def stage(package, target):
             "account": "player",
         },
     )
-
-    (target / "加入服务器.cmd").write_bytes(join_entrypoint_bytes())
     _write_json(
-        target / "ofcl-package.json",
+        target / "rf4hub-compatibility.json",
         {
             "schema": 1,
-            "source_release_tag": os.environ.get("OFCL_RELEASE_TAG", ""),
-            "source_asset_name": os.environ.get("OFCL_ASSET_NAME", package.name),
-            "source_asset_sha256": os.environ.get("OFCL_SHA256", _sha256(package)),
-            "entrypoints": [f"bin/{name}" for name in OFCL_FILES],
+            "source_release_tag": os.environ.get("RF4HUB_RELEASE_TAG", ""),
+            "source_asset_name": os.environ.get("RF4HUB_ASSET_NAME", package.name),
+            "source_asset_sha256": sha,
+            "entrypoints": [f"bin/{name}" for name in RF4HUB_FILES],
         },
     )
 
 
 def main(argv):
     if len(argv) != 3:
-        print("usage: stage_ofcl_package.py <OFCL-windows-amd64.zip> <server-stage>", file=sys.stderr)
+        print("usage: stage_rf4hub_compatibility.py <RF4Hub-Compatibility-windows-amd64.zip> <server-stage>", file=sys.stderr)
         return 2
     try:
         stage(argv[1], argv[2])

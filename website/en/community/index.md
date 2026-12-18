@@ -47,5 +47,5 @@ Read the [contribution guide](https://github.com/OpenFisherCommunity/rf4_server_
 
 ## Related projects
 
-- [OFCL](https://github.com/OpenFisherCommunity/OFCL): client entry, login, LAN connection, and control center.
+- [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB): client entry, login, LAN connection, and control center.
 - [OFCM](https://github.com/OpenFisherCommunity/OFCM): mod host, governance layer, and community catalog.

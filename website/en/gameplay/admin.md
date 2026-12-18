@@ -5,7 +5,7 @@ description: Control Deck, player management, and runtime configuration
 
 # Admin console
 
-The admin console manages local characters, items, and gameplay settings. The Windows bundle exposes it through the OFCL control center at `/admin/`.
+The admin console manages local characters, items, and gameplay settings. The Windows bundle exposes it through the RF4 Hub control center at `/admin/`.
 
 ## Entry points
 

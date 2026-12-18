@@ -5,7 +5,7 @@ description: Control Deck、玩家管理与运行参数
 
 # 管理后台
 
-管理后台用于维护本地角色、物品和玩法参数。标准 Windows 发布包通过 OFCL launcher 的 `/admin/` 代理提供后台，不需要单独开放 8080 端口。
+管理后台用于维护本地角色、物品和玩法参数。标准 Windows 发布包通过 RF4 Hub launcher 的 `/admin/` 代理提供后台，不需要单独开放 8080 端口。
 
 ## 入口
 

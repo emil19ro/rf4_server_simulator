@@ -5,7 +5,7 @@ description: Technology stack, repository structure, builds, and contribution en
 
 # Development
 
-The project is primarily written in Go, stores local data in SQLite, and provides a web admin console plus OFCL client tools.
+The project is primarily written in Go, stores local data in SQLite, and provides a web admin console plus RF4 Hub client tools.
 
 ## Technology
 
@@ -15,7 +15,7 @@ The project is primarily written in Go, stores local data in SQLite, and provide
 | Protocol | HTTPS login, realtime TCP, framing, RC4, ACK, and response contracts |
 | Data | SQLite WAL; writable player data and read-only static data |
 | Admin | Go API with an embedded web interface |
-| Client tools | OFCL launcher, join tool, control center, and diagnostics |
+| Client tools | RF4 Hub launcher, join tool, control center, and diagnostics |
 | Documentation | VitePress |
 
 ## Local checks

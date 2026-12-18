@@ -14,18 +14,18 @@ Rig your rods, find a fishing spot, land a trophy and fill café orders. Progres
 
 | Goal | Where to start |
 | --- | --- |
-| Host on Windows | Get the [stable Windows bundle](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest). It includes the [OFCL](https://github.com/OpenFisherCommunity/OFCL/blob/main/README.en.md) control center and player launcher. No Go installation or compilation is needed. |
-| Join a friend | Run `加入服务器.cmd` from the bundle in LAN mode. Use the host’s address, port and player account. Only the host needs to start a server. |
+| Host on Windows | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · Open RF4Hub.exe and select your game folder. Create a vanilla environment and choose Play. |
+| Join a friend | Open RF4 Hub, choose Join a friend, paste the host’s invitation and sign in with your player account. |
 | Keep vanilla and modded saves separate | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prepares the server and manages components, mods and saves in separate environments. |
 
 ### Windows bundle
 
-1. Under Assets, download the file ending in `-windows-amd64.zip` and extract it completely. Skip the source archives. Follow `QuickStart.txt` for instructions specific to your version.
-2. On the host PC, run `Start-Server.cmd`. Wait for initialization and the [control center](http://127.0.0.1:9500/). To play on that PC too, follow step 4.
+1. Open RF4Hub.exe and select your game folder. Create a vanilla environment and choose Play.
+2. For LAN hosting, start a LAN session in that environment, create player accounts in the admin panel and copy the invitation.
 3. The Windows bundle starts with `admin` / `admin123` for local setup. Create a player account for each person in the [admin panel](http://127.0.0.1:9500/admin/). Admin and player accounts are separate. **Before allowing LAN access, change the default admin password and change or disable the compatibility login in `config.yaml`.** [Account guide](docs/registration-and-accounts.md)
-4. Run `加入服务器.cmd`. On the host PC, use `127.0.0.1:443`. Select `rf4_x64.exe` if prompted and sign in with a player account. OFCL verifies the certificate and prepares the hosts file and game session. Windows may request permission. The `.cmd` shortcut works whether the launcher is called `join.exe` or `RF4 开源版启动器.exe`.
+4. Open RF4 Hub, choose Join a friend, paste the host’s invitation and sign in with your player account.
 
-**Stop the server and back up your files before upgrading.** Extract the new bundle into a fresh directory. Copy the entire old `data/` folder before the first launch and keep the new `server_data/`. Never merge two live save directories or manually remove `-wal` or `-shm` files. [Data and backups](docs/deploy.md#数据) · [Recovery guide](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
+**Stop the server and back up your files before upgrading.** Extract the new bundle into a fresh directory. Copy the entire old `data/` folder before the first launch and keep the new `server_data/`. Never merge two live save directories or manually remove `-wal` or `-shm` files. [Data and backups](docs/deploy.md#数据) · [Recovery guide](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
 
 ## What you can play today
 
@@ -50,13 +50,13 @@ Check the [preview release notes](https://github.com/OpenFisherCommunity/rf4_ser
 
 - **Finding fish.** The [in-game helper](docs/fish-query-water.md) uses water markers and verified catch locations to narrow down suggested areas. Hosts can edit schools, depth bands, preferred depths and fixed hotspots in the [ecology editor](docs/ecology-editor.md).
 - **Fights and gear.** Species have more distinct fight patterns, including pike head shakes and char holding deep. Rod blank wear factors into breakage. Hosts can enable instant workshop repairs.
-- **Accounts and administration.** Admins can link logins to existing saves, set timed bans and search for species and bait in multiple languages. Compatible OFCL versions restore each player’s chosen game region.
+- **Accounts and administration.** Admins can link logins to existing saves, set timed bans and search for species and bait in multiple languages. Compatible RF4 Hub versions restore each player’s chosen game region.
 
 Some probabilities, ecology and economic rules are local approximations. Event quests are only partially supported. Other client versions remain unverified.
 
 ## Community waters and mods
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) provides the offline mod framework, authoring SDK and server overlay. The Windows bundle includes OFCL for launching the game. Independent waters additionally require **OFCM 0.9.0** support on both client and server. For a manual build, use the [pinned server revision](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) provides the offline mod framework, authoring SDK and server overlay. The Windows bundle includes RF4 Hub for launching the game. Independent waters additionally require **OFCM 0.9.0** support on both client and server. For a manual build, use the [pinned server revision](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json).
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) checks dependencies and conflicts before installing [community mods](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods). Hosts can [assign extra fish to specific zones and equipment to shops](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md). Use trusted mods only in offline simulator environments.
 
@@ -70,7 +70,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 The Docker admin panel is available at `http://127.0.0.1:8080/`. Configure and start the client separately. See the [Docker Compose guide](docker/README.md) for platform requirements, saves, and client access. A [single-container option](DOCKER.md) is also available.
 
-The repository-level `start-server.cmd` and `package-server.cmd` scripts are developer tools. They require Go **1.27.3+**, do not embed the OFCL launcher/join tools, and cannot replace the Windows bundle produced by Release/Preview. For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
+The repository-level `start-server.cmd` and `package-server.cmd` scripts are developer tools. They require Go **1.27.3+**, do not embed the RF4 Hub launcher/join tools, and cannot replace the Windows bundle produced by Release/Preview. For a source build, configuration, and manual startup, read the [deployment guide](docs/deploy.md).
 
 ## Community
 

@@ -1,28 +1,28 @@
 ﻿param(
-    # OFCL（客户端工具）检出目录。默认取本仓库的同级目录。
-    [string]$OFCLRepo = '',
-    # 组装出的可运行目录。默认 dist\ofcl-local。
+    # RF4 Hub（客户端工具）检出目录。默认取本仓库的同级目录。
+    [string]$RF4HubRepo = '',
+    # 组装出的可运行目录。默认 dist\rf4hub-local。
     [string]$OutDir = '',
     # 端口偏移：每个监听端口加上这个值，0 = 用 config.example.yaml 的默认端口。
     # 想和已运行的服务并存时用（例如 2000 → 443 变 2443），避免抢端口。
     [int]$PortOffset = 0,
-    # 跳过编译：不跑 OFCL 打包、不调 go，复用本仓库 bin\ 和已有 OFCL 发布包。
+    # 跳过编译：不跑 RF4 Hub 打包、不调 go，复用本仓库 bin\ 和已有 RF4 Hub 发布包。
     [switch]$NoBuild,
     # 组装完成后直接启动控制中心。
     [switch]$Run
 )
 
-# 把本仓库（服务端）与 OFCL（客户端工具）拼成一个可本地完整运行的目录。
+# 把本仓库（服务端）与 RF4 Hub（客户端工具）拼成一个可本地完整运行的目录。
 #
 # 为什么需要这一步：两个仓库各自只产出一半，单独拿任何一个都跑不起来。
 #   - 本仓库 build.ps1 只产 seed/gameserver/gateway/admin，没有 launcher.exe；
-#   - OFCL 只产 launcher.exe/RF4 开源版启动器.exe/join-config-key.exe，没有服务端；
-#   - 官方发布包就是「把 OFCL 包嵌进 rf4ss 包」（tools/stage_ofcl_package.py），
+#   - RF4 Hub 桌面包内含 launcher.exe/join.exe/join-config-key.exe，同时提供统一入口；
+#   - 官方发布包会把 RF4 Hub 的兼容组件嵌进 rf4ss 包（tools/stage_rf4hub_compatibility.py），
 #     本脚本复用同一条装配路径与同一个布局，不另造一套。
 #
 # 产物布局（与官方完整包一致）：
 #   <OutDir>\bin\seed.exe gameserver.exe gateway.exe admin.exe
-#   <OutDir>\bin\launcher.exe RF4 开源版启动器.exe join-config-key.exe join.json
+#   <OutDir>\bin\launcher.exe join.exe join-config-key.exe join.json
 #   <OutDir>\config.yaml data\ logs\ server_data\ certs\join-config.key
 #
 # 装完之后运行 <OutDir>\bin\launcher.exe，或本脚本加 -Run。
@@ -41,18 +41,18 @@ function Fail([string]$text) {
     exit 1
 }
 
-if (-not $OFCLRepo) { $OFCLRepo = Join-Path (Split-Path $root -Parent) 'OFCL' }
-$OFCLRepo = [IO.Path]::GetFullPath($OFCLRepo)
-if (-not (Test-Path -LiteralPath (Join-Path $OFCLRepo 'go.mod'))) {
-    Fail "找不到 OFCL 检出：$OFCLRepo（用 -OFCLRepo 指定 OFCL 目录）"
+if (-not $RF4HubRepo) { $RF4HubRepo = Join-Path (Split-Path $root -Parent) 'RF4_HUB' }
+$RF4HubRepo = [IO.Path]::GetFullPath($RF4HubRepo)
+if (-not (Test-Path -LiteralPath (Join-Path $RF4HubRepo 'RF4Hub.slnx'))) {
+    Fail "找不到 RF4 Hub 检出：$RF4HubRepo（用 -RF4HubRepo 指定 RF4 Hub 目录）"
 }
-if (-not $OutDir) { $OutDir = Join-Path $root 'dist\ofcl-local' }
+if (-not $OutDir) { $OutDir = Join-Path $root 'dist\rf4hub-local' }
 $OutDir = [IO.Path]::GetFullPath($OutDir)
 
-# 下面会用 -Clean 递归删除 $OutDir，误填路径就会删掉仓库或 OFCL 检出。
+# 下面会用 -Clean 递归删除 $OutDir，误填路径就会删掉仓库或 RF4 Hub 检出。
 try {
     $OutDir = Assert-SafeOutputDir -Path $OutDir -Label '输出目录' -WillDelete `
-        -ProtectedRoots @($root, $OFCLRepo, (Split-Path $root -Parent)) `
+        -ProtectedRoots @($root, $RF4HubRepo, (Split-Path $root -Parent)) `
         -AllowedRoots @((Join-Path $root 'dist'))
 } catch {
     Fail ("$($_.Exception.Message)`n  清理只允许发生在 <仓库>\dist 之下；要装到别处请直接调用 package-server.ps1 且不要加 -Clean。")
@@ -74,7 +74,7 @@ function Test-DirWritable([string]$dir) {
 
 Write-Step '环境'
 Write-OK "rf4ss     $root"
-Write-OK "OFCL      $OFCLRepo"
+Write-OK "RF4 Hub      $RF4HubRepo"
 Write-OK "输出目录  $OutDir"
 if (-not $NoBuild) {
     if (-not (Get-Command go -ErrorAction SilentlyContinue)) { Fail '找不到 go 命令（或加 -NoBuild 复用两份检出的 bin\）' }
@@ -89,31 +89,31 @@ if (-not $NoBuild) {
     }
 }
 
-$ofclZip = Join-Path $OFCLRepo 'dist\OFCL-Launcher-Latest.zip'
+$rf4hubZip = Join-Path $RF4HubRepo 'dist\RF4Hub-Compatibility-Latest.zip'
 
-# ---- 1. OFCL 客户端包 ----
-Write-Step '准备 OFCL 客户端包'
+# ---- 1. RF4 Hub 客户端包 ----
+Write-Step '准备 RF4 Hub 客户端包'
 if ($NoBuild) {
-    # -NoBuild 承诺「不编译任何东西」：不要求 go、不重跑 OFCL 打包、不重新编译服务端。
+    # -NoBuild 承诺「不编译任何东西」：不要求 go、不重跑 RF4 Hub 打包、不重新编译服务端。
     # 没有 zip 时直接报错，不去猜 bin\ 和旧 zip 哪个是对的（旧 zip 会把旧客户端装进来）。
-    Write-Warn '按 -NoBuild 跳过构建，复用现有 OFCL 包'
-    if (-not (Test-Path -LiteralPath $ofclZip)) {
-        Fail "缺少 OFCL 包：$ofclZip（-NoBuild 不会重新生成；去掉 -NoBuild 或先跑 OFCL 的 tools\package-launcher.ps1 -Zip）"
+    Write-Warn '按 -NoBuild 跳过构建，复用现有 RF4 Hub 包'
+    if (-not (Test-Path -LiteralPath $rf4hubZip)) {
+        Fail "缺少 RF4 Hub 包：$rf4hubZip（-NoBuild 不会重新生成；去掉 -NoBuild 或先跑 RF4 Hub 的 scripts\build-compatibility.ps1 -Zip）"
     }
 } else {
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $OFCLRepo 'tools\package-launcher.ps1') -Zip
-    if ($LASTEXITCODE -ne 0) { Fail 'OFCL 打包失败' }
-    if (-not (Test-Path -LiteralPath $ofclZip)) { Fail "OFCL 打包后仍缺少 $ofclZip" }
+    & pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RF4HubRepo 'scripts\build-compatibility.ps1') -SkipTests -Zip
+    if ($LASTEXITCODE -ne 0) { Fail 'RF4 Hub 打包失败' }
+    if (-not (Test-Path -LiteralPath $rf4hubZip)) { Fail "RF4 Hub 打包后仍缺少 $rf4hubZip" }
 }
-# ---- 2. 服务端 + OFCL 装进同一个目录 ----
-Write-Step '装配完整包（package-server.ps1 -OFCLZip）'
-$packageArgs = @('-OutDir', $OutDir, '-Clean', '-OFCLZip', $ofclZip)
+# ---- 2. 服务端 + RF4 Hub 装进同一个目录 ----
+Write-Step '装配完整包（package-server.ps1 -RF4HubZip）'
+$packageArgs = @('-OutDir', $OutDir, '-Clean', '-RF4HubZip', $rf4hubZip)
 if ($NoBuild) { $packageArgs += '-NoBuild' }
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\package-server.ps1') @packageArgs
+& pwsh.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'tools\package-server.ps1') @packageArgs
 if ($LASTEXITCODE -ne 0) { Fail '装配失败' }
 
 foreach ($rel in @('bin\seed.exe', 'bin\gameserver.exe', 'bin\gateway.exe', 'bin\admin.exe',
-                   'bin\launcher.exe', 'bin\RF4 开源版启动器.exe', 'server_data\static.sqlite3')) {
+                   'bin\launcher.exe', 'bin\join.exe', 'server_data\static.sqlite3')) {
     if (-not (Test-Path -LiteralPath (Join-Path $OutDir $rel))) { Fail "装配结果缺少 $rel" }
 }
 Write-OK '布局正确（服务端和客户端都在 bin\）'
@@ -199,7 +199,7 @@ if ($PortOffset -ne 0) {
 Write-Host "    http://127.0.0.1:$panelPort" -ForegroundColor Gray
 Write-Host ''
 Write-Host '  加入服务器（首次需要管理员权限改 hosts 和装证书）：' -ForegroundColor Gray
-Write-Host "    $OutDir\bin\RF4 开源版启动器.exe" -ForegroundColor Gray
+Write-Host "    $OutDir\bin\join.exe" -ForegroundColor Gray
 Write-Host ''
 Write-Host '  管理后台：admin / admin123（改 config.yaml 的 admin.* 生效）' -ForegroundColor Gray
 Write-Host ''

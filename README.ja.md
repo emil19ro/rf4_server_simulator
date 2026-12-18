@@ -14,18 +14,18 @@
 
 | やりたいこと | 始め方 |
 | --- | --- |
-| Windows でサーバーを立てる | [安定版の完全パッケージ](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)をダウンロードします。[OFCL](https://github.com/OpenFisherCommunity/OFCL) のコントロールセンターとプレイヤー用ランチャーが同梱されており、Go のインストールやビルドは不要です。 |
-| 友人のゲームに参加する | `加入服务器.cmd` を実行し、LAN モードでホストから受け取ったアドレス、ポート、プレイヤーアカウントを入力します。参加者はサーバーを起動する必要がありません。 |
+| Windows でサーバーを立てる | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · RF4Hub.exe を開き、ゲームフォルダーを選択して MOD なしの環境を作成し、プレイを開始します。 |
+| 友人のゲームに参加する | RF4 Hub で友達のゲームに参加する項目を選択し、招待を貼り付けてプレイヤーアカウントでログインします。 |
 | Mod の有無でセーブデータを分ける | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) を使うと、サーバーの準備から各環境のコンポーネント、Mod、セーブデータの管理まで行えます。 |
 
 ### Windows 完全パッケージ
 
-1. Assets から末尾が `-windows-amd64.zip` のファイルを選び、すべて展開します。ソースコードのアーカイブは開発用です。各バージョンの手順は同梱の `快速开始.txt` をご覧ください。
-2. ホストの PC で `启动服务器.cmd` を実行し、初期化が終わって[コントロールセンター](http://127.0.0.1:9500/)が開くまで待ちます。同じ PC でプレイする場合は手順 4 も行います。
+1. RF4Hub.exe を開き、ゲームフォルダーを選択して MOD なしの環境を作成し、プレイを開始します。
+2. ホストは LAN サーバーを起動し、管理画面でプレイヤーのアカウントを作成して招待をコピーします。
 3. Windows 完全パッケージの初期設定では `admin` / `admin123` を使います。[管理画面](http://127.0.0.1:9500/admin/)でプレイヤーごとにアカウントを作成します。管理者用とゲーム用のアカウントは別です。**LAN に公開する前に管理者の初期パスワードを変更し、`config.yaml` の互換用アカウントも変更または無効化してください。** [アカウントの管理](docs/registration-and-accounts.md)
-4. `加入服务器.cmd` を実行します。ホストと同じ PC では `127.0.0.1:443` を指定します。必要に応じて `rf4_x64.exe` を選択し、プレイヤーアカウントでログインします。OFCL が証明書を検証し、hosts とゲームセッションを準備します。Windows が権限の確認を求める場合があります。旧版の `join.exe` と新版の `RF4 开源版启动器.exe` は同じ `.cmd` から起動できます。
+4. RF4 Hub で友達のゲームに参加する項目を選択し、招待を貼り付けてプレイヤーアカウントでログインします。
 
-**更新前にサーバーを停止し、バックアップを取ってください。** 新版を空のフォルダーに展開し、初回起動前に旧版の `data/` を丸ごとコピーします。`server_data/` は新版のものを使います。使用済みのセーブフォルダー同士を統合したり、`-wal` や `-shm` を手動で削除したりしないでください。[バックアップ](docs/deploy.md#数据) · [復元手順](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
+**更新前にサーバーを停止し、バックアップを取ってください。** 新版を空のフォルダーに展開し、初回起動前に旧版の `data/` を丸ごとコピーします。`server_data/` は新版のものを使います。使用済みのセーブフォルダー同士を統合したり、`-wal` や `-shm` を手動で削除したりしないでください。[バックアップ](docs/deploy.md#数据) · [復元手順](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
 
 ## 現在すぐに遊べる内容
 
@@ -50,13 +50,13 @@
 
 - **釣り場探し** · [魚種検索アシスタント](docs/fish-query-water.md)が水域データと釣果の記録に残る有効な着水地点を使って候補を絞ります。[生態系エディター](docs/ecology-editor.md)では魚群、活動する水深帯、好みの水深、固定ホットスポットを調整できます。
 - **ファイトと釣具** · パイクの首振りやイワナ類が深場にとどまる動きなど、魚種ごとの違いが増えました。ロッドの破損判定にはブランクの摩耗が反映されます。管理者は工房の即時修理も有効にできます。
-- **アカウント管理** · 既存のセーブデータへのログイン情報の紐付け、期限付きの利用停止、魚種や餌の多言語検索に対応しました。対応版の OFCL では、プレイヤーが選んだゲーム地域をログイン時に復元できます。
+- **アカウント管理** · 既存のセーブデータへのログイン情報の紐付け、期限付きの利用停止、魚種や餌の多言語検索に対応しました。対応版の RF4 Hub では、プレイヤーが選んだゲーム地域をログイン時に復元できます。
 
 一部の確率、生態系、経済の仕組みはローカルでの近似です。イベントクエストは一部のみ対応しています。他のクライアントバージョンは未検証です。
 
 ## コミュニティの水域と Mod
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) はオフライン用の Mod フレームワーク、開発者向け SDK、サーバー用のパッチを提供します。Windows 完全パッケージには起動用の OFCL が含まれます。独自の水域で遊ぶには、クライアントとサーバーの両方で **OFCM 0.9.0** に対応する必要があります。手動でビルドする際は[指定のサーバーリビジョン](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)を使ってください。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) はオフライン用の Mod フレームワーク、開発者向け SDK、サーバー用のパッチを提供します。Windows 完全パッケージには起動用の RF4 Hub が含まれます。独自の水域で遊ぶには、クライアントとサーバーの両方で **OFCM 0.9.0** に対応する必要があります。手動でビルドする際は[指定のサーバーリビジョン](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)を使ってください。
 
 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) では[コミュニティ Mod](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods) の依存関係と競合をインストール前に確認できます。ホストは[配置管理画面](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)で追加魚種の釣り場や釣具を販売する店舗を選べます。信頼できる Mod をオフラインのシミュレーター環境でのみ使用してください。
 
@@ -70,7 +70,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Docker モードの管理画面は `http://127.0.0.1:8080/` で、クライアントは別途設定して起動する必要があります。対応プラットフォーム、セーブデータ、接続手順は [Docker Compose ガイド](docker/README.md) を参照してください。ほかに [Docker 単一コンテナ構成](DOCKER.md) もあり、どちらかを選べます。
 
-リポジトリ直下の `start-server.cmd` と `package-server.cmd` は開発者向けです。Go **1.27.3+** が必要で、OFCL launcher/join は含まれず、Release/Preview が生成する Windows 完全版の代わりにはなりません。自分でビルドし、設定して手動で起動する場合は、[デプロイガイド](docs/deploy.md) を参照してください。
+リポジトリ直下の `start-server.cmd` と `package-server.cmd` は開発者向けです。Go **1.27.3+** が必要で、RF4 Hub launcher/join は含まれず、Release/Preview が生成する Windows 完全版の代わりにはなりません。自分でビルドし、設定して手動で起動する場合は、[デプロイガイド](docs/deploy.md) を参照してください。
 
 ## コミュニティ
 

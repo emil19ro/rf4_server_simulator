@@ -1,9 +1,9 @@
 import unittest
 
-from select_ofcl_release import select
+from select_rf4hub_release import select
 
 
-def release(tag, prerelease, created, asset="OFCL-test-windows-amd64.zip", draft=False):
+def release(tag, prerelease, created, asset="RF4Hub-Compatibility-test-windows-amd64.zip", draft=False):
     return {
         "id": created,
         "tag_name": tag,
@@ -20,7 +20,25 @@ def release(tag, prerelease, created, asset="OFCL-test-windows-amd64.zip", draft
     }
 
 
-class SelectOFCLReleaseTest(unittest.TestCase):
+class SelectRF4HubReleaseTest(unittest.TestCase):
+    def test_accepts_rf4_hub_desktop_bundle_with_embedded_compatibility(self):
+        got = select(
+            [release("v0.4.4", False, 500, asset="RF4-Hub-v0.4.4-win-x64.zip")],
+            "stable",
+        )
+        self.assertEqual(got["asset_name"], "RF4-Hub-v0.4.4-win-x64.zip")
+
+    def test_preview_prefers_matching_desktop_over_kit_and_component(self):
+        tag = "preview-abcdef012345"
+        item = release(tag, True, 500)
+        name = f"RF4-Hub-{tag}-win-x64.zip"
+        item["assets"].extend([{"name": name}, {"name": f"RF4-Hub-Theme-Kit-{tag}.zip"}])
+        self.assertEqual(select([item], "preview")["asset_name"], name)
+
+    def test_rejects_desktop_from_another_release(self):
+        with self.assertRaises(ValueError):
+            select([release("v1.0.0", False, 500, asset="RF4-Hub-v0.4.4-win-x64.zip")], "stable")
+
     def test_preview_selects_newest_preview(self):
         got = select(
             [
@@ -46,7 +64,7 @@ class SelectOFCLReleaseTest(unittest.TestCase):
     def test_requires_one_canonical_asset(self):
         broken = release("preview-new", True, 300)
         broken["assets"] = []
-        with self.assertRaisesRegex(ValueError, "no OFCL preview release"):
+        with self.assertRaisesRegex(ValueError, "no RF4HUB preview release"):
             select([broken], "preview")
 
 

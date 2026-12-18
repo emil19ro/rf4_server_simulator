@@ -47,5 +47,5 @@ OpenFisherCommunity 由玩家、开发者和 Mod 作者共同维护。欢迎反�
 
 ## 其他项目
 
-- [OFCL](https://github.com/OpenFisherCommunity/OFCL)：客户端入口、登录、联机连接和控制中心。
+- [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB)：客户端入口、登录、联机连接和控制中心。
 - [OFCM](https://github.com/OpenFisherCommunity/OFCM)：Mod 宿主、治理层和社区 Mod 名录。

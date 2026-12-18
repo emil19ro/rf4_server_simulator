@@ -14,18 +14,18 @@
 
 | 我想做什么 | 选择哪个入口 |
 | --- | --- |
-| 在 Windows 上开一套服务 | [下载正式版完整包](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，已含 [OFCL](https://github.com/OpenFisherCommunity/OFCL) 控制中心和玩家启动器，无需另装 Go 或自行编译。 |
-| 加入朋友的游戏 | 用完整包里的 `加入服务器.cmd`，选择局域网模式，填写服主提供的地址、端口和玩家账号。加入者不用启动本地服务。 |
-| 分开管理纯净版和 Mod 版 | 用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) 建立独立环境，管理组件、搭配和存档。Hub 可以代为准备服务端。 |
+| 在 Windows 上开一套服务 | 推荐使用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，它会准备服务并打开随包的兼容登录组件。联机时选择纯净环境，点「局域网联机 → 开启局域网服务」，从「局域网邀请」复制连接信息。 |
+| 加入朋友的游戏 | 从 RF4 Hub 打开「新手与联机指引 → 加入朋友」，粘贴房主邀请，用玩家账号登录。加入者不用启动本地服务。 |
+| 管理玩家账号 | 进入 RF4 Hub 的「服务状态 → 管理后台」，为每位玩家单独建号。 |
 
 ### Windows 完整包
 
-1. 在发布页的 Assets 中下载以 `-windows-amd64.zip` 结尾的文件，完整解压。`Source code` 是源码。具体步骤以随包的 `QuickStart.txt` 为准。
-2. 服主双击 `Start-Server.cmd`，等待首次初始化和[控制中心](http://127.0.0.1:9500/)就绪。这个入口负责管理服务。要在同一台电脑上玩，还需执行第 4 步。
+1. 在发布页的 Assets 中下载以 `-windows-amd64.zip` 结尾的文件，保留原始 ZIP。也可直接由 RF4 Hub 匹配并下载。
+2. 使用 RF4 Hub 创建环境并点击「启动游戏」。Hub 会等待首次初始化和服务就绪，再打开登录窗口。完整包的控制中心仍可用于维护者排查。
 3. 完整包的默认管理员为 `admin` / `admin123`，仅供本机首次设置。从[管理后台](http://127.0.0.1:9500/admin/)的「玩家账号」给每位玩家建号。管理账号和游戏账号分开使用。**开放到局域网之前，请修改默认管理员密码，并更改或停用 `config.yaml` 中的兼容登录账号。** [账号说明](docs/registration-and-accounts.md)
-4. 玩家双击 `加入服务器.cmd`。本机填 `127.0.0.1:443`，首次按提示选择 `rf4_x64.exe`，用玩家账号登录。OFCL 会校验证书并准备 hosts 和游戏会话，Windows 可能请求授权。旧包的 `join.exe` 在新版中名为 `RF4 开源版启动器.exe`，使用 `.cmd` 入口即可。
+4. Hub 会自动填入本机地址 `127.0.0.1:443`，首次按提示选择 `rf4_x64.exe`，用玩家账号登录。兼容登录组件会校验证书并准备 hosts 和游戏会话，Windows 可能请求授权。
 
-**升级前先停服并备份。** 把新版解压到新目录，在首次启动前复制旧版完整的 `data/`，保留新版自带的 `server_data/`。不要合并两个已运行过的存档目录，也不要手动删除 `-wal` 和 `-shm` 文件。[数据与备份](docs/deploy.md#数据) · [升级与恢复](https://github.com/OpenFisherCommunity/OFCL/blob/main/docs/upgrade.md)
+**升级前先停服并备份。** 把新版解压到新目录，在首次启动前复制旧版完整的 `data/`，保留新版自带的 `server_data/`。不要合并两个已运行过的存档目录，也不要手动删除 `-wal` 和 `-shm` 文件。[数据与备份](docs/deploy.md#数据) · [升级与恢复](https://github.com/OpenFisherCommunity/RF4_HUB/blob/main/compatibility/docs/upgrade.md)
 
 ## 现在可以玩什么
 
@@ -50,13 +50,13 @@
 
 - **查鱼与生态编辑** · [查鱼助手](docs/fish-query-water.md)会结合水域标记和有效渔获落点筛选推荐区域。服主可用[生态编辑器](docs/ecology-editor.md)按水域设置鱼群、深度带、偏好水深与固定热点。
 - **搏鱼和钓具** · 不同鱼种的挣扎动作有了更多区别，例如狗鱼洗鳃和红点鲑打桩。竿坯磨损会影响断竿判定，工坊也可按后台设置即时完成维修。
-- **账号和管理** · 管理员可以为旧存档绑定登录账号、设置限时封禁，并用多种语言搜索鱼种和饵料。搭配支持的 OFCL 版本，玩家手动选择的游戏地区会随账号恢复。
+- **账号和管理** · 管理员可以为旧存档绑定登录账号、设置限时封禁，并用多种语言搜索鱼种和饵料。搭配支持的 RF4 Hub 版本，玩家手动选择的游戏地区会随账号恢复。
 
 部分概率、生态和经济规则采用本地模拟，活动任务仍在补齐。其他客户端版本尚未验证。
 
 ## 社区地图与 Mod
 
-[OFCM](https://github.com/OpenFisherCommunity/OFCM) 提供离线 Mod 框架、作者 SDK 和服务端 Overlay。Windows 完整包内置的是 OFCL 启动工具。要玩独立水域，请为客户端和服务端配齐支持 **OFCM 0.9.0** 的组件。手动构建须使用 [Overlay 锁定的上游提交](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)。
+[OFCM](https://github.com/OpenFisherCommunity/OFCM) 提供离线 Mod 框架、作者 SDK 和服务端 Overlay。Windows 完整包内置的是 RF4 Hub 启动工具。要玩独立水域，请为客户端和服务端配齐支持 **OFCM 0.9.0** 的组件。手动构建须使用 [Overlay 锁定的上游提交](https://github.com/OpenFisherCommunity/OFCM/blob/main/server/overlay/upstream.lock.json)。
 
 在 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB) 里可以预览依赖和冲突，再安装[社区作品](https://github.com/OpenFisherCommunity/OFCM/tree/main/community-mods)。额外鱼种和渔具安装后，服主可在 [Mod 投放管理中心](https://github.com/OpenFisherCommunity/OFCM/blob/main/docs/PLACEMENTS.md)指定钓区和商店。只在离线模拟环境使用可信 Mod。
 
@@ -70,7 +70,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 Docker 模式的管理后台地址为 `http://127.0.0.1:8080/`，客户端需另行配置和启动。平台要求、存档与接入步骤见 [Docker Compose 指南](docker/README.md)。另有 [Docker 单容器方案](DOCKER.md)，两种方案任选其一。
 
-仓库根目录的 `start-server.cmd` 和 `package-server.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 OFCL launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
+仓库根目录的 `start-server.cmd` 和 `package-server.cmd` 只面向源码开发者，要求 Go **1.27.3+**，产物不包含 RF4 Hub launcher/join，不能替代 Release/Preview 的 Windows 完整包。自行编译、配置和手动启动，请阅读[部署指南](docs/deploy.md)。
 
 ## 交流社区
 

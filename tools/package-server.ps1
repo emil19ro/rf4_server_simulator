@@ -5,7 +5,7 @@
 #   本脚本还附带部署所需的配置、静态库、开发启动脚本和构建清单。
 #   两者都产出 gateway + gameserver + admin + seed，并把版本号/构建时间/提交号编进二进制。
 #
-# 本脚本生成的是“仅服务端”开发包，不包含 OFCL launcher/join，
+# 本脚本生成的是“仅服务端”开发包，不包含 RF4 Hub launcher/join，
 # 不能替代 GitHub Release/Preview 生成的 Windows 完整玩家包。
 #
 # 用法：
@@ -17,8 +17,8 @@
 #     -NoVendor   不复制 server_data（静态库约 19MB，不需要时跳过）
 #     -NoBuild    不编译，直接复用本仓库 bin\ 里已有的服务端程序。
 #                 从干净环境只准备了 bin\ 的机器（没有 Go 工具链）靠这个参数装配。
-#     -OFCLZip    可选：把这份 OFCL 客户端发布包（zip）嵌进产物，得到「解压即用」的完整包。
-#                 不指定时产物只有服务端，用户还需自行取得 OFCL 的 launcher.exe 才能用控制中心。
+#     -RF4HubZip    可选：把这份 RF4 Hub 客户端发布包（zip）嵌进产物，得到「解压即用」的完整包。
+#                 不指定时产物只有服务端，用户还需自行取得 RF4 Hub 的 launcher.exe 才能用控制中心。
 #                 这是两个仓库之间唯一的衔接点；嵌什么由调用方指定，本脚本不联网、不猜版本。
 param(
     [string]$OutDir = '',
@@ -26,7 +26,7 @@ param(
     [switch]$Clean,
     [switch]$NoVendor,
     [switch]$NoBuild,
-    [string]$OFCLZip = ''
+    [string]$RF4HubZip = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -64,7 +64,7 @@ $ldflags = "-s -w -X 'rf4server/internal/buildinfo.Version=$version'" +
 if (-not $OutDir) { $OutDir = Join-Path $root "dist\server-$version" }
 if (-not [IO.Path]::IsPathRooted($OutDir)) { $OutDir = Join-Path $root $OutDir }
 
-# 输出目录会被 Remove-Item -Recurse 清空，先挡掉会连累仓库/OFCL 检出的路径。
+# 输出目录会被 Remove-Item -Recurse 清空，先挡掉会连累仓库/RF4 Hub 检出的路径。
 try {
     $OutDir = Assert-SafeOutputDir -Path $OutDir -Label '输出目录' -WillDelete:$Clean `
         -ProtectedRoots @($root, (Split-Path $root -Parent)) -AllowedRoots @((Join-Path $root 'dist'))
@@ -208,22 +208,22 @@ $manifestPath = Join-Path $OutDir 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 Write-OK 'build-manifest.json'
 
-# ---- 可选：嵌入 OFCL 客户端（两个仓库的唯一衔接点）----
-# 只做一次 zip 内 → 产物目录的文件搬运，不联网、不改 OFCL 的目录结构：
-# stage_ofcl_package.py 已经定义了「哪些文件属于客户端、放在哪个位置」以及
+# ---- 可选：嵌入 RF4 Hub 客户端（两个仓库的唯一衔接点）----
+# 只做一次 zip 内 → 产物目录的文件搬运，不联网、不改 RF4 Hub 的目录结构：
+# stage_rf4hub_compatibility.py 已经定义了「哪些文件属于客户端、放在哪个位置」以及
 # join.json 的公钥派生与签名，这里直接复用，避免第二套口径。
-if ($OFCLZip) {
-    Write-Step 'embed OFCL client'
-    $ofclFull = if ([IO.Path]::IsPathRooted($OFCLZip)) { $OFCLZip } else { Join-Path $root $OFCLZip }
-    if (-not (Test-Path -LiteralPath $ofclFull)) {
-        Fail "OFCL package not found: $ofclFull"
+if ($RF4HubZip) {
+    Write-Step 'embed RF4 Hub client'
+    $rf4hubFull = if ([IO.Path]::IsPathRooted($RF4HubZip)) { $RF4HubZip } else { Join-Path $root $RF4HubZip }
+    if (-not (Test-Path -LiteralPath $rf4hubFull)) {
+        Fail "RF4 Hub package not found: $rf4hubFull"
     }
     if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
-        Fail 'embedding OFCL needs python (tools/stage_ofcl_package.py)'
+        Fail 'embedding RF4 Hub needs python (tools/stage_rf4hub_compatibility.py)'
     }
-    & python (Join-Path $root 'tools\stage_ofcl_package.py') $ofclFull $OutDir
-    if ($LASTEXITCODE -ne 0) { Fail "embed OFCL failed (exit $LASTEXITCODE)" }
-    Write-OK 'OFCL client embedded (launcher.exe / RF4 开源版启动器.exe / join-config-key.exe / bin\join.json)'
+    & python (Join-Path $root 'tools\stage_rf4hub_compatibility.py') $rf4hubFull $OutDir
+    if ($LASTEXITCODE -ne 0) { Fail "embed RF4 Hub failed (exit $LASTEXITCODE)" }
+    Write-OK 'RF4 Hub client embedded (launcher.exe / join.exe / join-config-key.exe / bin\join.json)'
 }
 
 # ---- 可选打包 ----

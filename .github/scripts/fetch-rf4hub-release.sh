@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Download the newest OFCL Windows package for the requested release channel.
+# Download the newest RF4HUB Windows package for the requested release channel.
 set -euo pipefail
 
 CHANNEL="${1:-}"
@@ -13,27 +13,23 @@ if [[ -z "${OUT_ZIP}" ]]; then
   exit 2
 fi
 
-REPO="${OFCL_REPOSITORY:-OpenFisherCommunity/OFCL}"
-TOKEN="${OFCL_RELEASE_TOKEN:-${GH_TOKEN:-}}"
-if [[ -z "${TOKEN}" ]]; then
-  echo "OFCL_RELEASE_TOKEN is required to read ${REPO} releases" >&2
-  exit 2
-fi
-
+REPO="${RF4HUB_REPOSITORY:-OpenFisherCommunity/RF4_HUB}"
+TOKEN="${RF4HUB_COMPATIBILITY_TOKEN:-${GH_TOKEN:-}}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TMP="$(mktemp -d)"
 trap 'rm -rf "${TMP}"' EXIT
 mkdir -p "$(dirname "${OUT_ZIP}")"
 
 API="https://api.github.com/repos/${REPO}"
-AUTH=(-H "Authorization: Bearer ${TOKEN}" -H "Accept: application/vnd.github+json")
+AUTH=()
+if [[ -n "$TOKEN" ]]; then AUTH=(-H "Authorization: Bearer $TOKEN"); fi
 if [[ "${CHANNEL}" == "stable" ]]; then
   curl -fsSL --retry 3 "${AUTH[@]}" "${API}/releases/latest" > "${TMP}/releases.json"
 else
   curl -fsSL --retry 3 "${AUTH[@]}" "${API}/releases?per_page=100" > "${TMP}/releases.json"
 fi
 
-python3 "${ROOT}/tools/select_ofcl_release.py" "${CHANNEL}" "${TMP}/releases.json" > "${TMP}/selected.json"
+python3 "${ROOT}/tools/select_rf4hub_release.py" "${CHANNEL}" "${TMP}/releases.json" > "${TMP}/selected.json"
 readarray -t SELECTED < <(python3 - "${TMP}/selected.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding="utf-8") as f:
@@ -49,13 +45,13 @@ BROWSER_URL="${SELECTED[3]}"
 PUBLISHED_AT="${SELECTED[4]}"
 
 curl -fsSL --retry 3 \
-  -H "Authorization: Bearer ${TOKEN}" \
+  "${AUTH[@]}" \
   -H "Accept: application/octet-stream" \
   "${ASSET_API_URL}" -o "${OUT_ZIP}"
 unzip -tq "${OUT_ZIP}" >/dev/null
 SHA256="$(sha256sum "${OUT_ZIP}" | awk '{print $1}')"
 
-python3 - "${TMP}/ofcl-release.json" "${CHANNEL}" "${RELEASE_TAG}" "${ASSET_NAME}" "${BROWSER_URL}" "${SHA256}" "${PUBLISHED_AT}" <<'PY'
+python3 - "${TMP}/rf4hub-release.json" "${CHANNEL}" "${RELEASE_TAG}" "${ASSET_NAME}" "${BROWSER_URL}" "${SHA256}" "${PUBLISHED_AT}" <<'PY'
 import json, sys
 path, channel, tag, asset, url, sha, published = sys.argv[1:8]
 with open(path, "w", encoding="utf-8") as f:
@@ -70,7 +66,7 @@ with open(path, "w", encoding="utf-8") as f:
     }, f, ensure_ascii=False, indent=2)
     f.write("\n")
 PY
-cp "${TMP}/ofcl-release.json" "$(dirname "${OUT_ZIP}")/ofcl-release.json"
+cp "${TMP}/rf4hub-release.json" "$(dirname "${OUT_ZIP}")/rf4hub-release.json"
 
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
@@ -81,5 +77,5 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
     echo "published_at=${PUBLISHED_AT}"
   } >> "${GITHUB_OUTPUT}"
 fi
-echo "OFCL ${CHANNEL}: ${RELEASE_TAG} / ${ASSET_NAME}"
+echo "RF4HUB ${CHANNEL}: ${RELEASE_TAG} / ${ASSET_NAME}"
 echo "sha256 ${SHA256}"

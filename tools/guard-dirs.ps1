@@ -2,12 +2,12 @@
 #
 # 为什么需要：tools/package-server.ps1 -Clean 会对整个输出目录执行
 # Remove-Item -Recurse -Force，tools/run-local.ps1 又无条件传 -Clean。
-# 路径误填（仓库根、OFCL 检出、盘符根、仓库父目录）一次就会删掉用户数据，
+# 路径误填（仓库根、RF4HUB 检出、盘符根、仓库父目录）一次就会删掉用户数据，
 # 且 PowerShell 不会二次确认。两个脚本共用这一份判定，避免规则分叉。
 #
 # 判定顺序，任一命中即抛错：
 #   1. 空路径、或文件系统根（E:\、/）
-#   2. 目录与受保护目录（本仓库、OFCL 检出）相同
+#   2. 目录与受保护目录（本仓库、RF4HUB 检出）相同
 #   3. 目录是受保护目录的上级（删它等于删仓库）
 #   4. 目录落在受保护目录内部，但不在允许的子目录里（默认只允许 <repo>\dist）
 
@@ -56,7 +56,7 @@ function Assert-SafeOutputDir {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        # 绝不能被删除的目录（本仓库、OFCL 检出等）。
+        # 绝不能被删除的目录（本仓库、RF4HUB 检出等）。
         [Parameter(Mandatory)][string[]]$ProtectedRoots,
         # 受保护目录内部仍允许落在其中的子目录，通常是 <repo>\dist。
         [string[]]$AllowedRoots = @(),

@@ -1,5 +1,5 @@
 param([switch]$OfflineTools)
-# 构建 Windows 服务端程序和 launcher，输出到 bin/。
+# 构建 Windows 服务端程序，输出到 bin/。RF4HUB launcher/join 由发布流程嵌入。
 $ErrorActionPreference = "Stop"
 
 $version = Get-Date -Format "yyyyMMddHHmmss"
@@ -23,11 +23,6 @@ foreach ($cmd in $commands) {
     if ($LASTEXITCODE -ne 0) { throw "build $cmd failed" }
     Write-Host "build bin/$cmd.exe ok"
 }
-
-# launcher 是托盘程序，不显示控制台窗口。
-go build -trimpath -ldflags "$ldflags -H=windowsgui" -o "bin/launcher.exe" "./cmd/launcher"
-if ($LASTEXITCODE -ne 0) { throw "build launcher failed" }
-Write-Host "build bin/launcher.exe ok"
 
 Write-Host "done -> bin/"
 

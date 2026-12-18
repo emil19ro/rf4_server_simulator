@@ -5,7 +5,7 @@ description: 技术栈、目录结构、构建与贡献入口
 
 # 开发概览
 
-项目以 Go 为主，使用 SQLite 保存本地数据，并通过 Web 管理后台和 OFCL 控制中心提供操作界面。
+项目以 Go 为主，使用 SQLite 保存本地数据，并通过 Web 管理后台和 RF4 Hub 控制中心提供操作界面。
 
 ## 技术栈
 
@@ -15,7 +15,7 @@ description: 技术栈、目录结构、构建与贡献入口
 | 协议 | HTTPS 登录、TCP realtime、帧编解码、RC4、ACK 与响应契约 |
 | 数据 | SQLite WAL；玩家库可写，静态库运行时只读 |
 | 管理端 | Go API + 内嵌 Web 管理界面 |
-| 客户端工具 | OFCL launcher、join、控制中心和诊断 |
+| 客户端工具 | RF4 Hub launcher、join、控制中心和诊断 |
 | 文档 | VitePress |
 
 ## 本地检查

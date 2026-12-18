@@ -5,41 +5,10 @@ description: 使用 Windows 完整包运行 RF4 单机模拟器
 
 # 快速开始
 
-Windows 完整包不需要安装 Go，也不需要自行编译。它包含服务端、OFCL 登录器与控制中心，以及本机可信配置。发布包根目录的 `快速开始.txt` 是该版本唯一的新手操作顺序。
-
-## 1. 下载并解压
-
-前往 [Releases](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest)，下载文件名以 `windows-amd64.zip` 结尾的发布包，并完整解压。
-
-::: warning 不要下载源码包
-请选择构建好的 Windows ZIP，不要选择 `Source code`。
-:::
-
-## 2. 准备客户端
-
-准备版本为 **4.0.25034** 的客户端。不要把完整包和仓库源码包混用；普通玩家只需要解压后的 Windows ZIP。
-
-## 3. 启动本地服务
-
-双击 `启动服务器.cmd`，或运行：
-
-```powershell
-bin\launcher.exe
-```
-
-打开 `http://127.0.0.1:9500/`，等待 `seed`、`gameserver`、`gateway` 和 `admin` 就绪。首次运行会自动初始化本地数据库。
-
-这个入口只负责服务端、日志、hosts 切换和管理后台，不会替你完成游戏登录。
-
-## 4. 登录并启动游戏
-
-双击 `加入服务器.cmd`，或运行：
-
-```powershell
-bin\RF4 开源版启动器.exe
-```
-
-本地游玩填写 `127.0.0.1:443`。账号优先用管理后台「玩家账号」里建的那个；账号库未命中时 `gateway.login_account` / `login_password`（模板默认 `player` / `player123`）作为兼容账号仍可登录，开放到局域网前必须改掉。局域网联机则填写服主提供的地址。登录器会校验服务端配置，准备证书、hosts 和游戏会话，然后启动客户端；Windows 弹出 UAC 时请允许。首次未自动找到客户端时，请按提示选择 `rf4_x64.exe`。
+1. 下载 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，解压桌面包并打开 RF4Hub.exe。
+2. 选择包含 rf4_x64.exe 的 4.0.25034 游戏目录，由 Hub 匹配服务，或导入原始服务 ZIP。
+3. 新建环境并点击「启动游戏」。使用玩家账号登录，管理账号只用于后台。
+4. 联机时，房主选择纯净环境，点击「局域网联机 → 开启局域网服务」，在后台建号并复制邀请。客人选择「新手与联机指引 → 加入朋友」并粘贴邀请，无需开服。
 
 ## 5. 管理后台
 
@@ -49,7 +18,7 @@ bin\RF4 开源版启动器.exe
 
 ### 客户端无法登录
 
-先在 `加入服务器.cmd` 中运行诊断，检查服务器地址、443 和 9341 端口，以及它生成的 hosts、证书和日志状态。
+先在 RF4 Hub 中运行诊断，检查服务器地址、443 和 9341 端口，以及它生成的 hosts、证书和日志状态。
 
 ### 服务没有就绪
 
