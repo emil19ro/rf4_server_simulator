@@ -36,20 +36,35 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Build independent server core
+        id: package
+        env:
+          RF4SS_CORE_ONLY: "1"
+        run: bash .github/scripts/build-preview.sh "$GITHUB_SHA"
+
+      - name: Retain keyless core independently of standalone assembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: rf4ss-core
+          path: ${{ steps.package.outputs.core_path }}
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Resolve latest RF4HUB preview package
         id: rf4hub
         env:
           RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
         run: bash .github/scripts/fetch-rf4hub-release.sh preview "$RUNNER_TEMP/rf4hub-preview.zip"
 
-      - name: Build preview package
-        id: package
+      - name: Assemble standalone server
         env:
           RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
           RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
           RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
           RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
-        run: bash .github/scripts/build-preview.sh "$GITHUB_SHA"
+          SERVER_STAGE: ${{ steps.package.outputs.stage }}
+        run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
 
       - name: Publish preview release
         uses: softprops/action-gh-release@v2
@@ -57,7 +72,9 @@ jobs:
           tag_name: ${{ steps.package.outputs.version }}
           name: RF4 Server Simulator ${{ steps.package.outputs.version }}
           body_path: ${{ steps.package.outputs.release_notes }}
-          files: ${{ steps.package.outputs.asset_path }}
+          files: |
+            ${{ steps.package.outputs.asset_path }}
+            ${{ steps.package.outputs.core_path }}
           prerelease: true
 
       # 回写 version.json（preview 通道）供客户端更新检测；[skip ci] 防回环。

@@ -14,7 +14,7 @@ if [[ ! "${COMMIT_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
   exit 2
 fi
 RF4HUB_PACKAGE="${RF4HUB_PACKAGE:-${3:-}}"
-if [[ -z "${RF4HUB_PACKAGE}" || ! -f "${RF4HUB_PACKAGE}" ]]; then
+if [[ "${RF4SS_CORE_ONLY:-0}" != 1 && ! -f "${RF4HUB_PACKAGE}" ]]; then
   echo "RF4HUB_PACKAGE is required (argument 3 or environment)" >&2
   exit 2
 fi
@@ -58,7 +58,7 @@ ASSET_PATH="${DIST}/${ASSET_NAME}"
 RELEASE_NOTES="${DIST}/release-notes.md"
 
 rm -rf "${DIST}"
-mkdir -p "${STAGE}/bin" "${STAGE}/certs"
+mkdir -p "${STAGE}/bin"
 
 echo "Building ${VERSION} from ${COMMIT_SHA}"
 LDFLAGS="-s -w -X 'rf4server/internal/buildinfo.Version=${VERSION}' -X 'rf4server/internal/buildinfo.BuildTs=${BUILD_NUM_TS}' -X 'rf4server/internal/buildinfo.GitCommit=${SHORT_SHA}' -X 'rf4server/internal/buildinfo.SourceDir=${ROOT}'"
@@ -76,20 +76,7 @@ if [[ "${WITH_OFFLINE_TOOLS:-0}" == "1" ]]; then
     -o "${STAGE}/启动游戏.exe" ./cmd/local-launcher
 fi
 
-openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -sha256 -nodes \
-  -keyout "${STAGE}/certs/server.key" -out "${STAGE}/certs/server.crt" \
-  -days 3650 -subj "/CN=api.rf4game.ru" \
-  -addext "subjectAltName=DNS:api.rf4game.ru,DNS:localhost,IP:127.0.0.1" >/dev/null 2>&1
-chmod 600 "${STAGE}/certs/server.key"
-
-sed \
-  -e 's/replace-with-shared-random-secret/local-development-tunnel-psk/g' \
-  -e 's/replace-with-long-random-secret/local-development-jwt-secret/g' \
-  -e 's/replace-with-strong-password/admin123/g' \
-  config.example.yaml > "${STAGE}/config.yaml"
-
 python3 tools/stage_preview.py "${STAGE}"
-bash .github/scripts/stage-rf4hub-compatibility.sh "${RF4HUB_PACKAGE}" "${STAGE}"
 
 # 制品内自带的 version.json：结构与仓库根完全一致（schema/stable/preview），
 # 只把本次构建写进 stable 通道，根文件里另一个通道原样带过去。
@@ -131,7 +118,9 @@ cat > "${RELEASE_NOTES}" <<EOF
 - 构建时间（UTC）：${BUILD_TS}
 - 构建方式：GitHub Actions
 
-## 包内内容
+RF4SS-Core 附件仅供新版 Hub 自动安装。独立开服请选择 rf4_server_simulator 完整包。
+
+## 完整包内容
 
 - Windows x64 可执行程序与 launcher
 - 自动嵌入的 RF4HUB 客户端工具（launcher / join / join-config-key）
@@ -153,24 +142,19 @@ $(git log --invert-grep --grep='^chore(release):' -20 --format='- @%h %s')
 EOF
 cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 
-if find "${STAGE}" -type f \( -name 'rf4server.db' -o -name '*.db-wal' -o -name '*.db-shm' \) | grep -q .; then
-  echo "refusing to package runtime save files" >&2
-  exit 1
-fi
-
-(cd "${DIST}" && python3 -m zipfile -c "${ASSET_NAME}" "${PACKAGE_NAME}")
-ASSET_SHA256="$(sha256sum "${ASSET_PATH}" | awk '{print $1}')"
-
+CORE_PATH="$(python3 tools/package_core.py "$STAGE" "$VERSION" "$COMMIT_SHA" stable)"
+echo "CORE=$CORE_PATH"
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
-    echo "version=${VERSION}"
-    echo "build_ts=${BUILD_NUM_TS}"
-    echo "asset_path=${ASSET_PATH}"
-    echo "asset_name=${ASSET_NAME}"
-    echo "asset_sha256=${ASSET_SHA256}"
-    echo "release_notes=${RELEASE_NOTES}"
-  } >> "${GITHUB_OUTPUT}"
+    echo "version=$VERSION"
+    echo "build_ts=$BUILD_NUM_TS"
+    echo "asset_path=$ASSET_PATH"
+    echo "asset_name=$ASSET_NAME"
+    echo "stage=$STAGE"
+    echo "core_path=$CORE_PATH"
+    echo "release_notes=$RELEASE_NOTES"
+  } >> "$GITHUB_OUTPUT"
 fi
-
-echo "PACKAGE=${ASSET_PATH}"
-echo "SHA256=${ASSET_SHA256}"
+if [[ "${RF4SS_CORE_ONLY:-0}" != 1 ]]; then
+  RF4HUB_PACKAGE="$RF4HUB_PACKAGE" bash .github/scripts/finish-standalone.sh "$STAGE"
+fi

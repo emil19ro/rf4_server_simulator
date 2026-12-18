@@ -25,6 +25,12 @@ rf4ss 的 build-release.sh / build-preview.sh
 rf4_server_simulator-<version>-windows-amd64.zip   ← 用户下载这个
 ```
 
+**Hub 服务核心包**　同一流水线先通过 `tools/package_core.py` 按白名单生成
+`RF4SS-Core-<标签>-game-<游戏版本>-<提交>.zip`，独立保存 Actions 制品，再取 Hub 并装配完整包。
+核心只供新版 Hub 安装，包含 `rf4ss-build.json` 和 `rf4ss-core.json`，不含登录器、部署配置、密钥或存档。
+本地仅构建核心时给上述 build 脚本设置 `RF4SS_CORE_ONLY=1`，无需 Hub。正常发布保留原完整包和新核心包。
+Hub 必须先核对发行附件摘要，再检查内部清单，并在本机生成身份。
+
 **例外（不算「自己拼」）**：本地开发用 `tools/run-local.ps1` 从**同级的 RF4 Hub 检出**
 装配可运行目录。它走的是发布工作流同一条装配路径
 （`tools/package-server.ps1 -RF4HubZip` → `tools/stage_rf4hub_compatibility.py`），

@@ -58,21 +58,36 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Build independent server core
+        id: package
+        env:
+          RF4SS_CORE_ONLY: "1"
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: bash .github/scripts/build-release.sh "$TAG" "$GITHUB_SHA"
+
+      - name: Retain keyless core independently of standalone assembly
+        uses: actions/upload-artifact@v4
+        with:
+          name: rf4ss-core
+          path: ${{ steps.package.outputs.core_path }}
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
+
       - name: Resolve latest RF4HUB stable package
         id: rf4hub
         env:
           RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
         run: bash .github/scripts/fetch-rf4hub-release.sh stable "$RUNNER_TEMP/rf4hub-stable.zip"
 
-      - name: Build release package
-        id: package
+      - name: Assemble standalone server
         env:
           RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
           RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
           RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
           RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
-        run: bash .github/scripts/build-release.sh "$TAG" "$GITHUB_SHA"
+          SERVER_STAGE: ${{ steps.package.outputs.stage }}
+        run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
 
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。
       - name: Publish release (tag push)
@@ -82,7 +97,9 @@ jobs:
           tag_name: ${{ github.ref_name }}
           name: RF4 Server Simulator ${{ github.ref_name }}
           body_path: ${{ steps.package.outputs.release_notes }}
-          files: ${{ steps.package.outputs.asset_path }}
+          files: |
+            ${{ steps.package.outputs.asset_path }}
+            ${{ steps.package.outputs.core_path }}
           prerelease: false
 
       # 入口 2：网页发布 —— release 已由人创建，只补传附件并覆盖同名文件。
@@ -91,7 +108,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" --clobber
+        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" --clobber
 
       # 回写 version.json（stable 通道）供客户端更新检测；[skip ci] 防回环。
       - name: Write back version.json (stable)
