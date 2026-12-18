@@ -27,7 +27,7 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 - 状态2 `ibhmnnlodmk`（搏鱼主阶段）→ `gfgapohfogm`，曲线集模式 **1**（`gifnagginji` = 300 系行）——`gfgapohfogm.cs:9-27`，且它持有 `kejihbadeej`（脱钩安全余量，`gfgapohfogm.cs:13`）
 - 状态3 `gchkehljkne`（已上岸）→ `bmdlnminpdk`；状态4 → `hnffdebalii`（模式3）；状态7 → `dnnonohdenc`（模式4）
 
-曲线行的拆分在 `nmhcohgdjon` 构造函数：`mleamkclfed`(0xa0) = f0∈{100..105} 的行（**组100 的 aojbojfcjam/mfmgipnjmjh ×4**，`nmhcohgdjon.cs:905-916`）；`gifnagginji`(0x98) = f0-300 ∈ {0,1,2,4,5,6,9} 即 **{300,301,302,304,305,306,309}** 的行（`nmhcohgdjon.cs:851-877`）。即 303/307/308/310-312 的服务端行**不会被收进 300 系曲线池**（307/308/310-312 只能用客户端内置默认行；官方抓包同样不发送这些组，见 ida-docs `fields/oiikpeaajln.md` f0 观测计数）。
+曲线行的拆分在 `nmhcohgdjon` 构造函数：`mleamkclfed`(0xa0) = f0∈{100..105} 的行（**组100 的 aojbojfcjam/mfmgipnjmjh ×4**，`nmhcohgdjon.cs:905-916`）；`gifnagginji`(0x98) = f0-300 ∈ {0,1,2,4,5,6,9} 即 **{300,301,302,304,305,306,309}** 的行（`nmhcohgdjon.cs:851-877`）。即 303/307/308/310-312 的服务端行**不会被收进 300 系曲线池**（307/308 有客户端补入路径，310–312 仅确认存在实现，未确认正常入口；官方抓包同样不发送这些组，见 ida-docs `fields/oiikpeaajln.md` f0 观测计数）。
 
 ## 1. 状态机与阶段选择
 
@@ -67,10 +67,10 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 | 组/类 | 行为语义（从代码推断） | 证据 |
 |---|---|---|
 | **100 `lgnplfdlplg`** | 基础待机游动（兜底，阶段号=int.MaxValue 永远最低优先）。时长∞；`fbiflhjglah` 中经 `plhckfgipag=0.8×pmlepacfcfm.hjbdfjmgkbn(...)` 秒后：张力比 `jlkphadoecp()>0.7`→直接结束换机动，`>0.5`→置暂停位 | lgnplfdlplg.cs:11-38(默认行), 105-161, 174-183(进度=1−张力比) |
-| **101 `miblonjfekn`** | **强制左转游**：转角列覆写为 `oeedloepfdm=-0.99, inpnojfjggg=-0.9` → 每段左转 −81°..−89° | miblonjfekn.cs:6-31（继承 104） |
-| **102 `nkhpjedejnh`** | **强制右转游**：`+0.9..+0.99` → 右转 +81°..+89° | nkhpjedejnh.cs:6-31 |
+| **101 `miblonjfekn`** | **向下急转**。负角配置约 −0.99 到 −0.90，水平入射时指向下方。受钓组状态和水层修正影响。 | miblonjfekn.cs:6-31，见下方复核 |
+| **102 `nkhpjedejnh`** | **向上急转**。正角配置约 0.90 到 0.99，水平入射时指向上方。无法仅由这个动作判定已离水。 | nkhpjedejnh.cs:6-31，见下方复核 |
 | **103 `hgeljkpnhne`** | 直行/停顿位：不许重复（`phbnalahbfj` 直接结束）；开始时 `gjhiologibj.mdjjfandcdc()`；权重 50% 概率清零（`aacfnejgfej()*0.5` 抽签）→ 一半情况被跳过 | hgeljkpnhne.cs:21-56 |
-| **104 `bhnjkmgknoe`** | **通用转向游动**（101/102 的基类）。`dblnepddfckg`(bhnjkmgknoe.cs:83-245)：按行角度列转 `dffdanfnfaj(dir, angle×90°)`；若线绷紧(`pdeegmjgkjj()`) 基准角 135°、某些钓组状态 160°/60°/20°（:57-81, 99-110, 154-177）；浅水/特定鱼种再 ×3.25~×5.25 时长（:181-200）。默认行转角列两值都是 −1.0（cs:36-37）→ 默认硬左转（**未确认是否有意**，服务端行会覆盖） | bhnjkmgknoe.cs |
+| **104 `bhnjkmgknoe`** | **通用转向游动**（101/102 的基类）。`dblnepddfckg`(bhnjkmgknoe.cs:83-245)：按行角度列转 `dffdanfnfaj(dir, angle×90°)`；若线绷紧(`pdeegmjgkjj()`) 基准角 135°、某些钓组状态 160°/60°/20°（:57-81, 99-110, 154-177）；浅水/特定鱼种再 ×3.25~×5.25 时长（:181-200）。默认行转角列两值都是 −1.0（cs:36-37）→ 负向俯仰（**未确认是否有意**，服务端行会覆盖） | bhnjkmgknoe.cs |
 | **105 `pipkjodjmli`** | **复合主搏段**：内嵌第二个调度器 `kdpenfpphej`（持 llkfcijmgfd，每帧 `iolmanmnenc` 挑子机动并 Update，pipkjodjmli.cs:255-331）；经 `lfkpjklfhpk=(0.4..1.0)×时长` 秒后全额扣体力 `lbakoabeoaf(edokffmogcn())`；鱼不在水中(水状态≠64)时权重×10（cs:583-588） | pipkjodjmli.cs |
 | **200 `jpkkkbiacja`** | **贴底/朝玩家方向游**：方向来自钓组(`eebnkgiopnn`)经 `eiajnmbkmaf` 俯仰修正；张力比>0.85 → 暂停；`lkdpgdhoclm()<0.05`（贴底受阻）→ 结束。默认权重 0.001（很少自发出现） | jpkkkbiacja.cs:41-151, cmhbmdopdnj :11-38 |
 | **300 `hbiipolahad`** | 300 系基础：朝平滑目标点 `aamdblnpbmo` 游（写 param17/13/1/12）；权重 = clamp01((距底度量pjonppibhbl−0.8)/0.2)×max(0.15,鱼系数) | hbiipolahad.cs:12-31, 46-158 |
@@ -82,11 +82,21 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 | **307 `mogeamcakfl`** | **暴冲/甩头 burst**（0.2..0.667s）：开始时一次性 `Rigidbody.AddForce(拉力×(1或jlofffeogbi×0.3)×1.25)` + `AddRelativeTorque`（随机 right/up 组合方向，cs:69-125）；空 `ibofhdekmpf`；`pfdkplenmif()=0.4` | mogeamcakfl.cs |
 | **308 `fghcdeoegog`** | **被动动作位**：空 Update；开始时清参数、param14=1，50/50 触发 `acdnncfcblo` 动作 5 或 0（两种待机/受击表现）；`pfdkplenmif()=0.1` | fghcdeoegog.cs |
 | **309 `acigmkabpao`** | **贴身最后挣扎**（权重条件极苛刻：`pjonppibhbl>0.995` 且 `hmedeknmdgc()×15>pipffmcoolh()`，cs:150-190）：行覆写为 5..6s、强度下限 max(4/8)、拉力下限 ×1.3/×1.7（cs:44-148）；0.6s 后写 param17(向下 Vector3.down)+param12，`pjonppibhbl>0.7` 即结束；后段 `(mfconjhnjmp-60)/25` 参与 `AddForce`（工厂注入 mfconjhnjmp=njimlmganam=45，工厂 cs:219-222；每日起始 Random.Range(30,85)，cs:299-312） | acigmkabpao.cs |
-| **310/311/312 `nflpnkljckd`/`ifmhpkmblhb`/`fmegcohebam`** | 同一基类 `cgdcefgcmhb` 的三个变体，仅 f0 枚举不同。基类用 **AnimationCurve 按 elapsed/duration 求值** 生成"上抛弧线"方向（`Vector3.up × curve(t)`，可翻转符号 `hibmjmdcipn`）+ `eiajnmbkmaf` 俯仰 → **跃出水面类抛物线机动** | nflpnkljckd.cs:11-18; cgdcefgcmhb.cs:23-60 |
+| **310 `nflpnkljckd`** | **弧形转向**。航向连续扫过约 90°。 | 曲线槽 +0x20 |
+| **311 `ifmhpkmblhb`** | **左右蛇行**。航向反复左右摆动，最后回到起始航向。 | 曲线槽 +0x18 |
+| **312 `fmegcohebam`** | **绕圈游动**。航向转动约一整圈，实际位移还受钓组和水体影响。 | 曲线槽 +0x28 |
 | **400 `gnbbaebhmmg`** | **远距离逃窜**：权重 = clamp01((pjonppibhbl−0.75)×4)（鱼很远才触发）；目标距离 `Random.Range(clamp(d×10,10,20), min(25, max(同, d×25)))` 米（d=`hmedeknmdgc()`，cs:111-137）；每 0.5s 用 `gjeolmjhgac` 射线检查去路被挡则重选（cs:139-173）；时长默认∞ | gnbbaebhmmg.cs |
 | **500 `cfcockfpagh`** | **瘫软/被制服**：开始即清空全部 body 参数（`fihemfmfepl`）+ param14=1，空 Update，时长 1..3s（鱼不再主动施力，随物理漂） | cfcockfpagh.cs |
 
 通用兜底：`lgnplfdlplg`（组100，阶段 int.MaxValue，时长∞）+ `hajkjiaijid`/`ljnponddgpp`（llkfcijmgfd.cs:16-43, 546-551, 983-1000，后两者为占位机动）。
+
+#### 4.0.25034 补充复核（2026-12-18）
+
+- 根据本机 GameAssembly.dll（SHA-256 见[同版客户端记录](analysis-client-fight-equipment-evidence-2026-12-05.md)）的原生分支核对。下文地址均为 RVA。接收端 `0x13625C0` 的 14 系推送只有 2（更新钓组）、14（派鱼）、15（鱼离场）三个已识别分支。14/14 的 27.f21 是动作候选列表。未发现播放任意动作的推送入口。
+- `0xFF3F20` 读取动作行。对两个筛选函数遍历全部 U16 值，`0xE27290` 仅接受 100–105，`0xE27180` 仅接受 300、301、302、304、305、306、309。工厂 `0xCD0320` 有 21 种实现分支，303 进入未实现分支。客户端另在 `0xCD151C` 和 `0xCD1609` 创建 307、308。模式 3、4 的空池可分别补 400、500。
+- 用本地测试服按编号逐个推送一条优先级 1000、使用上限 1 的测试行，保留基础池。离线模拟在固定候选动态权重为 1 时用 `0xCD1B70` 选中上述 13 个编号。该行动态权重为 0 或次数耗尽时均选不中。这里只核对选取机制，实际权重取决于鱼体、线和环境。
+- 101、102 的配置覆盖入口分别为 `0x4E0350`、`0x93B300`，类与编号沿用上表映射。按继承关系接入 104 共用计算 `0x14A4A59` 和 `0xBEB750`。角度系数限于 ±0.975，再乘 90° 作为局部俯仰输入。水平朝前且不额外限角的模拟下分别得到向下和向上的输出。初始朝向、虚方法绑定、环境及 Unity 回调为模拟输入。
+- 310–312 由 `0x1262A90` 按类型读取本机 `FishManeuverCurves` 中三个不同的曲线槽。`0xF93100` 用已过时间除以总时长，再调用 `AnimationCurve.Evaluate`。输出是 `Quaternion.AngleAxis` 的旋转角，旋转轴由 `0x304E400` 初始化为 (0, 1, 0)。对各槽按 101 个进度点、两个转向符号、三种初始竖直分量运行方向计算，曲线旋转均保持竖直分量。模拟实现曲线求值和四元数回调，采样截止于 `0xF93449` 的水层修正调用前。结果只描述航向变化，无法推导实际离水高度。
 
 ## 2. 轨迹生成（方向 / 转向 / 距离）
 
@@ -101,7 +111,7 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 
 ### 2.2 每类如何用
 
-- **104/101/102（eabkpandbch 系）**：方向向量存在 `hbandobdmfk`(0xb8)（eabkpandbch.cs:10）。张力比 `jlkphadoecp()<0.05` 时每帧从钩/线方向重取（:186-198）；`dblnepddfckg` 里 `ijmfflndkom(1.0, 角度)` 采样 + `dffdanfnfaj(方向, Random.Range(行0x28..0x30)×90°)` 转向（bhnjkmgknoe.cs:111-134），`dffdanfnfaj`=绕 up 轴旋转向量（eabkpandbch.cs:608-686）。**轨迹=分段折线**，每段一个方向。
+- **104/101/102（eabkpandbch 系）**：方向向量存在 `hbandobdmfk`(0xb8)（eabkpandbch.cs:10）。张力比 `jlkphadoecp()<0.05` 时每帧从钩/线方向重取（:186-198）；`dblnepddfckg` 里 `ijmfflndkom(1.0, 角度)` 采样 + `dffdanfnfaj(方向, Random.Range(行0x28..0x30)×90°)` 转向（bhnjkmgknoe.cs:111-134），4.0.25034 的 `0xBEB750` 按局部俯仰修正方向（见 §1.4 复核）。**轨迹=分段折线**，每段一个方向。
 - **每帧转向输出**（`eabkpandbch.fgcblpplhob`，eabkpandbch.cs:12-139）：`real3 = dot(方向×距离参数)/npobmacgkmf + (1−张力比)` → 写 param17；俯仰修正 `eiajnmbkmaf` → 写 param13；param1=`npobmacgkmf`、param12=`gkfioaaffli`。方向经 `ndmfaiddmhj.jgamblffchk`（平滑转向器，kpnkkhmokfe setter 触发）平滑后成 `aepgpcmefbl`（ndmfaiddmhj.cs:233-282）。
 - **300 系（hkhhbgfhlji）**：目标点 `djpopaoifag`（5–10m 外），`mkkaeaecein`（hkhhbgfhlji.cs:772-897）= "当前朝向 ± 随机转角（范围由 `belbfbbpleg` 依线长/距离动态定：线距>15m 且超出→转回玩家 [−0.8,−0.4]×90°；玩家在线长内→[0.1,0.3]×90°，cs:713-770）+ ddifeamfhdm"。**同 300 系连续机动会继承上个目标点**（概率控制，cs:414-616）→ 形成连续弧段而非每次重新随机。
 - **换向频率**：由行时长列（f2/f3）+ 重复数（f17/f18）+ 到点判定（300 系 `lkdpgdhoclm()<0.05` 或进度参数<0.5 即结束，hkhhbgfhlji.cs:178-199；304 到达阈值半径²即换点，llgijjadnhg.cs:113-120）共同决定。
@@ -111,13 +121,13 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 - `real4 = clamp01((pipffmcoolh() − pcilaefoclj())/(pcilaefoclj()×1.5))`、`real8 = clamp01((水面Y(deghjmihlcf.eioinjodlag()) − oblfcknojkn() − pipffmcoolh() − pcilaefoclj())/(pcilaefoclj()×1.5))`（:2334-2379）；
 - 两个约束角：`（1−real4)×(−105°)+90°`（离底越近越上抬）与 `（1−real8)×105°−90°`（离水面越近越下压），各以 `90°−maxPitch` 截顶，取平均后 `Quaternion.Euler(pitch)` 旋转 forward（:2399-2450）。
 - **即：俯仰不是曲线列直接给出，而是由"距底/距面余量"反馈控制**，把鱼约束在水层内（这就是水层约束的实现）。maxPitch 参数（obj36/obj60/...）来源未确认。
-- 跳跃离水：306/310-312（弧线/翻滚）与 `lbakoabeoaf` 中的跳跃触发（eabkpandbch.cs:914-937：疲惫态 `nlfbdiackkj()==fgmlmopbebd` 时以 `mhkoobkkifl()×0.4+0.4` 概率置 `nmhcohgdjon.aijdkdfbopd=true, jjgmggmcebe=扣力, jecahdffgoc=Random.Range(0.3,1.2)`——跳出水标志）。
+- 306 是有条件的近水面翻身。310–312 绕竖直轴转向。旧分析把 `lbakoabeoaf` 中的 `aijdkdfbopd` 推断为跳出水标志，该标志还涉及松线与脱钩，尚无直接触发腾跃的依据，参见[客户端结算脱钩逻辑分析](客户端结算脱钩逻辑分析.md)。
 
 ## 3. 深度/水层
 
 - 纵向速度/朝向 = param13（俯仰修正方向）+ param18（姿态四元数 `lnfdnlmacmc`，一般 identity，306 为绕 z 90°）。
 - 贴底减速：`lkdpgdhoclm`（paldjjcggdd.cs:2285-2325）——当 `pjonppibhbl()>0.95`（近底）向下射线 `min(2, pcilaefoclj()×1.8)`，返回 `clamp01((剩余−d×1.25)/(d×0.75))` 作为速度缩放。
-- 上浮限制：`eiajnmbkmaf` 的水面项（§2.3）；302 下潜完成条件（§1.4）；309/200 的深度条件。跳跃=上述 `aijdkdfbopd` 标志 + 306/310-312 机动。
+- 上浮限制：`eiajnmbkmaf` 的水面项（§2.3）；302 下潜完成条件（§1.4）；309/200 的深度条件。判定腾空需跟踪鱼体相对水面的位置，并核对碰饵与中钩时序。
 
 ## 4. 速度链路
 

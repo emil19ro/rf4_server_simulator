@@ -60,7 +60,10 @@ func (f *RolledFish) topwaterStrike() surfaceStrike {
 		}
 	}
 	switch f.Species {
-	case "n.pike", "taimen", "kijuch", "asp": // 强烈破水扑咬
+	case "n.pike":
+		// 4.0.25034 的 105 只有采样时长严格大于 0.5 秒才会调度子动作。
+		return surfaceStrike{.60, .75, .30, .50}
+	case "taimen", "kijuch", "asp": // 强烈破水扑咬
 		return surfaceStrike{.30, .50, .30, .50}
 	case "lm_b_bass", "sm_bass", "sp_bass", "bp_bass", "s_bass", "hs_bass",
 		"e.chub", "riv_brown_trout", "riv_rb_trout", "mikija": // 快速截击、短翻水
@@ -75,10 +78,14 @@ func (f *RolledFish) topwaterStrike() surfaceStrike {
 
 // 有的池含多条 105。只取各阶段权重最高的一行做一次性副本，
 // 保留原来的拉力和后续动作。306 仍须客户端判定近水面，不能指令腾跃。
-func (p surfaceStrike) addTo(rows [][19]float64) [][19]float64 {
-	var bite, roll [19]float64
+func (p surfaceStrike) addTo(rows [][19]float64, species string) [][19]float64 {
+	var bite, roll, kick [19]float64
 	for _, r := range rows {
 		switch r[0] {
+		case 104:
+			if r[1] > kick[1] {
+				kick = r
+			}
 		case 105:
 			if r[1] > bite[1] {
 				bite = r
@@ -94,11 +101,21 @@ func (p surfaceStrike) addTo(rows [][19]float64) [][19]float64 {
 	}
 	bite[2], bite[3], bite[4] = p.biteMin, p.biteMax, .9*bite[5]
 	bite[1], bite[15], bite[16], bite[17], bite[18] = 1, 100, 1, 1, 1
-	rows = append(rows, bite)
+	if species == "n.pike" {
+		// 客户端把 f10、f11 采样值乘 90° 作局部俯仰。只改开场副本。
+		bite[10], bite[11] = .65, .90
+	}
+	rows = append(rows[:len(rows):len(rows)], bite)
 	if p.rollMax > 0 && roll[1] > 0 {
 		roll[2], roll[3] = 100*p.rollMin, 100*p.rollMax // 客户端按 1% 折算
 		roll[1], roll[15], roll[16], roll[17], roll[18] = 1, 101, 1, 1, 1
 		rows = append(rows, roll)
+	}
+	if species == "n.pike" && kick[1] > 0 {
+		// 105 开始后从同一咬饵池再选一次。104 紧随其后，沿用本鱼原有力度。
+		kick[10], kick[11] = bite[10], bite[11]
+		kick[1], kick[15], kick[16], kick[17], kick[18] = 1, 99, 1, 1, 1
+		rows = append(rows, kick)
 	}
 	return rows
 }

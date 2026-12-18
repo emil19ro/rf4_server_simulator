@@ -188,7 +188,7 @@ func (s *Server) buildFightCurvesWithProfile(species string, pull float64, profi
 	if s.tunableF("fight_curves_fixture", 0) != 0 {
 		selected = knownRealFightCurveRows()
 	} else if strike.biteMax > 0 {
-		selected = strike.addTo(rows)
+		selected = strike.addTo(rows, species)
 	}
 	// 依据 14/14 抓包，各段张力统一按 pull/基准缩放，保留原池的强度比例。
 	// 鱼种动作的时长与权重不随体重变化。仅显式启用旧模式或阶段倍率时

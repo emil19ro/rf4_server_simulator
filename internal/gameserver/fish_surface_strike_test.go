@@ -112,6 +112,91 @@ func TestTopwaterStrikeRodEvidence(t *testing.T) {
 	}
 }
 
+func TestPikeTopwaterApproach(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	for _, tc := range []struct {
+		species, id string
+		typ         int64
+		surface     bool
+		want        bool
+	}{
+		{"n.pike", "plug_w_2369", 5, true, true},
+		{"n.pike", "popper_2582", 10, true, true},
+		{"n.pike", "plug_w_2369", 5, false, false},
+		{"n.pike", "spoon_x", 2, true, false},
+		{"taimen", "plug_w_2369", 5, true, false},
+	} {
+		f := &RolledFish{FishGUID: newFishGUID(), Species: tc.species, WeightG: 8500, Grade: 3, LengthM: 1,
+			SurfaceBite: tc.surface, BaitItem: tc.id, QualBait: qualificationBait{ID: tc.id, Cat: 17, LureType: tc.typ}}
+		fish := rigRequestTree(t, proto.Guid("11111111111111111111111111111111"), s.buildFish27(f, "", "", 5)).ArgItem(1)
+		var bite, kick, original *proto.Value
+		for _, row := range fish.Field(21).Val.Items {
+			id, priority := row.Fields[0].U32(), row.Fields[15].U32()
+			switch {
+			case id == 104 && priority == 0:
+				original = row
+			case id == 104 && priority == 99:
+				kick = row
+			case id == 105 && priority == 100:
+				bite = row
+			case id == 309 && priority != 0:
+				t.Fatalf("%+v: 扑饵不能提高搏鱼阶段的 309 优先级", tc)
+			}
+		}
+		if !tc.want {
+			if kick != nil || (bite != nil && f32At(bite, 10) > 0) {
+				t.Errorf("%+v: 错用了狗鱼上冲动作", tc)
+			}
+			if tc.species == "n.pike" && bite != nil {
+				t.Errorf("%+v: 水下或非表水饵不应追加优先 105", tc)
+			}
+			continue
+		}
+		if bite == nil || f32At(bite, 2) <= .5 || f32At(bite, 2) > f32At(bite, 3) {
+			t.Errorf("%+v: 105 采样时长必须严格超过客户端的 0.5 秒门槛", tc)
+		}
+		if kick == nil || original == nil || !reflect.DeepEqual(original.Fields[2:10], kick.Fields[2:10]) ||
+			!reflect.DeepEqual(original.Fields[12:15], kick.Fields[12:15]) {
+			t.Errorf("%+v: 缺少保留原池力度的 104", tc)
+		}
+		for _, row := range []*proto.Value{bite, kick} {
+			if row == nil {
+				continue
+			}
+			if math.Abs(f32At(row, 10)-.65) > 1e-5 || math.Abs(f32At(row, 11)-.90) > 1e-5 ||
+				f32At(row, 1) != 1 || row.Fields[16].U32() != 1 || row.Fields[17].U32() != 1 || row.Fields[18].U32() != 1 {
+				t.Errorf("%+v: %d 应只上冲一次，角度系数 %g..%g", tc, row.Fields[0].U32(), f32At(row, 10), f32At(row, 11))
+			}
+		}
+	}
+}
+
+func TestPikeTopwaterUsesExistingRows(t *testing.T) {
+	strike := (&RolledFish{Species: "n.pike", SurfaceBite: true,
+		QualBait: qualificationBait{ID: "plug_w_2369", Cat: 17, LureType: 5}}).topwaterStrike()
+	// 模拟共享池仍有空余容量。追加动作不能覆盖别的鱼正在使用的行。
+	pool := [][19]float64{
+		{105, 1, 10, 30, 1, 2},
+		{104, .8, 1, 3, 1, 2},
+		{104, .2, 4, 5, 2, 3},
+		{301, 1},
+	}
+	original := slices.Clone(pool)
+	if got := strike.addTo(pool[:1], "n.pike"); len(got) != 2 || got[1][0] != 105 {
+		t.Fatalf("原池缺少 104 时只应追加 105: %v", got)
+	}
+	if !slices.Equal(pool, original) {
+		t.Fatal("扑饵改写了共享池")
+	}
+	if got := strike.addTo(pool[1:], "n.pike"); !slices.Equal(got, original[1:]) {
+		t.Fatal("缺少 105 时不应单独追加 104")
+	}
+	got := strike.addTo(pool, "n.pike")
+	if len(got) != 6 || got[5][0] != 104 || got[5][2] != 1 || got[5][3] != 3 {
+		t.Fatalf("没有沿用权重最高的 104: %v", got)
+	}
+}
+
 // 期望值独立于服务端选择逻辑。用静态库枚举，保证没列出的鱼不会
 // 因共用 n.pike、perch 或 e.chub 等曲线池而获得同样的扑饵动作。
 func expectedTopwaterStrikes() map[string][4]float64 {
@@ -120,7 +205,8 @@ func expectedTopwaterStrikes() map[string][4]float64 {
 		species string
 		seconds [4]float64
 	}{
-		{"n.pike taimen kijuch asp", [4]float64{.30, .50, .30, .50}},
+		{"n.pike", [4]float64{.60, .75, .30, .50}},
+		{"taimen kijuch asp", [4]float64{.30, .50, .30, .50}},
 		{"lm_b_bass sm_bass sp_bass bp_bass s_bass hs_bass e.chub riv_brown_trout riv_rb_trout mikija", [4]float64{.20, .40, .14, .25}},
 		{"wh_bass chan_m gorbusha keta a_grayling os_grayling zs_grayling onkor_mg", [4]float64{.15, .30, .08, .14}},
 		{"perch a_char malma kunja lenok_o lenok_t sgar a_salmon", [4]float64{.35, .65, 0, 0}},
@@ -161,10 +247,20 @@ func TestTopwaterStrikesAcrossRoster(t *testing.T) {
 				want++
 			}
 		}
+		if key == "n.pike" {
+			want++
+		}
 		if curves.ArgCodeStr() != "27" || len(curves.Items) != want {
 			t.Fatalf("%s: 表水动作数 %d，期望 %d", key, len(curves.Items), want)
 		}
-		for i, r := range curves.Items[base:] {
+		opening := curves.Items[base:]
+		if key == "n.pike" {
+			if opening[2].Fields[0].U32() != 104 || opening[2].Fields[15].U32() != 99 {
+				t.Fatal("狗鱼缺少 105 内层优先选择的 104")
+			}
+			opening = opening[:2]
+		}
+		for i, r := range opening {
 			id, scale := uint32(105), 1.
 			if i == 1 {
 				id, scale = 306, .01
@@ -303,6 +399,12 @@ func TestTopwaterStrikeLureCatalog(t *testing.T) {
 
 // 用同一尾已判中的鱼对比首次推送、未确认重推和已中钩恢复。
 func TestTopwaterStrikePendingPush(t *testing.T) {
+	t.Run("asp", func(t *testing.T) { testTopwaterPendingPush(t, "asp", 2) })
+	t.Run("pike", func(t *testing.T) { testTopwaterPendingPush(t, "n.pike", 3) })
+}
+
+func testTopwaterPendingPush(t *testing.T, species string, extraRows int) {
+	t.Helper()
 	s, db := newStaticRigTestServer(t)
 	const uid = int64(1000001)
 	lure, err := s.CreateItem(t.Context(), uid, "plug_w_2369", "backpack", 1)
@@ -315,7 +417,7 @@ func TestTopwaterStrikePendingPush(t *testing.T) {
 	st.mu.Lock()
 	st.CastActive, st.RigType, st.LureTickAt, st.LureAtSurface = true, 5, now, true
 	st.GearGuid = "11111111111111111111111111111111"
-	f := &RolledFish{Species: "asp", Grade: 2, WeightG: 1750, LengthM: .5, FishGUID: newFishGUID(), HookGUID: newFishGUID(), BaitGUIDs: lure.GUID, BaitsKnown: true, BaitItem: lure.ItemID}
+	f := &RolledFish{Species: species, Grade: 2, WeightG: 1750, LengthM: .5, FishGUID: newFishGUID(), HookGUID: newFishGUID(), BaitGUIDs: lure.GUID, BaitsKnown: true, BaitItem: lure.ItemID}
 	s.prepareBiteHitLocked(uid, sess, st, f, now, 0, false, 0x500, fishRollContext{})
 	st.mu.Unlock()
 	if !f.SurfaceBite || f.QualBait.LureType != 5 {
@@ -346,7 +448,7 @@ func TestTopwaterStrikePendingPush(t *testing.T) {
 				t.Fatal("未收到判鱼推送")
 			}
 			fish := decodeTreeValue(t, s, env.Body).ArgItem(1)
-			want := len(base) + 2
+			want := len(base) + extraRows
 			if confirmed {
 				want = len(base)
 			}
