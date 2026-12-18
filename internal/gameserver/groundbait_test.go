@@ -753,6 +753,26 @@ func TestPVAStickUnitWeight(t *testing.T) {
 			if err := s.DB.UpdateItemFields(ctx, row.GUID, fj, row.Qty, row.Durability, row.Workmanship, row.RigGUID); err != nil {
 				t.Fatal(err)
 			}
+			// 未经过启动修复的旧实例，4/5 也必须直接显示单件克重。
+			body, ok := hItemDetails(economyTestCtx(s, row.UID, proto.Args524(
+				proto.U32(0), proto.GuidArr([]string{row.GUID}),
+			)))
+			if !ok {
+				t.Fatal("读取 PVA 详情失败")
+			}
+			items := decodeTreeValue(t, s, body).Items
+			if len(items) != 1 || items[0].TypeID != 145 {
+				t.Fatalf("PVA 详情应返回一个 145 实例，得到 %+v", items)
+			}
+			if got := math.Float32frombits(items[0].Fields[0].U32()); got != tc.grams {
+				t.Errorf("启动修复前的背包克重 = %g，预期 %g", got, tc.grams)
+			}
+			if items[0].Fields[5].U32() != 3 || items[0].Fields[10].U32() != fields[10].U32() {
+				t.Fatal("补重改变了数量或工艺评分")
+			}
+			if stored := mustItem(t, s.DB, row.GUID); stored.FieldsJSON != fj {
+				t.Fatal("查看 PVA 详情不应改写库存")
+			}
 			if err := s.RepairItemPhysics(ctx); err != nil {
 				t.Fatal(err)
 			}
@@ -776,6 +796,50 @@ func TestPVAStickUnitWeight(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPVAStickLegacyWeightOnMountAndRefill(t *testing.T) {
+	s, db := newRigTestServer(t)
+	ctx := t.Context()
+	const uid = 1000001
+	rod := baitTestRod(t, s)
+	stock := feedTestSeed(t, s, uid, "pva_stick_m", 2, []string{"mix_combi"})
+	fields, err := FieldsFromJSON(stock.FieldsJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields[0].Num = ptrU64(0)
+	raw, err := FieldsToJSON(fields)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateItemFields(ctx, stock.GUID, raw, 2, stock.Durability, .6, ""); err != nil {
+		t.Fatal(err)
+	}
+	mount := s.rigSetComponent(ctx, uid, rod, catPVAStick, stock.GUID, 0,
+		rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true})
+	if mount.Rejected || mount.MountedGUID == "" {
+		t.Fatal("PVA 挂载失败")
+	}
+	check := func(guid string) {
+		t.Helper()
+		tree, err := s.ItemToTree(ctx, mustItem(t, db, guid))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tree.Fields[5].U32() != 1 || math.Float32frombits(tree.Fields[0].U32()) != 20 ||
+			math.Float32frombits(tree.Fields[10].U32()) != .6 {
+			t.Fatal("挂载的 PVA 应为一根 20 克，品质 6/10")
+		}
+	}
+	check(mount.MountedGUID)
+	if _, err := s.consumeBaitEvent(ctx, uid, rod, "cast-pva-weight", []string{mount.MountedGUID}, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.reloadBaitForCast(ctx, uid, rod); err != nil {
+		t.Fatal(err)
+	}
+	check(s.storedRigComponents(ctx, rod)[rigCompKey(catPVAStick, 0)].GUID)
 }
 
 func TestPVAStickPreservesExplicitAndUnspecifiedWeight(t *testing.T) {

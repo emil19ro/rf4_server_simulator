@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"math"
 	"reflect"
 	"testing"
 
@@ -113,7 +114,8 @@ func TestPVADryMixPortions(t *testing.T) {
 	for i, tc := range []struct {
 		size  string
 		limit int64
-	}{{"s", 60}, {"m", 30}, {"l", 12}} {
+		grams float32
+	}{{"s", 60, 10}, {"m", 30, 20}, {"l", 12, 50}} {
 		t.Run(tc.size, func(t *testing.T) {
 			uid := int64(45100 + i)
 			if _, err := db.EnsureProfile(ctx, uid); err != nil {
@@ -152,6 +154,9 @@ func TestPVADryMixPortions(t *testing.T) {
 				}
 				if got := int64(items[0].Fields[5].U32()); got != tc.limit {
 					t.Errorf("803.f%d 应有 %d 根，实得 %d", idx, tc.limit, got)
+				}
+				if got := math.Float32frombits(items[0].Fields[0].U32()); got != tc.grams {
+					t.Errorf("803.f%d 单根应为 %g 克，实得 %g", idx, tc.grams, got)
 				}
 				assertFeedIngredients(t, items[0].Fields[1].Val, [][]string{{"mix_combi"}, {}, {}})
 			}
