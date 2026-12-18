@@ -133,7 +133,7 @@ func TestPVADryMixPortions(t *testing.T) {
 			if dry.Fields[0].U32() != 1 || countOfItem(t, s, ctx, uid, "feed_dry") != 60 {
 				t.Fatal("一盆干混合应有 60 份")
 			}
-			net := feedTestSeed(t, s, uid, "hvz_pva_material", tc.limit, nil)
+			net := feedTestSeed(t, s, uid, "hvz_pva_material", 1, nil)
 			slots := []craftSlot{
 				{ItemID: "craft_mat_feed_dry", GUID: treeRootGUID(dry.Fields[1].Val.Items[0])},
 				{ItemID: "craft_feed_pva_material", GUID: net.GUID},

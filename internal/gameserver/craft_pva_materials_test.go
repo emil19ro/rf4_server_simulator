@@ -12,12 +12,13 @@ func TestPVABatchUsesSelectedMaterials(t *testing.T) {
 		dry, mesh, extraMesh    int64
 		want, dryLeft, meshLeft int64
 	}{
-		{"干混合有余料", "l", 1, 14, 60, 0, 2, 4, 58},
+		{"干混合有余料", "l", 1, 14, 60, 0, 2, 4, 59},
 		{"干混合不够一根", "l", 1, 4, 60, 0, 0, 4, 60},
-		{"网袋不够一批", "m", 1, 60, 7, 0, 7, 46, 0},
-		{"临时网袋编号跨堆", "m", 0, 60, 7, 8, 15, 30, 0},
-		{"指定三根", "s", 3, 60, 60, 0, 3, 57, 57},
-		{"指定三根但网袋不够", "s", 3, 60, 2, 0, 0, 60, 2},
+		{"余料制作48根", "s", 1, 48, 50, 0, 48, 0, 49},
+		{"一米网做整批", "m", 1, 60, 1, 0, 30, 0, 0},
+		{"临时网袋编号只扣一米", "m", 0, 60, 7, 8, 30, 0, 14},
+		{"指定三根", "s", 3, 60, 60, 0, 3, 57, 59},
+		{"指定三根只需一米网", "s", 3, 60, 1, 0, 3, 57, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uid := int64(1050100 + i)
@@ -139,7 +140,7 @@ func TestPVAMaterialSlots(t *testing.T) {
 				t.Fatal("调换材料顺序并指定临时网袋 GUID 应可制作")
 			}
 			after := stock()
-			if before[0]-after[0] != 2*tc.dryEach || before[1]-after[1] != 2 || before[2] != after[2] || after[3] <= before[3] {
+			if before[0]-after[0] != 2*tc.dryEach || before[1]-after[1] != 1 || before[2] != after[2] || after[3] <= before[3] {
 				t.Errorf("调换材料顺序后耗料或产出不符，库存 %v → %v", before, after)
 			}
 		})

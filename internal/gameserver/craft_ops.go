@@ -1002,8 +1002,7 @@ func (r *craftRun) consumeExplicitTx(tx *sql.Tx) bool {
 	return true
 }
 
-// 默认制作一次尽量装满一批。只用选中的干混合，网袋的临时 GUID
-// 与实际扣料一样按配方查找库存。指定多根时保留原有按根扣料和不足回滚。
+// 默认根数由选中的干混合决定。水溶网每批只需一米，在扣料时校验库存。
 func (r *craftRun) pvaStickCountTx(tx *sql.Tx, byGUID map[string]*store.Item) int64 {
 	if len(r.req.Materials) != len(r.demands) {
 		return 0
@@ -1016,31 +1015,19 @@ func (r *craftRun) pvaStickCountTx(tx *sql.Tx, byGUID map[string]*store.Item) in
 			return 0
 		}
 		row := byGUID[selected[0].GUID]
-		allowed := demandAccepts(demand)
-		if demand.DemandID == "craft_mat_feed_dry" {
-			if row == nil || row.TypeID != 120 {
+		if demand.DemandID == "craft_feed_pva_material" {
+			// 临时 GUID 仍由扣料逻辑按配方查找水溶网。
+			if row != nil && !containsStr(demandAccepts(demand), row.ItemID) {
 				return 0
 			}
-		} else if row != nil && !containsStr(allowed, row.ItemID) {
-			return 0
-		}
-		if r.times > 1 {
 			continue
 		}
-		var available int64
-		if row != nil {
-			if row.Qty <= 0 {
-				return 0
-			}
-			available = stackCountTx(r.cctx, tx, row)
-		} else {
-			for _, it := range byGUID {
-				if it.Qty > 0 && containsStr(allowed, it.ItemID) {
-					available += stackCountTx(r.cctx, tx, it)
-				}
-			}
+		if demand.DemandID != "craft_mat_feed_dry" || row == nil || row.TypeID != 120 || row.Qty <= 0 {
+			return 0
 		}
-		count = min(count, available/max(1, demand.need()))
+		if r.times <= 1 {
+			count = min(count, stackCountTx(r.cctx, tx, row)/max(1, demand.need()))
+		}
 	}
 	if r.times > 1 {
 		return r.times
@@ -1072,7 +1059,7 @@ func (r *craftRun) consumeSlotsTx(tx *sql.Tx) bool {
 		if times < 1 {
 			return r.fail("PVA 制作材料槽与配方不符或材料不足")
 		}
-		// 根数同时决定扣料和成品数量，熟练度仍按请求的制作次数结算。
+		// 根数决定干混合用量和成品数量，熟练度仍按请求的制作次数结算。
 		if err := rewriteCraftOutputQty(r.producedRow, times); err != nil {
 			return r.fail("PVA 产量写入失败", "err", err)
 		}
@@ -1090,10 +1077,14 @@ func (r *craftRun) consumeSlotsTx(tx *sql.Tx) bool {
 				per = 1
 			}
 		}
-		if per > math.MaxInt64/times {
-			return r.fail("材料数量溢出", "demand", slot.ItemID, "times", times)
+		units := times
+		if r.producedRow.TypeID == 145 && slot.ItemID == "craft_feed_pva_material" {
+			units = 1
 		}
-		need := per * times
+		if per > math.MaxInt64/units {
+			return r.fail("材料数量溢出", "demand", slot.ItemID, "times", units)
+		}
+		need := per * units
 		consumed := false
 		if row := byGUID[slot.GUID]; row != nil && row.Qty > 0 {
 			got, cerr := r.consumeMaterialTx(tx, row, need)

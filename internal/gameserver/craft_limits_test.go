@@ -1,6 +1,6 @@
 package gameserver
 
-// 制作份数上限与固定产出：一套材料窝料出 60 个、PVA 棒默认按批制作并按根扣料、
+// 制作份数上限与固定产出：一套材料窝料出 60 个、PVA 棒按批扣网、按根扣干混合、
 // 茶咖啡出 6 份；同时验证材料槽路径按“需求数量 × 制作份数”扣料。
 
 import (
@@ -273,7 +273,7 @@ func TestCraftBatchCapsAndSlotScaling(t *testing.T) {
 			if want := 200 - c.dryEach*c.cap; countOf(uid, "feed_dry") != want {
 				t.Fatalf("干混合应剩 %d，实得 %d", want, countOf(uid, "feed_dry"))
 			}
-			if want := 200 - c.cap; countOf(uid, "hvz_pva_material") != want {
+			if want := int64(199); countOf(uid, "hvz_pva_material") != want {
 				t.Fatalf("PVA 原料应剩 %d，实得 %d", want, countOf(uid, "hvz_pva_material"))
 			}
 			// PVA 棒也要按实例记下实际填充：10/20/50 克规格分别消耗 1/2/5 份干饵，
@@ -301,8 +301,8 @@ func TestCraftBatchCapsAndSlotScaling(t *testing.T) {
 			if want := c.dryEach * c.cap; dryCount != want {
 				t.Fatalf("PVA %s 应记下 %d 份干饵，实得 %d", c.output, want, dryCount)
 			}
-			if pvaCount != c.cap {
-				t.Fatalf("PVA %s 应记下 %d 份水溶网，实得 %d", c.output, c.cap, pvaCount)
+			if pvaCount != 1 {
+				t.Fatalf("PVA %s 应记下 1 米水溶网，实得 %d", c.output, pvaCount)
 			}
 			// 再做一组：PVA 不与其他批次合并，应新增一格。
 			if !craft(box, c.recipe, slots, 1) {
@@ -311,7 +311,7 @@ func TestCraftBatchCapsAndSlotScaling(t *testing.T) {
 			if rows, qty := rowsOf(uid, c.output); rows != 2 || qty != 2*c.units {
 				t.Fatalf("%s 两组应各占一格，实得 rows=%d qty=%d", c.output, rows, qty)
 			}
-			if dryLeft, netLeft := countOf(uid, "feed_dry"), countOf(uid, "hvz_pva_material"); dryLeft != 80 || netLeft != 200-2*c.cap {
+			if dryLeft, netLeft := countOf(uid, "feed_dry"), countOf(uid, "hvz_pva_material"); dryLeft != 80 || netLeft != 198 {
 				t.Fatalf("两批后干混合剩 %d，网袋剩 %d", dryLeft, netLeft)
 			}
 		})
