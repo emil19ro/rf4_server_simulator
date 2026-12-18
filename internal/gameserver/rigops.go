@@ -1809,15 +1809,7 @@ func (s *Server) buildDetachSnapshotAll(ctx context.Context, parentGUID string, 
 
 // buildRigSnapshotFull 构造 15/x、16/x、13/x 返回的全量快照。
 func (s *Server) buildRigSnapshotFull(ctx context.Context, uid int64, detached ...*rigDetachResult) *proto.Value {
-	out := proto.Args(proto.S("61"))
-	guids, _ := s.DB.ItemGUIDsByContainers(ctx, uid, []string{"backpack", "rig"})
-	for _, g := range guids {
-		if row, err := s.DB.GetItemByGUID(ctx, g); err == nil {
-			if t, terr := s.itemTree(ctx, row); terr == nil {
-				out.Items = append(out.Items, t)
-			}
-		}
-	}
+	out, _ := s.loadContainerItemTrees(ctx, uid, []string{"backpack", "rig"}, s.itemTree)
 	// 合堆后旧装填物已不在全量列表里，客户端仍需明确移除它。
 	var removed []string
 	for _, r := range detached {
