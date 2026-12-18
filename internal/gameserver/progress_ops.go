@@ -286,7 +286,7 @@ func (s *Server) settleStatics(ctx context.Context, species string) [6]int64 {
 
 // buildSettle813 构造 813 搏斗统计块：f8 是 310 经验块，f9 是 25 鱼条目。
 // 310.f1 保存本次升级数，310.f6 保存加成分解，813.f4 由第五项静态值随机缩放。
-func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r *settleXpResult) *proto.Value {
+func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r *settleXpResult, extras ...*settleXpResult) *proto.Value {
 	statics := s.settleStatics(ctx, f.Species)
 	f4 := int64(float64(statics[4]) * (0.9 + rand.Float64()*0.2)) // 向下取整
 	// 813.f7 是该鱼银价（分），由单位重量价格计算。
@@ -302,6 +302,12 @@ func (s *Server) buildSettle813(ctx context.Context, uid int64, f *RolledFish, r
 		skillGain = 0
 	} else {
 		levelsGained = max(0, r.levelsGained)
+	}
+	// 一竿只有一张结算卡。每尾鱼的回执独立去重，重试时也可能只有副鱼新入账。
+	for _, extra := range extras {
+		if !extra.replayed && extra.skillID == skillID {
+			skillGain += extra.skillGain
+		}
 	}
 	if skillGain <= 0 {
 		// 无熟练度可报（满级钳到 0 / 回执重放）：310.f2 归零 = 官服「无技能大类」
@@ -401,6 +407,10 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 		}
 	}
 	s.settleReelInExtrasAndAwards(ctx, cctx, st, &settlement)
+	if hasFish {
+		settlement.stats813 = s.buildSettle813(cctx, uid, pending, settlement.res, settlement.extraResults...)
+		settlement.skill312 = s.buildSingleSkill312(cctx, uid, settlement.res.skillID)
+	}
 
 	// 801 即使空竿也返回完整对象，f0/f6/f7 为 null。
 	f0 := proto.Null()
@@ -485,9 +495,7 @@ func (s *Server) settlePrimaryOnReelIn(ctx *Ctx, cctx context.Context, st *FishS
 		return false
 	}
 	r.res, r.qualChanges = res, qualChanges
-	r.stats813 = s.buildSettle813(cctx, uid, pending, res)
 	r.profileTree, _ = s.BuildProfile307W(cctx, uid, s.profileClockBase(cctx, uid))
-	r.skill312 = s.buildSingleSkill312(cctx, uid, res.skillID)
 	st.mu.Lock()
 	st.LastSkill = res.skillID
 	st.mu.Unlock()

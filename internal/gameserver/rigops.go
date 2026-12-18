@@ -2050,7 +2050,12 @@ func hRodPut(ctx *Ctx) ([]byte, bool) {
 	guids := deepGUIDs(ctx.Tree)
 	if gear != "" && (len(guids) == 0 || strings.EqualFold(guids[0], gear)) &&
 		srv.currentSkillGear(ctx.Sess.pushCtx(), uid) == gear {
+		effects, _ := srv.effectiveFishingSkills(ctx.Sess.pushCtx(), uid, gear)
 		srv.saveSkillHand(uid, "")
+		// 17/8 无响应，直接清除客户端技能树中上一支竿的临时加成。
+		if len(effects.GearMastery) > 0 || len(effects.GearNodes) > 0 {
+			ctx.Sess.Push2_4SkillTree("放竿")
+		}
 	}
 	fish := ""
 	if pending != nil {
@@ -2323,6 +2328,7 @@ func hRodTake(ctx *Ctx) ([]byte, bool) {
 	if body == nil {
 		return nil, false
 	}
+	ctx.AfterResponse(func() { ctx.Sess.Push2_4SkillTree("取竿") })
 	ctx.Log.Info("取竿", "rod", shortGUID(gear), "hook", shortGUID(srv.mountedHookGuid(ctx.Sess.pushCtx(), gear)))
 	return body, true
 }
