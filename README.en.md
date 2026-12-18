@@ -6,7 +6,7 @@
 
 Rig your rods, find a fishing spot, land a trophy and fill café orders. Progress stays on your own computer. Play solo or host a session for friends on a trusted LAN.
 
-[Download stable release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Try a preview release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Quick start](#quick-start) · [Community](#community) · [Documentation site](https://openfishercommunity.github.io/rf4_server_simulator/en/) · [Documentation](docs/README.md)
+[Download RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [Standalone server release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Try a preview release](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Quick start](#quick-start) · [Community](#community) · [Documentation site](https://openfishercommunity.github.io/rf4_server_simulator/en/) · [Documentation](docs/README.md)
 
 > Bring your own **RF4 4.0.25034** client. This free, open-source project does not distribute the game. The maintainers do not sell servers, bundles or installation services, or accept payments, donations or sponsorships.
 
@@ -14,9 +14,11 @@ Rig your rods, find a fishing spot, land a trophy and fill café orders. Progres
 
 | Goal | Where to start |
 | --- | --- |
-| Host on Windows | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · Open RF4Hub.exe and select your game folder. Create a vanilla environment and choose Play. |
-| Join a friend | Open RF4 Hub, choose Join a friend, paste the host’s invitation and sign in with your player account. |
+| Play or host on Windows | Open RF4Hub.exe, select the game folder and a vanilla save. Choose Play for solo or Host a game or server on a trusted LAN. |
+| Join a friend | Open Hub, choose Join a friend and paste the invitation. You do not need a local server. |
 | Keep vanilla and modded saves separate | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prepares the server and manages components, mods and saves in separate environments. |
+
+In the new preview, sign in as an administrator in My room. Create a player account for each friend and send each invite privately. It works once within ten minutes. On older versions, create accounts in the admin panel and use a legacy invite with the player login.
 
 ### Windows bundle
 

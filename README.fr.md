@@ -6,7 +6,7 @@
 
 Préparez vos montages, trouvez un bon poste, capturez des poissons trophées et honorez les commandes du café. Votre progression reste sur votre ordinateur. Jouez en solo ou invitez vos amis sur un réseau local de confiance.
 
-[Télécharger la version stable](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Essayer une version d'aperçu](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Démarrage rapide](#démarrage-rapide) · [Communauté](#communauté) · [Documentation](docs/README.md)
+[Télécharger RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [Serveur autonome stable](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [Essayer une version d'aperçu](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [Démarrage rapide](#démarrage-rapide) · [Communauté](#communauté) · [Documentation](docs/README.md)
 
 > Vous devez disposer du client **RF4 4.0.25034**. Ce projet gratuit et open source ne fournit pas le jeu. L’équipe ne vend ni serveur, ni pack, ni service d’installation et n’accepte aucun paiement, don ou parrainage.
 
@@ -14,9 +14,11 @@ Préparez vos montages, trouvez un bon poste, capturez des poissons trophées et
 
 | Objectif | Par où commencer |
 | --- | --- |
-| Héberger une partie sous Windows | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · Ouvrez RF4Hub.exe et sélectionnez le dossier du jeu. Créez un environnement sans mods et cliquez sur Jouer. |
-| Rejoindre un ami | Dans RF4 Hub, choisissez Rejoindre un ami, collez son invitation et connectez-vous avec votre compte joueur. |
+| Jouer ou héberger sous Windows | Ouvrez RF4Hub.exe et choisissez le dossier du jeu et une sauvegarde sans mods. Cliquez sur Jouer en solo ou sur Héberger une partie ou un serveur sur un réseau local de confiance. |
+| Rejoindre un ami | Dans Hub, choisissez Rejoindre un ami et collez l’invitation. Aucun serveur local à lancer. |
 | Séparer les parties avec et sans mods | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) prépare le serveur et gère les composants, les mods et les sauvegardes dans des environnements distincts. |
+
+Dans la nouvelle préversion, connectez-vous comme administrateur dans Mon salon. Créez un compte par joueur et envoyez à chacun son invitation en privé. Elle est valable une seule fois pendant dix minutes. Sur les anciennes versions, créez les comptes dans le panneau d’administration et utilisez une invitation classique avec les identifiants du joueur.
 
 ### Archive Windows complète
 

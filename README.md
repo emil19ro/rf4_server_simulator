@@ -6,7 +6,7 @@
 
 从选饵配竿、抛投搏鱼到交咖啡厅订单、做资格任务、收集奖杯，进度保存在自己的电脑上。你可以单人游玩，也可以在可信局域网里和朋友共用一套服务端。
 
-[下载正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [在线文档](https://openfishercommunity.github.io/rf4_server_simulator/) · [文档中心](docs/README.md)
+[下载 RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [独立服务端正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [体验预览版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [快速开始](#快速开始) · [交流社区](#交流社区) · [在线文档](https://openfishercommunity.github.io/rf4_server_simulator/) · [文档中心](docs/README.md)
 
 > 请自备 **RF4 4.0.25034** 客户端。项目免费开源，不提供游戏本体。维护者不售卖服务端、整合包或安装服务，也不接受充值、捐款或赞助。
 
@@ -14,9 +14,11 @@
 
 | 我想做什么 | 选择哪个入口 |
 | --- | --- |
-| 在 Windows 上开一套服务 | 推荐使用 [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest)，它会准备服务并打开随包的兼容登录组件。联机时选择纯净环境，点「局域网联机 → 开启局域网服务」，从「局域网邀请」复制连接信息。 |
-| 加入朋友的游戏 | 从 RF4 Hub 打开「新手与联机指引 → 加入朋友」，粘贴房主邀请，用玩家账号登录。加入者不用启动本地服务。 |
-| 管理玩家账号 | 进入 RF4 Hub 的「服务状态 → 管理后台」，为每位玩家单独建号。 |
+| 在 Windows 上单机或开服 | 打开 RF4Hub.exe，选择游戏目录和纯净档。单机点「启动游戏」，可信局域网开服点「开房或只开服」。 |
+| 加入朋友的游戏 | 打开 Hub，点「加入朋友」，粘贴邀请。无需启动本机服务。 |
+| 管理玩家账号 | 在「我的房间」选择玩家，需要更多选项时打开「高级管理」。 |
+
+新版预览的房主可在「我的房间」验证管理账号，给每位玩家单独建号并私发一次性邀请，十分钟内有效。老版本请在管理后台建号，再给朋友发送兼容邀请和对应玩家账号。
 
 ### Windows 完整包
 

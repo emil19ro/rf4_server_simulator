@@ -6,7 +6,7 @@
 
 仕掛け作りから釣り場探し、大物とのファイト、カフェの注文まで楽しめます。進行状況は自分の PC に保存されます。ひとりで遊ぶことも、信頼できる LAN 内で友人と遊ぶこともできます。
 
-[正式版をダウンロード](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [プレビュー版を試す](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [クイックスタート](#クイックスタート) · [コミュニティ](#コミュニティ) · [ドキュメントセンター](docs/README.md)
+[RF4 Hub をダウンロード](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · [単体サーバーの正式版](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases/latest) · [プレビュー版を試す](https://github.com/OpenFisherCommunity/rf4_server_simulator/releases) · [クイックスタート](#クイックスタート) · [コミュニティ](#コミュニティ) · [ドキュメントセンター](docs/README.md)
 
 > **RF4 4.0.25034** のクライアントはご自身でご用意ください。ゲーム本体は含まれません。プロジェクトは無料のオープンソースです。運営チームはサーバーやセット商品の販売、有料の導入代行を行わず、課金、寄付、スポンサーも受け付けていません。
 
@@ -14,9 +14,11 @@
 
 | やりたいこと | 始め方 |
 | --- | --- |
-| Windows でサーバーを立てる | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) · RF4Hub.exe を開き、ゲームフォルダーを選択して MOD なしの環境を作成し、プレイを開始します。 |
-| 友人のゲームに参加する | RF4 Hub で友達のゲームに参加する項目を選択し、招待を貼り付けてプレイヤーアカウントでログインします。 |
+| Windows で遊ぶ・部屋を開く | RF4Hub.exe を開き、ゲームフォルダーと MOD なしのセーブデータを選択します。ひとりで遊ぶときはプレイを、信頼できる LAN で遊ぶときは部屋の作成を選びます。 |
+| 友人のゲームに参加する | Hub で友達のゲームに参加する項目を選び、招待を貼り付けます。自分でサーバーを起動する必要はありません。 |
 | Mod の有無でセーブデータを分ける | [RF4 Hub](https://github.com/OpenFisherCommunity/RF4_HUB/releases/latest) を使うと、サーバーの準備から各環境のコンポーネント、Mod、セーブデータの管理まで行えます。 |
+
+新しいプレビュー版では、部屋の管理画面に管理者としてログインし、参加者ごとにアカウントを作成します。招待は本人だけに送ってください。10 分以内に 1 回だけ使えます。旧版では管理画面でアカウントを作成し、従来の招待とプレイヤーのログイン情報を使います。
 
 ### Windows 完全パッケージ
 

@@ -56,6 +56,8 @@ PY
   grep -Fq "http://127.0.0.1:9500/admin/" "${quickstart}"
   grep -Fq "rf4_x64.exe" "${quickstart}"
   grep -Fq "加入朋友" "$quickstart"
+  grep -Fq "开房或只开服" "$quickstart"
+  grep -Fq "一次性邀请" "$quickstart"
   grep -Fq "开启局域网服务" "$quickstart"
   grep -Fq "RF4 Hub" "${quickstart}"
 
