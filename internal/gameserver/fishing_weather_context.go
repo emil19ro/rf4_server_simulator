@@ -116,7 +116,10 @@ func (sess *Session) weatherAt(loc string, now time.Time) fishingWeather {
 	sess.weatherMu.RUnlock()
 	if !ok && sess.Srv != nil && sess.Srv.DB != nil {
 		// 钓鱼上报场景名，沿用公共地点解析；未知场景不回退出生地图。
-		if level := sess.Srv.DB.ResolveLevelKey(sess.Srv.dbCtx(), loc); level != "" {
+		dbCtx, cancelDB := newDBContext()
+		level := sess.Srv.DB.ResolveLevelKey(dbCtx, loc)
+		cancelDB()
+		if level != "" {
 			sess.weatherMu.RLock()
 			plan, ok = sess.weatherPlans[level]
 			sess.weatherMu.RUnlock()

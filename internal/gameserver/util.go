@@ -39,18 +39,7 @@ func obsRegistry(obs *metrics.Server) *prometheus.Registry {
 	return prometheus.NewRegistry()
 }
 
-// newDBContext 供有明确结束点的同步查询使用。完成后释放定时器，
-// 避免批量判鱼时为每次查询保留一个等待超时的协程。
+// newDBContext 为单次操作提供独立的 5 秒预算，调用方在最后一次使用后取消。
 func newDBContext() (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.Background(), 5*time.Second)
-}
-
-// dbCtx 服务端 DB 调用上下文（超时保护）。
-func (s *Server) dbCtx() context.Context {
-	ctx, cancel := newDBContext()
-	go func() {
-		<-ctx.Done()
-		cancel()
-	}()
-	return ctx
 }

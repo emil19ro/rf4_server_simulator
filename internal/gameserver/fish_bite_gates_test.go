@@ -89,7 +89,9 @@ func TestBiteGateLayerFloor(t *testing.T) {
 		t.Fatal("test expects gate enabled by tunable below")
 	}
 	run := func(c fishRollContext, key string) float64 {
-		keys, wts := s.applyBiteGates(s.dbCtx(), []string{key, "perch"}, []float64{1, 1}, c, cfg, "")
+		dbCtx, cancelDB := newDBContext()
+		keys, wts := s.applyBiteGates(dbCtx, []string{key, "perch"}, []float64{1, 1}, c, cfg, "")
+		cancelDB()
 		for i, k := range keys {
 			if k == key {
 				return wts[i]

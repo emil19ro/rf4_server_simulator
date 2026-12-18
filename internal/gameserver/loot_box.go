@@ -320,7 +320,9 @@ func (s *Server) scheduleLootBox(sess *Session, catch *RolledFish) {
 				s.log.Warn("礼包开箱 panic", "uid", sess.Userid, "panic", r)
 			}
 		}()
-		ctx, cancel := context.WithTimeout(s.dbCtx(), 30*time.Second)
+		parent, cancelDB := newDBContext()
+		defer cancelDB()
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 		defer cancel()
 		s.rollLootBox(ctx, sess, fish)
 	}()

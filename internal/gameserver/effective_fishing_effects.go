@@ -46,7 +46,9 @@ func (s *Server) saveSkillHand(uid int64, gear string) {
 	if s.DB == nil {
 		return
 	}
-	ctx, key := s.dbCtx(), skillHandKey(uid)
+	ctx, cancel := newDBContext()
+	defer cancel()
+	key := skillHandKey(uid)
 	if prev, ok, _ := s.DB.KVGet(ctx, key); ok && prev == gear {
 		return
 	}

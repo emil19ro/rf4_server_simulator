@@ -223,7 +223,9 @@ func (s *Server) restoreCallSeq(token string) {
 	if s.DB == nil || token == "" {
 		return
 	}
-	v, found, err := s.DB.KVGet(s.dbCtx(), callSeqKey(token))
+	dbCtx, cancelDB := newDBContext()
+	v, found, err := s.DB.KVGet(dbCtx, callSeqKey(token))
+	cancelDB()
 	if err != nil || !found {
 		return
 	}
@@ -246,7 +248,9 @@ func (s *Server) nextCallID(token string) uint64 {
 	n := s.callSeq[token] + 1
 	s.callSeq[token] = n
 	if s.DB != nil && token != "" {
-		_ = s.DB.KVSet(s.dbCtx(), callSeqKey(token), strconv.FormatUint(n, 10))
+		dbCtx, cancelDB := newDBContext()
+		_ = s.DB.KVSet(dbCtx, callSeqKey(token), strconv.FormatUint(n, 10))
+		cancelDB()
 	}
 	return n
 }
@@ -276,7 +280,10 @@ func (s *Session) startKeepalive() {
 					return
 				}
 				if s.Srv != nil && s.Srv.DB != nil {
-					if ban, err := s.Srv.DB.PlayerBan(s.Srv.dbCtx(), s.Userid); err == nil && ban.Active {
+					dbCtx, cancelDB := newDBContext()
+					ban, err := s.Srv.DB.PlayerBan(dbCtx, s.Userid)
+					cancelDB()
+					if err == nil && ban.Active {
 						s.disconnectWithBan("banned", ban)
 						return
 					}
@@ -336,11 +343,14 @@ func (s *Session) flushPlaytime(now time.Time) error {
 		return nil
 	}
 	next := s.playFlushedAt.Add(time.Duration(secs) * time.Second)
-	if err := s.Srv.DB.AddPlaySecondsKV(s.Srv.dbCtx(), s.Userid, secs); err != nil {
+	dbCtx, cancelDB := newDBContext()
+	saveErr := s.Srv.DB.AddPlaySecondsKV(dbCtx, s.Userid, secs)
+	cancelDB()
+	if saveErr != nil {
 		if s.log != nil {
-			s.log.Warn("在线时长累计失败", "err", err)
+			s.log.Warn("在线时长累计失败", "err", saveErr)
 		}
-		return err
+		return saveErr
 	}
 	// 写成功后才推进水位。数据库短暂失败时保留这段时长，下一次 flush 会把
 	// 它和后续区间一起补写，不能因为一次写入失败把玩家在线时间永久吞掉。

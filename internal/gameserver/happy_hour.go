@@ -53,12 +53,17 @@ func (sess *Session) resetHappyHour() {
 	}
 	s := sess.Srv
 	sess.happyOpMu.Lock()
-	if err := s.DB.ResetHappyHour(s.dbCtx(), sess.Userid); err != nil {
+	dbCtx, cancelDB := newDBContext()
+	resetErr := s.DB.ResetHappyHour(dbCtx, sess.Userid)
+	cancelDB()
+	if resetErr != nil {
 		sess.happyOpMu.Unlock()
-		s.log.Warn("欢乐时光重置失败", "err", err)
+		s.log.Warn("欢乐时光重置失败", "err", resetErr)
 		return
 	}
-	status, err := s.DB.GetHappyHourStatus(s.dbCtx(), sess.Userid, time.Now())
+	dbCtx, cancelDB = newDBContext()
+	status, err := s.DB.GetHappyHourStatus(dbCtx, sess.Userid, time.Now())
+	cancelDB()
 	if err == nil {
 		sess.happyMu.Lock()
 		sess.happyStatus = status
@@ -77,8 +82,10 @@ func (sess *Session) advanceHappyHour(now time.Time, start, online bool) (store.
 	sess.happyOpMu.Lock()
 	defer sess.happyOpMu.Unlock()
 	owner := fmt.Sprintf("%d:%d", sess.ID, sess.startedAt.UnixNano())
-	status, activated, err := s.DB.AdvanceHappyHour(s.dbCtx(), sess.Userid, owner, now, start, online, online,
+	dbCtx, cancelDB := newDBContext()
+	status, activated, err := s.DB.AdvanceHappyHour(dbCtx, sess.Userid, owner, now, start, online, online,
 		max(30*time.Second, 3*s.cfg.KeepaliveInterval()))
+	cancelDB()
 	if err != nil {
 		s.log.Warn("欢乐时光状态未保存", "err", err)
 		return store.HappyHourStatus{}, false

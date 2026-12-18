@@ -893,7 +893,9 @@ func (s *Session) pushHookBaitChange(change baitChange) {
 func (s *Server) pushBaitedFish(sess *Session, f *RolledFish, rod string, rigType int64) bool {
 	hook := f.HookGUID
 	if hook == "" {
-		hook = s.mountedHookGuid(s.dbCtx(), rod)
+		dbCtx, cancelDB := newDBContext()
+		hook = s.mountedHookGuid(dbCtx, rod)
+		cancelDB()
 	}
 	// 14/14 只是把鱼放进客户端水下行为系统，此时鱼还没有真正咬钩。
 	// 若在这里删除钩饵并推 4/21、4/22，客户端会立即看到空钩，随后让鱼以

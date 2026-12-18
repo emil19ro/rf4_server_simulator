@@ -130,7 +130,9 @@ func hCompetitionList(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return empty()
 	}
-	rows, err := db.ListCompetitions(ctx.Sess.Srv.dbCtx(), nil)
+	dbCtx, cancelDB := newDBContext()
+	rows, err := db.ListCompetitions(dbCtx, nil)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Error("6/1 竞赛列表查询失败", "err", err)
 		return empty()
@@ -147,7 +149,9 @@ func hCompetitionLoad(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return competitionNull(ctx)
 	}
-	c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
+	dbCtx, cancelDB := newDBContext()
+	c, err := db.CompetitionForUser(dbCtx, ctx.Sess.Userid)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Error("6/2 当前竞赛查询失败", "err", err)
 		return competitionNull(ctx)
@@ -206,10 +210,15 @@ func createCompetition(ctx *Ctx, name, mapKey string, maxMembers, winCond int64)
 		MapKey: mapKey, MaxMembers: maxMembers, CondJSON: string(cond),
 		DurationSec: defaultCompetitionDurationSec,
 	}
-	if err := db.CreateCompetition(ctx.Sess.Srv.dbCtx(), c, true); err != nil {
-		return nil, err
+	dbCtx, cancelDB := newDBContext()
+	createErr := db.CreateCompetition(dbCtx, c, true)
+	cancelDB()
+	if createErr != nil {
+		return nil, createErr
 	}
-	return db.GetCompetition(ctx.Sess.Srv.dbCtx(), id)
+	dbCtx, cancelDB = newDBContext()
+	defer cancelDB()
+	return db.GetCompetition(dbCtx, id)
 }
 
 func hCompetitionCreate(ctx *Ctx) ([]byte, bool) {
@@ -246,7 +255,9 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	}
 	compID := firstCompetitionID(ctx)
 	if compID == "" {
-		c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
+		dbCtx, cancelDB := newDBContext()
+		c, err := db.CompetitionForUser(dbCtx, ctx.Sess.Userid)
+		cancelDB()
 		if err != nil || c == nil {
 			return competitionNull(ctx)
 		}
@@ -257,7 +268,8 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	if len(ints) > 0 && ints[len(ints)-1] >= 0 {
 		team = ints[len(ints)-1]
 	}
-	ctxDB := ctx.Sess.Srv.dbCtx()
+	ctxDB, cancel := newDBContext()
+	defer cancel()
 	c, joined, err := db.JoinCompetition(ctxDB, compID, ctx.Sess.Userid, team)
 	if err != nil {
 		ctx.Log.Info("6/7 加入竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
@@ -290,7 +302,9 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
 	if db != nil {
 		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, err := db.LeaveCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid); err != nil {
+			dbCtx, cancelDB := newDBContext()
+			defer cancelDB()
+			if _, err := db.LeaveCompetition(dbCtx, compID, ctx.Sess.Userid); err != nil {
 				ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 			}
 		}
@@ -302,7 +316,9 @@ func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
 	if db != nil {
 		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, _, err := db.SetCompetitionReady(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, true); err != nil {
+			dbCtx, cancelDB := newDBContext()
+			defer cancelDB()
+			if _, _, err := db.SetCompetitionReady(dbCtx, compID, ctx.Sess.Userid, true); err != nil {
 				ctx.Log.Info("6/10 设置准备失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 			}
 		}
@@ -319,7 +335,9 @@ func hCompetitionChangeTeam(ctx *Ctx) ([]byte, bool) {
 			if len(ints) > 0 {
 				team = ints[len(ints)-1]
 			}
-			if _, _, err := db.SetCompetitionTeam(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, team); err != nil {
+			dbCtx, cancelDB := newDBContext()
+			defer cancelDB()
+			if _, _, err := db.SetCompetitionTeam(dbCtx, compID, ctx.Sess.Userid, team); err != nil {
 				ctx.Log.Info("6/9 换队失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 			}
 		}
@@ -331,7 +349,9 @@ func hCompetitionStart(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
 	if db != nil {
 		if compID := firstCompetitionID(ctx); compID != "" {
-			if _, err := db.StartCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid); err != nil {
+			dbCtx, cancelDB := newDBContext()
+			defer cancelDB()
+			if _, err := db.StartCompetition(dbCtx, compID, ctx.Sess.Userid); err != nil {
 				ctx.Log.Info("6/12 开始竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 			}
 		}
@@ -350,7 +370,9 @@ func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
 		return competitionNull(ctx)
 	}
 	target := ints[0]
-	c, err := db.KickCompetitionMember(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, target)
+	dbCtx, cancelDB := newDBContext()
+	c, err := db.KickCompetitionMember(dbCtx, compID, ctx.Sess.Userid, target)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Info("6/6 踢人失败", "comp", compID, "actor", ctx.Sess.Userid, "target", target, "err", err)
 		return competitionNull(ctx)
@@ -390,7 +412,9 @@ func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
 			break
 		}
 	}
-	c, err := db.UpdateCompetition(ctx.Sess.Srv.dbCtx(), compID, ctx.Sess.Userid, patch)
+	dbCtx, cancelDB := newDBContext()
+	c, err := db.UpdateCompetition(dbCtx, compID, ctx.Sess.Userid, patch)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Info("6/5 修改竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 		return competitionNull(ctx)
@@ -403,7 +427,9 @@ func hCompetitionTestJoin(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return competitionNull(ctx)
 	}
-	c, err := db.CompetitionForUser(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid)
+	dbCtx, cancelDB := newDBContext()
+	c, err := db.CompetitionForUser(dbCtx, ctx.Sess.Userid)
+	cancelDB()
 	if err != nil || c == nil {
 		return competitionNull(ctx)
 	}
@@ -608,7 +634,8 @@ func hCompetitionResults(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(0, nil, ctx.Sess.Userid))
 	}
-	ctxDB := ctx.Sess.Srv.dbCtx()
+	ctxDB, cancel := newDBContext()
+	defer cancel()
 	c, err := db.CompetitionForUser(ctxDB, ctx.Sess.Userid)
 	if err != nil || c == nil {
 		if err != nil {

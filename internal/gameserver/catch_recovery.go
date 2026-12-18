@@ -44,7 +44,10 @@ func (s *Server) recoverCompletedCatch(uid int64, notify *Session) error {
 		if entry != nil {
 			// 恢复出来的这尾鱼可能刚好补上该水域最后一种上星鱼（重启前已入护、
 			// 奖杯还没发的场景）。
-			if trophy, terr := s.grantWaterwayTrophy(s.dbCtx(), uid, entry.KeepLevel); terr != nil {
+			dbCtx, cancelDB := newDBContext()
+			trophy, terr := s.grantWaterwayTrophy(dbCtx, uid, entry.KeepLevel)
+			cancelDB()
+			if terr != nil {
 				s.log.Warn("水域奖杯发放失败", "uid", uid, "water", entry.KeepLevel, "err", terr)
 			} else if notify != nil {
 				notify.pushWaterwayTrophies([]*store.Item{trophy})
@@ -65,7 +68,8 @@ func (s *Server) recoverCompletedCatchLocked(st *FishState) (*store.KeepnetEntry
 	}
 	uid := st.persist.uid
 	fish := st.Pending
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	raw, _, err := s.DB.KVGet(ctx, fmt.Sprintf("catch-settlement:%d:%s", uid, strings.ToLower(fish.FishGUID)))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errors.New("待处理渔获尚未完成结算")

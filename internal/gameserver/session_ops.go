@@ -9,7 +9,9 @@ func (s *Server) pushItemUpdate(uid int64, row *store.Item) {
 	if row == nil {
 		return
 	}
-	tree, err := s.ItemToTree(s.dbCtx(), row)
+	dbCtx, cancelDB := newDBContext()
+	tree, err := s.ItemToTree(dbCtx, row)
+	cancelDB()
 	if err != nil {
 		return
 	}
@@ -36,7 +38,9 @@ func (s *Server) CheckBanned(sess *Session) bool {
 	if s.DB == nil {
 		return false
 	}
-	banned, err := s.DB.IsBanned(s.dbCtx(), sess.Userid)
+	dbCtx, cancelDB := newDBContext()
+	banned, err := s.DB.IsBanned(dbCtx, sess.Userid)
+	cancelDB()
 	if err == nil && banned {
 		sess.log.Info("封禁玩家拒绝接入")
 		sess.disconnect("banned")

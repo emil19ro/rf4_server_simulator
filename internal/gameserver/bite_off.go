@@ -195,8 +195,12 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 	if rodGUID == "" {
 		return
 	}
-	ids := s.rigGearIDs(s.dbCtx(), uid, rodGUID)
-	spec := s.loadGearSpecForRig(s.dbCtx(), ids, rodGUID)
+	dbCtx, cancelDB := newDBContext()
+	ids := s.rigGearIDs(dbCtx, uid, rodGUID)
+	cancelDB()
+	dbCtx, cancelDB = newDBContext()
+	spec := s.loadGearSpecForRig(dbCtx, ids, rodGUID)
+	cancelDB()
 	leaderGUID, leaderCat, leaderKg := ids.LeaderGUID, gearCatLeader, 0.0
 	if leaderGUID == "" {
 		leaderGUID, leaderCat = ids.LeadcoreGUID, gearCatLeadcore
@@ -206,8 +210,14 @@ func (s *Server) maybeBiteOff(ctx *Ctx) {
 	// 硬写 13 会让下游集合按 13 展开，前导线自己不在集合里，断完只剩钩饵
 	// 没了、前导线还挂在竿上。
 	if leaderGUID != "" {
-		if row, rerr := s.DB.GetItemByGUID(s.dbCtx(), leaderGUID); rerr == nil && row != nil {
-			if def, derr := s.itemDefForRow(s.dbCtx(), row); derr == nil && def != nil && def.Category > 0 {
+		dbCtx, cancelDB := newDBContext()
+		row, rerr := s.DB.GetItemByGUID(dbCtx, leaderGUID)
+		cancelDB()
+		if rerr == nil && row != nil {
+			dbCtx, cancelDB := newDBContext()
+			def, derr := s.itemDefForRow(dbCtx, row)
+			cancelDB()
+			if derr == nil && def != nil && def.Category > 0 {
 				leaderCat = def.Category
 			}
 		}

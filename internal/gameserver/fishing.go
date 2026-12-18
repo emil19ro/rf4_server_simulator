@@ -585,10 +585,16 @@ func (s *Server) effectiveBiteDelaySettings(st *FishState) biteDelaySettings {
 	}
 	if st != nil && st.Loc != "" && s.DB != nil {
 		biteLoc := st.Loc
-		if resolved := s.DB.ResolveStatLoc(s.dbCtx(), biteLoc); resolved != "" {
+		dbCtx, cancelDB := newDBContext()
+		resolved := s.DB.ResolveStatLoc(dbCtx, biteLoc)
+		cancelDB()
+		if resolved != "" {
 			biteLoc = resolved
 		}
-		if setting, err := s.DB.GetFishBiteSetting(s.dbCtx(), biteLoc); err == nil && setting.HasOverride {
+		dbCtx, cancelDB = newDBContext()
+		setting, err := s.DB.GetFishBiteSetting(dbCtx, biteLoc)
+		cancelDB()
+		if err == nil && setting.HasOverride {
 			cfg = biteDelaySettings{
 				fixed:    setting.BiteDelayFixed,
 				scale:    setting.BiteDelayScale,
@@ -717,10 +723,16 @@ func (s *Server) biteProbabilityForLoc(loc string) float64 {
 	p := s.tunableF("bite_probability", 1.0)
 	if s.DB != nil && loc != "" {
 		biteLoc := loc
-		if resolved := s.DB.ResolveStatLoc(s.dbCtx(), biteLoc); resolved != "" {
+		dbCtx, cancelDB := newDBContext()
+		resolved := s.DB.ResolveStatLoc(dbCtx, biteLoc)
+		cancelDB()
+		if resolved != "" {
 			biteLoc = resolved
 		}
-		if setting, err := s.DB.GetFishBiteSetting(s.dbCtx(), biteLoc); err == nil && setting.HasOverride {
+		dbCtx, cancelDB = newDBContext()
+		setting, err := s.DB.GetFishBiteSetting(dbCtx, biteLoc)
+		cancelDB()
+		if err == nil && setting.HasOverride {
 			p = setting.BiteProbability
 		}
 	}
@@ -1549,7 +1561,9 @@ func (s *Server) rollFishForHook(loc string, capKg float64, bonus fishingSkillBo
 		return nil
 	}
 	if len(c.baits) > 1 && !slices.ContainsFunc(c.baits, func(id string) bool {
-		b, ok := s.cachedBaitDefinition(s.dbCtx(), c, id)
+		dbCtx, cancelDB := newDBContext()
+		b, ok := s.cachedBaitDefinition(dbCtx, c, id)
+		cancelDB()
 		return ok && b.category == catLure
 	}) {
 		c.baitScores = make(map[string]baitScores)
@@ -2751,7 +2765,9 @@ func triangular(min, max, mode float64, upperBounds ...float64) float64 {
 
 // poolGrade 优先使用 species_weight 档位线；缺表时使用内置池的 valuable 线。
 func (s *Server) poolGrade(e fishPoolEntry, weightG int64) int64 {
-	return s.rollGradeDB(s.dbCtx(), e.species, weightG)
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	return s.rollGradeDB(dbCtx, e.species, weightG)
 }
 
 func (s *Server) poolGradeForRoll(e fishPoolEntry, weightG int64, c fishRollContext) int64 {
@@ -3421,7 +3437,10 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 		named = &name
 	}
 	if named == nil && f.NamedID != "" {
-		if nf, err := s.DB.NamedFishGet(s.dbCtx(), f.NamedID); err == nil && nf != nil {
+		dbCtx, cancelDB := newDBContext()
+		nf, err := s.DB.NamedFishGet(dbCtx, f.NamedID)
+		cancelDB()
+		if err == nil && nf != nil {
 			named = &nf.Name
 		}
 	}
@@ -3737,7 +3756,9 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		gear, rigType := st.GearGuid, st.RigType
 		st.mu.Unlock()
 		s.log.Info("路亚本杆掷空，等玩家收线重抛", "rod", shortGUID(gear), "rig_type", rigType)
-		s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
+		dbCtx, cancelDB := newDBContext()
+		s.applyFightReelWear(dbCtx, sess.Userid, pendingWear, "14/7", true)
+		cancelDB()
 		return false
 	}
 	// 生态发鱼：排 timer 前先按候选表整单轮选定鱼种（好→中→差）；抽空后
@@ -3745,8 +3766,12 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	if s.baitFirstEnabled() && st.Armed == nil && st.Bait != "" {
 		rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
 		rollCtx.happyBite = sess.currentHappyHour().BiteBonus
-		statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
-		pick := s.selectBaitFirstFish(s.dbCtx(), rollCtx, statLoc, bonus)
+		dbCtx, cancelDB := newDBContext()
+		statLoc := s.cachedResolveStatLoc(dbCtx, rollCtx, st.Loc)
+		cancelDB()
+		dbCtx, cancelDB = newDBContext()
+		pick := s.selectBaitFirstFish(dbCtx, rollCtx, statLoc, bonus)
+		cancelDB()
 		st.BaitFirstSpecies = pick.Species
 		st.BaitFirstFactor = pick.Factor
 		st.BaitFirstGeneration = st.castGeneration
@@ -3784,7 +3809,9 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 				s.log.Info("路亚等待玩家收线，暂不排咬钩", "rod", shortGUID(gear), "rig_type", rigType)
 			}
 			if hasPendingWear {
-				s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
+				dbCtx, cancelDB := newDBContext()
+				s.applyFightReelWear(dbCtx, sess.Userid, pendingWear, "14/7", true)
+				cancelDB()
 			}
 			return true
 		}
@@ -3792,7 +3819,9 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	}
 	st.mu.Unlock()
 	if hasPendingWear {
-		s.applyFightReelWear(s.dbCtx(), sess.Userid, pendingWear, "14/7", true)
+		dbCtx, cancelDB := newDBContext()
+		s.applyFightReelWear(dbCtx, sess.Userid, pendingWear, "14/7", true)
+		cancelDB()
 	}
 	return true
 }
@@ -3887,7 +3916,10 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 		s.pushPendingBite(sess, st, f, gear, generation)
 		return
 	}
-	if !s.canFishWithBait(s.dbCtx(), uid, st.GearGuid) {
+	dbCtx, cancelDB := newDBContext()
+	canFish := s.canFishWithBait(dbCtx, uid, st.GearGuid)
+	cancelDB()
+	if !canFish {
 		rodGUID := st.GearGuid
 		st.Pending = nil
 		st.Resolved = true
@@ -3965,7 +3997,9 @@ func (s *Server) onRodBiteTimerTicket(uid int64, st *FishState, ticket fishingTi
 	}
 	st.EmptyStreak = 0
 	// 鱼吃口扣份：窝被吃薄，死窝会自己缓过来（设计稿第 6 节）。
-	s.groundbaitConsumeBite(s.dbCtx(), uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, s.tunableF("groundbait_consume_bite", 0.20))
+	dbCtx, cancelDB = newDBContext()
+	s.groundbaitConsumeBite(dbCtx, uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, s.tunableF("groundbait_consume_bite", 0.20))
+	cancelDB()
 	s.prepareBiteHitLocked(uid, sess, st, f, now, baitDepthCM, boatOn, lureMask, rollCtx)
 	gear, generation := st.GearGuid, st.castGeneration
 	st.mu.Unlock()
@@ -4016,9 +4050,13 @@ func (s *Server) prepareArmedBiteLocked(uid int64, sess *Session, st *FishState,
 	f.IsNight = worldIsNight(now.Unix())
 	f.BiteUnix = now.Unix()
 	if !f.BaitsKnown {
-		f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(s.dbCtx(), st.GearGuid)
+		dbCtx, cancelDB := newDBContext()
+		f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(dbCtx, st.GearGuid)
+		cancelDB()
 	}
-	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
+	dbCtx, cancelDB := newDBContext()
+	f.QualBait = s.qualificationMountedBait(dbCtx, f)
+	cancelDB()
 	f.SurfaceBite = st.surfaceBiteLocked(now)
 	st.Pending = f
 	st.PendingRepush = 0
@@ -4039,8 +4077,12 @@ func (s *Server) rollBiteCheckpointLocked(sess *Session, st *FishState, now time
 	}
 	rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
 	rollCtx.happyBite = sess.currentHappyHour().BiteBonus
-	statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
-	pick := s.selectBaitFirstTierFish(s.dbCtx(), rollCtx, statLoc, st.Bonus, baitTier)
+	dbCtx, cancelDB := newDBContext()
+	statLoc := s.cachedResolveStatLoc(dbCtx, rollCtx, st.Loc)
+	cancelDB()
+	dbCtx, cancelDB = newDBContext()
+	pick := s.selectBaitFirstTierFish(dbCtx, rollCtx, statLoc, st.Bonus, baitTier)
+	cancelDB()
 	if pick.Empty || pick.Species == "" {
 		st.EmptyStreak++
 		s.advanceBaitFirstCheckpointLocked(sess, st, now)
@@ -4063,14 +4105,20 @@ func (s *Server) biteTimerProbabilityLocked(uid int64, st *FishState, groundX, g
 	// 分摊：刚入水约 0.05、贴底约 0.93，越接近目标水层鱼口越高；关闭开关
 	// 或非海钓返回原概率。
 	if s.marineLayerEnabled() && marineRigType(st.RigType) {
-		groups := s.baitedHookSets(s.dbCtx(), st.GearGuid)
-		probability = s.marineLayerBiteProbability(probability, st, s.marineBaitHookCount(s.dbCtx(), st.RigType, groups))
+		dbCtx, cancelDB := newDBContext()
+		groups := s.baitedHookSets(dbCtx, st.GearGuid)
+		cancelDB()
+		dbCtx, cancelDB = newDBContext()
+		probability = s.marineLayerBiteProbability(probability, st, s.marineBaitHookCount(dbCtx, st.RigType, groups))
+		cancelDB()
 	}
 	if s.tunableF("fish_bait_rules_enabled", 0) == 1 || s.tunableF("fish_weather_enabled", 0) == 1 {
 		probability = math.Min(.95, probability)
 	}
 	// 窝料死窝闸门：同一格子堆超过 15 份开始压开口率，22 份以上不排咬钩。
-	probability *= s.groundbaitBiteGate(s.dbCtx(), uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, st.RigType)
+	dbCtx, cancelDB := newDBContext()
+	probability *= s.groundbaitBiteGate(dbCtx, uid, st.Loc, groundX, groundZ, hasGroundPos, st.Spot, st.RigType)
+	cancelDB()
 	// 饵效控速：非路亚族按对口分三档乘整杆概率（受当前开关门控，热关闭
 	// 立即回 1，审查 P2-1）。路亚族多钩位各自算是否上鱼：整杆概率不乘，
 	// 由 rollFishForRig 在逐钩循环里直接用该钩位的饵实时算开口率，第一口
@@ -4092,13 +4140,19 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstSpecies != "" {
 		rollCtx.forcedSpecies = st.BaitFirstSpecies
 	}
-	f := s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+	// 每次重掷仍有独立的查询时限，使用当次的 rollCtx。
+	roll := func() *RolledFish {
+		ctx, cancel := newDBContext()
+		defer cancel()
+		return s.rollFishForRig(ctx, uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+	}
+	f := roll()
 	// 路亚一杆一口掷中的杆必须给口：上面任何一层把候选剔空都只是一时的环境
 	// 因素（散布归零、窝料压制、名册区域），用保底口径重判一次，保证旋钮
 	// 承诺的整杆出鱼率不被下游筛子偷偷打折。
 	if f == nil && lurePromised {
 		rollCtx = buildRollCtx(true)
-		if f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx); f != nil {
+		if f = roll(); f != nil {
 			s.log.Info("路亚一杆一口保底出鱼", "rod", shortGUID(st.GearGuid), "鱼种", f.Species)
 		}
 	}
@@ -4108,13 +4162,13 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 			// 预抽鱼可能因当前钩位饵或重量上限无法落地；清掉锁定后按正常链重试一轮。
 			st.BaitFirstSpecies = ""
 			rollCtx.forcedSpecies = ""
-			f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx)
+			f = roll()
 		}
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
 		// 食性硬门不动——泥鳅依然不攻亮片，只是「鱼群不在/水层不对」不再死寂。
 		if pityN := int(s.tunableF("bite_gate_pity_rounds", 0)); pityN > 0 && st.EmptyStreak >= pityN {
 			rollCtx = buildRollCtx(true)
-			if f = s.rollFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx); f != nil {
+			if f = roll(); f != nil {
 				st.EmptyStreak = 0
 				s.log.Info("保底杂口", "rod", shortGUID(st.GearGuid), "鱼种", f.Species, "连续空轮", pityN)
 			}
@@ -4131,7 +4185,9 @@ func (s *Server) recordEmptyBiteLocked(sess *Session, st *FishState, now time.Ti
 	if gridLoc == "" {
 		gridLoc = st.Loc
 	}
-	zoneNote := zoneHitNote(s.fishZonesFor(s.dbCtx(), audit.statLoc), rollCtx)
+	dbCtx, cancelDB := newDBContext()
+	zoneNote := zoneHitNote(s.fishZonesFor(dbCtx, audit.statLoc), rollCtx)
+	cancelDB()
 	reason := audit.emptyReason
 	if reason == "" {
 		reason = "概率/权重全零"
@@ -4146,7 +4202,9 @@ func (s *Server) recordEmptyBiteLocked(sess *Session, st *FishState, now time.Ti
 func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f *RolledFish, now time.Time,
 	baitDepthCM int64, boatOn bool, lureMask uint32, rollCtx fishRollContext) {
 	if !f.BaitsKnown {
-		f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(s.dbCtx(), st.GearGuid)
+		dbCtx, cancelDB := newDBContext()
+		f.BaitGUIDs, f.BaitsKnown = s.biteBaitSnapshot(dbCtx, st.GearGuid)
+		cancelDB()
 	}
 	f.HappyHour, f.HappyHourKnown = sess.currentHappyHour().Active, true
 	f.LocLevel = s.currentLevel(uid)
@@ -4158,15 +4216,22 @@ func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f
 	f.CastM = st.CastM
 	f.IsNight = worldIsNight(now.Unix())
 	f.BiteUnix = now.Unix()
-	f.QualBait = s.qualificationMountedBait(s.dbCtx(), f)
+	dbCtx, cancelDB := newDBContext()
+	f.QualBait = s.qualificationMountedBait(dbCtx, f)
+	cancelDB()
 	f.SurfaceBite = st.surfaceBiteLocked(now)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()
-	extras := s.rollExtraFishForRig(s.dbCtx(), uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx, f, cfg)
+	dbCtx, cancelDB = newDBContext()
+	extras := s.rollExtraFishForRig(dbCtx, uid, st.GearGuid, st.Loc, st.Bait, st.Bonus, rollCtx, f, cfg)
+	cancelDB()
 	if len(extras) > 0 {
-		s.applyMultiHookPullBudget(append([]*RolledFish{f}, extras...),
-			s.multiHookStrengthKg(s.dbCtx(), uid, st.GearGuid), cfg.PullK)
+		fish := append([]*RolledFish{f}, extras...)
+		dbCtx, cancelDB := newDBContext()
+		strength := s.multiHookStrengthKg(dbCtx, uid, st.GearGuid)
+		cancelDB()
+		s.applyMultiHookPullBudget(fish, strength, cfg.PullK)
 		s.log.Info("多钩同杆出鱼", "rod", shortGUID(st.GearGuid), "主鱼_g", f.WeightG,
 			"额外", len(extras), "额外_g", extraWeights(extras))
 	}
@@ -4334,7 +4399,9 @@ func (s *Server) fishLandedText(f *RolledFish, newRecord bool) string {
 	if s == nil || f == nil {
 		return ""
 	}
-	name := s.speciesChatName(s.dbCtx(), f.Species)
+	dbCtx, cancelDB := newDBContext()
+	name := s.speciesChatName(dbCtx, f.Species)
+	cancelDB()
 	weight := formatWeightG(f.WeightG)
 	switch {
 	case f.Grade >= 2:
@@ -4352,7 +4419,9 @@ func (s *Server) fishReleasedText(f *RolledFish) string {
 	if s == nil || f == nil {
 		return ""
 	}
-	name := s.speciesChatName(s.dbCtx(), f.Species)
+	dbCtx, cancelDB := newDBContext()
+	name := s.speciesChatName(dbCtx, f.Species)
+	cancelDB()
 	weight := formatWeightG(f.WeightG)
 	if f.Grade >= 3 {
 		return fmt.Sprintf(s.chatText(msgFishReleasedGrade), s.chatText(gradeMessageID(f.Grade)), name, weight)
@@ -4380,7 +4449,9 @@ func fishAnnouncementKind(grade int64) int {
 // 由客户端模板补：k25 蓝冠“超级稀有鱼{0},{1}”（深橘红）、k26 奖杯
 // “稀有鱼 {0} ， {1}”（橘黄）、kind3 达标无前缀（蓝色）。
 func (s *Server) fishLandedKV(f *RolledFish) *proto.Value {
-	name := s.speciesChatName(s.dbCtx(), f.Species)
+	dbCtx, cancelDB := newDBContext()
+	name := s.speciesChatName(dbCtx, f.Species)
+	cancelDB()
 	if name == "" {
 		name = f.Species
 	}
@@ -4505,7 +4576,9 @@ func (s *Server) notifyFishEscape(sess *Session, f *RolledFish, reason string) {
 		if f.WeightG > 0 {
 			weight = f.WeightG
 		}
-		name = s.speciesChatName(s.dbCtx(), f.Species)
+		dbCtx, cancelDB := newDBContext()
+		name = s.speciesChatName(dbCtx, f.Species)
+		cancelDB()
 		if name == "" {
 			name = f.Species
 		}
@@ -4538,7 +4611,9 @@ func (s *Server) notifyLureSpit(sess *Session, f *RolledFish) {
 	if f.WeightG > 0 {
 		weight = f.WeightG
 	}
-	name := s.speciesChatName(s.dbCtx(), f.Species)
+	dbCtx, cancelDB := newDBContext()
+	name := s.speciesChatName(dbCtx, f.Species)
+	cancelDB()
 	if name == "" {
 		name = f.Species
 	}
@@ -4584,7 +4659,8 @@ func (s *Server) bumpCatchStreak(uid int64) (int64, error) {
 	if s.DB == nil {
 		return 0, nil
 	}
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	if err := store.BumpPlayerCounter(ctx, s.DB.SQL, uid, catchStreakKey); err != nil {
 		return 0, err
 	}
@@ -4596,7 +4672,9 @@ func (s *Server) resetCatchStreak(uid int64) error {
 	if s.DB == nil {
 		return nil
 	}
-	return store.ResetPlayerCounter(s.dbCtx(), s.DB.SQL, uid, catchStreakKey)
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	return store.ResetPlayerCounter(dbCtx, s.DB.SQL, uid, catchStreakKey)
 }
 
 // bumpFishingCounter 增加玩家钓鱼计数器（escapes 等），幂等累加。
@@ -4611,9 +4689,11 @@ func (s *Server) bumpFishingCounter(uid int64, key string) {
 			s.log.Warn("连续上鱼计数清零失败", "uid", uid, "key", key, "err", err)
 		}
 	}
-	_, _ = s.DB.SQL.ExecContext(s.dbCtx(), `
+	dbCtx, cancelDB := newDBContext()
+	_, _ = s.DB.SQL.ExecContext(dbCtx, `
 		INSERT INTO player_counters(uid, key, value) VALUES(?,?,1)
 		ON CONFLICT(uid,key) DO UPDATE SET value=value+1`, uid, key)
+	cancelDB()
 }
 
 // liveSessionByUID 取 uid 的存活会话（重连后新连接）。
@@ -4635,7 +4715,10 @@ func (s *Server) currentLevel(uid int64) string {
 		return travelLevelKey(v)
 	}
 	if s.DB != nil {
-		if loc, err := s.DB.GetPlayerLocation(s.dbCtx(), uid); err == nil && loc != nil {
+		dbCtx, cancelDB := newDBContext()
+		loc, err := s.DB.GetPlayerLocation(dbCtx, uid)
+		cancelDB()
+		if err == nil && loc != nil {
 			v := travelLevelKey(loc.LevelKey)
 			s.setLevel(uid, v)
 			return v

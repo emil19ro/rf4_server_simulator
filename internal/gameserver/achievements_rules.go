@@ -319,7 +319,9 @@ func (s *Server) evaluateAchievements(ctx *Ctx, ev achievementEvent) {
 		return
 	}
 	uid := ctx.Sess.Userid
-	states, err := s.DB.PlayerAchievementStates(s.dbCtx(), uid)
+	dbCtx, cancelDB := newDBContext()
+	states, err := s.DB.PlayerAchievementStates(dbCtx, uid)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Error("成就状态读取失败", "uid", uid, "err", err)
 		return
@@ -338,7 +340,9 @@ func (s *Server) evaluateAchievements(ctx *Ctx, ev achievementEvent) {
 		}
 		// 客户端实测只有 claimed=1 会点亮图标；本模拟器无发奖链路，解锁即点亮。
 		// 一次 SQL 写两个状态，只有真正首次点亮才推 2/8，避免重复推送。
-		claimed, err := s.DB.UnlockAndClaimAchievement(s.dbCtx(), uid, r.ID, 1, now)
+		dbCtx, cancelDB := newDBContext()
+		claimed, err := s.DB.UnlockAndClaimAchievement(dbCtx, uid, r.ID, 1, now)
+		cancelDB()
 		if err != nil {
 			ctx.Log.Error("成就解锁失败", "uid", uid, "id", r.ID, "err", err)
 			continue

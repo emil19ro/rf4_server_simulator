@@ -57,8 +57,11 @@ func TestPityLayerFloorButNotLureGate(t *testing.T) {
 	if _, err := db.SQL.Exec(`INSERT INTO companion_bait_fish(bait_id,fish_key,tier,evidence) VALUES('rule_worm','frog',1,1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
-		t.Fatal(err)
+	dbCtx, cancelDB := newDBContext()
+	reloadErr := s.reloadFishEcologyCache(dbCtx)
+	cancelDB()
+	if reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
 	setBiteGateSwitch(t, s, "1")
 	cfg := s.biteGateConfig()
@@ -66,8 +69,12 @@ func TestPityLayerFloorButNotLureGate(t *testing.T) {
 	normal := fishRollContext{baits: []string{"rule_worm"}, now: time.Now(), rigType: 1, depthCM: 50, measuredWaterDepthM: 5}
 	pity := normal
 	pity.pityEnv = true
-	kn, wn := s.applyBiteGates(s.dbCtx(), []string{"frog"}, []float64{100}, normal, cfg, "rules-test")
-	kp, wp := s.applyBiteGates(s.dbCtx(), []string{"frog"}, []float64{100}, pity, cfg, "rules-test")
+	dbCtx, cancelDB = newDBContext()
+	kn, wn := s.applyBiteGates(dbCtx, []string{"frog"}, []float64{100}, normal, cfg, "rules-test")
+	cancelDB()
+	dbCtx, cancelDB = newDBContext()
+	kp, wp := s.applyBiteGates(dbCtx, []string{"frog"}, []float64{100}, pity, cfg, "rules-test")
+	cancelDB()
 	if len(kn) != 1 || len(kp) != 1 {
 		t.Fatalf("frog 应在两种模式下都幸存: normal=%v pity=%v", kn, kp)
 	}
@@ -81,10 +88,16 @@ func TestPityLayerFloorButNotLureGate(t *testing.T) {
 	lureCtx := fishRollContext{baits: []string{"rule_lure"}, now: time.Now()}
 	lurePity := lureCtx
 	lurePity.pityEnv = true
-	if k, _ := s.applyBiteGates(s.dbCtx(), []string{"frog"}, []float64{100}, lureCtx, cfg, "rules-test"); len(k) != 0 {
+	dbCtx, cancelDB = newDBContext()
+	k, _ := s.applyBiteGates(dbCtx, []string{"frog"}, []float64{100}, lureCtx, cfg, "rules-test")
+	cancelDB()
+	if len(k) != 0 {
 		t.Fatal("G1 拟饵硬门应剔除 frog")
 	}
-	if k, _ := s.applyBiteGates(s.dbCtx(), []string{"frog"}, []float64{100}, lurePity, cfg, "rules-test"); len(k) != 0 {
+	dbCtx, cancelDB = newDBContext()
+	k, _ = s.applyBiteGates(dbCtx, []string{"frog"}, []float64{100}, lurePity, cfg, "rules-test")
+	cancelDB()
+	if len(k) != 0 {
 		t.Fatal("pityEnv 不得放宽 G1 拟饵硬门")
 	}
 }

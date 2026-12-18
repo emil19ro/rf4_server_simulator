@@ -41,7 +41,10 @@ func (m *fishStateMutex) Unlock() {
 	m.Mutex.Unlock()
 
 	if !same && err == nil && meta.server != nil && meta.server.DB != nil {
-		if saveErr := meta.server.DB.SaveFishingState(meta.server.dbCtx(), snapshot); saveErr != nil {
+		dbCtx, cancelDB := newDBContext()
+		saveErr := meta.server.DB.SaveFishingState(dbCtx, snapshot)
+		cancelDB()
+		if saveErr != nil {
 			meta.server.log.Warn("钓鱼状态持久化失败", "uid", meta.uid, "err", saveErr)
 		} else {
 			meta.lastSnapshot = string(raw)

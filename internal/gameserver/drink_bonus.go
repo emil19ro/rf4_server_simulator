@@ -32,8 +32,10 @@ func (sess *Session) updateDrinkBonuses(now time.Time) {
 	s := sess.Srv
 	s.drinkMu.Lock()
 	defer s.drinkMu.Unlock()
-	_, err := s.DB.AdvanceDrinkBonuses(s.dbCtx(), sess.Userid, s.drinkRunKey(), now,
+	dbCtx, cancelDB := newDBContext()
+	_, err := s.DB.AdvanceDrinkBonuses(dbCtx, sess.Userid, s.drinkRunKey(), now,
 		s.drinkOnline(sess.Userid), s.drinkMaxGap())
+	cancelDB()
 	if err != nil {
 		s.log.Warn("酒兴剩余时间未保存", "err", err)
 	}

@@ -69,7 +69,9 @@ func (s *Server) fightWearComponentTrees(ctx context.Context, uid int64, w fight
 // pushFightWearComponents 把受力磨损涉及的部件以官服裸部件树形状推给在线客户端；
 // 前导走既有背包物品通道（Push4_22ItemGUIDs）。
 func (s *Server) pushFightWearComponents(uid int64, w fightReelWear) {
-	trees := s.fightWearComponentTrees(s.dbCtx(), uid, w)
+	dbCtx, cancelDB := newDBContext()
+	trees := s.fightWearComponentTrees(dbCtx, uid, w)
+	cancelDB()
 	leaderGUID := w.leaderGUID
 	if len(trees) == 0 && leaderGUID == "" {
 		return

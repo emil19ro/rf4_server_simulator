@@ -1099,7 +1099,8 @@ func (s *Server) clearRf4ShareAfterError() {
 
 func (s *Server) loadRf4Share() {
 	defer s.rf4ShareLoading.Store(false)
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	// 分母（每条鱼的有效纪录总数）单独算一次：HAVING 过滤后窗口函数只剩
 	// 幸存行，占比会被动重新归一化。
 	//

@@ -542,13 +542,17 @@ func (s *Server) evaluateQualifications(ctx *Ctx, ev qualificationEvent) map[int
 	}
 	uid := ctx.Sess.Userid
 	activeEvents := s.activeQualificationEventBranches(time.Now().Unix())
-	tx, err := beginEconomyTx(s.dbCtx(), s.DB)
+	txCtx, cancelTx := newDBContext()
+	defer cancelTx()
+	tx, err := beginEconomyTx(txCtx, s.DB)
 	if err != nil {
 		ctx.Log.Error("资格进度事务开启失败", "uid", uid, "err", err)
 		return changed
 	}
+	evalCtx, cancelEval := newDBContext()
+	defer cancelEval()
 	defer tx.Rollback()
-	out, err := evaluateQualificationsTx(s.dbCtx(), tx, uid, ev, float64(time.Now().Unix()), activeEvents)
+	out, err := evaluateQualificationsTx(evalCtx, tx, uid, ev, float64(time.Now().Unix()), activeEvents)
 	if err != nil {
 		ctx.Log.Error("资格进度判定失败", "uid", uid, "err", err)
 		return changed

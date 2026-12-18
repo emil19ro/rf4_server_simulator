@@ -165,9 +165,12 @@ func (s *Server) fishFightProfileFor(f *RolledFish) fishFightProfile {
 	}
 	if f != nil && f.WeightG > 0 && s != nil && s.DB != nil {
 		var maxG int64
-		if err := s.DB.SQL.QueryRowContext(s.dbCtx(),
+		dbCtx, cancelDB := newDBContext()
+		err := s.DB.SQL.QueryRowContext(dbCtx,
 			`SELECT COALESCE(max_g,0) FROM species_weight WHERE fish_key=?`,
-			f.Species).Scan(&maxG); err == nil && maxG > 0 {
+			f.Species).Scan(&maxG)
+		cancelDB()
+		if err == nil && maxG > 0 {
 			ratio = float64(f.WeightG) / float64(maxG)
 		}
 	}

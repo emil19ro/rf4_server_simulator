@@ -1703,7 +1703,9 @@ func hFishingHooked(ctx *Ctx) ([]byte, bool) {
 	// 全树同步是否会把客户端刚建立的搏鱼目标重建掉。
 	if srv.tunableF("fight_hook_full_sync", 1) != 0 {
 		fightExtras := make([]string, 0, 4)
-		ids := srv.rigGearIDs(srv.dbCtx(), ctx.Sess.Userid, gear)
+		dbCtx, cancelDB := newDBContext()
+		ids := srv.rigGearIDs(dbCtx, ctx.Sess.Userid, gear)
+		cancelDB()
 		for _, g := range []string{ids.ReelGUID, ids.LeaderGUID, ids.LeadcoreGUID, ids.ConnectorGUID} {
 			if g != "" {
 				fightExtras = append(fightExtras, g)
@@ -1970,7 +1972,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 			}
 		}
 		// 这一尾鱼的渔轮账到此为止，先落库再排下一尾。
-		srv.settleFightReelWearState(srv.dbCtx(), st, ctx.Sess.Userid, "14/12")
+		dbCtx, cancelDB := newDBContext()
+		srv.settleFightReelWearState(dbCtx, st, ctx.Sess.Userid, "14/12")
+		cancelDB()
 		// 多钩：当前这条走了，队列里还有就立刻接管，不重新排咬钩。
 		if next := srv.promoteAfterActiveGone(st); next != nil {
 			ctx.Log.Info("14/12 多钩接管下一条", "rod", shortGUID(rodGUID),
@@ -2001,7 +2005,9 @@ func hFishingLeft(ctx *Ctx) ([]byte, bool) {
 	st.CastActive = false
 	st.mu.Unlock()
 	// 脱钩同样是这一竿的终局：渔轮发热账当场落库。
-	srv.settleFightReelWearState(srv.dbCtx(), st, ctx.Sess.Userid, "14/12")
+	dbCtx, cancelDB := newDBContext()
+	srv.settleFightReelWearState(dbCtx, st, ctx.Sess.Userid, "14/12")
+	cancelDB()
 	if hooked && pending != nil && !alreadyResolved {
 		srv.bumpFishingCounter(ctx.Sess.Userid, "escapes")
 		srv.recordHuntEscape(ctx.Sess.pushCtx(), ctx.Sess.Userid, loc, spot, pending)
@@ -2121,7 +2127,9 @@ func registerSessionHandlers(d *Dispatch) {
 // rarityOf25 取鱼种稀有度（ecknbkpeeji.f4，jmpghlofkoc：0 普通 1 稀有 2 超稀有）。
 // 结算卡与图鉴按它渲染紫/粉标（icn_rare_* / icn_very_rare_*），缺省为普通。
 func (s *Server) rarityOf25(fishKey string) int64 {
-	return s.DB.SpeciesRarity(s.dbCtx(), fishKey)
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	return s.DB.SpeciesRarity(dbCtx, fishKey)
 }
 
 func buildKeepnet25(e *store.KeepnetEntry, levelKey string, rarity int64, modelKey string) *proto.Value {

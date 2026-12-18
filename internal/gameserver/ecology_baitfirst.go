@@ -96,7 +96,8 @@ func (s *Server) loadBaitFirstEvidence(ctx context.Context) {
 // 完全没有证据但规则判会吃的纯拟饵鱼在好/中之间随机，绝不进差饵。
 // 旧实现按「全表排名前 1 / 2~3」分档，现网每鱼数百款证据饵下会让好/中档消失。
 func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	s.loadBaitFirstEvidence(ctx)
 	s.baitFirstMu.RLock()
 	ev := s.baitFirstEvidence[fishKey]
@@ -160,7 +161,9 @@ func baitFirstChance(activity, happyBonus float64) float64 {
 
 // lureOnlyFish 判断该鱼食性是否几乎只有拟饵（只吃拟饵的鱼无证据时随机好/中）。
 func (s *Server) lureOnlyFish(fishKey string) bool {
-	p := s.fishEcology(s.dbCtx(), fishKey)
+	dbCtx, cancelDB := newDBContext()
+	p := s.fishEcology(dbCtx, fishKey)
+	cancelDB()
 	return baitfirst.IsLureOnlyDiet(p.DietJSON)
 }
 
@@ -341,8 +344,12 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	}
 	rollCtx := s.baitFirstContext(st, st.Loc, now, sess.weatherAt(st.Loc, now))
 	rollCtx.happyBite = sess.currentHappyHour().BiteBonus
-	statLoc := s.cachedResolveStatLoc(s.dbCtx(), rollCtx, st.Loc)
-	pick := s.selectBaitFirstFish(s.dbCtx(), rollCtx, statLoc, st.Bonus)
+	dbCtx, cancelDB := newDBContext()
+	statLoc := s.cachedResolveStatLoc(dbCtx, rollCtx, st.Loc)
+	cancelDB()
+	dbCtx, cancelDB = newDBContext()
+	pick := s.selectBaitFirstFish(dbCtx, rollCtx, statLoc, st.Bonus)
+	cancelDB()
 	if pick.Empty || pick.Species == "" {
 		st.EmptyStreak++
 		s.armBaitFirstLureRerollLocked(sess, st, now)
@@ -487,7 +494,10 @@ func (s *Server) baitFirstContext(st *FishState, loc string, now time.Time, weat
 	}
 	baits := []string{st.Bait}
 	if s.DB != nil && st.GearGuid != "" {
-		if all := s.currentBaits(s.dbCtx(), st.GearGuid); len(all) > 0 {
+		dbCtx, cancelDB := newDBContext()
+		all := s.currentBaits(dbCtx, st.GearGuid)
+		cancelDB()
+		if len(all) > 0 {
 			baits = all
 		}
 	}

@@ -99,7 +99,9 @@ func (s *Server) overloadProtectionForLoad(st *FishState, uid int64) bool {
 	if cached {
 		return on
 	}
-	on, err := readOverloadProtection(s.dbCtx(), s.DB.SQL, uid)
+	dbCtx, cancelDB := newDBContext()
+	on, err := readOverloadProtection(dbCtx, s.DB.SQL, uid)
+	cancelDB()
 	if err != nil {
 		return true
 	}

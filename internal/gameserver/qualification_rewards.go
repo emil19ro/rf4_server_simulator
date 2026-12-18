@@ -204,7 +204,9 @@ func (s *Server) pushAwardUpdate(uid int64, it *store.Item) {
 	if it == nil {
 		return
 	}
-	tree, err := s.awardItemTree(s.dbCtx(), it)
+	dbCtx, cancelDB := newDBContext()
+	tree, err := s.awardItemTree(dbCtx, it)
+	cancelDB()
 	if err != nil {
 		return
 	}

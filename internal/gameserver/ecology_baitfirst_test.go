@@ -60,8 +60,11 @@ func TestBaitFirstCandidateTableAppliesDielOnceInNumerator(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
-			t.Fatal(err)
+		dbCtx, cancelDB := newDBContext()
+		reloadErr := s.reloadFishEcologyCache(dbCtx)
+		cancelDB()
+		if reloadErr != nil {
+			t.Fatal(reloadErr)
 		}
 		ctx := context.Background()
 		c := fishRollContext{
@@ -99,8 +102,11 @@ func TestBaitFirstCandidateTableHasNoDielHardGate(t *testing.T) {
 		('c.roach','{"worm":1}','[0.08,0.08,0.08,0.08]',15,1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
-		t.Fatal(err)
+	dbCtx, cancelDB := newDBContext()
+	reloadErr := s.reloadFishEcologyCache(dbCtx)
+	cancelDB()
+	if reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
 	ctx := context.Background()
 	c := fishRollContext{
@@ -150,8 +156,11 @@ func TestBaitFirstCandidateTableAppliesBiteGates(t *testing.T) {
 		('frog','{"worm":0.1,"lure":0.2}',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
-		t.Fatal(err)
+	dbCtx, cancelDB := newDBContext()
+	reloadErr := s.reloadFishEcologyCache(dbCtx)
+	cancelDB()
+	if reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
 	setBiteGateSwitch(t, s, "1")
 	setBaitRuleTunable(t, s, "bite_gate_diet_floor", "0")
@@ -359,8 +368,11 @@ func TestBaitFirstCandidateTableDenomIncludesBiteGateExcludedFish(t *testing.T) 
 		('frog','{"worm":0.1,"lure":0.2}',1)`); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.reloadFishEcologyCache(s.dbCtx()); err != nil {
-		t.Fatal(err)
+	dbCtx, cancelDB := newDBContext()
+	reloadErr := s.reloadFishEcologyCache(dbCtx)
+	cancelDB()
+	if reloadErr != nil {
+		t.Fatal(reloadErr)
 	}
 	setBiteGateSwitch(t, s, "1")
 	setBaitRuleTunable(t, s, "bite_gate_diet_floor", "0")

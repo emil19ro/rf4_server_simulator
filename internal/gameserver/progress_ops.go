@@ -378,7 +378,9 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	pvaLoaded := st.PVAReady
 	st.mu.Unlock()
 	// 收竿即终局：先把这一竿累计的渔轮磨损落库。
-	s.settleFightReelWearState(s.dbCtx(), st, uid, "14/4")
+	dbCtx, cancelDB := newDBContext()
+	s.settleFightReelWearState(dbCtx, st, uid, "14/4")
+	cancelDB()
 
 	cctx := ctx.Sess.pushCtx()
 	castProf := s.castDistanceForRig(cctx, uid, gearGUID, rigType)

@@ -188,7 +188,8 @@ func TestSettleWithoutXPBonusSources(t *testing.T) {
 func TestGradeLinesFollowSettlementRuler(t *testing.T) {
 	t.Parallel()
 	srv, db := newProgressSrv(t)
-	ctx := srv.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 
 	seed := func(key string, val, tro, sup any) {
 		t.Helper()

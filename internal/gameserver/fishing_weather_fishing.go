@@ -31,7 +31,8 @@ func (s *Server) weatherBiteDelayFactor(st *FishState, weather fishingWeather, n
 	weights := map[string]float64{}
 	baitLoc := st.Loc
 	if s.DB != nil {
-		ctx := s.dbCtx()
+		ctx, cancel := newDBContext()
+		defer cancel()
 		loc := s.DB.ResolveStatLoc(ctx, st.Loc)
 		if loc != "" {
 			baitLoc = loc
@@ -67,7 +68,9 @@ func (s *Server) weatherBiteDelayFactor(st *FishState, weather fishingWeather, n
 	if s.tunableF("fish_bait_rules_enabled", 0) == 1 {
 		baits := []string{st.Bait}
 		if s.DB != nil && st.GearGuid != "" {
-			baits = s.currentBaits(s.dbCtx(), st.GearGuid)
+			dbCtx, cancelDB := newDBContext()
+			baits = s.currentBaits(dbCtx, st.GearGuid)
+			cancelDB()
 		}
 		keys, values = s.filterFishBaitSet(baitLoc, baits, keys, values, now, fishRollContext{rigType: st.RigType})
 	}
@@ -106,7 +109,19 @@ func (s *Server) emptyWeatherBiteLocked(sess *Session, st *FishState, now time.T
 	}
 	// An empty roll consumes one bite opportunity, not the cast. A lure that
 	// remains in the water must keep checking independently of the held rod.
-	if st.Hooked || !st.CastActive || !st.InWater || !s.canFishWithBait(s.dbCtx(), sess.Userid, st.GearGuid) || s.weatherRigBroken(s.dbCtx(), sess.Userid, st.GearGuid) {
+	if st.Hooked || !st.CastActive || !st.InWater {
+		return
+	}
+	baitCtx, cancelBait := newDBContext()
+	canFish := s.canFishWithBait(baitCtx, sess.Userid, st.GearGuid)
+	cancelBait()
+	if !canFish {
+		return
+	}
+	rigCtx, cancelRig := newDBContext()
+	broken := s.weatherRigBroken(rigCtx, sess.Userid, st.GearGuid)
+	cancelRig()
+	if broken {
 		return
 	}
 	st.Resolved = false

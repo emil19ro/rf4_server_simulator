@@ -360,7 +360,9 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 		sameLedger := cached.fishGUID == fish.FishGUID && cached.rodGUID == gear
 		lastLoadAt := cached.lastLoadAt
 		changedAt := cached.protectionChangedAt
-		cached = s.fightReelCache(s.dbCtx(), uid, gear, fish)
+		dbCtx, cancelDB := newDBContext()
+		cached = s.fightReelCache(dbCtx, uid, gear, fish)
+		cancelDB()
 		if sameLedger {
 			// 改摩擦档只让承力缓存失效，不应把上一条 14/8 的真实时间边界清掉。
 			cached.lastLoadAt = lastLoadAt
@@ -464,10 +466,14 @@ func (s *Server) recordFightReelLoad(ctx *Ctx) {
 	// 以 14/8 为心跳做 5 秒节流播报；只读取上报里的耐力比例，不进磨损账。
 	s.maybeReportStamina(ctx, st, now)
 	if hasPrevious {
-		s.applyFightReelWear(s.dbCtx(), uid, previous, "14/8", true)
+		dbCtx, cancelDB := newDBContext()
+		s.applyFightReelWear(dbCtx, uid, previous, "14/8", true)
+		cancelDB()
 	}
 	if doFlush {
-		s.applyFightReelWear(s.dbCtx(), uid, flush, "14/8", false)
+		dbCtx, cancelDB := newDBContext()
+		s.applyFightReelWear(dbCtx, uid, flush, "14/8", false)
+		cancelDB()
 		s.pushFightWearComponents(uid, flush)
 	}
 }

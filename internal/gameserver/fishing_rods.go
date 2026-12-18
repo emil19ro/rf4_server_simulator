@@ -24,7 +24,9 @@ func (s *Server) fishingState(uid int64) *FishState {
 		var saved []*store.FishingState
 		if s.DB != nil {
 			var err error
-			saved, err = s.DB.LoadFishingStates(s.dbCtx(), uid)
+			dbCtx, cancelDB := newDBContext()
+			saved, err = s.DB.LoadFishingStates(dbCtx, uid)
+			cancelDB()
 			if err != nil {
 				s.log.Warn("读取多竿状态失败", "uid", uid, "err", err)
 			}

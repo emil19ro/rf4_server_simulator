@@ -28,8 +28,12 @@ func (s *Server) notifyFishHooked(sess *Session, fish RolledFish, rod string) bo
 	if rod == "" {
 		return false
 	}
-	text := fmt.Sprintf(s.chatText(msgFishHooked), s.hookedRodLabel(sess.Userid, rod),
-		s.speciesChatName(s.dbCtx(), fish.Species), fish.WeightG/1000, fish.WeightG%1000)
+	format := s.chatText(msgFishHooked)
+	label := s.hookedRodLabel(sess.Userid, rod)
+	ctx, cancel := newDBContext()
+	species := s.speciesChatName(ctx, fish.Species)
+	cancel()
+	text := fmt.Sprintf(format, label, species, fish.WeightG/1000, fish.WeightG%1000)
 	return sess.Push(24, 27, buildChatEchoPush("", text, uint64(sess.Userid), 1)) != 0
 }
 
@@ -38,7 +42,8 @@ func (s *Server) hookedRodLabel(uid int64, rod string) string {
 	if s.DB == nil {
 		return label
 	}
-	ctx := s.dbCtx()
+	ctx, cancel := newDBContext()
+	defer cancel()
 	shortcuts, err := s.DB.ListShortcuts(ctx, uid)
 	if err == nil {
 		// ListShortcuts 已按槽位排序；同一竿绑定多个快捷键时取最小编号。

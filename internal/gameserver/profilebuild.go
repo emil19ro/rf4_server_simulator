@@ -175,7 +175,9 @@ func (s *Server) bumpCareerCounter(uid int64, key string) {
 	if s == nil || s.DB == nil || s.DB.SQL == nil || uid <= 0 {
 		return
 	}
-	if _, err := s.DB.SQL.ExecContext(s.dbCtx(), `
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	if _, err := s.DB.SQL.ExecContext(dbCtx, `
 		INSERT INTO player_counters(uid, key, value) VALUES(?,?,1)
 		ON CONFLICT(uid,key) DO UPDATE SET value=value+1`, uid, key); err != nil && s.log != nil {
 		s.log.Warn("生涯计数写入失败", "uid", uid, "key", key, "err", err)

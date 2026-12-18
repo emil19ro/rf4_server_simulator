@@ -257,7 +257,9 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	trophies := int64(0)
 	if ctx.Sess.Srv != nil && ctx.Sess.Srv.DB != nil {
 		var err error
-		p, err = ctx.Sess.Srv.DB.GetProfile(ctx.Sess.Srv.dbCtx(), uid)
+		dbCtx, cancelDB := newDBContext()
+		p, err = ctx.Sess.Srv.DB.GetProfile(dbCtx, uid)
+		cancelDB()
 		if err != nil && err != sql.ErrNoRows {
 			ctx.Log.Error("24/19 档案查询失败", "uid", uid, "err", err)
 		}
@@ -268,7 +270,10 @@ func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 			region = socialRegionCode(p.Region)
 			// f5 与 profile f16 同落客户端 ifbfdldbana.gebeadddmlp（等级旁
 			// 星号同一字段），官服按鱼种去重计，不按稀有渔获条数。
-			if n, err := ctx.Sess.Srv.DB.RareSpeciesCount(ctx.Sess.Srv.dbCtx(), uid, 3); err == nil {
+			dbCtx, cancelDB := newDBContext()
+			n, getErr := ctx.Sess.Srv.DB.RareSpeciesCount(dbCtx, uid, 3)
+			cancelDB()
+			if getErr == nil {
 				trophies = n
 			}
 		}
@@ -435,7 +440,9 @@ func hSocialAbsoluteRecords(ctx *Ctx) ([]byte, bool) {
 	groups := []recordsBoardGroup{}
 	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
 		now := float64(time.Now().Unix())
-		rows, err := s.DB.LeaderboardCatches(s.dbCtx(), recordsBoardFilter(id, kind, now))
+		dbCtx, cancelDB := newDBContext()
+		rows, err := s.DB.LeaderboardCatches(dbCtx, recordsBoardFilter(id, kind, now))
+		cancelDB()
 		if err != nil {
 			ctx.Log.Error("24/21 排行榜查询失败", "id", id, "type", kind, "err", err)
 		} else {
@@ -509,7 +516,9 @@ func recordsBoardGameDays(playSeconds int64) int64 {
 func hSocialMostExp(ctx *Ctx) ([]byte, bool) {
 	users := make([]recordsBoardUserEntry, 0, 32)
 	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
-		rows, err := s.DB.TopPlayersByXP(s.dbCtx(), 50)
+		dbCtx, cancelDB := newDBContext()
+		rows, err := s.DB.TopPlayersByXP(dbCtx, 50)
+		cancelDB()
 		if err != nil {
 			ctx.Log.Error("24/20 排行榜查询失败", "err", err)
 		} else {
@@ -551,7 +560,9 @@ func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {
 	if ctx.Sess.Srv == nil || ctx.Sess.Srv.DB == nil {
 		return encodeSocialTree(ctx, proto.Null())
 	}
-	row, err := ctx.Sess.Srv.DB.BestCatchByWater(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid, water)
+	dbCtx, cancelDB := newDBContext()
+	row, err := ctx.Sess.Srv.DB.BestCatchByWater(dbCtx, ctx.Sess.Userid, water)
+	cancelDB()
 	if err != nil {
 		ctx.Log.Error("24/22 纪录鱼查询失败", "water", water, "err", err)
 		return encodeSocialTree(ctx, proto.Null())
@@ -560,7 +571,10 @@ func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {
 		return encodeSocialTree(ctx, proto.Null())
 	}
 	angler := ""
-	if p, err := ctx.Sess.Srv.DB.GetProfile(ctx.Sess.Srv.dbCtx(), ctx.Sess.Userid); err == nil {
+	dbCtx, cancelDB = newDBContext()
+	p, getErr := ctx.Sess.Srv.DB.GetProfile(dbCtx, ctx.Sess.Userid)
+	cancelDB()
+	if getErr == nil {
 		angler = p.Name
 	}
 	loc := row.LocLevel
