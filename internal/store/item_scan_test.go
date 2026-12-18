@@ -52,6 +52,8 @@ func TestItemReadMappingAndOrder(t *testing.T) {
 	check(got, err, low, first, full)
 	got, err = db.ListItemsByContainers(ctx, uid, []string{"rig", "backpack"})
 	check(got, err, first, full, low, other)
+	got, err = db.ListItemsByContainersOrdered(ctx, uid, []string{"rig", "backpack"})
+	check(got, err, low, other, first, full)
 	got, err = db.ListWornItems(ctx, uid, 0.375)
 	check(got, err, first)
 	got, err = db.ListWornItems(ctx, uid, 0.5)
@@ -85,10 +87,13 @@ func TestItemReadErrors(t *testing.T) {
 	if got, err := ScanItem(db.SQL.QueryRow("SELECT 1")); got != nil || err == nil {
 		t.Fatalf("short row = %+v, %v", got, err)
 	}
-	if _, err := db.SQL.Exec("INSERT INTO item(guid,uid,slot,numeric_id) VALUES ('ok',1,1,2),('bad',1,2,'invalid')"); err != nil {
+	if _, err := db.SQL.Exec("INSERT INTO item(guid,uid,container,slot,numeric_id) VALUES ('ok',1,'backpack',1,2),('bad',1,'backpack',2,'invalid')"); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := db.ListItemsByContainer(ctx, 1, "backpack"); got != nil || err == nil {
 		t.Fatalf("invalid numeric_id = %+v, %v", got, err)
+	}
+	if got, err := db.ListItemsByContainersOrdered(ctx, 1, []string{"backpack"}); err != nil || len(got) != 1 || got[0].GUID != "ok" {
+		t.Fatalf("ordered list should skip only corrupt rows: %+v, %v", got, err)
 	}
 }
