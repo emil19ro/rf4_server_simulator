@@ -121,7 +121,7 @@ Fish (RF4\Client\FishingScene\Fish.cs, 状态机 eabpihljeli)
 - `real4 = clamp01((pipffmcoolh() − pcilaefoclj())/(pcilaefoclj()×1.5))`、`real8 = clamp01((水面Y(deghjmihlcf.eioinjodlag()) − oblfcknojkn() − pipffmcoolh() − pcilaefoclj())/(pcilaefoclj()×1.5))`（:2334-2379）；
 - 两个约束角：`（1−real4)×(−105°)+90°`（离底越近越上抬）与 `（1−real8)×105°−90°`（离水面越近越下压），各以 `90°−maxPitch` 截顶，取平均后 `Quaternion.Euler(pitch)` 旋转 forward（:2399-2450）。
 - **即：俯仰不是曲线列直接给出，而是由"距底/距面余量"反馈控制**，把鱼约束在水层内（这就是水层约束的实现）。maxPitch 参数（obj36/obj60/...）来源未确认。
-- 306 是有条件的近水面翻身。310–312 绕竖直轴转向。旧分析把 `lbakoabeoaf` 中的 `aijdkdfbopd` 推断为跳出水标志，该标志还涉及松线与脱钩，尚无直接触发腾跃的依据，参见[客户端结算脱钩逻辑分析](客户端结算脱钩逻辑分析.md)。
+- 306 是有条件的近水面翻身。310–312 绕竖直轴转向。旧分析把 `lbakoabeoaf` 中的 `aijdkdfbopd` 推断为跳出水标志，该标志还涉及松线与脱钩，尚无直接触发腾跃的依据，参见[客户端结算脱钩逻辑分析](client-settlement-unhook-logic.md)。
 
 ## 3. 深度/水层
 
