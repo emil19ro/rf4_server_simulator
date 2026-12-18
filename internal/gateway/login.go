@@ -68,7 +68,13 @@ const loginFailedXML = `<logon success="false"></logon>`
 const legacyLoginFailedXML = `<?xml version="1.0" encoding="UTF-8"?>
 <response success="false"></response>`
 
-// LoginServer HTTPS 登录服务：任何路径都返回 <logon> XML（客户端打 /login.php 或 /steam.php）。
+// HTTPExtension 处理登录 HTTPS 端口上的 /ofcm/ 请求。
+// 未匹配路由时不写响应并返回 false。扩展负责鉴权、限流和请求体上限。
+type HTTPExtension interface {
+	HandleHTTP(http.ResponseWriter, *http.Request) bool
+}
+
+// LoginServer 在专用路由以外保留客户端任意路径登录。
 type LoginServer struct {
 	cfg       config.Gateway
 	store     Store
@@ -84,7 +90,8 @@ type LoginServer struct {
 	joinLoginLimiter *joinLoginRateLimiter
 	joinConfigKey    ed25519.PrivateKey // 配置签名私钥
 	joinConfigCert   []byte             // 当前 TLS 叶证书 PEM（下发给启动器）
-	portalHandler    http.Handler       // 个人中心（含注册），仅账号库可用时非 nil
+	httpExtension    HTTPExtension
+	portalHandler    *portal.Server // 个人中心（含注册），仅账号库可用时非 nil
 	portalSrv        *http.Server
 	portalLn         net.Listener
 }
@@ -220,43 +227,46 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 	return s, nil
 }
 
-// buildHandler 组装登录/注册路由。
-// RF4 CN 客户端会把上游 URL 原样编码进路径，例如
-// /lv54/https://api.rf4game.ru/login.php。http.ServeMux 会把其中的
-// 双斜杠清理为单斜杠并返回 307，客户端随后会因 URI 被破坏而登录失败。
-// 登录服务本来就接受任意路径，因此直接使用 HandlerFunc，保留 RequestURI。
+// SetHTTPExtension 在 Start 前注入可选扩展，与登录服务共用 TLS 证书和监听地址。
+func (s *LoginServer) SetHTTPExtension(extension HTTPExtension) {
+	s.httpExtension = extension
+}
+
 func (s *LoginServer) buildHandler() {
-	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.serveSpecial(w, r) {
-			return
+	s.handler = http.HandlerFunc(s.serveLogin)
+	if storage, ok := s.store.(*SQLiteStore); ok {
+		s.portalHandler = portal.NewWithOptions(storage.DB, s.useridForRemote, portal.Options{
+			AllowPublicRegister: s.cfg.PlayerRegisterEnabled,
+			UIDStart:            s.cfg.UseridStart,
+			ReservedAccount:     s.cfg.LoginAccount,
+			ReservedPassword:    s.cfg.LoginPassword,
+		})
+	}
+}
+
+// CN 客户端把 https:// 原样嵌进 /lv54/ 路径。不可用 ServeMux 清理双斜杠。
+func (s *LoginServer) serveLogin(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	if path == "/ofcm" || strings.HasPrefix(path, "/ofcm/") {
+		// 扩展探测、未知路由和明文请求都不能回落到自动登录。
+		if r.TLS == nil || s.httpExtension == nil || !s.httpExtension.HandleHTTP(w, r) {
+			http.NotFound(w, r)
 		}
-		s.handleLogin(w, r)
-	})
-	storage, ok := s.store.(*SQLiteStore)
-	if !ok {
 		return
 	}
-	accountPortal := portal.NewWithOptions(storage.DB, s.useridForRemote, portal.Options{
-		AllowPublicRegister: s.cfg.PlayerRegisterEnabled,
-		UIDStart:            s.cfg.UseridStart,
-		ReservedAccount:     s.cfg.LoginAccount,
-		ReservedPassword:    s.cfg.LoginPassword,
-	})
-	s.portalHandler = accountPortal
-	s.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/portal/") {
-			accountPortal.ServeHTTP(w, r)
+	if s.portalHandler != nil {
+		if strings.HasPrefix(path, "/portal/") {
+			s.portalHandler.ServeHTTP(w, r)
 			return
 		}
-		if isRegisterPath(r.URL.Path) {
-			accountPortal.HandleRegister(w, r)
+		if isRegisterPath(path) {
+			s.portalHandler.HandleRegister(w, r)
 			return
 		}
-		if s.serveSpecial(w, r) {
-			return
-		}
+	}
+	if !s.serveSpecial(w, r) {
 		s.handleLogin(w, r)
-	})
+	}
 }
 
 // portalHTTPHandler 只暴露个人中心与注册页，避免独立 HTTP 口误开登录/管理路由。
