@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"sync"
 	"time"
 
 	"rf4server/internal/config"
@@ -97,60 +96,49 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 		return fmt.Errorf("登录服务构建失败: %w", err)
 	}
 
-	var hookCancel context.CancelFunc
+	runtimeCtx, cancelRuntime := context.WithCancel(ctx)
 	var hookCleanup func()
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		if err := login.Shutdown(shutdownCtx); err != nil {
+			log.Warn("关闭登录服务失败", "err", err)
+		}
+		if err := rt.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Warn("关闭 realtime 服务失败", "err", err)
+		}
+		tm.Close()
+		cancelRuntime()
+		if hookCleanup != nil {
+			hookCleanup()
+		}
+	}()
+
 	ready := make(chan struct{})
 	if hooks.Configure != nil {
-		runtimeCtx, cancel := context.WithCancel(ctx)
-		hookCancel = cancel
 		hookCleanup, err = hooks.Configure(runtimeCtx, Runtime{
 			DB: db, Metrics: obs, Tunnel: tm, Realtime: rt, Login: login, Ready: ready,
 		})
 		if err != nil {
-			cancel()
-			if hookCleanup != nil {
-				hookCleanup()
-			}
-			_ = rt.Close()
-			tm.Close()
 			return fmt.Errorf("装配网关扩展: %w", err)
 		}
 	}
-
-	var shutdownOnce sync.Once
-	shutdown := func() {
-		shutdownOnce.Do(func() {
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancel()
-			if err := login.Shutdown(shutdownCtx); err != nil {
-				log.Warn("关闭登录服务失败", "err", err)
-			}
-			if err := rt.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
-				log.Warn("关闭 realtime 服务失败", "err", err)
-			}
-			tm.Close()
-			if hookCancel != nil {
-				hookCancel()
-			}
-			if hookCleanup != nil {
-				hookCleanup()
-			}
-		})
+	if ctx.Err() != nil {
+		return nil
 	}
-	defer shutdown()
-
-	// Configure hooks must finish before either client-facing service binds a
-	// socket. An extension failure therefore cannot leave a half-configured
-	// realtime listener reachable.
+	// 先占用 realtime 端口，但只有全部登录端口成功绑定后才接收游戏会话。
 	if err := rt.Listen(); err != nil {
 		return err
 	}
-	rtErr := make(chan error, 1)
-	go func() { rtErr <- rt.Serve() }()
 	loginErr, err := login.Start()
 	if err != nil {
 		return err
 	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	rtErr := make(chan error, 1)
+	go func() { rtErr <- rt.Serve() }()
 
 	var lanStrs []string
 	for _, ip := range config.LocalLANIPs() {
@@ -174,8 +162,5 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 		cause = fmt.Errorf("登录服务异常退出: %w", err)
 	}
 	obs.SetReady(false)
-	if cause != nil {
-		return cause
-	}
-	return nil
+	return cause
 }

@@ -116,6 +116,7 @@ type LoginServer struct {
 	portalHandler    *portal.Server // 个人中心（含注册），仅账号库可用时非 nil
 	portalSrv        *http.Server
 	portalLn         net.Listener
+	serveWG          sync.WaitGroup // Shutdown 也等待尚未进入 http.Server.Serve 的监听协程。
 }
 
 const (
@@ -727,45 +728,52 @@ func (s *LoginServer) JoinConfigKeyID() string {
 	return joinconfig.KeyID(s.joinConfigKey.Public().(ed25519.PublicKey))
 }
 
-// Start 创建 TLS listener 并开始服务；返回错误 channel 与绑定错误。
+// Start 先绑定全部已启用的端口，再交给 HTTP 服务。绑定失败时不启动任何
+// 请求处理器，也不发布半套地址；调用方消除冲突后可以直接重试。
 func (s *LoginServer) Start() (<-chan error, error) {
-	ln, err := net.Listen("tcp", s.cfg.LoginAddr)
-	if err != nil {
-		return nil, fmt.Errorf("登录服务监听 %s: %w", s.cfg.LoginAddr, err)
+	type endpoint struct {
+		name, component string
+		server          *http.Server
+		target          *net.Listener
+		bound           net.Listener
 	}
-	ln = config.WrapLocalOnlyListener(ln, s.log, "gateway.login")
-	s.ln = tls.NewListener(ln, s.srv.TLSConfig)
-	errCh := make(chan error, 3)
-	go func() {
-		if err := s.srv.Serve(s.ln); err != nil && err != http.ErrServerClosed {
-			errCh <- fmt.Errorf("登录服务 %s: %w", s.cfg.LoginAddr, err)
-		}
-	}()
-	if s.compatSrv != nil {
-		compatLn, err := net.Listen("tcp", s.cfg.LoginCompatAddr)
-		if err != nil {
-			_ = s.ln.Close()
-			return nil, fmt.Errorf("登录兼容口监听 %s: %w", s.cfg.LoginCompatAddr, err)
-		}
-		s.compatLn = config.WrapLocalOnlyListener(compatLn, s.log, "gateway.login_compat")
-		go func() {
-			if err := s.compatSrv.Serve(s.compatLn); err != nil && err != http.ErrServerClosed {
-				errCh <- fmt.Errorf("登录兼容口 %s: %w", s.cfg.LoginCompatAddr, err)
-			}
-		}()
+	endpoints := []endpoint{
+		{"登录服务", "gateway.login", s.srv, &s.ln, nil},
+		{"登录兼容口", "gateway.login_compat", s.compatSrv, &s.compatLn, nil},
+		{"个人中心", "gateway.portal", s.portalSrv, &s.portalLn, nil},
 	}
-	if s.portalSrv != nil {
-		portalLn, err := net.Listen("tcp", s.cfg.PortalAddr)
-		if err != nil {
-			_ = s.ln.Close()
-			return nil, fmt.Errorf("个人中心监听 %s: %w", s.cfg.PortalAddr, err)
+	for i := range endpoints {
+		ep := &endpoints[i]
+		if ep.server == nil {
+			continue
 		}
-		s.portalLn = config.WrapLocalOnlyListener(portalLn, s.log, "gateway.portal")
-		go func() {
-			if err := s.portalSrv.Serve(s.portalLn); err != nil && err != http.ErrServerClosed {
-				errCh <- fmt.Errorf("个人中心 %s: %w", s.cfg.PortalAddr, err)
+		ln, err := net.Listen("tcp", ep.server.Addr)
+		if err != nil {
+			for _, previous := range endpoints[:i] {
+				if previous.bound != nil {
+					_ = previous.bound.Close()
+				}
 			}
-		}()
+			return nil, fmt.Errorf("%s监听 %s: %w", ep.name, ep.server.Addr, err)
+		}
+		ep.bound = config.WrapLocalOnlyListener(ln, s.log, ep.component)
+		if ep.server == s.srv {
+			ep.bound = tls.NewListener(ep.bound, s.srv.TLSConfig)
+		}
+	}
+	for _, ep := range endpoints {
+		*ep.target = ep.bound
+	}
+	errCh := make(chan error, len(endpoints))
+	for _, ep := range endpoints {
+		if ep.bound == nil {
+			continue
+		}
+		s.serveWG.Go(func() {
+			if err := ep.server.Serve(ep.bound); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- fmt.Errorf("%s %s: %w", ep.name, ep.server.Addr, err)
+			}
+		})
 	}
 	return errCh, nil
 }
@@ -800,6 +808,7 @@ func (s *LoginServer) Shutdown(ctx context.Context) error {
 	if err := s.srv.Shutdown(ctx); first == nil {
 		first = err
 	}
+	s.serveWG.Wait()
 	return first
 }
 
