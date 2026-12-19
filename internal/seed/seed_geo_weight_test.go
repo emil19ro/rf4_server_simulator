@@ -117,3 +117,44 @@ func TestEnsureV130UpgradePreservesManualSettings(t *testing.T) {
 		t.Fatalf("手设配置被覆盖: boost=%v rarity=%d override=%d manual=%d", boost, rarity, override, manual)
 	}
 }
+
+func TestEnsureGeoWeightsPreservesManualOverridesAndSeedsMissingRows(t *testing.T) {
+	cfg := geoWeightTestConfig(t)
+	db, err := store.Open(cfg.SQLite.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Migrate(); err != nil {
+		t.Fatal(err)
+	}
+	// 同一个水域同时有人工权重、停用项、旧版内置值和待补齐项。
+	if _, err := db.SQL.Exec(`
+		INSERT OR REPLACE INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
+		VALUES ('克马羚诺也湖','carp',23.5,1,123,'admin'),
+		       ('克马羚诺也湖','bream',0,0,124,'admin'),
+		       ('克马羚诺也湖','c.roach',99,1,1795000000,'rf4info');
+		INSERT OR REPLACE INTO fish_paint(loc,fish_key,weight,updated_ts,updated_by)
+		VALUES ('克马羚诺也湖','carp',81,125,'admin');
+		UPDATE brush_weight_preset SET weight=79 WHERE loc='克马羚诺也湖' AND fish_key='carp';`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 2; i++ {
+		if _, err := Ensure(t.Context(), cfg, repoStaticPath(t), "", "", testLogger{}); err != nil {
+			t.Fatal(err)
+		}
+		for _, q := range []string{
+			`SELECT COUNT(*) FROM fish_weight_override WHERE loc='克马羚诺也湖' AND fish_key='carp' AND weight=23.5 AND enabled=1 AND updated_ts=123 AND updated_by='admin'`,
+			`SELECT COUNT(*) FROM fish_weight_override WHERE loc='克马羚诺也湖' AND fish_key='bream' AND weight=0 AND enabled=0 AND updated_ts=124 AND updated_by='admin'`,
+			`SELECT COUNT(*) FROM fish_weight_override WHERE loc='克马羚诺也湖' AND fish_key='c.roach' AND weight=27 AND updated_by='fish_config_all_geo_20261217'`,
+			`SELECT COUNT(*) FROM fish_weight_override WHERE loc='克马羚诺也湖' AND fish_key='c.carp' AND weight=31`,
+			`SELECT COUNT(*) FROM fish_paint WHERE loc='克马羚诺也湖' AND fish_key='carp' AND weight=81 AND updated_ts=125 AND updated_by='admin'`,
+			`SELECT COUNT(*) FROM brush_weight_preset WHERE loc='克马羚诺也湖' AND fish_key='carp' AND weight=79`,
+			`SELECT COUNT(*) FROM fish_weight_geo_seed_state WHERE applied=1`,
+		} {
+			if n := countRows(t, db.SQL, q); n != 1 {
+				t.Fatalf("seed #%d: got %d rows for %s", i, n, q)
+			}
+		}
+	}
+}

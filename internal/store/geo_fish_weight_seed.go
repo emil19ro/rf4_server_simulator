@@ -93,13 +93,15 @@ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
+	// 00071 的内置默认值可以更新。旧库中管理员写入的同名行及其画笔配置必须保持原样。
 	for _, row := range seed {
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO fish_weight_override(loc,fish_key,weight,enabled,updated_ts,updated_by)
 			VALUES(?,?,?,?,0,?)
 			ON CONFLICT(loc,fish_key) DO UPDATE SET
 				weight=excluded.weight, enabled=excluded.enabled,
-				updated_ts=excluded.updated_ts, updated_by=excluded.updated_by`,
+				updated_ts=excluded.updated_ts, updated_by=excluded.updated_by
+			WHERE fish_weight_override.updated_by='rf4info' AND fish_weight_override.updated_ts=1795000000`,
 			row.loc, row.fishKey, row.weight, row.enabled, geoFishWeightTag); err != nil {
 			return err
 		}
@@ -115,7 +117,8 @@ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
 		       updated_ts=0, updated_by=?
 		 WHERE EXISTS (SELECT 1 FROM fish_weight_override o
 		        WHERE o.loc=fish_paint.loc AND o.fish_key=fish_paint.fish_key
-		          AND o.enabled=1 AND o.weight>0)`, geoFishWeightTag); err != nil {
+		          AND o.enabled=1 AND o.weight>0
+		          AND (o.updated_by=? OR (o.updated_by='rf4info' AND o.updated_ts=1795000000)))`, geoFishWeightTag, geoFishWeightTag); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `
@@ -125,7 +128,8 @@ func (d *DB) EnsureGeoFishWeights(ctx context.Context) error {
 		          AND o.enabled=1 AND o.weight>0)) AS INTEGER)))
 		 WHERE EXISTS (SELECT 1 FROM fish_weight_override o
 		        WHERE o.loc=brush_weight_preset.loc AND o.fish_key=brush_weight_preset.fish_key
-		          AND o.enabled=1 AND o.weight>0)`); err != nil {
+		          AND o.enabled=1 AND o.weight>0
+		          AND (o.updated_by=? OR (o.updated_by='rf4info' AND o.updated_ts=1795000000)))`, geoFishWeightTag); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO fish_weight_geo_seed_state(applied) VALUES(1)`); err != nil {
