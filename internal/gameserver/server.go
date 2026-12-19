@@ -162,7 +162,6 @@ type Server struct {
 	// 测试注入的随机源；nil 时使用全局 rand。
 	randFloat func() float64
 
-	extMu           sync.RWMutex
 	requestHook     RequestHook
 	sessionObserver SessionObserver
 }

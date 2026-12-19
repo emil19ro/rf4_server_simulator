@@ -47,6 +47,7 @@ type Session struct {
 	// call_id 由 Server 按 token 共享分配，见 nextCallID；Session 不单独计数。
 
 	admitted     atomic.Bool // 新连接成功发送 0/1 或重连接入完成后，才可发送在线封禁提示
+	openNotified atomic.Bool // 开启回调已经返回，关闭时取走一次。
 	closed       atomic.Bool
 	awardsSyncMu sync.Mutex    // 奖赏分组同步串行化
 	awardsSynced bool          // 奖赏分组 14 已向本会话推送成功

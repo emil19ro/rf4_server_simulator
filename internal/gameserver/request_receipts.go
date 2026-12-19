@@ -204,34 +204,28 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 			ctx.cancelAfterResponse = nil
 		}
 	}()
-	decision := s.beforeRequest(ctx)
-	if decision.Reject {
-		ctx.ReplyFailure("System.InvalidOperationException", decision.Reason)
+	if s.requestHook != nil && !s.preflightRequest(ctx) {
 		return
 	}
-	if len(decision.Body) > 0 {
-		ctx.Body = append([]byte(nil), decision.Body...)
-		ctx.Tree = nil
-		ctx.DecodeOK = false
-		if tree, _, err := proto.DecodeValue(ctx.Body, 0, s.table); err == nil {
-			ctx.Tree = tree
-			ctx.DecodeOK = true
-		}
+	if s.executeWithReceipt(ctx) && s.requestHook != nil {
+		// 回执分片锁已释放。扩展异常不得改变应答，也不能重做业务操作。
+		defer recoverObserver(ctx.Log, "AfterRequest")
+		s.requestHook.AfterRequest(requestInfo(ctx))
 	}
-	if s.DB == nil {
-		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
-		result := s.dispatch.executeRequest(ctx, true)
-		s.sendRequestResult(ctx, result)
-		s.afterRequest(ctx, result)
-		return
-	}
+}
 
-	if receiptSkipCmds[ctx.Key()] {
-		// 高频、无副作用命令：正常执行并应答，但不写回执表。
+// 业务失败和 panic 可能有可重放的错误信封，仍不能当成成功通知扩展。
+func (r requestExecutionResult) succeeded() bool {
+	return !r.failed && !r.nativeFailure && r.errorText == ""
+}
+
+// executeWithReceipt 仅在本次真正执行且正常完成时返回 true。
+// 即使重放了成功响应，也不能向扩展重复发送事件。
+func (s *Server) executeWithReceipt(ctx *Ctx) bool {
+	if s.DB == nil || receiptSkipCmds[ctx.Key()] {
 		result := s.dispatch.executeRequest(ctx, true)
 		s.sendRequestResult(ctx, result)
-		s.afterRequest(ctx, result)
-		return
+		return result.succeeded()
 	}
 
 	key, bodySHA := requestReceiptKey(ctx)
@@ -244,7 +238,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 	if err != nil {
 		cancelWait()
 		ctx.Log.Error("请求回执抢占失败；为避免重复副作用，拒绝执行", "err", err)
-		return
+		return false
 	}
 
 	deadline := time.NewTimer(requestReceiptWait)
@@ -255,36 +249,36 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 			ctx.Log.Error("请求回执冲突：同一 call_id 收到了不同请求，拒绝执行",
 				"existing_body_sha256", rec.BodySHA256, "body_sha256", bodySHA,
 				"existing_expect", rec.ExpectResponse, "expect", ctx.ExpectResponse)
-			return
+			return false
 		}
 		switch rec.Status {
 		case store.RequestReceiptCompleted:
 			cancelWait()
 			s.replayRequestReceipt(ctx, rec)
-			return
+			return false
 		case store.RequestReceiptFailed:
 			cancelWait()
 			ctx.Log.Warn("请求已执行但响应失败；按幂等策略不重复执行",
 				"error", rec.ErrorText)
-			return
+			return false
 		case store.RequestReceiptProcessing:
 			select {
 			case <-deadline.C:
 				cancelWait()
 				ctx.Log.Error("等待同 key 请求回执落定超时；拒绝重复执行")
-				return
+				return false
 			case <-time.After(requestReceiptPoll):
 			}
 			rec, err = s.DB.GetRequestReceipt(waitCtx, key)
 			if err != nil {
 				cancelWait()
 				ctx.Log.Error("轮询请求回执失败；拒绝重复执行", "err", err)
-				return
+				return false
 			}
 		default:
 			cancelWait()
 			ctx.Log.Error("请求回执状态非法；拒绝执行", "status", rec.Status)
-			return
+			return false
 		}
 	}
 	cancelWait()
@@ -300,18 +294,18 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 	cancelComplete()
 	if err != nil {
 		ctx.Log.Error("请求回执落库失败；不发送响应，等待客户端安全重试", "err", err)
-		return
+		return false
 	}
 	if !affected {
 		ctx.Log.Error("请求回执已被其他执行者接管；不发送本次响应")
-		return
+		return false
 	}
 	if status == store.RequestReceiptFailed {
 		ctx.Log.Warn("请求执行完成但无可重放响应", "error", result.errorText)
-		return
+		return false
 	}
 	s.sendRequestResult(ctx, result)
-	s.afterRequest(ctx, result)
+	return result.succeeded()
 }
 
 func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {
