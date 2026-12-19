@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"rf4server/internal/config"
 	"rf4server/internal/proto"
 )
 
@@ -76,14 +77,13 @@ func (s *blockingSaveStore) SaveHandoff(ctx context.Context, token string, h Han
 // 判别点很小但确定：旧写者卡在落库途中时，接管动作**必须**被挡住。只做布尔
 // 检查的实现里接管会在毫秒级完成，这里 500ms 的观察窗口足以稳定区分。
 func TestOwnershipCheckIsAtomicWithSave(t *testing.T) {
-	initRealtimeMetrics(obsRegistry(nil))
 	inner := NewMemStore(1)
 	store := &blockingSaveStore{
 		Store:   inner,
 		entered: make(chan struct{}),
 		release: make(chan struct{}),
 	}
-	srv := &RealtimeServer{store: store, log: slog.New(slog.DiscardHandler), owners: make(map[string]uint64)}
+	srv := NewRealtimeServer(config.Gateway{MaxConns: 1}, store, slog.New(slog.DiscardHandler), nil, nil)
 	const token = "tok-atomic"
 
 	rc4In, err := proto.NewRC4([]byte(token))

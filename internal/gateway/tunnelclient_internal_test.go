@@ -238,12 +238,12 @@ func startTunnelDialServer(t *testing.T, psk string) string {
 	return ln.Addr().String()
 }
 
-// gatherTunnel 采集注册表里的隧道指标，键形如 name/label=value。
-func gatherTunnel(t *testing.T, reg *prometheus.Registry) map[string]float64 {
+// gatherGatewayMetrics 采集注册表里的网关指标，键形如 name/label=value。
+func gatherGatewayMetrics(t *testing.T, reg *prometheus.Registry) map[string]float64 {
 	t.Helper()
 	mfs, err := reg.Gather()
 	if err != nil {
-		t.Fatalf("采集隧道指标失败: %v", err)
+		t.Fatalf("采集网关指标失败: %v", err)
 	}
 	out := make(map[string]float64, len(mfs))
 	for _, mf := range mfs {
@@ -290,8 +290,8 @@ func TestTunnelMetricsArePerInstance(t *testing.T) {
 		t.Fatalf("实例二发送失败: %v", err)
 	}
 
-	got1 := gatherTunnel(t, obs1.Registry())
-	got2 := gatherTunnel(t, obs2.Registry())
+	got1 := gatherGatewayMetrics(t, obs1.Registry())
+	got2 := gatherGatewayMetrics(t, obs2.Registry())
 	if v, ok := got1["gateway_tunnel_up"]; !ok || v != 1 {
 		t.Fatalf("实例一拨号成功后在线指标应为 1，实际 %v（存在=%v）", v, ok)
 	}
@@ -337,7 +337,7 @@ func TestNewTunnelManagerRepeatedInProcess(t *testing.T) {
 	}
 	first.tl.up.Set(1)
 	defer first.tl.up.Set(0)
-	if got := gatherTunnel(t, tunnelRegistryOf(nil))["gateway_tunnel_up"]; got != 1 {
+	if got := gatherGatewayMetrics(t, tunnelRegistryOf(nil))["gateway_tunnel_up"]; got != 1 {
 		t.Fatalf("未启用观测端口时指标仍应可读写，期望在线指标 1，实际 %v", got)
 	}
 }

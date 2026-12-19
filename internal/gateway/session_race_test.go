@@ -12,22 +12,6 @@ import (
 	"rf4server/internal/proto"
 )
 
-// testMetricsOnce 保证包级指标只初始化一次。
-// 指标是包级变量，反复初始化会与仍在运行的 goroutine 构成无同步读写。
-var testMetricsOnce sync.Once
-
-// ensureTestMetrics 初始化 realtime 指标（幂等）。
-func ensureTestMetrics() {
-	testMetricsOnce.Do(func() { initRealtimeMetrics(obsRegistry(nil)) })
-}
-
-var tunnelMetricsOnce sync.Once
-
-// ensureTunnelMetrics 初始化隧道指标（幂等）。
-func ensureTunnelMetrics() {
-	tunnelMetricsOnce.Do(func() { _ = tunnelMetricsFor(obsRegistry(nil)) })
-}
-
 // newRaceTestSession 造一条只跑写者、不接真实网络的会话。
 func newRaceTestSession(id uint64, conn net.Conn, srv *RealtimeServer) *clientSession {
 	key := []byte("race-test-token")
@@ -57,13 +41,7 @@ func newRaceTestSession(id uint64, conn net.Conn, srv *RealtimeServer) *clientSe
 // 这里跑 100 轮「写者运行中的收尾」与「数据/ACK 并发入队」：任何一轮出现
 // send on closed channel 都会直接终止测试二进制，无需额外断言。
 func TestSessionTeardownEnqueueRaceNoPanic(t *testing.T) {
-	ensureTestMetrics()
-	srv := &RealtimeServer{
-		cfg:    config.Gateway{TransportKeepaliveSec: 3600},
-		store:  NewMemStore(1),
-		log:    slog.New(slog.DiscardHandler),
-		owners: map[string]uint64{},
-	}
+	srv := NewRealtimeServer(config.Gateway{MaxConns: 1, TransportKeepaliveSec: 3600}, NewMemStore(1), slog.New(slog.DiscardHandler), nil, nil)
 
 	for round := 0; round < 100; round++ {
 		server, client := net.Pipe()
@@ -113,16 +91,10 @@ func TestSessionTeardownEnqueueRaceNoPanic(t *testing.T) {
 // 队列不会再被消费；读循环就永久卡在这条发送上，客户端后续上行再没人处理，
 // 直到连接超时才发现。
 func TestAckEnqueueDoesNotBlockReadLoop(t *testing.T) {
-	ensureTestMetrics()
 	log := slog.New(slog.DiscardHandler)
 	tm := newTestTunnelManager(t, nil)
 	tm.log = log
-	srv := &RealtimeServer{
-		cfg:    config.Gateway{AckClientFrames: true, TransportKeepaliveSec: 3600},
-		log:    log,
-		tm:     tm,
-		owners: map[string]uint64{},
-	}
+	srv := NewRealtimeServer(config.Gateway{MaxConns: 1, AckClientFrames: true, TransportKeepaliveSec: 3600}, nil, log, tm, nil)
 	server, client := net.Pipe()
 	defer client.Close()
 

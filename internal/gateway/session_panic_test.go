@@ -65,8 +65,6 @@ func (s *panicSaveStore) SaveHandoff(ctx context.Context, token string, h Handof
 // 否则 sendOpen 失败会提前断开，测不到会话建立之后的路径。
 func startRealtimeOnly(t *testing.T, store Store) (addr string, srv *RealtimeServer, logs *syncBuffer) {
 	t.Helper()
-	ensureTestMetrics()
-	ensureTunnelMetrics()
 
 	logs = &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
@@ -80,14 +78,7 @@ func startRealtimeOnly(t *testing.T, store Store) (addr string, srv *RealtimeSer
 	tm.gen = 1
 
 	cfg := config.Gateway{RealtimeAddr: "127.0.0.1:0", MaxConns: 8, AckClientFrames: true, TransportKeepaliveSec: 3600}
-	srv = &RealtimeServer{
-		cfg:    cfg,
-		store:  store,
-		log:    log,
-		tm:     tm,
-		sem:    make(chan struct{}, cfg.MaxConns),
-		owners: map[string]uint64{},
-	}
+	srv = NewRealtimeServer(cfg, store, log, tm, nil)
 	if err := srv.Listen(); err != nil {
 		t.Fatalf("realtime 监听失败: %v", err)
 	}

@@ -11,55 +11,23 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"rf4server/internal/config"
 	"rf4server/internal/metrics"
 	"rf4server/internal/proto"
 	"rf4server/internal/tunnel"
 )
 
-// realtime 指标。
-var (
-	rtConnsActive    prometheus.Gauge
-	rtFramesIn       *prometheus.CounterVec
-	rtFramesOut      prometheus.Counter
-	rtAcksSent       prometheus.Counter
-	rtAuthFailures   prometheus.Counter
-	rtHandoffSaved   prometheus.Counter
-	rtHandoffUsed    prometheus.Counter
-	rtHandoffMissing prometheus.Counter
-)
-
-func initRealtimeMetrics(reg *prometheus.Registry) {
-	rtConnsActive = metrics.NewGauge(reg, "gateway_realtime_active", "当前 realtime 连接数")
-	rtFramesIn = metrics.NewLabeledCounter(reg, "gateway_realtime_frames_in_total", "客户端入帧数", "kind")
-	rtFramesOut = metrics.NewCounter(reg, "gateway_realtime_frames_out_total", "服务端出帧数")
-	rtAcksSent = metrics.NewCounter(reg, "gateway_realtime_acks_total", "ACK 帧数")
-	rtAuthFailures = metrics.NewCounter(reg, "gateway_realtime_auth_failures_total", "认证失败数")
-	rtHandoffSaved = metrics.NewCounter(reg, "gateway_realtime_handoff_saved_total", "重连状态保存数")
-	rtHandoffUsed = metrics.NewCounter(reg, "gateway_realtime_handoff_used_total", "重连状态恢复数")
-	rtHandoffMissing = metrics.NewCounter(reg, "gateway_realtime_handoff_missing_total", "重连请求但无状态可承接数")
-}
-
-// obsRegistry 观测端口缺省时用本地一次性注册表（测试场景），保证指标永不 nil。
-func obsRegistry(obs *metrics.Server) *prometheus.Registry {
-	if obs != nil {
-		return obs.Registry()
-	}
-	return prometheus.NewRegistry()
-}
-
 // RealtimeServer TCP :9341 realtime 接入服务。
 type RealtimeServer struct {
-	cfg    config.Gateway
-	store  Store
-	log    *slog.Logger
-	tm     *TunnelManager
-	ln     net.Listener
-	sem    chan struct{}
-	sids   sync.Map // sid -> *clientSession
-	sidSeq atomic.Uint64
+	metrics realtimeMetrics
+	cfg     config.Gateway
+	store   Store
+	log     *slog.Logger
+	tm      *TunnelManager
+	ln      net.Listener
+	sem     chan struct{}
+	sids    sync.Map // sid -> *clientSession
+	sidSeq  atomic.Uint64
 	// writers 只跟踪写者 goroutine。Close 必须等它归零，否则 main 里的
 	// db.Close() 会先于 handoff 落库，承接状态直接丢失。这里刻意不跟踪
 	// 整个会话 goroutine：会话收尾还要走隧道 sendClose，而 getConn 持全局
@@ -94,7 +62,6 @@ const tokenSlotCount = 64
 
 // NewRealtimeServer 构建 realtime 服务。
 func NewRealtimeServer(cfg config.Gateway, store Store, log *slog.Logger, tm *TunnelManager, obs *metrics.Server) *RealtimeServer {
-	initRealtimeMetrics(obsRegistry(obs))
 	// cfg 是值拷贝，这里改写只影响本实例。启动路径上的 config.Load 已经做过同样的
 	// 校验，兜底是为了不依赖调用方一定走过配置加载；非法值必然导致接入面卡死或
 	// 直接 panic，因此必须落到正容量上，并且留下可见告警。
@@ -104,13 +71,14 @@ func NewRealtimeServer(cfg config.Gateway, store Store, log *slog.Logger, tm *Tu
 		cfg.MaxConns = config.DefaultMaxConns
 	}
 	return &RealtimeServer{
-		cfg:    cfg,
-		store:  store,
-		log:    log,
-		tm:     tm,
-		sem:    make(chan struct{}, cfg.MaxConns),
-		owners: make(map[string]uint64),
-		stopCh: make(chan struct{}),
+		metrics: newRealtimeMetrics(obsRegistry(obs)),
+		cfg:     cfg,
+		store:   store,
+		log:     log,
+		tm:      tm,
+		sem:     make(chan struct{}, cfg.MaxConns),
+		owners:  make(map[string]uint64),
+		stopCh:  make(chan struct{}),
 	}
 }
 
@@ -279,8 +247,8 @@ type clientSession struct {
 }
 
 func (s *RealtimeServer) handleConn(nc net.Conn) {
-	rtConnsActive.Inc()
-	defer rtConnsActive.Dec()
+	s.metrics.connsActive.Inc()
+	defer s.metrics.connsActive.Dec()
 	defer nc.Close()
 	remote := nc.RemoteAddr().String()
 	log := s.log.With("remote", remote)
@@ -315,7 +283,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 		}
 		if len(buf) > 1<<20 {
 			log.Warn("认证包超长，拒绝", "len", len(buf))
-			rtAuthFailures.Inc()
+			s.metrics.authFailures.Inc()
 			return
 		}
 	}
@@ -324,7 +292,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 
 	info, found, err := s.store.LookupToken(context.Background(), token)
 	if err != nil {
-		rtAuthFailures.Inc()
+		s.metrics.authFailures.Inc()
 		log.Warn("token 校验查询异常，拒绝", "err", err, "reconnect", reconnect)
 		return
 	}
@@ -335,7 +303,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	// 客户端回传 logintoken（登录 XML 里的短 token）由正规路径覆盖：签发时
 	// 登记进 gw_token，客户端回传 token 前缀则由 LookupToken 的前缀映射命中。
 	if !found {
-		rtAuthFailures.Inc()
+		s.metrics.authFailures.Inc()
 		log.Warn("token 未登记，拒绝", "token_len", len(token), "reconnect", reconnect)
 		if reconnect {
 			// 重连握手携带已吊销/封禁凭据时回 36 字节拒绝问候，使 4.0.25034 客户端
@@ -424,7 +392,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 				sess.nextWireID = 1
 			}
 			sess.resumed = true
-			rtHandoffUsed.Inc()
+			s.metrics.handoffUsed.Inc()
 			log.Info("realtime 重连成功：承接既有 RC4 密码流", "next_wire_id", sess.nextWireID)
 		case err != nil:
 			// 读承接状态本身失败（数据库故障等）。这和「确实没有状态」是两码事：
@@ -432,7 +400,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 			// 旧位置上——结果就是整条下行全部解不开，同时库里那份承接状态被留成
 			// 永远没人再读的孤儿。正确做法是中止本次重连、把状态留着，让客户端
 			// 重试或人工介入。
-			rtHandoffMissing.Inc()
+			s.metrics.handoffMissing.Inc()
 			log.Error("读取承接状态失败，中止本次重连并保留承接状态", "err", err)
 			return
 		default:
@@ -440,7 +408,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 			// 显式记录下来：随后会用同一个 token 重新 KSA 出全新密码流，而
 			// 客户端的流早就走远了——除了客户端整条连接重建，没有别的救法。
 			// 不区分这两种情形，日志里只剩一片「信封解析失败」，无法定位。
-			rtHandoffMissing.Inc()
+			s.metrics.handoffMissing.Inc()
 			log.Warn("realtime 重连但无 handoff 可承接，将新建密码流（客户端大概率解不开下行）",
 				"reconnect", reconnect)
 		}
@@ -567,21 +535,21 @@ func (s *clientSession) handleFrame(f *proto.Frame) bool {
 	switch {
 	case f.BodyLen == 0:
 		// 零帧：传输层保活，常由服务端发往客户端；收到时也容忍。
-		rtFramesIn.WithLabelValues("zero").Inc()
+		s.srv.metrics.framesIn.WithLabelValues("zero").Inc()
 		return false
 	case f.BodyLen == 1:
-		rtFramesIn.WithLabelValues("type_only").Inc()
+		s.srv.metrics.framesIn.WithLabelValues("type_only").Inc()
 		return false
 	case f.FrameType == 1:
 		// 客户端 ACK 我们的数据帧：记录即可
-		rtFramesIn.WithLabelValues("ack").Inc()
+		s.srv.metrics.framesIn.WithLabelValues("ack").Inc()
 		return false
 	case f.FrameType == 0:
-		rtFramesIn.WithLabelValues("data").Inc()
+		s.srv.metrics.framesIn.WithLabelValues("data").Inc()
 		// 协议要求先 ACK 后处理；ACK 无载荷，不消耗 keystream。
 		// 入队必须非阻塞：写者卡住或会话正在收尾时，读循环不能被它拖住。
 		if s.srv.cfg.AckClientFrames && s.enqueue(outbound{kind: outAck, wireID: f.WireID}) {
-			rtAcksSent.Inc()
+			s.srv.metrics.acksSent.Inc()
 		}
 		plain := s.rc4In.Crypt(f.Payload)
 		if err := s.srv.tm.sendData(s.id, plain); err != nil {
@@ -591,7 +559,7 @@ func (s *clientSession) handleFrame(f *proto.Frame) bool {
 		s.framesParsedOK.Add(1)
 		return false
 	default:
-		rtFramesIn.WithLabelValues("unknown_type").Inc()
+		s.srv.metrics.framesIn.WithLabelValues("unknown_type").Inc()
 		s.log.Warn("未知帧类型", "type", f.FrameType)
 		return false
 	}
@@ -664,7 +632,7 @@ drain:
 					canNotifyBan = ok && env.Marker == -1 && env.Main == 0 && env.Sub == 1
 				}
 				s.framesSent.Add(1)
-				rtFramesOut.Inc()
+				s.srv.metrics.framesOut.Inc()
 				_ = s.conn.SetWriteDeadline(time.Now().Add(30 * time.Second))
 
 			case outFinish:
@@ -779,7 +747,7 @@ func (s *clientSession) saveHandoff(nextWireID uint64) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := s.srv.store.SaveHandoff(ctx, s.token, h, handoffTTL); err == nil {
-		rtHandoffSaved.Inc()
+		s.srv.metrics.handoffSaved.Inc()
 		s.log.Debug("handoff 已保存", "next_wire_id", nextWireID)
 	} else {
 		s.log.Warn("handoff 保存失败", "err", err)
@@ -873,7 +841,7 @@ func (s *clientSession) sendTerminalClose(nextWireID uint64, notice string) {
 			_ = s.conn.Close()
 			return
 		}
-		rtFramesOut.Inc()
+		s.srv.metrics.framesOut.Inc()
 		select {
 		case <-s.readerDone:
 			return

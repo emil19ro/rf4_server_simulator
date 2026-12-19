@@ -29,21 +29,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"rf4server/internal/config"
 	"rf4server/internal/joinconfig"
 	"rf4server/internal/metrics"
 	"rf4server/internal/portal"
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
-)
-
-// 指标（NewLoginServer 里注册；nil 时为 no-op 计数器）。
-var (
-	loginRequests prometheus.Counter
-	loginIssued   prometheus.Counter
-	loginErrors   prometheus.Counter
 )
 
 // GreetingUUID 客户端校验的服务端问候（协议常量，实现在 proto.GreetingUUID）。
@@ -106,6 +97,7 @@ func ChainHTTPExtensions(extensions ...HTTPExtension) HTTPExtension {
 
 // LoginServer 在专用路由以外保留客户端任意路径登录。
 type LoginServer struct {
+	metrics   loginMetrics
 	cfg       config.Gateway
 	store     Store
 	log       *slog.Logger
@@ -242,18 +234,7 @@ func NewLoginServer(cfg config.Gateway, store Store, log *slog.Logger, obs *metr
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 	}
-	// 指标（无观测端口时用本地一次性注册表，避免 nil 指标 panic）
-	if obs != nil {
-		reg := obs.Registry()
-		loginRequests = metrics.NewCounter(reg, "gateway_login_requests_total", "登录请求数")
-		loginIssued = metrics.NewCounter(reg, "gateway_tokens_issued_total", "签发 token 数")
-		loginErrors = metrics.NewCounter(reg, "gateway_login_errors_total", "登录处理错误数")
-	} else {
-		reg := prometheus.NewRegistry()
-		loginRequests = metrics.NewCounter(reg, "gateway_login_requests_total", "登录请求数")
-		loginIssued = metrics.NewCounter(reg, "gateway_tokens_issued_total", "签发 token 数")
-		loginErrors = metrics.NewCounter(reg, "gateway_login_errors_total", "登录处理错误数")
-	}
+	s.metrics = newLoginMetrics(obsRegistry(obs))
 	return s, nil
 }
 
@@ -652,18 +633,18 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 		userid, ok = s.authenticateCredentials(r.Context(), r.RemoteAddr, login, password)
 	}
 	if !ok || userid <= 0 {
-		loginErrors.Inc()
+		s.metrics.errors.Inc()
 		s.log.Warn("启动器登录被拒绝", "remote", r.RemoteAddr, "login", login)
 		writeJoinLoginError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
 	if banned, err := s.userBan(r.Context(), userid); err != nil {
-		loginErrors.Inc()
+		s.metrics.errors.Inc()
 		s.log.Error("启动器登录检查封禁状态失败", "err", err, "userid", userid)
 		writeJoinLoginError(w, http.StatusInternalServerError, "ban status lookup failed")
 		return
 	} else if banned.Active {
-		loginErrors.Inc()
+		s.metrics.errors.Inc()
 		s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
 		writeJoinBan(w, banned, store.BanLanguage(s.cfg.Region))
 		return
@@ -686,19 +667,19 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			if banned, berr := s.userBan(r.Context(), userid); berr == nil && banned.Active {
-				loginErrors.Inc()
+				s.metrics.errors.Inc()
 				s.log.Info("封禁玩家拒绝启动器登录", "remote", r.RemoteAddr, "userid", userid)
 				writeJoinBan(w, banned, store.BanLanguage(s.cfg.Region))
 				return
 			}
 		}
-		loginErrors.Inc()
+		s.metrics.errors.Inc()
 		s.log.Error("启动器令牌签发失败", "err", err, "userid", userid)
 		writeJoinLoginError(w, http.StatusInternalServerError, "token issue failed")
 		return
 	}
-	loginRequests.Inc()
-	loginIssued.Inc()
+	s.metrics.requests.Inc()
+	s.metrics.issued.Inc()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
@@ -831,7 +812,7 @@ func (s *LoginServer) PortalAddr() string {
 }
 
 func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
-	loginRequests.Inc()
+	s.metrics.requests.Inc()
 	// 客户端可能把 login/password 放在 URL query，也可能放在 POST form body。
 	// ParseForm 一次读出 body 并合并 query；解析前限制体积，避免畸形请求无上限占用内存。
 	s.parseLoginForm(w, r)
@@ -882,7 +863,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if banned, err := s.userBan(r.Context(), userid); err != nil {
-		loginErrors.Inc()
+		s.metrics.errors.Inc()
 		s.log.Error("检查封禁状态失败", "userid", userid, "err", err)
 		http.Error(w, "internal error", http.StatusInternalServerError)
 		return
@@ -913,7 +894,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			loginErrors.Inc()
+			s.metrics.errors.Inc()
 			s.log.Error("保存兼容登录凭据失败", "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -933,7 +914,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 			}
-			loginErrors.Inc()
+			s.metrics.errors.Inc()
 			s.log.Error("保存登录凭据失败", "err", err)
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -943,7 +924,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 			region, s.cfg.ServerName, userid,
 			token, logintoken, expires)
 	}
-	loginIssued.Inc()
+	s.metrics.issued.Inc()
 	if r.TLS == nil {
 		w.Header().Set("Content-Type", "text/xml; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
@@ -1296,7 +1277,7 @@ func (s *LoginServer) writeBannedLogin(w http.ResponseWriter, r *http.Request, u
 }
 
 func (s *LoginServer) rejectLogin(w http.ResponseWriter, r *http.Request, reason string) {
-	loginErrors.Inc()
+	s.metrics.errors.Inc()
 	s.log.Warn("登录被拒绝",
 		"reason", reason, "remote", r.RemoteAddr, "path", r.URL.Path,
 		"login", loginParam(r, "login"))

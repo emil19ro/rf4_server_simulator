@@ -13,17 +13,8 @@ import (
 	"rf4server/internal/tunnel"
 )
 
-var (
-	// tunnelRegMu 保护 tunnelRegs。同一份注册表上只能成功注册一次同名指标：
-	// 重复注册会 panic，而每个实例各造一套采集器又会让指标从 /metrics 上消失。
-	// 这里按注册表缓存句柄，重复构造就复用同一份采集器。
-	tunnelRegMu sync.Mutex
-	tunnelRegs  = make(map[*prometheus.Registry]tunnelMetrics)
-
-	// tunnelFallbackReg 是观测端口未启用时的注册表。此时没有 /metrics 可抓，
-	// 但句柄仍要能安全读写；固定共用一份，避免每次构造都新建注册表。
-	tunnelFallbackReg = prometheus.NewRegistry()
-)
+// 未启用观测端口时，多个隧道管理器仍共用一份可读写的指标。
+var tunnelFallbackReg = prometheus.NewRegistry()
 
 // tunnelRegistryOf 返回隧道指标要注册进的注册表。
 func tunnelRegistryOf(obs *metrics.Server) *prometheus.Registry {
@@ -45,25 +36,26 @@ type tunnelMetrics struct {
 	dialTotal prometheus.Counter
 }
 
-// tunnelMetricsFor 注册并返回 reg 上的隧道指标句柄；同一注册表重复调用返回同一份。
-//
-// 采集器按注册表缓存，而不是每次新建：新建一套采集器再注册，同名指标会 panic；
-// 直接跳过注册又会把 /metrics 上的指标弄丢。
+// 注册表是采集器的唯一持有方。重复构造时复用已注册的句柄，不在包级缓存注册表。
+func tunnelCollector[T prometheus.Collector](reg *prometheus.Registry, collector T) T {
+	if err := reg.Register(collector); err != nil {
+		if duplicate, ok := err.(prometheus.AlreadyRegisteredError); ok {
+			if existing, ok := duplicate.ExistingCollector.(T); ok {
+				return existing
+			}
+		}
+		panic(err)
+	}
+	return collector
+}
+
 func tunnelMetricsFor(reg *prometheus.Registry) tunnelMetrics {
-	tunnelRegMu.Lock()
-	defer tunnelRegMu.Unlock()
-	if tl, ok := tunnelRegs[reg]; ok {
-		return tl
+	return tunnelMetrics{
+		up:        tunnelCollector(reg, prometheus.NewGauge(prometheus.GaugeOpts{Name: "gateway_tunnel_up", Help: "隧道是否在线（1/0）"})),
+		sent:      tunnelCollector(reg, prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_tunnel_sent_total", Help: "隧道发送记录数"}, []string{"type"})),
+		recv:      tunnelCollector(reg, prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_tunnel_recv_total", Help: "隧道接收记录数"}, []string{"type"})),
+		dialTotal: tunnelCollector(reg, prometheus.NewCounter(prometheus.CounterOpts{Name: "gateway_tunnel_dials_total", Help: "隧道拨号次数"})),
 	}
-	tl := tunnelMetrics{
-		up:        prometheus.NewGauge(prometheus.GaugeOpts{Name: "gateway_tunnel_up", Help: "隧道是否在线（1/0）"}),
-		sent:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_tunnel_sent_total", Help: "隧道发送记录数"}, []string{"type"}),
-		recv:      prometheus.NewCounterVec(prometheus.CounterOpts{Name: "gateway_tunnel_recv_total", Help: "隧道接收记录数"}, []string{"type"}),
-		dialTotal: prometheus.NewCounter(prometheus.CounterOpts{Name: "gateway_tunnel_dials_total", Help: "隧道拨号次数"}),
-	}
-	reg.MustRegister(tl.up, tl.sent, tl.recv, tl.dialTotal)
-	tunnelRegs[reg] = tl
-	return tl
 }
 
 // TunnelManager 网关侧隧道客户端：维持到 gameserver 的连接，收发会话记录。
@@ -105,7 +97,6 @@ var errTunnelClosed = errors.New("隧道已关闭")
 // NewTunnelManager 构建隧道管理器（不拨号；首次 sendOpen 时懒拨）。
 func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
-	tl.up.Set(0)
 	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl, stopCh: make(chan struct{})}
 }
 
