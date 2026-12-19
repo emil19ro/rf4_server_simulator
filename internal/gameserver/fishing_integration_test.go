@@ -39,10 +39,15 @@ func startGameserverWithDB(t *testing.T, db *store.DB) (string, *Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = srv.Serve(ln) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
 	t.Cleanup(func() {
-		srv.CloseAll()
 		_ = ln.Close()
+		<-done
+		srv.CloseAll()
 	})
 	return ln.Addr().String(), srv
 }

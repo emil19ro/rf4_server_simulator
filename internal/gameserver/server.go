@@ -220,18 +220,18 @@ func (s *Server) SetDB(db *store.DB) { s.attachDB(db, s.log) }
 // Table 运行时 ops 表。
 func (s *Server) Table() *proto.OpsTable { return s.table }
 
-// Serve 隧道服务循环（阻塞）。
+// Serve 在监听器关闭后中断本轮接入的握手和读写，等会话与后台任务收尾后返回。
 func (s *Server) Serve(ln net.Listener) error {
-	cleanupStop := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	var handlers sync.WaitGroup
 	cleanupDone := make(chan struct{})
-	go s.runDrinkUseReceiptCleanup(cleanupStop, cleanupDone)
-	biteWatchdogStop := make(chan struct{})
 	biteWatchdogDone := make(chan struct{})
-	go s.runBiteWatchdog(biteWatchdogStop, biteWatchdogDone)
+	go s.runDrinkUseReceiptCleanup(ctx.Done(), cleanupDone)
+	go s.runBiteWatchdog(ctx.Done(), biteWatchdogDone)
 	defer func() {
-		close(cleanupStop)
+		cancel()
+		handlers.Wait()
 		<-cleanupDone
-		close(biteWatchdogStop)
 		<-biteWatchdogDone
 	}()
 	for {
@@ -239,16 +239,25 @@ func (s *Server) Serve(ln net.Listener) error {
 		if err != nil {
 			return err
 		}
-		go func() {
+		handlers.Go(func() {
+			// 握手和已建立的隧道共用原始连接。关闭它也会唤醒阻塞中的读写。
+			stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
+			defer stop()
 			c, err := tunnel.HandshakeServer(nc, s.cfg.Tunnel.PSK)
 			if err != nil {
-				s.log.Warn("隧道握手失败", "remote", nc.RemoteAddr(), "err", err)
+				if ctx.Err() == nil {
+					s.log.Warn("隧道握手失败", "remote", nc.RemoteAddr(), "err", err)
+				}
 				_ = nc.Close()
+				return
+			}
+			if ctx.Err() != nil {
+				_ = c.Close()
 				return
 			}
 			s.log.Info("隧道连接建立", "remote", c.RemoteAddr())
 			s.handleTunnel(c)
-		}()
+		})
 	}
 }
 

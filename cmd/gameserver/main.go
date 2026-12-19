@@ -108,7 +108,10 @@ func main() {
 		os.Exit(1)
 	}
 	srvErrCh := make(chan error, 1)
-	go func() { srvErrCh <- srv.Serve(ln) }()
+	go func() {
+		defer close(srvErrCh)
+		srvErrCh <- srv.Serve(ln)
+	}()
 
 	// 管理指令订阅（共享 SQLite 队列）+ 在线会话统计键（共享 KV）
 	srvStop := make(chan struct{})
@@ -148,9 +151,7 @@ func main() {
 	}
 
 	obs.SetReady(false)
-	// The listener is owned by this process entry point. Close it before
-	// draining sessions so Serve's Accept loop and any pending handshake path
-	// cannot outlive the shutdown sequence.
+	// 先停止接入。Serve 会中断握手和隧道读写并等待会话清理。
 	_ = ln.Close()
 	// Both the normal signal path and an unexpected service/metrics failure use
 	// the same stop-and-wait sequence. This prevents the queue subscriber and
@@ -167,6 +168,8 @@ func main() {
 	case <-time.After(5 * time.Second):
 		log.Warn("在线统计协程退出超时")
 	}
+	// 异常退出路径已读过错误，此时通道也会关闭，避免重复等待同一结果。
+	<-srvErrCh
 	srv.CloseAll()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

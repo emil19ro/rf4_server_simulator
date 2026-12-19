@@ -24,10 +24,15 @@ func startGameserver(t *testing.T, keepaliveSec float64) (string, *Server) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() { _ = srv.Serve(ln) }()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.Serve(ln)
+	}()
 	t.Cleanup(func() {
-		srv.CloseAll()
 		_ = ln.Close()
+		<-done
+		srv.CloseAll()
 	})
 	return ln.Addr().String(), srv
 }
