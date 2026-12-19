@@ -695,6 +695,10 @@ func (s *LoginServer) handleJoinLogin(w http.ResponseWriter, r *http.Request) {
 	s.log.Info("启动器登录成功", "remote", r.RemoteAddr, "userid", userid, "region", cfg.Region)
 }
 
+func newTokenInfo(userid int64, region string, now time.Time) TokenInfo {
+	return TokenInfo{Userid: userid, IssuedAt: now.Unix(), LoginEpoch: now.UnixNano(), Region: region}
+}
+
 // issueJoinLoginTokens 同时签发 token 与 logintoken；第二枚写失败会回滚删除第一枚。
 func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, region string) (string, string, int64, error) {
 	now := time.Now()
@@ -702,7 +706,7 @@ func (s *LoginServer) issueJoinLoginTokens(ctx context.Context, userid int64, re
 	if ttl <= 0 {
 		ttl = 24 * time.Hour
 	}
-	info := TokenInfo{Userid: userid, IssuedAt: now.Unix(), Region: region}
+	info := newTokenInfo(userid, region, now)
 	token := NewToken(userid)
 	if err := s.store.SaveToken(ctx, token, info, ttl); err != nil {
 		return "", "", 0, err
@@ -886,7 +890,7 @@ func (s *LoginServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "game locale unavailable", http.StatusInternalServerError)
 		return
 	}
-	info := TokenInfo{Userid: userid, IssuedAt: time.Now().Unix(), Region: region}
+	info := newTokenInfo(userid, region, time.Now())
 	ttl := time.Duration(s.cfg.TokenTTL) * 24 * time.Hour
 	expires := time.Now().Add(ttl).Unix()
 	advHost := s.advertiseHostForRequest(r)

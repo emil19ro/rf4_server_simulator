@@ -28,17 +28,15 @@ type RealtimeServer struct {
 	sem     chan struct{}
 	sids    sync.Map // sid -> *clientSession
 	sidSeq  atomic.Uint64
-	// writers 只跟踪写者 goroutine。Close 必须等它归零，否则 main 里的
-	// db.Close() 会先于 handoff 落库，承接状态直接丢失。这里刻意不跟踪
-	// 整个会话 goroutine：会话收尾还要走隧道 sendClose，而 getConn 持全局
-	// 锁串行退避与拨号，会话一多就会拖到分钟级。
-	// writerMu 与 closing 配合，保证 Wait 期间不会有新的 Add。
+	// 只等待使用存储的准入策略和 handoff 写者。会话尾部的隧道 CLOSE
+	// 可能仍在退避，不能拖住数据库和扩展的清理。
 	writerMu      sync.Mutex
-	writers       sync.WaitGroup
-	closing       atomic.Bool
-	stopCh        chan struct{}
-	stopOnce      sync.Once
-	stopCloseOnce sync.Once
+	draining      sync.WaitGroup
+	lifecycleOnce sync.Once
+	lifecycleCtx  context.Context
+	cancel        context.CancelFunc
+	closeOnce     sync.Once
+	admission     AdmissionHook
 	// pending tracks accepted sockets before authentication and session
 	// registration. Close must interrupt these reads too, including an OFCM
 	// admission grace-period wait.
@@ -83,9 +81,27 @@ func NewRealtimeServer(cfg config.Gateway, store Store, log *slog.Logger, tm *Tu
 		tm:      tm,
 		sem:     make(chan struct{}, cfg.MaxConns),
 		owners:  make(map[string]uint64),
-		stopCh:  make(chan struct{}),
 		pending: make(map[net.Conn]struct{}),
 	}
+}
+
+// lifecycle 也支持测试和嵌入方直接构造的零值实例。
+func (s *RealtimeServer) lifecycle() context.Context {
+	s.lifecycleOnce.Do(func() {
+		s.lifecycleCtx, s.cancel = context.WithCancel(context.Background())
+	})
+	return s.lifecycleCtx
+}
+
+// beginWork 将任务登记和停机取消串行化，避免 Wait 开始后再 Add。
+func (s *RealtimeServer) beginWork() bool {
+	s.writerMu.Lock()
+	defer s.writerMu.Unlock()
+	if s.lifecycle().Err() != nil {
+		return false
+	}
+	s.draining.Add(1)
+	return true
 }
 
 func (s *RealtimeServer) trackPending(nc net.Conn) {
@@ -109,17 +125,6 @@ func (s *RealtimeServer) closePending() {
 		_ = nc.Close()
 	}
 	s.pendingMu.Unlock()
-}
-
-// done returns the realtime lifecycle signal. Keep it lazy for tests that
-// construct a RealtimeServer literal instead of using NewRealtimeServer.
-func (s *RealtimeServer) done() <-chan struct{} {
-	s.stopOnce.Do(func() {
-		if s.stopCh == nil {
-			s.stopCh = make(chan struct{})
-		}
-	})
-	return s.stopCh
 }
 
 // Listen 绑定端口。
@@ -159,12 +164,12 @@ func (s *RealtimeServer) Serve() error {
 		}
 		select {
 		case s.sem <- struct{}{}:
-		case <-s.done():
+		case <-s.lifecycle().Done():
 			_ = nc.Close()
 			return net.ErrClosed
 		}
 		s.trackPending(nc)
-		if s.closing.Load() {
+		if s.lifecycle().Err() != nil {
 			_ = nc.Close()
 			s.untrackPending(nc)
 			<-s.sem
@@ -178,39 +183,22 @@ func (s *RealtimeServer) Serve() error {
 	}
 }
 
-// Close 停止接受新连接，并等待写者把 handoff 落库后返回。
-//
-// 关闭顺序很关键：隧道断开时主服会要求断开全部会话，这些会话的写者
-// goroutine 还要把 RC4 流与 wire_id 写进 handoff。如果这里不等它们结束，
-// 调用方随后的 db.Close() 会让最后一次——也是最准确的一次——保存失败，
-// 客户端重连时只能承接一份过期快照，keystream 立刻错位。
-//
-// 只等写者，不等整个会话：会话收尾随后的 sendClose 要走隧道，而 getConn
-// 持全局锁串行退避与拨号，20 个会话能拖过 systemd 的 90 秒停止超时。
-// 一旦被 SIGKILL，db.Close() 反而抢在 handoff 落库之前，修复目标全丢。
+// Close 先取消准入、打断握手和在线连接，再等待扩展回调和写者退出。
+// 返回后宿主可以安全清理扩展和关闭数据库，最后一份 handoff 已经落库。
 func (s *RealtimeServer) Close() error {
-	first := !s.closing.Swap(true)
-	s.stopCloseOnce.Do(func() {
-		s.stopOnce.Do(func() {
-			if s.stopCh == nil {
-				s.stopCh = make(chan struct{})
-			}
-		})
-		close(s.stopCh)
-	})
 	var err error
-	if s.ln != nil {
-		err = s.ln.Close()
-	}
-	if first {
+	s.closeOnce.Do(func() {
+		s.lifecycle()
+		s.writerMu.Lock()
+		s.cancel()
+		s.writerMu.Unlock()
+		if s.ln != nil {
+			err = s.ln.Close()
+		}
 		s.closePending()
 		s.dropAll("gateway_close")
-	}
-	// 持 writerMu 再 Wait：同时挡住新建会话的 writers.Add（WaitGroup 不允许
-	// 在 Wait 进行中 Add）。已经通过检查的会话不会被丢下，Add 都在此锁内。
-	s.writerMu.Lock()
-	s.writers.Wait()
-	s.writerMu.Unlock()
+		s.draining.Wait()
+	})
 	return err
 }
 
@@ -328,7 +316,10 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	reconnect := proto.AuthPacketReconnect(buf)
 	buf = buf[consumed:]
 
-	info, found, err := s.store.LookupToken(context.Background(), token)
+	info, found, err := s.store.LookupToken(s.lifecycle(), token)
+	if s.lifecycle().Err() != nil {
+		return
+	}
 	if err != nil {
 		s.metrics.authFailures.Inc()
 		log.Warn("token 校验查询异常，拒绝", "err", err, "reconnect", reconnect)
@@ -352,6 +343,15 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 				_ = cw.CloseWrite()
 			}
 		}
+		return
+	}
+	metadata, reason, admitted := s.admit(info, reconnect)
+	if s.lifecycle().Err() != nil {
+		return
+	}
+	if !admitted {
+		s.metrics.authFailures.Inc()
+		log.Warn("会话扩展准入拒绝", "reason", reason, "reconnect", reconnect)
 		return
 	}
 	log = log.With("userid", info.Userid)
@@ -420,7 +420,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	}
 	key := []byte(token)
 	if reconnect {
-		h, err := s.store.LoadHandoff(context.Background(), token)
+		h, err := s.store.LoadHandoff(s.lifecycle(), token)
 		switch {
 		case err == nil && h != nil:
 			sess.rc4In = proto.Restore(h.RC4In)
@@ -465,7 +465,9 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	defer s.sids.Delete(sess.id)
 
 	// 通知主服开新会话
-	if err := s.tm.sendOpen(sess.id, token, sess.userid, reconnect, remoteIP(remote)); err != nil {
+	if err := s.tm.sendOpen(sess.id, tunnel.OpenPayload{
+		Token: token, Userid: sess.userid, Reconnect: reconnect, ClientIP: remoteIP(remote), Metadata: metadata,
+	}); err != nil {
 		log.Error("隧道 OPEN 失败，断开客户端", "err", err)
 		return
 	}
@@ -477,18 +479,11 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	defer s.releaseOwnership(token, sess.id)
 
 	// ---- 单写者 goroutine ----
-	// 登记到 writers：Close 只等写者把 handoff 落库，不等随后的隧道收尾。
-	// 登记与 Close 的等待用 writerMu 互斥，避免 WaitGroup 在 Wait 期间被 Add。
-	s.writerMu.Lock()
-	if s.closing.Load() {
-		s.writerMu.Unlock()
-		// 关闭已经进入等待阶段，这个会话赶不上收尾：把刚开的隧道会话也关掉，
-		// 否则主服会留下一条没有 CLOSE 的悬挂会话。
+	if !s.beginWork() {
+		// 关闭已经进入等待阶段，补上刚才成功 OPEN 对应的 CLOSE。
 		_ = s.tm.sendClose(sess.id, "gateway_close")
 		return
 	}
-	s.writers.Add(1)
-	s.writerMu.Unlock()
 	// 写者即将启动：收尾路径据此决定要不要等它（panic 可能发生在启动之前）。
 	sess.writerUp.Store(true)
 
@@ -510,7 +505,7 @@ func (s *RealtimeServer) handleConn(nc net.Conn) {
 	_ = nc.SetReadDeadline(time.Now().Add(120 * time.Second))
 
 	go func() {
-		defer s.writers.Done()
+		defer s.draining.Done()
 		defer func() {
 			if r := recover(); r != nil {
 				s.recoverSession("写者", r, sess, log)

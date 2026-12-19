@@ -21,9 +21,10 @@ import (
 
 // TokenInfo 登录签发的会话凭据信息。
 type TokenInfo struct {
-	Userid   int64  `json:"userid"`
-	IssuedAt int64  `json:"issued_at"`
-	Region   string `json:"region"`
+	LoginEpoch int64  `json:"login_epoch,omitempty"` // 同一次登录的两枚凭据共享，旧记录为零。
+	Userid     int64  `json:"userid"`
+	IssuedAt   int64  `json:"issued_at"`
+	Region     string `json:"region"`
 }
 
 // Handoff 重连接管状态：RC4 双向流 + 出帧 wire_id 计数。

@@ -99,6 +99,14 @@ func TestJoinLoginWithAdminCreatedAccount(t *testing.T) {
 	if out.Token == "" || out.Logintoken == "" {
 		t.Fatal("必须同时返回 token 与 logintoken（否则 Session.dat 免登录失效）")
 	}
+	first, found, err := srv.store.LookupToken(ctx, out.Token)
+	if err != nil || !found || first.LoginEpoch <= 0 || first.LoginEpoch/int64(time.Second) != first.IssuedAt {
+		t.Fatalf("invalid token epoch: %+v found=%t err=%v", first, found, err)
+	}
+	second, found, err := srv.store.LookupToken(ctx, out.Logintoken)
+	if err != nil || !found || second != first {
+		t.Fatalf("login pair has different issuance records: %+v %+v found=%t err=%v", first, second, found, err)
+	}
 	if out.ExpiresAt <= time.Now().Unix() {
 		t.Fatalf("expires_at 必须晚于当前时间: %d", out.ExpiresAt)
 	}

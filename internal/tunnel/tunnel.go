@@ -72,10 +72,11 @@ const BanNoticePrefix = "banned\x00"
 
 // OpenPayload OPEN 记录的 payload。
 type OpenPayload struct {
-	Token     string `json:"token"`
-	Userid    int64  `json:"userid"`
-	Reconnect bool   `json:"reconnect"`
-	ClientIP  string `json:"client_ip"`
+	Token     string           `json:"token"`
+	Userid    int64            `json:"userid"`
+	Reconnect bool             `json:"reconnect"`
+	ClientIP  string           `json:"client_ip"`
+	Metadata  *SessionMetadata `json:"metadata,omitempty"`
 }
 
 var ErrClosed = errors.New("tunnel: connection closed")

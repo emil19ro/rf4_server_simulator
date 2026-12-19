@@ -32,6 +32,7 @@ type Session struct {
 	ID            uint64                              // 网关分配的会话号
 	Token         string
 	Userid        int64
+	Metadata      *tunnel.SessionMetadata // OPEN 携带的只读扩展信息，原版为 nil。
 	Srv           *Server
 
 	tunnel            *tunnel.Conn

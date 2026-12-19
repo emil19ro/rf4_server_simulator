@@ -34,10 +34,9 @@ func TestRealtimeServeCloseUnblocksAdmission(t *testing.T) {
 	notified := &admissionNotifyListener{Listener: ln, accepted: make(chan struct{})}
 
 	s := &RealtimeServer{
-		ln:     notified,
-		sem:    make(chan struct{}, 1),
-		stopCh: make(chan struct{}),
-		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ln:  notified,
+		sem: make(chan struct{}, 1),
+		log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	s.sem <- struct{}{}
 	serveDone := make(chan error, 1)
@@ -70,7 +69,6 @@ func TestRealtimeCloseClosesPendingHandshake(t *testing.T) {
 	serverConn, client := net.Pipe()
 	defer client.Close()
 	s := &RealtimeServer{
-		stopCh:  make(chan struct{}),
 		pending: make(map[net.Conn]struct{}),
 		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
