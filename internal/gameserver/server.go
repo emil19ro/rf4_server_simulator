@@ -34,6 +34,8 @@ type Server struct {
 
 	// ItemCatalog 由宿主在启动前装配，运行中只读。nil 保持原版静态目录。
 	ItemCatalog store.ItemCatalog
+	tunnelExtMu sync.RWMutex
+	rpcExecutor RPCExecutor
 
 	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
 	mu         sync.Mutex
@@ -269,7 +271,38 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
 			}
 		case tunnel.TypePing:
 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
+		case tunnel.TypeRPCRequest:
+			payloadCopy := append([]byte(nil), payload...)
+			go s.handleTunnelRPC(c, sid, payloadCopy)
 		}
+	}
+}
+
+func (s *Server) handleTunnelRPC(c *tunnel.Conn, attempt uint64, payload []byte) {
+	var request tunnel.RPCRequest
+	response := tunnel.RPCResponse{}
+	if err := json.Unmarshal(payload, &request); err != nil {
+		response.Error = "invalid_rpc_request"
+	} else {
+		response.ID = request.ID
+		s.tunnelExtMu.RLock()
+		executor := s.rpcExecutor
+		s.tunnelExtMu.RUnlock()
+		if executor == nil {
+			response.Error = "rpc_executor_unavailable"
+		} else {
+			result, err := executor.ExecuteRPC(context.Background(), request)
+			if err != nil {
+				response.Error = err.Error()
+			} else {
+				response.OK = true
+				response.Result = result
+			}
+		}
+	}
+	encoded, err := json.Marshal(response)
+	if err == nil {
+		_ = c.WriteRecord(tunnel.TypeRPCResponse, attempt, encoded)
 	}
 }
 

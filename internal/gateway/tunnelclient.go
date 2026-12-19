@@ -82,7 +82,12 @@ type TunnelManager struct {
 	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
 	// m.conn 清成 nil 再关连接，此时读循环看到 nil 既可能是「没有新连接」，
 	// 也可能是「新连接刚被别处换走」，两种情形处理方式相反。
-	gen uint64
+	gen       uint64
+	rpcMu     sync.Mutex
+	eventMu   sync.RWMutex
+	eventSink func(tunnel.ServerEvent)
+	rpcSeq    uint64
+	rpcCalls  map[string]map[uint64]chan tunnel.RPCResponse
 
 	// tl 是本实例持有的隧道指标句柄：构造时确定，之后只由本实例的拨号路径、
 	// 读循环与 send 访问。同一观测注册表下多个实例共用同一份句柄，句柄本身
@@ -96,7 +101,85 @@ var errTunnelClosed = errors.New("隧道已关闭")
 // NewTunnelManager 构建隧道管理器（不拨号；首次 sendOpen 时懒拨）。
 func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
-	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl}
+	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl, rpcCalls: make(map[string]map[uint64]chan tunnel.RPCResponse)}
+}
+
+// SetServerEventSink installs an optional sink for server-originated events.
+func (m *TunnelManager) SetServerEventSink(sink func(tunnel.ServerEvent)) {
+	m.eventMu.Lock()
+	m.eventSink = sink
+	m.eventMu.Unlock()
+}
+
+func (m *TunnelManager) dispatchServerEvent(payload []byte) {
+	var event tunnel.ServerEvent
+	if err := json.Unmarshal(payload, &event); err != nil || event.UserID <= 0 || event.Event == "" {
+		return
+	}
+	m.eventMu.RLock()
+	sink := m.eventSink
+	m.eventMu.RUnlock()
+	if sink == nil {
+		return
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			m.log.Error("server event sink panic", "err", r)
+		}
+	}()
+	sink(event)
+}
+
+func (m *TunnelManager) takeRPC(id string, attempt uint64) chan tunnel.RPCResponse {
+	m.rpcMu.Lock()
+	defer m.rpcMu.Unlock()
+	calls := m.rpcCalls[id]
+	if attempt == 0 && len(calls) == 1 {
+		for only := range calls {
+			attempt = only
+		}
+	}
+	ch := calls[attempt]
+	delete(calls, attempt)
+	if len(calls) == 0 {
+		delete(m.rpcCalls, id)
+	}
+	return ch
+}
+
+// RequestRPC sends an optional extension request over the existing tunnel.
+func (m *TunnelManager) RequestRPC(ctx context.Context, request tunnel.RPCRequest) (tunnel.RPCResponse, error) {
+	ch := make(chan tunnel.RPCResponse, 1)
+	m.rpcMu.Lock()
+	m.rpcSeq++
+	attempt := m.rpcSeq
+	calls := m.rpcCalls[request.ID]
+	if calls == nil {
+		calls = make(map[uint64]chan tunnel.RPCResponse)
+		m.rpcCalls[request.ID] = calls
+	}
+	calls[attempt] = ch
+	m.rpcMu.Unlock()
+	defer m.takeRPC(request.ID, attempt)
+	payload, err := json.Marshal(request)
+	if err != nil {
+		return tunnel.RPCResponse{}, err
+	}
+	conn, err := m.getConnContext(ctx)
+	if err != nil {
+		return tunnel.RPCResponse{}, err
+	}
+	if err := conn.WriteRecord(tunnel.TypeRPCRequest, attempt, payload); err != nil {
+		return tunnel.RPCResponse{}, err
+	}
+	select {
+	case response := <-ch:
+		return response, nil
+	case <-conn.Done():
+		return tunnel.RPCResponse{}, tunnel.ErrClosed
+	case <-ctx.Done():
+		return tunnel.RPCResponse{}, ctx.Err()
+	}
 }
 
 // SetGateway 绑定 realtime 服务（收下行记录时派发）。
@@ -258,7 +341,16 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
 			}
 		case tunnel.TypePing:
 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
-		case tunnel.TypeOpen, tunnel.TypePong:
+		case tunnel.TypeRPCResponse:
+			var response tunnel.RPCResponse
+			if json.Unmarshal(payload, &response) == nil {
+				if ch := m.takeRPC(response.ID, sid); ch != nil {
+					ch <- response
+				}
+			}
+		case tunnel.TypeServerEvent:
+			m.dispatchServerEvent(payload)
+		case tunnel.TypeOpen, tunnel.TypePong, tunnel.TypeRPCRequest:
 			// 网关不收 OPEN；PONG 忽略
 		}
 	}
