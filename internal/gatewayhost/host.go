@@ -38,6 +38,9 @@ type Hooks struct {
 	// Configure 在所有网关服务构建后、开始监听前安装扩展。返回的清理函数
 	// 会在停止网络服务后、关闭数据库前执行一次。
 	Configure func(context.Context, Runtime) (cleanup func(), err error)
+	// AfterReady 在登录和 realtime 服务已启动、但对外就绪状态发布前执行。
+	// 适合启动依赖完整网关运行时的扩展任务。返回错误会走统一停机清理。
+	AfterReady func(context.Context, Runtime) error
 }
 
 // Run 持有观测服务、数据库、登录服务、realtime 服务和隧道管理器，返回前
@@ -96,18 +99,21 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 
 	var hookCancel context.CancelFunc
 	var hookCleanup func()
-	ready := make(chan struct{})
-	if hooks.Configure != nil {
-		runtimeCtx, cancel := context.WithCancel(ctx)
-		hookCancel = cancel
-		hookCleanup, err = hooks.Configure(runtimeCtx, Runtime{
-			DB: db, Metrics: obs, Tunnel: tm, Realtime: rt, Login: login, Ready: ready,
-		})
-		if err != nil {
-			cancel()
+	runtimeCtx := ctx
+	if hooks.Configure != nil || hooks.AfterReady != nil {
+		runtimeCtx, hookCancel = context.WithCancel(ctx)
+		defer func() {
+			hookCancel()
 			if hookCleanup != nil {
 				hookCleanup()
 			}
+		}()
+	}
+	ready := make(chan struct{})
+	runtime := Runtime{DB: db, Metrics: obs, Tunnel: tm, Realtime: rt, Login: login, Ready: ready}
+	if hooks.Configure != nil {
+		hookCleanup, err = hooks.Configure(runtimeCtx, runtime)
+		if err != nil {
 			_ = rt.Close()
 			tm.Close()
 			return fmt.Errorf("装配网关扩展: %w", err)
@@ -126,12 +132,6 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 				log.Warn("关闭 realtime 服务失败", "err", err)
 			}
 			tm.Close()
-			if hookCancel != nil {
-				hookCancel()
-			}
-			if hookCleanup != nil {
-				hookCleanup()
-			}
 		})
 	}
 	defer shutdown()
@@ -147,6 +147,11 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	loginErr, err := login.Start()
 	if err != nil {
 		return err
+	}
+	if hooks.AfterReady != nil {
+		if err := hooks.AfterReady(runtimeCtx, runtime); err != nil {
+			return fmt.Errorf("启动网关扩展: %w", err)
+		}
 	}
 
 	var lanStrs []string

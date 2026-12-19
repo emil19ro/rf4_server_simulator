@@ -100,8 +100,24 @@ func TestServeStopsOnEveryExitPath(t *testing.T) {
 			defer cancel()
 			obsErr := make(chan error, 1)
 			ready := make(chan struct{})
+			afterReady := make(chan struct{})
 			done := make(chan error, 1)
-			go func() { done <- serve(ctx, srv, ln, metrics.NewServer("", "test"), obsErr, log, ready) }()
+			go func() {
+				done <- serve(ctx, srv, ln, metrics.NewServer("", "test"), obsErr, log, ready, func() error {
+					select {
+					case <-ready:
+						t.Error("ready closed before AfterReady")
+					default:
+					}
+					close(afterReady)
+					return nil
+				})
+			}()
+			select {
+			case <-afterReady:
+			case <-time.After(5 * time.Second):
+				t.Fatal("serve did not run AfterReady")
+			}
 			select {
 			case <-ready:
 			case <-time.After(5 * time.Second):
