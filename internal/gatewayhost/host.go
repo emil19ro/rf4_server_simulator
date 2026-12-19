@@ -83,9 +83,6 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	tm := gateway.NewTunnelManager(cfg.Gateway.Tunnel.Addr, cfg.Gateway.Tunnel.PSK, log, obs, nil)
 	rt := gateway.NewRealtimeServer(cfg.Gateway, storage, log, tm, obs)
 	tm.SetGateway(rt)
-	if err := rt.Listen(); err != nil {
-		return err
-	}
 
 	login, err := gateway.NewLoginServer(cfg.Gateway, storage, log, obs)
 	if err != nil {
@@ -135,6 +132,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	}
 	defer shutdown()
 
+	// Configure hooks must finish before either client-facing service binds a
+	// socket. An extension failure therefore cannot leave a half-configured
+	// realtime listener reachable.
+	if err := rt.Listen(); err != nil {
+		return err
+	}
 	rtErr := make(chan error, 1)
 	go func() { rtErr <- rt.Serve() }()
 	loginErr, err := login.Start()
