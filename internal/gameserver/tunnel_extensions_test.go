@@ -39,7 +39,7 @@ func TestHandleTunnelRPCUsesOptionalExecutor(t *testing.T) {
 			err     error
 		}{typ, attempt, payload, err}
 	}()
-	s.handleTunnelRPC(server, 4, request)
+	s.handleTunnelRPC(t.Context(), server, 4, request)
 	type result struct {
 		ID string `json:"id"`
 		OK bool   `json:"ok"`
@@ -48,6 +48,9 @@ func TestHandleTunnelRPCUsesOptionalExecutor(t *testing.T) {
 	attempt, payload, err := record.attempt, record.payload, record.err
 	if err != nil {
 		t.Fatal(err)
+	}
+	if record.typ != tunnel.TypeRPCResponse {
+		t.Fatalf("record type = %v", record.typ)
 	}
 	if attempt != 4 {
 		t.Fatalf("attempt=%d, want 4", attempt)

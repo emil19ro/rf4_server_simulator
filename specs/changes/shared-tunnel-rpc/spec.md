@@ -1,6 +1,6 @@
 # Shared tunnel RPC and event extension points
 
-Status: in-progress
+Status: done
 
 ## Purpose
 
@@ -9,13 +9,15 @@ TunnelManager 读循环、请求匹配、连接代际和停机处理。
 
 ## Behavior
 
-- 新增可选的 RPC request/response 与 server-event 记录类型。没有安装扩展时，核心继续
-  忽略这些记录，OPEN、DATA、CLOSE 和保活行为不变。
+- 新增可选的 RPC request/response 与 server-event 记录类型。未安装执行器时，
+  主服返回 rpc_executor_unavailable。未安装事件接收器时，网关忽略事件。
 - `TunnelManager.RequestRPC` 负责请求编号、并发同 ID 匹配、隧道断开和调用方取消。
 - `TunnelManager.SetServerEventSink` 只接收格式完整的服务器事件，sink panic 不得带走
   隧道读循环。
 - gameserver 提供 `SetRPCExecutor`，在独立 goroutine 执行请求并返回 JSON 结果。执行器
   是可选的，核心不解释方法名和 payload。
+- RPC 跟随所属隧道取消。停服或断线时先取消执行上下文、关闭连接，再等待调用退出，最后宿主才能清理扩展与数据库。执行器必须响应取消。网关本地放弃等待不会中断其他调用，也不保证撤销已执行的操作。
+- 执行器异常和非法 JSON 仅让本次调用失败，仍回传原业务编号与发送编号。独立的记录缓冲区可直接交给执行器，免去一次整包复制。
 - RPC 与事件复用现有 PSK 隧道，不新增监听端口、数据库表或客户端协议字段。
 
 ## Compatibility
@@ -25,5 +27,4 @@ OFCM 可以删除自己的 `ofcm_tunnel.go`、RPC 记录常量和 gameserver 隧
 
 ## Testing Decisions
 
-测试覆盖并发同 ID 请求、单个调用取消不影响重试、服务器事件 sink、无执行器错误和
-隧道关闭唤醒等待者。
+主服通过管道握手和真实记录验证执行中保活、断线取消、停服等待、未装执行器、异常恢复和非法结果。OFCM 联调另覆盖同 ID 并发调用与撤销等待。

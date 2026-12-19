@@ -242,16 +242,20 @@ func (s *Server) Serve(ln net.Listener) error {
 				return
 			}
 			s.log.Info("隧道连接建立", "remote", c.RemoteAddr())
-			s.handleTunnel(c)
+			s.handleTunnel(ctx, c)
 		})
 	}
 }
 
 // handleTunnel 处理一条隧道连接（读循环）。
-func (s *Server) handleTunnel(c *tunnel.Conn) {
+func (s *Server) handleTunnel(parent context.Context, c *tunnel.Conn) {
+	ctx, cancel := context.WithCancel(parent)
+	var calls sync.WaitGroup
 	defer func() {
-		_ = c.Close()
+		cancel()
+		_ = c.Close() // 唤醒等待写响应的 RPC。
 		s.closeTunnelSessions(c)
+		calls.Wait() // 宿主必须等执行器退出后才能清理扩展和数据库。
 	}()
 	for {
 		rt, sid, payload, err := c.ReadRecord()
@@ -275,37 +279,9 @@ func (s *Server) handleTunnel(c *tunnel.Conn) {
 		case tunnel.TypePing:
 			_ = c.WriteRecord(tunnel.TypePong, 0, nil)
 		case tunnel.TypeRPCRequest:
-			payloadCopy := append([]byte(nil), payload...)
-			go s.handleTunnelRPC(c, sid, payloadCopy)
+			// ReadRecord 为每条记录独立分配正文，可直接交给异步执行器。
+			calls.Go(func() { s.handleTunnelRPC(ctx, c, sid, payload) })
 		}
-	}
-}
-
-func (s *Server) handleTunnelRPC(c *tunnel.Conn, attempt uint64, payload []byte) {
-	var request tunnel.RPCRequest
-	response := tunnel.RPCResponse{}
-	if err := json.Unmarshal(payload, &request); err != nil {
-		response.Error = "invalid_rpc_request"
-	} else {
-		response.ID = request.ID
-		s.tunnelExtMu.RLock()
-		executor := s.rpcExecutor
-		s.tunnelExtMu.RUnlock()
-		if executor == nil {
-			response.Error = "rpc_executor_unavailable"
-		} else {
-			result, err := executor.ExecuteRPC(context.Background(), request)
-			if err != nil {
-				response.Error = err.Error()
-			} else {
-				response.OK = true
-				response.Result = result
-			}
-		}
-	}
-	encoded, err := json.Marshal(response)
-	if err == nil {
-		_ = c.WriteRecord(tunnel.TypeRPCResponse, attempt, encoded)
 	}
 }
 

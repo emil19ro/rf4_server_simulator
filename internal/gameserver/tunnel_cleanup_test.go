@@ -53,7 +53,7 @@ func TestTunnelDisconnectClosesOnlyOwnedSessions(t *testing.T) {
 	t.Cleanup(func() { unrelated.Close("test_finished") })
 	done := make(chan struct{})
 	go func() {
-		srv.handleTunnel(first)
+		srv.handleTunnel(t.Context(), first)
 		close(done)
 	}()
 	_ = firstPeer.Close()

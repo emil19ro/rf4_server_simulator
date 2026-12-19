@@ -70,6 +70,12 @@ gatewayhost.Run 先同步绑定观测端口，再创建数据库、证书和业�
 
 通过准入的会话会收到成对的开启和关闭通知。即使开启回调触发关闭，关闭通知也会等它返回。每次提供的元数据都独立复制。详见[回调顺序与回执边界](../specs/changes/request-lifecycle-hooks/spec.md)。
 
+## 共享隧道 RPC 与服务端事件
+
+网关通过 `TunnelManager.RequestRPC` 将请求交给主服的 `Server.SetRPCExecutor`。业务编号用于标识同一操作，每次发送还有独立编号，允许并发重试乱序返回。主服可以沿同一条内部隧道发事件，网关用 `TunnelManager.SetServerEventSink` 接收。两侧不需要新端口。
+
+执行器须响应上下文取消。断线和停服会取消该隧道的调用，宿主等待执行器退出后再释放资源。网关调用方单独超时只结束本次等待，写操作重试仍应复用业务编号。详见[隧道扩展契约](../specs/changes/shared-tunnel-rpc/spec.md)。
+
 ## 当前实现概览
 
 以下是当前代码已经打通的**主链路和基础机制**，不是完整功能清单：
