@@ -39,6 +39,11 @@ type RealtimeServer struct {
 	stopCh        chan struct{}
 	stopOnce      sync.Once
 	stopCloseOnce sync.Once
+	// pending tracks accepted sockets before authentication and session
+	// registration. Close must interrupt these reads too, including an OFCM
+	// admission grace-period wait.
+	pendingMu sync.Mutex
+	pending   map[net.Conn]struct{}
 	// owners 记录每个 token 当前由哪个会话持有（token -> sid）。
 	//
 	// 承接状态按 token 存储，而同一 token 可能同时活着两个会话：主服已接管
@@ -79,7 +84,31 @@ func NewRealtimeServer(cfg config.Gateway, store Store, log *slog.Logger, tm *Tu
 		sem:     make(chan struct{}, cfg.MaxConns),
 		owners:  make(map[string]uint64),
 		stopCh:  make(chan struct{}),
+		pending: make(map[net.Conn]struct{}),
 	}
+}
+
+func (s *RealtimeServer) trackPending(nc net.Conn) {
+	s.pendingMu.Lock()
+	if s.pending == nil {
+		s.pending = make(map[net.Conn]struct{})
+	}
+	s.pending[nc] = struct{}{}
+	s.pendingMu.Unlock()
+}
+
+func (s *RealtimeServer) untrackPending(nc net.Conn) {
+	s.pendingMu.Lock()
+	delete(s.pending, nc)
+	s.pendingMu.Unlock()
+}
+
+func (s *RealtimeServer) closePending() {
+	s.pendingMu.Lock()
+	for nc := range s.pending {
+		_ = nc.Close()
+	}
+	s.pendingMu.Unlock()
 }
 
 // done returns the realtime lifecycle signal. Keep it lazy for tests that
@@ -134,8 +163,16 @@ func (s *RealtimeServer) Serve() error {
 			_ = nc.Close()
 			return net.ErrClosed
 		}
+		s.trackPending(nc)
+		if s.closing.Load() {
+			_ = nc.Close()
+			s.untrackPending(nc)
+			<-s.sem
+			return net.ErrClosed
+		}
 		go func() {
 			defer func() { <-s.sem }()
+			defer s.untrackPending(nc)
 			s.handleConn(nc)
 		}()
 	}
@@ -166,6 +203,7 @@ func (s *RealtimeServer) Close() error {
 		err = s.ln.Close()
 	}
 	if first {
+		s.closePending()
 		s.dropAll("gateway_close")
 	}
 	// 持 writerMu 再 Wait：同时挡住新建会话的 writers.Add（WaitGroup 不允许

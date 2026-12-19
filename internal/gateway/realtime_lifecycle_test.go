@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -62,5 +63,23 @@ func TestRealtimeServeCloseUnblocksAdmission(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Serve did not stop after RealtimeServer.Close")
+	}
+}
+
+func TestRealtimeCloseClosesPendingHandshake(t *testing.T) {
+	serverConn, client := net.Pipe()
+	defer client.Close()
+	s := &RealtimeServer{
+		stopCh:  make(chan struct{}),
+		pending: make(map[net.Conn]struct{}),
+		log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	s.trackPending(serverConn)
+	if err := s.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Fatal(err)
+	}
+	one := make([]byte, 1)
+	if _, err := client.Read(one); err == nil {
+		t.Fatal("pending handshake socket remained open")
 	}
 }
