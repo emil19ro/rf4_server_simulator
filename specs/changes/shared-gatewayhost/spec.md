@@ -1,6 +1,6 @@
 # Shared gateway host
 
-Status: in-progress
+Status: done
 
 ## Purpose
 
@@ -19,4 +19,4 @@ Status: in-progress
 
 ## Compatibility
 
-此变更只抽取进程内装配，不新增端口，不改变客户端协议，不修改数据库表结构。扩展可以通过 hook 共享登录端口，避免 OFCM 另起登录服务。
+此变更只抽取进程内装配，不新增端口，不改变客户端协议，不修改数据库表结构。扩展可以通过 hook 共享登录端口，避免 OFCM 另起登录服务。异常路径由真实回环端口冲突、取消和立即停机回归覆盖。
