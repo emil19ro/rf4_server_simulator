@@ -85,3 +85,29 @@ func TestWriteRecordDropsCanceledQueuedRequest(t *testing.T) {
 		t.Fatalf("stream not reusable: %v", err)
 	}
 }
+
+func TestWriteRecordContextCancelsBlockedServerEvent(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := newConn(left, "test")
+	defer conn.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- conn.WriteRecordContext(ctx, TypeServerEvent, 7, []byte("blocked")) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, net.ErrClosed) {
+			t.Fatalf("blocked write error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("canceled blocked write did not finish")
+	}
+	select {
+	case <-conn.Done():
+	default:
+		t.Fatal("canceled partial record left stream reusable")
+	}
+}

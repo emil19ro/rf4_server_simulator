@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -14,6 +15,15 @@ var ErrEventTargetOffline = errors.New("server event target is offline")
 // PublishServerEvent 将事件发往玩家所在的网关。网关按 UserID 分发，
 // 同一玩家在同一隧道上有多个会话时只发一次。失败可能发生在部分送达之后。
 func (s *Server) PublishServerEvent(event tunnel.ServerEvent) error {
+	return s.PublishServerEventContext(context.Background(), event)
+}
+
+// PublishServerEventContext 是可取消的服务事件发送入口。取消会停止本次
+// 发送；若已经开始写入的记录被中断，会关闭损坏的隧道，以免后续记录被半帧污染。
+func (s *Server) PublishServerEventContext(ctx context.Context, event tunnel.ServerEvent) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if event.UserID <= 0 || strings.TrimSpace(event.Event) == "" {
 		return errors.New("invalid server event target or name")
 	}
@@ -36,7 +46,7 @@ func (s *Server) PublishServerEvent(event tunnel.ServerEvent) error {
 	}
 	var failures []error
 	for conn, sid := range targets {
-		if err := conn.WriteRecord(tunnel.TypeServerEvent, sid, payload); err != nil {
+		if err := conn.WriteRecordContext(ctx, tunnel.TypeServerEvent, sid, payload); err != nil {
 			failures = append(failures, err)
 		}
 	}

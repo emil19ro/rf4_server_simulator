@@ -1,6 +1,7 @@
 package gameserver
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -111,4 +112,24 @@ func TestPublishServerEventContinuesAfterWriteFailure(t *testing.T) {
 	if err := <-done; !errors.Is(err, tunnel.ErrClosed) {
 		t.Fatalf("missing partial failure: %v", err)
 	}
+}
+
+func TestPublishServerEventContextCancelsBlockedGateway(t *testing.T) {
+	s := NewServer(config.Game{}, logging.Discard(), nil)
+	conn, peer := cleanupTestTunnel(t, "events-context")
+	addEventSession(s, 1, 7, conn)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- s.PublishServerEventContext(ctx, tunnel.ServerEvent{UserID: 7, Event: "notice"}) }()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) && !errors.Is(err, tunnel.ErrClosed) {
+			t.Fatalf("event cancellation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("event cancellation did not finish")
+	}
+	_ = peer.Close()
 }

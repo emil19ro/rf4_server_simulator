@@ -174,6 +174,9 @@ func (c *Conn) WriteRecord(t RecordType, sessionID uint64, payload []byte) error
 // WriteRecordContext 在取得写锁后再次检查排队期间的取消。已经开始发送的
 // 记录必须完整写出，否则下条记录会被当成残缺正文。RPC 调用者可独立停止等待。
 func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID uint64, payload []byte) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if len(payload) > maxRecordPayload {
 		return fmt.Errorf("%w %d", ErrPayloadTooLarge, len(payload))
 	}
@@ -187,17 +190,32 @@ func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID u
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// 服务事件允许在动作上下文取消时中断阻塞写入。RPC 保持“已开始的帧
+	// 必须完整写出”的既有语义，避免调用方取消等待时污染共享隧道。
+	// 事件若被中断会在下面关闭连接，确保不会留下可被误解析的半帧。
+	stopCancel := func() bool { return true }
+	if t == TypeServerEvent {
+		stopCancel = context.AfterFunc(ctx, func() { _ = c.nc.SetWriteDeadline(time.Now()) })
+	}
+	defer func() {
+		stopCancel()
+		if err := c.nc.SetWriteDeadline(time.Time{}); err != nil {
+			_ = c.Close()
+		}
+	}()
+
+	deadline, hasDeadline := ctx.Deadline()
 	if t == TypeRPCRequest || t == TypeRPCResponse {
-		// 使用传输层的写入期限，防止停止读取的对端永久占有共享写锁。
-		if err := c.nc.SetWriteDeadline(time.Now().Add(rpcWriteTimeout)); err != nil {
+		// RPC 默认有传输层写入期限，防止停止读取的对端永久占有共享写锁。
+		if !hasDeadline {
+			deadline, hasDeadline = time.Now().Add(rpcWriteTimeout), true
+		}
+	}
+	if hasDeadline {
+		if err := c.nc.SetWriteDeadline(deadline); err != nil {
 			_ = c.Close()
 			return err
 		}
-		defer func() {
-			if err := c.nc.SetWriteDeadline(time.Time{}); err != nil {
-				_ = c.Close()
-			}
-		}()
 	}
 
 	var head [13]byte
@@ -220,6 +238,9 @@ func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID u
 	}
 	// 在释放写锁前废弃损坏的字节流，唤醒读循环和这条连接上的其他调用。
 	_ = c.Close()
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
 	return err
 }
 
