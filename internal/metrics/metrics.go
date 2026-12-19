@@ -2,6 +2,7 @@
 //
 //	/healthz         存活探针（进程活着即 200）
 //	/readyz          就绪探针（依赖就绪后 200，可通过 SetReady 控制）
+//	/buildinfo       当前进程的构建身份
 //	/metrics         Prometheus 指标
 //	/debug/pprof     Go 性能剖析
 //
@@ -11,11 +12,13 @@ package metrics
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/http/pprof"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -65,6 +68,23 @@ func NewServer(addr, name string) *Server {
 	s := &Server{reg: reg, started: time.Now()}
 
 	mux := http.NewServeMux()
+	// 监督器高频查询不必采集整个 Prometheus 注册表。只给进程身份，
+	// 不返回构建机器的路径，也不把身份查询当作就绪探针。
+	identity := struct {
+		Process       string `json:"process"`
+		PID           int    `json:"pid"`
+		Version       string `json:"version"`
+		Commit        string `json:"commit"`
+		BuildTS       string `json:"buildts"`
+		OverlayCommit string `json:"overlay_commit,omitempty"`
+		OverlayAPI    string `json:"overlay_api,omitempty"`
+	}{name, os.Getpid(), buildinfo.Version, buildinfo.GitCommit, buildinfo.BuildTs,
+		buildinfo.OverlayCommit, buildinfo.OverlayAPI}
+	mux.HandleFunc("GET /buildinfo", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(identity)
+	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = w.Write([]byte("ok\n"))

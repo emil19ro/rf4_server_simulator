@@ -31,7 +31,9 @@ Windows、macOS 和 Linux 可使用 [Docker Compose](../docker/README.md) 多服
 | `gateway` | 9501/TCP | 健康检查、就绪检查、指标和性能分析。 |
 | `gameserver` | 9502/TCP | 健康检查、就绪检查、指标和性能分析。 |
 
-观测端点提供 `/healthz`、`/readyz`、`/metrics` 和 `/debug/pprof`。
+观测端点提供 `/healthz`、`/readyz`、`/buildinfo`、`/metrics` 和 `/debug/pprof`。
+
+Hub 在原有观测端口读取 `GET /buildinfo`，用 `process` 和 `pid` 确认进程。JSON 中的 `version`、`commit`、`buildts` 属于 RF4SS。增强构建可通过 `-ldflags -X` 注入 `rf4server/internal/buildinfo.OverlayCommit` 和 `OverlayAPI`，对应可选的 `overlay_commit` 和 `overlay_api`。标准版省略这两项。服务可用性仍以 `/readyz` 为准。
 
 ## 前置条件
 

@@ -14,6 +14,9 @@ var (
 	// BuildTs 为 UTC 构建时间（yyyyMMddHHmmss），由 ldflags 注入，
 	// 是版本更新检测用的可比键；"0" 表示未知（dev 构建）。
 	BuildTs = "0"
+	// 可选的增强层身份由构建方注入，不能覆盖服务端版本和源码提交。
+	OverlayCommit string
+	OverlayAPI    string
 )
 
 // MetricLabels 返回 rf4_build_info 会带的四个标签值。
