@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"rf4server/internal/store"
 )
@@ -269,7 +270,7 @@ func TestLoginTokenBodyRejected(t *testing.T) {
 	storage := srv.store.(*SQLiteStore)
 	tok := NewToken(acc.Userid)
 	if err := storage.SaveToken(ctx, tok,
-		TokenInfo{Userid: acc.Userid, IssuedAt: 1, Region: "CN"}, 3600); err != nil {
+		TokenInfo{Userid: acc.Userid, IssuedAt: 1, Region: "CN"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
@@ -311,7 +312,7 @@ func TestLoginTokenPathSkipsOnlyCredentialWarnings(t *testing.T) {
 	}
 	tok := NewToken(acc.Userid)
 	if err := srv.store.(*SQLiteStore).SaveToken(ctx, tok,
-		TokenInfo{Userid: acc.Userid, IssuedAt: 1, Region: "CN"}, 3600); err != nil {
+		TokenInfo{Userid: acc.Userid, IssuedAt: 1, Region: "CN"}, time.Hour); err != nil {
 		t.Fatal(err)
 	}
 
