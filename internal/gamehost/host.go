@@ -51,7 +51,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 		return nil
 	}
 	obs := metrics.NewServer(cfg.Game.ObsAddr, "gameserver")
-	obsErr := obs.Start()
+	obsErr, err := obs.Start()
+	if err != nil {
+		return err
+	}
 	defer func() {
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()

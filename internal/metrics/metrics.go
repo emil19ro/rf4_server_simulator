@@ -5,7 +5,7 @@
 //	/metrics         Prometheus 指标
 //	/debug/pprof     Go 性能剖析
 //
-// gateway / gameserver / admin 各自可起一个（默认用独立端口）。OFCL launcher
+// gateway / gameserver / admin 各自可起一个（默认用独立端口）。RF4 Hub launcher
 // 负责启动这些进程，并通过本机代理聚合它们的控制入口。
 package metrics
 
@@ -13,8 +13,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/pprof"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,8 +28,9 @@ import (
 )
 
 type Server struct {
-	srv *http.Server
-	reg *prometheus.Registry
+	srv     *http.Server
+	reg     *prometheus.Registry
+	serveWG sync.WaitGroup
 
 	// ready 由主 goroutine 写、/readyz handler goroutine 读，必须原子访问。
 	ready   atomic.Bool
@@ -94,18 +97,30 @@ func (s *Server) Registry() *prometheus.Registry { return s.reg }
 // SetReady 控制就绪探针。
 func (s *Server) SetReady(v bool) { s.ready.Store(v) }
 
-// Start 异步启动监听；返回的 channel 在监听失败时收到错误。
-func (s *Server) Start() <-chan error {
+// Start 同步绑定观测端口。返回的 channel 只报告运行期错误。
+func (s *Server) Start() (<-chan error, error) {
+	addr := s.srv.Addr
+	if addr == "" {
+		addr = ":http" // 与 http.Server.ListenAndServe 的默认地址一致。
+	}
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("观测端口监听 %s: %w", addr, err)
+	}
 	errCh := make(chan error, 1)
-	go func() {
-		if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- fmt.Errorf("观测端口监听失败: %w", err)
+	s.serveWG.Go(func() {
+		if err := s.srv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("观测端口 %s: %w", addr, err)
 		}
-	}()
-	return errCh
+	})
+	return errCh, nil
 }
 
 // Shutdown 优雅停机。
 func (s *Server) Shutdown(ctx context.Context) error {
-	return s.srv.Shutdown(ctx)
+	s.SetReady(false)
+	err := s.srv.Shutdown(ctx)
+	// 若启动后立即停机，Serve 可能还没向 http.Server 登记监听器。
+	s.serveWG.Wait()
+	return err
 }

@@ -41,7 +41,11 @@ func main() {
 	defer stop()
 
 	obs := metrics.NewServer(cfg.Admin.ObsAddr, "admin")
-	obsErrCh := obs.Start()
+	obsErrCh, err := obs.Start()
+	if err != nil {
+		log.Error("观测服务启动失败", "err", err)
+		os.Exit(1)
+	}
 
 	db, err := store.OpenWithStatic(cfg.SQLite.Path, cfg.SQLite.StaticPath)
 	if err != nil {
