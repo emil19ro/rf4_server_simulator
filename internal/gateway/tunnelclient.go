@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -69,15 +70,13 @@ type TunnelManager struct {
 	log  *slog.Logger
 	gw   *RealtimeServer
 
-	mu            sync.Mutex
-	dialMu        sync.Mutex // 串行化拨号；持它期间不睡、不持 mu
-	conn          *tunnel.Conn
-	retryN        int
-	closed        bool
-	stopCh        chan struct{}
-	stopOnce      sync.Once
-	stopCloseOnce sync.Once
-	onState       func(up bool)
+	mu         sync.Mutex
+	conn       *tunnel.Conn
+	retryN     int
+	closed     bool
+	dialing    chan struct{} // 本轮拨号结束时关闭，等待者各自响应调用方的取消。
+	cancelDial context.CancelFunc
+	onState    func(up bool)
 	// gen 是连接代际号：每成功拨号一次 +1，读循环带着自己的代际跑。
 	// 收尾时比较代际，就能区分「我退出了，通道也没了」与「我退出了，
 	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
@@ -97,131 +96,108 @@ var errTunnelClosed = errors.New("隧道已关闭")
 // NewTunnelManager 构建隧道管理器（不拨号；首次 sendOpen 时懒拨）。
 func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
-	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl, stopCh: make(chan struct{})}
-}
-
-// done returns the manager lifecycle signal. Tests may construct a manager
-// literal, so initialize it lazily for those callers as well.
-func (m *TunnelManager) done() <-chan struct{} {
-	m.stopOnce.Do(func() {
-		if m.stopCh == nil {
-			m.stopCh = make(chan struct{})
-		}
-	})
-	return m.stopCh
+	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl}
 }
 
 // SetGateway 绑定 realtime 服务（收下行记录时派发）。
 func (m *TunnelManager) SetGateway(gw *RealtimeServer) { m.gw = gw }
 
 // getConn 取当前隧道连接；不在则拨号（含退避）。
-//
-// 退避 sleep 与拨号都在 dialMu 里，绝不在 mu 里做：mu 还保护 Close 与
-// readLoop 的收尾，一旦在里面睡几十秒，隧道断开时 N 个会话收尾的
-// sendClose 和随后的 tm.Close() 会全部堵在这个锁上，gateway 关不掉只能
-// 被 SIGKILL，handoff 也就没机会落库。
 func (m *TunnelManager) getConn() (*tunnel.Conn, error) {
-	select {
-	case <-m.done():
-		return nil, errTunnelClosed
-	default:
-	}
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, errTunnelClosed
-	}
-	if m.conn != nil {
-		select {
-		case <-m.conn.Done():
-			m.conn = nil
-		default:
-			c := m.conn
+	return m.getConnContext(context.Background())
+}
+
+// 同时只允许一次拨号。排队请求取消不影响拨号者，拨号者取消时由下一位接手。
+func (m *TunnelManager) getConnContext(ctx context.Context) (*tunnel.Conn, error) {
+	for {
+		m.mu.Lock()
+		if m.closed {
 			m.mu.Unlock()
-			return c, nil
+			return nil, errTunnelClosed
 		}
-	}
-	m.mu.Unlock()
-
-	// 同一时刻只允许一个拨号者；排队者进来后先看有没有现成连接。
-	m.dialMu.Lock()
-	defer m.dialMu.Unlock()
-
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil, errTunnelClosed
-	}
-	if m.conn != nil {
-		select {
-		case <-m.conn.Done():
-			m.conn = nil
-		default:
-			c := m.conn
+		if err := ctx.Err(); err != nil {
 			m.mu.Unlock()
-			return c, nil
+			return nil, err
 		}
-	}
-	// 指数退避（1s..32s），睡眠期间不持 mu，关闭可以立刻打断。
-	backoff := time.Duration(1<<min(m.retryN, 5)) * time.Second
-	needBackoff := m.retryN > 0
-	m.mu.Unlock()
+		if c := m.conn; c != nil {
+			select {
+			case <-c.Done():
+				m.conn = nil
+			default:
+				m.mu.Unlock()
+				return c, nil
+			}
+		}
+		if done := m.dialing; done != nil {
+			m.mu.Unlock()
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-done:
+				continue
+			}
+		}
 
-	if needBackoff {
+		dialCtx, cancel := context.WithCancel(ctx)
+		m.dialing = make(chan struct{})
+		m.cancelDial = cancel
+		retry := m.retryN
+		m.mu.Unlock()
+
+		c, err := m.dial(dialCtx, retry)
+		cancel()
+
+		m.mu.Lock()
+		close(m.dialing)
+		m.dialing, m.cancelDial = nil, nil
+		if m.closed || ctx.Err() != nil {
+			closed := m.closed
+			m.mu.Unlock()
+			if c != nil {
+				_ = c.Close()
+			}
+			if closed {
+				return nil, errTunnelClosed
+			}
+			return nil, ctx.Err()
+		}
+		if err != nil {
+			m.retryN++
+			m.mu.Unlock()
+			return nil, err
+		}
+		m.retryN = 0
+		m.conn = c
+		m.gen++
+		gen := m.gen
+		m.tl.up.Set(1)
+		m.tl.dialTotal.Inc()
+		state := m.onState
+		m.mu.Unlock()
+
+		m.log.Info("隧道已连接", "addr", m.addr, "remote", c.RemoteAddr())
+		// 先报告在线再启动读循环，避免立即断开时离线回调被反向覆盖。
+		if state != nil {
+			state(true)
+		}
+		go m.readLoop(c, gen)
+		return c, nil
+	}
+}
+
+func (m *TunnelManager) dial(ctx context.Context, retry int) (*tunnel.Conn, error) {
+	if retry > 0 {
+		backoff := time.Duration(1<<min(retry, 5)) * time.Second
 		m.log.Info("隧道重连退避", "wait", backoff)
 		timer := time.NewTimer(backoff)
+		defer timer.Stop()
 		select {
 		case <-timer.C:
-		case <-m.done():
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			return nil, errTunnelClosed
-		}
-		m.mu.Lock()
-		closed := m.closed
-		m.mu.Unlock()
-		if closed {
-			return nil, errTunnelClosed
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
 	}
-
-	c, err := tunnel.Dial(m.addr, m.psk)
-
-	m.mu.Lock()
-	if m.closed {
-		// 期间被 Close：不要把手上的连接挂上去，直接丢掉。
-		m.mu.Unlock()
-		if c != nil {
-			_ = c.Close()
-		}
-		return nil, errTunnelClosed
-	}
-	if err != nil {
-		m.retryN++
-		m.mu.Unlock()
-		return nil, err
-	}
-	m.retryN = 0
-	m.conn = c
-	m.gen++
-	gen := m.gen
-	m.tl.up.Set(1)
-	m.tl.dialTotal.Inc()
-	m.log.Info("隧道已连接", "addr", m.addr, "remote", c.RemoteAddr())
-	state := m.onState
-	m.mu.Unlock()
-
-	// 先报「已连接」再起读循环：反过来一旦连接立刻断开，readLoop 的收尾
-	// 可能先报 onState(false)，随后这里又报 true，把状态永远留在「在线」。
-	if state != nil {
-		state(true)
-	}
-	go m.readLoop(c, gen)
-	return c, nil
+	return tunnel.DialContext(ctx, m.addr, m.psk)
 }
 
 // readLoop 读隧道下行记录并派发到会话。
@@ -329,19 +305,15 @@ func (m *TunnelManager) send(rt tunnel.RecordType, sid uint64, payload []byte) e
 
 // Close 关闭当前隧道并阻止后续拨号。
 func (m *TunnelManager) Close() {
-	m.stopCloseOnce.Do(func() {
-		m.stopOnce.Do(func() {
-			if m.stopCh == nil {
-				m.stopCh = make(chan struct{})
-			}
-		})
-		close(m.stopCh)
-	})
 	m.mu.Lock()
 	m.closed = true
+	cancel := m.cancelDial
 	c := m.conn
 	m.conn = nil
 	m.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 	if c != nil {
 		_ = c.Close()
 	}

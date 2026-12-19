@@ -19,6 +19,7 @@
 package tunnel
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/binary"
@@ -217,11 +218,24 @@ func (c *Conn) Name() string { return c.name }
 
 // Dial 拨号并完成客户端握手。
 func Dial(addr, psk string) (*Conn, error) {
-	nc, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	return DialContext(context.Background(), addr, psk)
+}
+
+// DialContext 的取消范围包括 TCP 拨号和握手。成功返回后连接由调用方接管。
+func DialContext(ctx context.Context, addr, psk string) (*Conn, error) {
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	nc, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("tunnel: 拨号 %s: %w", addr, err)
 	}
+	// DialContext 在建连后不再监视上下文，仍要能中断握手中的读写。
+	stop := context.AfterFunc(ctx, func() { _ = nc.Close() })
 	c, err := HandshakeClient(nc, psk)
+	stop()
+	if ctx.Err() != nil {
+		_ = nc.Close()
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		_ = nc.Close()
 		return nil, err
