@@ -64,6 +64,12 @@ gatewayhost.Run 先同步绑定观测端口，再创建数据库、证书和业�
 
 扩展返回的可选元数据通过现有隧道的 `OPEN` 传给主服，在会话登记前保存到 `Session.Metadata`。网关从已签发的凭据填写登录批次，同一次登录的两枚凭据共享该值。旧凭据没有批次时取零。策略须响应停服取消，网关会等待正在执行的策略返回，再清理扩展和数据库。
 
+## 主服请求与会话扩展接桩
+
+主服通过 `gameserver.SetRequestHook` 和 `gameserver.SetSessionObserver` 暴露可选的通用扩展边界。请求 hook 可以在正常回执和 handler 前拒绝或替换请求 body，也可以在成功执行后收到通知。会话观察器可以读取 OPEN 携带的 `SessionInfo`，在会话开启和关闭时收到一次通知。两种接口都不识别 OFCM 或 Mod 命令，原版不安装时完全沿用原有分发、回执和会话流程。
+
+扩展应把业务策略放在 hook 实现中，不要再修改 `handleEnvelopePayload`、`dispatchRequest` 或 `openSession`。`SessionInfo.Metadata` 是只读深拷贝，避免扩展回写主服会话状态。详细时序和回执边界见 [request-lifecycle-hooks spec](../specs/changes/request-lifecycle-hooks/spec.md)。
+
 ## 当前实现概览
 
 以下是当前代码已经打通的**主链路和基础机制**，不是完整功能清单：

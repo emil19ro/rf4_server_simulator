@@ -161,6 +161,10 @@ type Server struct {
 
 	// 测试注入的随机源；nil 时使用全局 rand。
 	randFloat func() float64
+
+	extMu           sync.RWMutex
+	requestHook     RequestHook
+	sessionObserver SessionObserver
 }
 
 // NewServer 构建主服务器。
@@ -408,6 +412,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	}
 	sess.admitted.Store(admitted)
 	sess.startKeepalive()
+	s.notifySessionOpened(sess)
 }
 
 // byID 取会话。

@@ -204,10 +204,25 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 			ctx.cancelAfterResponse = nil
 		}
 	}()
+	decision := s.beforeRequest(ctx)
+	if decision.Reject {
+		ctx.ReplyFailure("System.InvalidOperationException", decision.Reason)
+		return
+	}
+	if len(decision.Body) > 0 {
+		ctx.Body = append([]byte(nil), decision.Body...)
+		ctx.Tree = nil
+		ctx.DecodeOK = false
+		if tree, _, err := proto.DecodeValue(ctx.Body, 0, s.table); err == nil {
+			ctx.Tree = tree
+			ctx.DecodeOK = true
+		}
+	}
 	if s.DB == nil {
 		// 无 DB 时仍统一拦截 Ctx.Reply，避免重复回包并保证无需回包的命令静默完成。
 		result := s.dispatch.executeRequest(ctx, true)
 		s.sendRequestResult(ctx, result)
+		s.afterRequest(ctx, result)
 		return
 	}
 
@@ -215,6 +230,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 		// 高频、无副作用命令：正常执行并应答，但不写回执表。
 		result := s.dispatch.executeRequest(ctx, true)
 		s.sendRequestResult(ctx, result)
+		s.afterRequest(ctx, result)
 		return
 	}
 
@@ -295,6 +311,7 @@ func (s *Server) dispatchRequest(ctx *Ctx) {
 		return
 	}
 	s.sendRequestResult(ctx, result)
+	s.afterRequest(ctx, result)
 }
 
 func (s *Server) replayRequestReceipt(ctx *Ctx, rec *store.RequestReceipt) {

@@ -392,6 +392,7 @@ func (s *Session) closeLocal(reason string) bool {
 	}
 	s.stopOnce.Do(func() { close(s.stopSignal()) })
 	if s.Srv != nil {
+		s.Srv.notifySessionClosed(s)
 		s.Srv.removeSession(s)
 	}
 	return true
