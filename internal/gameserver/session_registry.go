@@ -82,6 +82,11 @@ func (s *Server) registerSession(sess *Session) {
 			ch := sessChannel(old)
 			sess.SetState("channel", map[string]any{"name": ch.Name, "region": ch.Region, "users": ch.Users, "private": ch.Private})
 		}
+		if entered, ok := old.GetState("chat.entered"); ok {
+			if level, _ := entered.(string); level != "" {
+				sess.SetState("chat.entered", level)
+			}
+		}
 		s.unregisterLocked(old)
 	}
 	if previous != nil && previous != old {

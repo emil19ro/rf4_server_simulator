@@ -158,3 +158,42 @@ func TestLocationChatAfterMapRestore(t *testing.T) {
 	assertNoLocationPushes(t, b)
 	assertNoLocationPushes(t, other)
 }
+
+func TestLocationRestoreEntrySurvivesSessionTakeover(t *testing.T) {
+	db := openStaticTestDB(t)
+	const uid int64 = 1000001
+	const key = spawnLevelKey
+	seedTravelTestPlayer(t, db, uid, 0)
+	if err := db.SetPlayerLocation(t.Context(), uid, key, key, 0); err != nil {
+		t.Fatal(err)
+	}
+	s := newLocationTestServer(t, db)
+	old := newLocationTestPeer(t, s, 11, uid, key)
+	old.session.SetState("channel", nil)
+	registerLocationTestPeers(s, old)
+	if raw, ok := hEnterMap(locationTestCtx(old.session, proto.Args524())); !ok || len(raw) == 0 {
+		t.Fatal("1/13 returned no locator")
+	}
+	if level, _ := old.session.GetState("chat.entered"); level != key {
+		t.Fatalf("entry marker=%v, want %q", level, key)
+	}
+
+	replacement, _ := newTunnelProbe(t, s)
+	replacement.Userid = uid
+	replacement.Token = old.session.Token
+	replacement.gatewaySID = 12
+	s.registerSession(replacement)
+	if level, _ := replacement.GetState("chat.entered"); level != key {
+		t.Fatalf("replacement lost entry marker: %v", level)
+	}
+
+	raw, ok := hSocialCurrent(miscCtx(replacement, 24, 3, proto.Args524()))
+	channel, _, err := proto.DecodeValue(raw, 0, s.Table())
+	if !ok || err != nil || channel == nil || channel.TypeID != 402 {
+		t.Fatalf("replacement did not restore default channel: %v %+v", err, channel)
+	}
+	id := channel.Field(0)
+	if id.StrOr() != key {
+		t.Fatalf("replacement default channel=%q, want %q", id.StrOr(), key)
+	}
+}
