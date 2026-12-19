@@ -96,9 +96,9 @@ var ErrPayloadTooLarge = errors.New("tunnel: payload 过大")
 
 // Conn 一条隧道连接。
 type Conn struct {
-	nc   net.Conn
-	wmu  sync.Mutex
-	name string
+	nc        net.Conn
+	writeGate chan struct{}
+	name      string
 
 	closeOnce sync.Once
 	closed    chan struct{}
@@ -161,7 +161,8 @@ func mac(psk, role string) []byte {
 }
 
 func newConn(nc net.Conn, name string) *Conn {
-	c := &Conn{nc: nc, name: name, closed: make(chan struct{})}
+	c := &Conn{nc: nc, name: name, closed: make(chan struct{}), writeGate: make(chan struct{}, 1)}
+	c.writeGate <- struct{}{}
 	_ = nc.SetDeadline(time.Time{}) // 清握手超时
 	return c
 }
@@ -180,8 +181,14 @@ func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID u
 	if len(payload) > maxRecordPayload {
 		return fmt.Errorf("%w %d", ErrPayloadTooLarge, len(payload))
 	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-c.closed:
+		return ErrClosed
+	case <-c.writeGate:
+	}
+	defer func() { c.writeGate <- struct{}{} }()
 	select {
 	case <-c.closed:
 		return ErrClosed

@@ -65,11 +65,11 @@ func TestWriteRecordDropsCanceledQueuedRequest(t *testing.T) {
 	conn := newConn(wire, "test")
 	defer conn.Close()
 	ctx, cancel := context.WithCancel(t.Context())
-	conn.wmu.Lock()
+	<-conn.writeGate
 	done := make(chan error, 1)
 	go func() { done <- conn.WriteRecordContext(ctx, TypeRPCRequest, 1, []byte("not sent")) }()
 	cancel()
-	conn.wmu.Unlock()
+	conn.writeGate <- struct{}{}
 	select {
 	case err := <-done:
 		if !errors.Is(err, context.Canceled) {
@@ -84,6 +84,27 @@ func TestWriteRecordDropsCanceledQueuedRequest(t *testing.T) {
 	if err := conn.WriteRecord(TypePing, 0, nil); err != nil {
 		t.Fatalf("stream not reusable: %v", err)
 	}
+}
+
+func TestWriteRecordContextCancelsWhileQueuedBehindWriter(t *testing.T) {
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := newConn(left, "test")
+	defer conn.Close()
+	<-conn.writeGate
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- conn.WriteRecordContext(ctx, TypeServerEvent, 1, []byte("queued")) }()
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("queued cancellation: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("queued write did not cancel")
+	}
+	conn.writeGate <- struct{}{}
 }
 
 func TestWriteRecordContextCancelsBlockedServerEvent(t *testing.T) {
