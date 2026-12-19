@@ -100,6 +100,7 @@ jobs:
           files: |
             ${{ steps.package.outputs.asset_path }}
             ${{ steps.package.outputs.core_path }}
+            ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
           prerelease: false
 
       # 入口 2：网页发布 —— release 已由人创建，只补传附件并覆盖同名文件。
@@ -108,7 +109,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" --clobber
+        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" "${{ steps.package.outputs.stage }}/rf4ss-compatibility.json" --clobber
 
       # 回写 version.json（stable 通道）供客户端更新检测；[skip ci] 防回环。
       - name: Write back version.json (stable)

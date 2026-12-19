@@ -75,6 +75,12 @@ try {
     exit 1
 }
 
+# A reused bin directory might come from an unrelated checkout.
+$compatPath = Join-Path $OutDir 'rf4ss-compatibility.json'
+if ($NoBuild -and !$Clean -and (Test-Path -LiteralPath $compatPath)) {
+    Fail 'Choose a clean output directory for -NoBuild to avoid reusing stale compatibility metadata.'
+}
+
 Write-Step '打包信息'
 Write-OK "版本      $version"
 Write-OK "构建时间  $buildTs (UTC)"
@@ -208,21 +214,12 @@ $manifestPath = Join-Path $OutDir 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 Write-OK 'build-manifest.json'
 
-# Stable compatibility metadata consumed by RF4 Hub and OFCM.  The exact
-# source commit remains in build-manifest.json for reproduction, while this
-# file lets normal installs negotiate by API and game version.
-$compatibility = [ordered]@{
-    schema       = 1
-    component    = 'rf4ss'
-    version      = $version
-    commit       = $commit
-    channel      = 'local'
-    gameVersion  = '4.0.25034'
-    hostApi      = '1'
-    capabilities = @('build-info', 'request-hooks', 'session-events', 'server-events', 'shared-tunnel-rpc', 'room-invite-v1')
+if (!$NoBuild) {
+    $compatibility = Get-Content (Join-Path $root 'internal/buildinfo/host.json') -Raw | ConvertFrom-Json
+    $compatibility | Add-Member -NotePropertyMembers @{version=$version; commit=$commit; channel='local'}
+    $compatibility | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $compatPath -Encoding UTF8
+    Write-OK 'rf4ss-compatibility.json'
 }
-$compatibility | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutDir 'rf4ss-compatibility.json') -Encoding UTF8
-Write-OK 'rf4ss-compatibility.json'
 
 # ---- 可选：嵌入 RF4 Hub 客户端（两个仓库的唯一衔接点）----
 # 只做一次 zip 内 → 产物目录的文件搬运，不联网、不改 RF4 Hub 的目录结构：

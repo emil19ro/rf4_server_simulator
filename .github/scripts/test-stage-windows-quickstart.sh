@@ -12,6 +12,9 @@ check_case() {
   local channel="$1"
   local stage="${TMP}/${channel}"
 
+  mkdir -p "$stage/server_data"
+  printf 'fixture' > "$stage/server_data/static.sqlite3"
+  printf '{}' > "$stage/server_data/compat_parts.json"
   bash "${STAGE_SCRIPT}" "${stage}" test-version "${COMMIT_SHA}" "${channel}"
 
   local quickstart="${stage}/快速开始.txt"

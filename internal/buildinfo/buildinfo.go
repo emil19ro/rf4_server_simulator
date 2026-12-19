@@ -1,29 +1,30 @@
 // Package buildinfo 由 -ldflags 注入版本信息。
 package buildinfo
 
-import "strings"
+import (
+	_ "embed"
+	"encoding/json"
+	"strings"
+)
 
-// HostAPIVersion is the stable integration contract exposed by RF4SS.
-//
-// It changes only when an extension point or the /buildinfo contract becomes
-// incompatible.  Patch and feature releases keep the same host API version.
-const HostAPIVersion = "1"
+//go:embed host.json
+var hostJSON string
 
-// GameVersion is the client protocol baseline served by this release line.
-// Keeping it next to HostAPIVersion gives consumers one source of truth for
-// compatibility negotiation without importing internal server packages.
-const GameVersion = "4.0.25034"
+// HostContract describes the extension hooks compiled into this server.
+// Packaging and source consumers read the same tracked host.json.
+type HostContract struct {
+	HostAPI      string   `json:"hostApi"`
+	GameVersion  string   `json:"gameVersion"`
+	Capabilities []string `json:"capabilities"`
+}
 
-// HostCapabilities lists the extension points currently available to an
-// overlay.  The values are stable capability names, so a consumer can select
-// a compatible combination without comparing source commits.
-var HostCapabilities = []string{
-	"build-info",
-	"request-hooks",
-	"session-events",
-	"server-events",
-	"shared-tunnel-rpc",
-	"room-invite-v1",
+// Host returns a private snapshot for a new process metrics server.
+func Host() HostContract {
+	var h HostContract
+	if err := json.Unmarshal([]byte(hostJSON), &h); err != nil {
+		panic(err) // malformed embedded build input
+	}
+	return h
 }
 
 var (

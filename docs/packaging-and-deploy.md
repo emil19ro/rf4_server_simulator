@@ -31,6 +31,12 @@ rf4_server_simulator-<version>-windows-amd64.zip   ← 用户下载这个
 本地仅构建核心时给上述 build 脚本设置 `RF4SS_CORE_ONLY=1`，无需 Hub。正常发布保留原完整包和新核心包。
 Hub 必须先核对发行附件摘要，再检查内部清单，并在本机生成身份。
 
+### 扩展兼容性
+
+[host.json](../internal/buildinfo/host.json) 是源码、二进制和发布清单共同使用的契约。Host API 是正整数，破坏已公布的扩展接口时升代。新增能力使用新名字，普通修复无需改变代号。`host-lifecycle` 覆盖 `gamehost` 和 `gatewayhost` 的生命周期，`gateway-admission` 覆盖登录准入，`item-catalog` 覆盖物品目录和来源。OFCM 还需核对请求、会话、事件及共享隧道能力。补丁应用、编译和测试由 OFCM 验证。
+
+正式版与预览版在发布页及独立服完整包提供 `rf4ss-compatibility.json`，记录通道、版本、40 位提交、游戏版本、Host API、能力及两份静态资源的 SHA-256。Core v1 保持原来的 15 项，在已有的 `rf4ss-build.json` 中携带同一数据，沿用 `game`、`host_api` 字段。三个常驻进程在已有的 `/buildinfo` 返回 `game_version`、`host_api`、`capabilities`。这些字段描述服务端提供的接口，不能代替文件摘要、进程归属或就绪检查。复用旧程序的 `-NoBuild` 不推测接口版本。
+
 **例外（不算「自己拼」）**：本地开发用 `tools/run-local.ps1` 从**同级的 RF4 Hub 检出**
 装配可运行目录。它走的是发布工作流同一条装配路径
 （`tools/package-server.ps1 -RF4HubZip` → `tools/stage_rf4hub_compatibility.py`），

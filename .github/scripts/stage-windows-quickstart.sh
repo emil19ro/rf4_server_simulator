@@ -15,18 +15,8 @@ if [[ "${CHANNEL}" != "stable" && "${CHANNEL}" != "preview" ]]; then
 fi
 
 mkdir -p "${STAGE}"
-"${PYTHON:-python3}" - "${STAGE}" "${VERSION}" "${COMMIT_SHA}" "${CHANNEL}" <<'PY'
-import json, pathlib, sys
-root, version, commit, channel = sys.argv[1:]
-capabilities = ["build-info", "request-hooks", "session-events", "server-events", "shared-tunnel-rpc", "room-invite-v1"]
-identity = dict(schema=1, component="rf4ss", version=version, commit=commit, channel=channel,
-                game="4.0.25034", host_api="1", capabilities=capabilities)
-pathlib.Path(root, "rf4ss-build.json").write_text(json.dumps(identity, indent=2)+"\n", encoding="utf-8")
-compatibility = dict(schema=1, component="rf4ss", version=version, commit=commit,
-                     channel=channel, gameVersion="4.0.25034", hostApi="1",
-                     capabilities=capabilities)
-pathlib.Path(root, "rf4ss-compatibility.json").write_text(json.dumps(compatibility, indent=2)+"\n", encoding="utf-8")
-PY
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+"${PYTHON:-python3}" "${ROOT}/tools/package_core.py" --metadata "${STAGE}" "${VERSION}" "${COMMIT_SHA}" "${CHANNEL}"
 
 channel_note=""
 if [[ "${CHANNEL}" == "preview" ]]; then

@@ -75,6 +75,7 @@ jobs:
           files: |
             ${{ steps.package.outputs.asset_path }}
             ${{ steps.package.outputs.core_path }}
+            ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
           prerelease: true
 
       # 回写 version.json（preview 通道）供客户端更新检测；[skip ci] 防回环。

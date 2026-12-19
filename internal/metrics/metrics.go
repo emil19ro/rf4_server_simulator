@@ -70,6 +70,7 @@ func NewServer(addr, name string) *Server {
 	mux := http.NewServeMux()
 	// 监督器高频查询不必采集整个 Prometheus 注册表。只给进程身份，
 	// 不返回构建机器的路径，也不把身份查询当作就绪探针。
+	host := buildinfo.Host()
 	identity := struct {
 		Process       string   `json:"process"`
 		PID           int      `json:"pid"`
@@ -82,7 +83,7 @@ func NewServer(addr, name string) *Server {
 		OverlayCommit string   `json:"overlay_commit,omitempty"`
 		OverlayAPI    string   `json:"overlay_api,omitempty"`
 	}{name, os.Getpid(), buildinfo.Version, buildinfo.GitCommit, buildinfo.BuildTs,
-		buildinfo.HostAPIVersion, buildinfo.GameVersion, append([]string(nil), buildinfo.HostCapabilities...),
+		host.HostAPI, host.GameVersion, host.Capabilities,
 		buildinfo.OverlayCommit, buildinfo.OverlayAPI}
 	mux.HandleFunc("GET /buildinfo", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

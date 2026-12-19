@@ -5,7 +5,7 @@ import tempfile
 import unittest
 import zipfile
 
-from package_core import FILES, package
+from package_core import FILES, package, stage_metadata
 
 
 class CoreTest(unittest.TestCase):
@@ -22,8 +22,21 @@ class CoreTest(unittest.TestCase):
 
     def prepare(self, channel, tag):
         (self.stage / "version.json").write_text(json.dumps({channel: {"version": tag}}))
-        (self.stage / "rf4ss-build.json").write_text(json.dumps(dict(
-            schema=1, component="rf4ss", channel=channel, version=tag, game="4.0.25034", commit=self.commit)))
+        stage_metadata(self.stage, tag, self.commit, channel)
+
+    def test_refuse_mismatched_metadata(self):
+        for name, key, value in [
+                ("rf4ss-compatibility.json", "commit", "b"*40),
+                ("rf4ss-compatibility.json", "capabilities", []),
+                ("rf4ss-build.json", "host_api", "2"),
+                ("rf4ss-build.json", "resources", {})]:
+            self.prepare("stable", "v1.2.3")
+            path = self.stage / name
+            data = json.loads(path.read_text())
+            data[key] = value
+            path.write_text(json.dumps(data))
+            with self.assertRaisesRegex(ValueError, "compatibility"):
+                package(self.stage, "v1.2.3", self.commit, "stable")
 
     def test_only_keyless_inputs_and_exact_hashes(self):
         for channel, tag in [("stable", "v1.2.3"), ("preview", "preview-20261219T123456Z-aaaaaaa")]:
@@ -31,6 +44,11 @@ class CoreTest(unittest.TestCase):
             archive = package(self.stage, tag, self.commit, channel)
             with zipfile.ZipFile(archive) as z:
                 self.assertEqual(len(z.namelist()), 15)
+                build = json.loads(z.read("rf4ss-build.json"))
+                self.assertEqual(build["host_api"], "1")
+                self.assertIn("request-hooks", build["capabilities"])
+                self.assertEqual(build["resources"]["server_data/static.sqlite3"],
+                                 hashlib.sha256(z.read("server_data/static.sqlite3")).hexdigest())
                 self.assertEqual(sorted(z.namelist()), sorted(FILES + ["rf4ss-core.json"]))
                 hashes = json.loads(z.read("rf4ss-core.json"))["files"]
                 self.assertEqual(hashes, {name: hashlib.sha256(z.read(name)).hexdigest() for name in FILES})
