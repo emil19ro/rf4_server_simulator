@@ -48,6 +48,10 @@ func TestGameLanguageFollowsRegionUnlessSet(t *testing.T) {
 		{"小写 cn 仍是中文", "gateway:\n  region: cn\n", "zh"},
 		{"显式覆盖优先", "gateway:\n  region: EN\ngame:\n  language: ZH\n", "zh"},
 		{"CN 区显式英文", "game:\n  language: en\n", "en"},
+		{"RU 区推断俄文", "gateway:\n  region: RU\n", "ru"},
+		{"BR 区推断葡文", "gateway:\n  region: BR\n", "pt"},
+		{"gateway.language 优先于 game.language", "gateway:\n  region: EN\n  language: pt\ngame:\n  language: zh\n", "pt"},
+		{"gateway.language 留空时用 game.language", "gateway:\n  region: CN\n  language: \"\"\ngame:\n  language: en\n", "en"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -78,6 +82,14 @@ func TestGameLanguageEnvOverrideAndInvalid(t *testing.T) {
 	t.Setenv("RF4_GAME_LANGUAGE", "fr")
 	if _, err := Load(""); err == nil {
 		t.Fatal("非法语言 fr 应报错")
+	}
+}
+
+func TestUILanguageOnlyChineseOrEnglish(t *testing.T) {
+	for lang, want := range map[string]string{"": "zh", "zh": "zh", " ZH ": "zh", "en": "en", "ru": "en", "pt": "en"} {
+		if got := UILanguage(lang); got != want {
+			t.Errorf("UILanguage(%q)=%q，期望 %q", lang, got, want)
+		}
 	}
 }
 

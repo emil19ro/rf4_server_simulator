@@ -38,32 +38,36 @@ const fishQueryBudget = 3 * time.Second
 const fishQueryTimeoutReply = "查询超时（计算预算3秒），请稍后重试。"
 
 func (s *Server) fishQueryReply(ctx context.Context, sess *Session, text string) (reply string) {
+	copy := fishQueryCopyFor(s.chatLanguage())
 	defer func() {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			reply = fishQueryTimeoutReply
+			reply = copy.timeout
 		}
 	}()
 	args := strings.Fields(text)
-	if len(args) == 0 || text == "帮助" || text == "菜单" || strings.EqualFold(text, "help") {
-		return fishQueryHelp
+	if copy.isHelp(text) || len(args) == 0 {
+		return copy.help
 	}
-	if args[0] == "查鱼" || args[0] == "查询" {
-		args = args[1:]
+	for _, prefix := range copy.queryPrefixes {
+		if args[0] == prefix {
+			args = args[1:]
+			break
+		}
 	}
 	if len(args) == 0 || len(args) > 2 {
-		return fishQueryHelp
+		return copy.help
 	}
 	// The contact queries the whole species, without a trophy-grade filter.
 	req := FishQueryRequest{UID: sess.Userid, Map: s.currentLevel(sess.Userid), Grade: 1}
 	var err error
 	req.Fish, err = s.resolveFishQuerySpecies(ctx, args[0])
 	if err != nil {
-		return err.Error()
+		return s.localizeFishQueryError(s.chatLanguage(), err)
 	}
 	if len(args) == 2 {
 		req.Map, err = s.resolveFishQueryMap(ctx, args[1])
 		if err != nil {
-			return err.Error()
+			return s.localizeFishQueryError(s.chatLanguage(), err)
 		}
 	}
 	if s.tunableF("fish_weight_cap", 0) > 0 || s.tunableF("hook_entry_cap", 0) > 0 {
@@ -75,23 +79,27 @@ func (s *Server) fishQueryReply(ctx context.Context, sess *Session, text string)
 	result, err := s.QueryFish(ctx, req)
 	if err != nil {
 		if errors.Is(err, errFishQueryRegionMapUnsupported) {
-			return err.Error()
+			return s.localizeFishQueryError(s.chatLanguage(), err)
 		}
 		if errors.Is(err, errFishQueryWaterInvalid) {
 			s.log.Warn("查鱼水陆数据无效", "err", err)
-			return errFishQueryWaterInvalid.Error()
+			return s.localizeFishQueryError(s.chatLanguage(), errFishQueryWaterInvalid)
 		}
 		s.log.Warn("查鱼失败", "uid", req.UID, "err", err)
 		if ctx.Err() != nil {
-			return fishQueryTimeoutReply
+			return copy.timeout
 		}
 		if req.Gear == "" && (s.tunableF("fish_weight_cap", 0) > 0 || s.tunableF("hook_entry_cap", 0) > 0) {
-			return "装备限重已开启，请先拿起要使用的鱼竿再查询。"
+			return copy.gearCap
 		}
-		return "暂时无法查询，请确认地图和鱼种后重试。"
+		return copy.unavailable
+	}
+	language := s.chatLanguage()
+	for i := range result.Plans {
+		result.Plans[i] = s.localizeFishQueryPlan(language, result.Plans[i])
 	}
 	playerLevel := s.currentLevel(sess.Userid)
-	return formatFishQueryReplyWithPlayer(s.speciesZhName(ctx, req.Fish), result, s.fishQueryPlayerPosition(sess.Userid, sess.ID, playerLevel), playerLevel)
+	return formatFishQueryReplyWithPlayerLang(language, s.speciesChatName(ctx, req.Fish), result, s.fishQueryPlayerPosition(sess.Userid, sess.ID, playerLevel), playerLevel)
 }
 
 func formatFishQueryReply(fishName string, result *FishQueryResponse) string {
@@ -139,86 +147,7 @@ func (s *Server) fishQueryPlayerPosition(uid int64, sessionID uint64, currentLev
 // formatFishQueryReplyWithPlayer 在区域行后追加玩家相对位置。playerLevel 非空且
 // 与方案地图相同时才输出：3/9 是玩家当前场景的相对坐标，跨图比较没有意义。
 func formatFishQueryReplyWithPlayer(fishName string, result *FishQueryResponse, ref fishQueryPlayerRef, playerLevel string) string {
-	fishName = fishQueryName(fishName)
-	if len(result.Plans) == 0 {
-		return fishName + "\n当前地图、当前条件没有可行方案，可指定其他地图。"
-	}
-	lines := []string{result.Plans[0].MapName + " · " + fishName}
-	reference := ""
-	uniform := false
-	unknownWater := false
-	missingFamily := false
-	for _, family := range fishQueryFamilyRenderOrder {
-		plans := make([]FishQueryPlan, 0, fishQueryPlansPerFamily)
-		for _, plan := range result.Plans {
-			if fishQueryFamilyForRig(plan.RigType) == family {
-				plans = append(plans, plan)
-			}
-		}
-		if len(plans) == 0 {
-			if family != fishQueryFamilyOther {
-				missingFamily = true
-			}
-			continue
-		}
-		if len(plans) > fishQueryPlansPerFamily {
-			plans = plans[:fishQueryPlansPerFamily]
-		}
-		lines = append(lines, "【"+family.label()+"】")
-		for i, plan := range plans {
-			method := fishQueryMethodLabel(plan)
-			if plan.Action == "drift" {
-				method += "·顺水漂流"
-			} else if plan.Action == "jig" {
-				method += "·阶梯"
-			} else if plan.Action == "steady" && plan.LureLayer == lureSurfaceLayer {
-				method += "·表水收线"
-			}
-			bait := plan.BaitName
-			if plan.EquivalentBaits > 1 {
-				bait = fmt.Sprintf("%s（同效饵 %d 个）", bait, plan.EquivalentBaits)
-			}
-			lines = append(lines, fmt.Sprintf("%d. %s · %s · 理论 %.2f条/小时", i+1, bait, method, plan.TheoreticalPerHour))
-			if plan.Region != nil && !result.WaterFiltered {
-				unknownWater = true
-			} else if plan.Region != nil {
-				lines = append(lines, "   "+formatFishQueryRegion(*plan.Region))
-				if ref.ok && playerLevel != "" && plan.Map == playerLevel {
-					if offset, ok := formatFishQueryPlayerOffset(*plan.Region, ref); ok {
-						lines = append(lines, "   "+offset)
-					}
-				}
-			} else if plan.X != nil && plan.Z != nil {
-				point := fmt.Sprintf("   世界落点 X %.1f / Z %.1f", *plan.X, *plan.Z)
-				if sonarChartLevel(plan.Map) {
-					if spot := seaGuideSpotForPoint(*plan.X, *plan.Z); spot > 0 {
-						point += fmt.Sprintf("（%d米钓点）", spot)
-					}
-				}
-				if plan.Zone > 0 {
-					point += fmt.Sprintf("（声呐区%d）", plan.Zone)
-				}
-				lines = append(lines, point)
-			} else if reference == "" && len(plan.References) > 0 {
-				reference = plan.References[0].Coordinate
-			}
-			uniform = uniform || plan.CoordinateKind == "region_uniform"
-		}
-	}
-	if reference != "" {
-		lines = append(lines, "攻略参考点："+reference+"（未参与概率计算）")
-	}
-	if unknownWater {
-		lines = append(lines, "本图水域数据不足，暂不推荐区域，仅供选饵和钓法参考。")
-	}
-	if uniform {
-		lines = append(lines, "鱼群分布未开启，不推荐区域。")
-	}
-	if missingFamily {
-		lines = append(lines, "仅列出当前条件下有可行方案的钓法。")
-	}
-	lines = append(lines, "理论速率不计搏鱼、收鱼时间。")
-	return strings.Join(lines, "\n")
+	return formatFishQueryReplyWithPlayerLang("zh", fishName, result, ref, playerLevel)
 }
 
 // formatFishQueryPlayerOffset 给出玩家到区域最近点的水平直线距离与地图坐标差。
@@ -255,36 +184,11 @@ func formatFishQueryDelta(v float64) string {
 }
 
 func formatFishQueryRegion(r FishQueryRegion) string {
-	var labels [4]string
-	approx := ""
-	for i, value := range [4]float64{r.MinX, r.MinZ, r.MaxX, r.MaxZ} {
-		rounded := math.Round(value*100) / 100
-		if math.Abs(rounded-value) > 1e-9 {
-			approx = "约"
-		}
-		labels[i] = strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", rounded), "0"), ".")
-	}
-	return fmt.Sprintf("区域%s %s:%s～%s:%s（上限不含）", approx, labels[0], labels[1], labels[2], labels[3])
+	return formatFishQueryRegionLang("zh", r)
 }
 
 func fishQueryMethodLabel(plan FishQueryPlan) string {
-	switch plan.RigType {
-	case 1:
-		return "浮钓"
-	case 12:
-		return "底钓"
-	case 5:
-		return "路亚"
-	case 50:
-		return "海钓铁板"
-	case 51:
-		return "海钓软饵"
-	case 52:
-		return "海钓鱼肉"
-	case 55:
-		return "海钓底钓"
-	}
-	return plan.RigName
+	return fishQueryMethodLabelLang("zh", plan)
 }
 
 func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
@@ -294,7 +198,7 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 	parent, cancelPush := ctx.Sess.newPushContext()
 	queryCtx, cancelQuery := context.WithTimeout(parent, fishQueryBudget)
 	text = strings.TrimSpace(text)
-	reply := fishQueryHelp
+	reply := fishQueryCopyFor(s.chatLanguage()).help
 	if len([]rune(text)) <= 100 {
 		reply = s.fishQueryReply(queryCtx, ctx.Sess, text)
 	}
@@ -304,7 +208,7 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 	defer cancel()
 	tx, err := beginEconomyTx(c, s.DB)
 	if err != nil {
-		ctx.ReplyFailure("System.IO.IOException", "查询回复保存失败")
+		ctx.ReplyFailure("System.IO.IOException", fishQueryCopyFor(s.chatLanguage()).saveFailed)
 		return nil, true
 	}
 	defer func() { _ = tx.Rollback() }()
@@ -313,7 +217,7 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 		err = tx.Commit()
 	}
 	if err != nil {
-		ctx.ReplyFailure("System.IO.IOException", "查询回复保存失败")
+		ctx.ReplyFailure("System.IO.IOException", fishQueryCopyFor(s.chatLanguage()).saveFailed)
 		return nil, true
 	}
 	ctx.AfterResponse(func() {

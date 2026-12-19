@@ -1,4 +1,4 @@
-import { t } from '../i18n.js';
+import { itemLabel, t } from '../i18n.js';
 // 鱼钩：按型号微调咬口难易。真实物理数据只读。
 import { h, api, post, toast, errText, pageHead, work, ib, h2s, hint, bullets, badge, btn, empty, loading, searchBox, debounce, sidePage, Form, fmt, replaceHash, render } from '../core.js';
 import { itemIcon } from '../widgets.js';
@@ -44,7 +44,7 @@ export default async function hooks(params = []) {
         h('div', {}, h('dt', { text: t('admin.hooks.t487') }), h('dd', { text: fmt(list.length) })),
         h('div', {}, h('dt', { text: t('admin.hooks.t488') }), h('dd', { text: fmt(list.filter((p) => !isDefault(p)).length) })));
       tbody.replaceChildren(...(list.length ? list.map((p) => h('tr', {},
-        h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, itemIcon(p.item_id, 32), h('div', {}, h('b', { text: p.name || p.brand || p.item_id }), h('span', { class: 'sub mono', text: p.item_id })))),
+        h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, itemIcon(p.item_id, 32), h('div', {}, h('b', { text: itemLabel(p.item_id, p.name || p.brand) }), h('span', { class: 'sub mono', text: p.item_id })))),
         h('td', { text: familyName(p.family) }),
         h('td', { class: 'num', text: '#' + p.size }),
         h('td', { class: 'num', text: Number(p.strength_kg).toFixed(1) + ' kg' }),
@@ -104,7 +104,7 @@ function edit(p, reload) {
   body.append(error);
   sidePage({
     effect:t('admin.hooks.save'),
-    title: p.name || p.item_id, beforeClose: () => !form.isDirty() || confirm(t('admin.hooks.discard')), isDirty: () => form.isDirty(), desc: p.item_id, body,
+    title: itemLabel(p.item_id, p.name) || p.item_id, beforeClose: () => !form.isDirty() || confirm(t('admin.hooks.discard')), isDirty: () => form.isDirty(), desc: p.item_id, body,
     actions: [
       { label: t('admin.hooks.t537'), kind: 'ghost', onClick: () => {
         for (const f of form.fields.values()) f.input.value = f.spec.def;

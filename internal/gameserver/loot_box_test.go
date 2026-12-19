@@ -329,6 +329,7 @@ func TestLootRewardNamesUseTranslationsAndFallback(t *testing.T) {
 		{"zh", "原始名称"},
 		{"ru", "Ручейник"},
 		{"en", "Caddisfly larva"},
+		{"pt", "Caddisfly"},
 	} {
 		language := tc.language
 		for _, itemID := range []string{"caddisfly", "untranslated-loot"} {

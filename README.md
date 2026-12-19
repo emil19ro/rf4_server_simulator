@@ -1,6 +1,6 @@
 # rf4_server_simulator
 
-[English](README.en.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [Français](README.fr.md)
+[English](README.en.md) · [Русский](README.ru.md) · [日本語](README.ja.md) · [Français](README.fr.md) · [Português](README.pt.md)
 
 **[OpenFisherCommunity](https://github.com/OpenFisherCommunity) 维护的俄罗斯钓鱼 4（RF4）本地服务端模拟器。**
 

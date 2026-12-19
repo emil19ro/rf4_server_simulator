@@ -18,7 +18,7 @@ func TestWeakWarningsTranslations(t *testing.T) {
 		{"fallback", Admin{Password: "custom", JWTSecret: "secret"}, []string{"admin", "admin123", "admin.username", "admin.password"}},
 		{"jwt", Admin{Username: "admin", Password: "custom", JWTSecret: DefaultAdminJWTSecret}, []string{"admin.jwt_secret", "RF4_ADMIN_JWT_SECRET"}},
 	}
-	for _, lang := range []string{"en", "ru"} {
+	for _, lang := range []string{"en", "ru", "pt"} {
 		for _, tc := range cases {
 			t.Run(lang+"/"+tc.name, func(t *testing.T) {
 				warnings := tc.cfg.WeakWarningsForLanguage(lang)
@@ -42,6 +42,9 @@ func TestWeakWarningsTranslations(t *testing.T) {
 				if lang == "ru" && !strings.Contains(text, "задайте") && !strings.Contains(text, "измените") {
 					t.Errorf("Russian warning missing instructions: %s", text)
 				}
+				if lang == "pt" && !strings.Contains(text, "defina") && !strings.Contains(text, "altere") {
+					t.Errorf("Portuguese warning missing instructions: %s", text)
+				}
 			})
 		}
 		strong := Admin{Username: "admin", Password: "custom", JWTSecret: "secret"}
@@ -62,7 +65,7 @@ func TestWeakWarningsLanguageFallback(t *testing.T) {
 	if want[0] != "管理后台用户名 admin 来自缺省回退，实际使用默认密码 admin123：请设置 config.yaml 的 admin.username 和 admin.password，开放到局域网前必须替换" {
 		t.Errorf("console warning changed: %q", want[0])
 	}
-	for _, lang := range []string{"en", "ru"} {
+	for _, lang := range []string{"en", "ru", "pt"} {
 		if len(warningCatalog[lang]) != len(warningCatalog["zh"]) {
 			t.Fatalf("%s resource key count differs", lang)
 		}

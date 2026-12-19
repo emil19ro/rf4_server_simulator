@@ -376,7 +376,7 @@ func (s *Server) gearSubAction(ctx *Ctx, uid int64, feature, action string) ([]b
 }
 
 func normalizeGearInput(text string) string {
-	aliases := map[string]string{"помощь": "help", "меню": "help", "справка": "help", "защита": "overload", "перегрузка": "overload", "выносливость": "stamina", "алкоголь": "drink", "вкл": "on", "включить": "on", "да": "y", "выкл": "off", "выключить": "off", "нет": "n", "статус": "status", "описание": "info", "назад": "back"}
+	aliases := map[string]string{"помощь": "help", "меню": "help", "справка": "help", "защита": "overload", "перегрузка": "overload", "выносливость": "stamina", "алкоголь": "drink", "вкл": "on", "включить": "on", "да": "y", "выкл": "off", "выключить": "off", "нет": "n", "статус": "status", "описание": "info", "назад": "back", "ajuda": "help", "menu": "help", "proteção": "overload", "protecao": "overload", "sobrecarga": "overload", "stamina": "stamina", "fôlego": "stamina", "folego": "stamina", "álcool": "drink", "alcool": "drink", "ligar": "on", "desligar": "off", "sim": "y", "não": "n", "nao": "n", "estado": "status", "voltar": "back"}
 	fields := strings.Fields(strings.ToLower(strings.TrimSpace(text)))
 	for i, field := range fields {
 		if alias, ok := aliases[field]; ok {

@@ -1,6 +1,6 @@
 # rf4_server_simulator
 
-[中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [Français](README.fr.md)
+[中文](README.md) · [English](README.en.md) · [日本語](README.ja.md) · [Français](README.fr.md) · [Português](README.pt.md)
 
 **Локальный симулятор сервера Russian Fishing 4 (RF4) от [OpenFisherCommunity](https://github.com/OpenFisherCommunity).**
 

@@ -248,7 +248,7 @@ func hSocialUserProfile(ctx *Ctx) ([]byte, bool) {
 func hSocialUserCard(ctx *Ctx) ([]byte, bool) {
 	uid := firstRequestUID(ctx)
 	if isVirtualContact(uid) {
-		name := fishQueryContactName
+		name := ctx.Sess.Srv.fishQueryContactName()
 		if uid == gearAssistantUID {
 			name = ctx.Sess.Srv.chatText(msgGearAssistantName)
 		}

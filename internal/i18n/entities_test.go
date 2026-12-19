@@ -60,6 +60,28 @@ func TestHerringNamesByFishKey(t *testing.T) {
 	}
 }
 
+func TestFishNamesPortuguese(t *testing.T) {
+	names := FishNames("pt")
+	if names["c.roach"] != "Pardelha Comum" {
+		t.Fatalf("c.roach = %q", names["c.roach"])
+	}
+	if ItemNames("pt")["worm_01"] != "Minhoca" {
+		t.Fatalf("worm_01 = %q", ItemNames("pt")["worm_01"])
+	}
+	if ItemNames("pt")["papermap_ladoga_01"] != "Mapa de Ladoga" {
+		t.Fatalf("papermap_ladoga_01 = %q", ItemNames("pt")["papermap_ladoga_01"])
+	}
+	if ItemNames("pt")["aroma_aniseoil"] != "Óleo De Anis" {
+		t.Fatalf("aroma_aniseoil = %q", ItemNames("pt")["aroma_aniseoil"])
+	}
+	if BaitNames("pt")["红蚯蚓"] != "Minhoca vermelha" {
+		t.Fatalf("红蚯蚓 = %q", BaitNames("pt")["红蚯蚓"])
+	}
+	if BaitNames("pt")["椰子和奶油类"] != "Coco e creme" {
+		t.Fatalf("椰子和奶油类 = %q", BaitNames("pt")["椰子和奶油类"])
+	}
+}
+
 func TestEntityNameFallbacks(t *testing.T) {
 	catalog := Catalog{
 		"zh":   {"known": "Base name", "missing-translation": "Base fallback"},

@@ -217,7 +217,7 @@ func assertValidationMessage(t *testing.T, body []byte, key string) {
 	if want := adminText("zh", key, response.Vars); response.Error != want {
 		t.Fatalf("source error = %q, want %q", response.Error, want)
 	}
-	for _, lang := range []string{"en", "ru", "ja", "fr"} {
+	for _, lang := range []string{"en", "ru", "ja", "fr", "pt"} {
 		text := adminText(lang, key, response.Vars)
 		if text == response.Error || messageVariable.MatchString(text) {
 			t.Errorf("%s: untranslated error: %s", lang, text)

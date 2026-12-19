@@ -18,6 +18,7 @@ func TestDashboardWarningLanguage(t *testing.T) {
 		{"query", "?lang=ru", "en", "en", "Панель управления использует стандартный пароль admin123"},
 		{"cookie", "", "en", "ru", "The admin console still uses the default password admin123"},
 		{"header", "", "", "ru-RU,ru;q=0.9", "Панель управления использует стандартный пароль admin123"},
+		{"portuguese", "?lang=pt", "en", "en", "O painel admin ainda usa a senha padrão admin123"},
 		{"default", "", "", "", "管理后台仍使用默认密码 admin123"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

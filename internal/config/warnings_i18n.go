@@ -15,8 +15,12 @@ var warningsEnglishJSON []byte
 //go:embed locales/warnings.ru.json
 var warningsRussianJSON []byte
 
+//go:embed locales/warnings.pt.json
+var warningsPortugueseJSON []byte
+
 var warningCatalog = i18n.MustLoad(map[string][]byte{
 	"zh": warningsChineseJSON,
 	"en": warningsEnglishJSON,
 	"ru": warningsRussianJSON,
+	"pt": warningsPortugueseJSON,
 })

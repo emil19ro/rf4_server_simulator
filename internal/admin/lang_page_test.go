@@ -44,6 +44,9 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 		{"query fr 覆盖 cookie en", "/?lang=fr", "en", "", "fr", true},
 		{"cookie fr 生效", "/", "fr", "", "fr", false},
 		{"Accept-Language 取 fr", "/", "", "fr-FR,fr;q=0.9,en;q=0.8", "fr", false},
+		{"query pt 覆盖 cookie en", "/?lang=pt", "en", "", "pt", true},
+		{"cookie pt 生效", "/", "pt", "", "pt", false},
+		{"Accept-Language 取 pt", "/", "", "pt-BR,pt;q=0.9,en;q=0.8", "pt", false},
 		{"Accept-Language 顺序优先于权重", "/", "", "en-US;q=0.4,ru;q=0.9", "en", false},
 		{"无法识别时默认 zh", "/", "", "es-ES,de;q=0.8", "zh", false},
 		{"什么都没带默认 zh", "/", "", "", "zh", false},
@@ -68,7 +71,7 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 // 语言表是「加一门语言只加一行」的唯一真源：码集合必须与前端 i18n.js 的 LANGS 一致。
 // 前端那份在 internal/admin/i18n_langs_test.cjs 里比对，这里锁 Go 侧自己的契约。
 func TestLangSpecsCoverSupportedLanguages(t *testing.T) {
-	want := []string{"zh", "en", "ru", "ja", "fr"}
+	want := []string{"zh", "en", "ru", "ja", "fr", "pt"}
 	got := langCodes()
 	if len(got) != len(want) {
 		t.Fatalf("语言表 %v，期望 %v", got, want)
@@ -144,6 +147,7 @@ func assertMenuHasAllLangs(t *testing.T, nav, cur string) {
 		{"ru", "Русский"},
 		{"ja", "日本語"},
 		{"fr", "Français"},
+		{"pt", "Português"},
 	} {
 		code := spec.code
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
@@ -239,7 +243,7 @@ func TestRenderIndexRussianShell(t *testing.T) {
 		t.Fatalf("ru 切换控件缺少指向 ?lang=ru 的链接，实际：%s", nav)
 	}
 	// 多语切换控件必须同时提供全部入口，不能只留前几种。
-	for _, code := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, code := range []string{"zh", "en", "ru", "ja", "fr", "pt"} {
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
 			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
 		}
@@ -277,7 +281,7 @@ func TestRenderIndexJapaneseShell(t *testing.T) {
 		t.Fatalf("ja 切换控件缺少指向 ?lang=ja 的链接，实际：%s", nav)
 	}
 	// 四语切换控件必须同时提供四个入口，不能只留三种。
-	for _, code := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, code := range []string{"zh", "en", "ru", "ja", "fr", "pt"} {
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
 			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
 		}
@@ -315,7 +319,7 @@ func TestRenderIndexFrenchShell(t *testing.T) {
 		t.Fatalf("fr 切换控件缺少指向 ?lang=fr 的链接，实际：%s", nav)
 	}
 	// 五语切换控件必须同时提供五个入口，不能只留四种。
-	for _, code := range []string{"zh", "en", "ru", "ja", "fr"} {
+	for _, code := range []string{"zh", "en", "ru", "ja", "fr", "pt"} {
 		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
 			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
 		}
@@ -329,6 +333,45 @@ func TestRenderIndexFrenchShell(t *testing.T) {
 	title := strings.SplitN(strings.SplitN(fr, "<title>", 2)[1], "</title>", 2)[0]
 	if cjkRE.MatchString(title) {
 		t.Fatalf("fr 页面壳 title 仍含 CJK：%q", title)
+	}
+}
+
+// pt 页面壳：第 6 门语言。葡萄牙语用拉丁字母加 acentos，判据与 en/ru/fr 相同——零 CJK。
+func TestRenderIndexPortugueseShell(t *testing.T) {
+	raw := readIndexHTML(t)
+	pt := string(renderIndex(raw, "pt"))
+
+	for _, want := range []string{
+		`<html lang="pt-BR">`,
+		`<title>RF4 Painel de administração</title>`,
+		`window.__LANG__="pt";`,
+	} {
+		if !strings.Contains(pt, want) {
+			t.Fatalf("pt 页面壳缺少 %q", want)
+		}
+	}
+	nav := navBlock(t, pt)
+	if !strings.Contains(buttonBlock(t, nav), "Português") {
+		t.Fatalf("pt 切换按钮应显示「Português」，实际：%s", nav)
+	}
+	assertMenuHasAllLangs(t, nav, "pt")
+	if !strings.Contains(nav, `href="?lang=pt"`) {
+		t.Fatalf("pt 切换控件缺少指向 ?lang=pt 的链接，实际：%s", nav)
+	}
+	for _, code := range []string{"zh", "en", "ru", "ja", "fr", "pt"} {
+		if !strings.Contains(nav, `href="?lang=`+code+`"`) {
+			t.Fatalf("切换控件缺少 %s 入口，实际：%s", code, nav)
+		}
+	}
+	if !strings.Contains(nav, `aria-label="Idioma"`) {
+		t.Fatalf("pt 切换控件的 aria-label 应为葡萄牙语，实际：%s", nav)
+	}
+	if cjkRE.MatchString(buttonBlock(t, nav)) {
+		t.Fatalf("pt 切换按钮仍含 CJK，实际：%s", nav)
+	}
+	title := strings.SplitN(strings.SplitN(pt, "<title>", 2)[1], "</title>", 2)[0]
+	if cjkRE.MatchString(title) {
+		t.Fatalf("pt 页面壳 title 仍含 CJK：%q", title)
 	}
 }
 

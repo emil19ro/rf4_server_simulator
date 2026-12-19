@@ -179,6 +179,19 @@ func TestChatLanguageFollowsRegion(t *testing.T) {
 			t.Errorf("region %q: got %q, want %q", region, got, want)
 		}
 	}
+	for region, want := range map[string]string{"PT": "pt", "BR": "pt", " br ": "pt"} {
+		s := &Server{}
+		s.cfg.Region = region
+		if got := s.chatLanguage(); got != want {
+			t.Errorf("region %q: got %q, want %q", region, got, want)
+		}
+	}
+	override := &Server{}
+	override.cfg.Region = "CN"
+	override.cfg.Language = "pt"
+	if got := override.chatLanguage(); got != "pt" {
+		t.Errorf("language override: got %q, want pt", got)
+	}
 	var absent *Server
 	if absent.chatLanguage() != "zh" {
 		t.Fatal("nil server must use source language")
@@ -325,6 +338,7 @@ func TestLevelGiftChatUsesSharedItemNames(t *testing.T) {
 		"zh": "升级礼物（2级）：毛翅目幼虫×30",
 		"en": "Level 2 gift: Caddisfly larva×30",
 		"ru": "Подарок за 2 уровень: Ручейник×30",
+		"pt": "Presente do nível 2: Caddisfly×30",
 	} {
 		t.Run(language, func(t *testing.T) {
 			srv, _ := newStaticRigTestServer(t)
@@ -342,7 +356,7 @@ func TestLevelGiftChatUsesSharedItemNames(t *testing.T) {
 }
 
 func TestLocalizedInteractionFailureEnvelopes(t *testing.T) {
-	for _, language := range []string{"zh", "en", "ru"} {
+	for _, language := range []string{"zh", "en", "ru", "pt"} {
 		for _, operation := range []string{"keep", "release", "gear", "album"} {
 			t.Run(language+"/"+operation, func(t *testing.T) {
 				env := newDLineTestEnv(t, 1000001)
@@ -361,6 +375,7 @@ func TestLocalizedInteractionFailureEnvelopes(t *testing.T) {
 						"zh": "入护的鱼与本次钓获不一致",
 						"en": "The fish to keep does not match the current catch",
 						"ru": "Рыба для помещения в садок не соответствует текущему улову",
+						"pt": "O peixe a guardar não corresponde à captura atual",
 					}[language]
 				case "release":
 					env.srv.fishingRelease(ctx)
@@ -368,6 +383,7 @@ func TestLocalizedInteractionFailureEnvelopes(t *testing.T) {
 						"zh": "放生的鱼与本次钓获不一致",
 						"en": "The fish to release does not match the current catch",
 						"ru": "Рыба для отпускания не соответствует текущему улову",
+						"pt": "O peixe a soltar não corresponde à captura atual",
 					}[language]
 				case "gear":
 					st.Pending = nil
@@ -378,6 +394,7 @@ func TestLocalizedInteractionFailureEnvelopes(t *testing.T) {
 						"zh": "断件处理失败，请重新取竿后重试",
 						"en": "Could not process broken gear. Re-equip the rod and try again",
 						"ru": "Не удалось обработать поломку. Возьмите удилище заново и повторите попытку",
+						"pt": "Não foi possível processar o equipamento quebrado. Equipe a vara de novo e tente outra vez",
 					}[language]
 				case "album":
 					if err := env.db.Close(); err != nil {
@@ -390,6 +407,7 @@ func TestLocalizedInteractionFailureEnvelopes(t *testing.T) {
 						"zh": "卡册记录读取失败",
 						"en": "Could not read the card album record",
 						"ru": "Не удалось прочитать запись в альбоме карточек",
+						"pt": "Não foi possível ler o registro do álbum de cartas",
 					}[language]
 				}
 				body, present, _, failure := ctx.replyCapture.snapshot()

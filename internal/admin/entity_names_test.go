@@ -57,7 +57,7 @@ func TestAdminEntityResources(t *testing.T) {
 
 func TestAdminEntityPage(t *testing.T) {
 	raw := readIndexHTML(t)
-	for lang, want := range map[string]string{"en": "Grass Carp", "ru": "Амур белый", "fr": "Grass Carp", "ja": "Grass Carp", "zh": ""} {
+	for lang, want := range map[string]string{"en": "Grass Carp", "ru": "Амур белый", "fr": "Grass Carp", "ja": "Grass Carp", "pt": "Carpa-capim", "zh": ""} {
 		page := string(renderIndex(raw, lang))
 		_, tail, _ := strings.Cut(page, "window.__ENTITY_NAMES__=")
 		var names entityNames

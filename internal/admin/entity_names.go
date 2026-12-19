@@ -74,7 +74,69 @@ func namesForLanguage(lang string) entityNames {
 	if lang == "ja" || lang == "fr" {
 		lang = "en"
 	}
+	if lang == "pt" {
+		return portugueseEntityNames()
+	}
 	return translatedNames[lang] // zh keeps the original database and rule text.
+}
+
+func portugueseEntityNames() entityNames {
+	var baits, terms map[string]baitTranslation
+	if err := json.Unmarshal(baitNamesJSON, &baits); err != nil {
+		panic(err)
+	}
+	if err := json.Unmarshal(baitTermsJSON, &terms); err != nil {
+		panic(err)
+	}
+	baitPT := i18n.BaitNames("pt")
+	names := entityNames{Fish: i18n.FishNames("pt"), Items: i18n.ItemNames("pt"), Terms: map[string]string{}}
+	for key, text := range baitPT {
+		names.Terms[strings.ReplaceAll(key, "\u00a0", " ")] = text
+	}
+	for id, bait := range baits {
+		label := names.Items[id]
+		if label == "" {
+			label = baitPT[bait.Zh]
+		}
+		if label == "" {
+			label = bait.En
+		}
+		names.Items[id] = label
+		if strings.HasPrefix(id, "dip_") {
+			continue
+		}
+		key := strings.ReplaceAll(bait.Zh, "\u00a0", " ")
+		if prev, ok := names.Terms[key]; ok && prev != "" && prev != label {
+			names.Terms[key] = ""
+		} else if names.Terms[key] == "" {
+			names.Terms[key] = label
+		}
+	}
+	for key, term := range terms {
+		if names.Terms[key] != "" {
+			continue
+		}
+		if text := baitPT[key]; text != "" {
+			names.Terms[key] = text
+			continue
+		}
+		names.Terms[key] = portugueseSeriesTerm(key, term.En)
+	}
+	return names
+}
+
+func portugueseSeriesTerm(key, english string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(key, "\u00a0", " "))
+	if strings.HasSuffix(trimmed, "系列饵") {
+		return "Iscas da série " + strings.TrimSpace(strings.TrimSuffix(trimmed, "系列饵"))
+	}
+	if strings.HasSuffix(trimmed, "系列") {
+		return "Série " + strings.TrimSpace(strings.TrimSuffix(trimmed, "系列"))
+	}
+	if english != "" {
+		return english
+	}
+	return trimmed
 }
 
 func requestNames(r *http.Request) entityNames {

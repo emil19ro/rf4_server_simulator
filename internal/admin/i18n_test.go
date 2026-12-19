@@ -52,9 +52,9 @@ func TestAdminDefaultLanguageIsChinese(t *testing.T) {
 	if body := getAdminPath(t, srv, "/").Body.String(); !strings.Contains(body, `window.RF4_DEFAULT_LANG="zh"`) {
 		t.Fatal("未调用 SetLanguage 时默认中文")
 	}
-	srv.SetLanguage("fr")
-	if body := getAdminPath(t, srv, "/").Body.String(); !strings.Contains(body, `window.RF4_DEFAULT_LANG="zh"`) {
-		t.Fatal("非 en 语言按中文")
+	srv.SetLanguage("pt")
+	if body := getAdminPath(t, srv, "/").Body.String(); !strings.Contains(body, `window.RF4_DEFAULT_LANG="en"`) {
+		t.Fatal("中文以外的语言（ru/pt）界面按英文")
 	}
 }
 

@@ -359,7 +359,7 @@ func updateTrayIcon(a *app) {
 // tr 按 game.language 二选一托盘文案（见 specs/changes/ui-english-i18n）；
 // 未加载配置时按中文。
 func (a *app) tr(zh, en string) string {
-	if a != nil && a.cfg != nil && a.cfg.Game.Language == config.LanguageEN {
+	if a != nil && a.cfg != nil && config.UILanguage(a.cfg.Game.Language) == config.LanguageEN {
 		return en
 	}
 	return zh

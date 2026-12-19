@@ -33,7 +33,7 @@ func TestChatItemCoverageByConsumer(t *testing.T) {
 	}
 	// Catalog-driven waterbody trophies and collection statuettes are checked
 	// against the read-only database by i18n.TestEntityResourcesMatchStaticCatalog.
-	for _, language := range []string{"zh", "en", "ru"} {
+	for _, language := range []string{"zh", "en", "ru", "pt"} {
 		data, err := os.ReadFile("../i18n/locales/items." + language + ".json")
 		if err != nil {
 			t.Fatal(err)
@@ -57,6 +57,7 @@ func TestLocalizedRewardPunctuation(t *testing.T) {
 		"zh": "获得奖赏：「Cup A」「Cup B」",
 		"en": "Rewards received: “Cup A”“Cup B”",
 		"ru": "Получены награды: «Cup A»«Cup B»",
+		"pt": "Recompensas recebidas: “Cup A”“Cup B”",
 	} {
 		if got := qualificationCupsBroadcastText([]string{"Cup A", "Cup B"}, language); got != want {
 			t.Errorf("%s: got %q, want %q", language, got, want)
@@ -65,7 +66,7 @@ func TestLocalizedRewardPunctuation(t *testing.T) {
 }
 
 func TestLocalizedChatResourcesExcludeChinesePunctuation(t *testing.T) {
-	for _, language := range []string{"en", "ru"} {
+	for _, language := range []string{"en", "ru", "pt"} {
 		for id, text := range chatCatalog[language] {
 			if strings.ContainsAny(text, "【】「」、") {
 				t.Errorf("Chinese punctuation in %s/%s: %q", language, id, text)
@@ -75,7 +76,7 @@ func TestLocalizedChatResourcesExcludeChinesePunctuation(t *testing.T) {
 }
 
 func TestLevelGiftListUsesLocalizedSeparator(t *testing.T) {
-	for _, language := range []string{"en", "ru"} {
+	for _, language := range []string{"en", "ru", "pt"} {
 		srv, _ := newStaticRigTestServer(t)
 		setChatTestLanguage(t, srv, language)
 		sess, peer := newTunnelProbe(t, srv)

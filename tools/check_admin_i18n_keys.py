@@ -12,7 +12,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "internal", "admin", "web", "app")
 LOCALES = os.path.join(APP, "locales")
-LANGS = ["zh", "en", "ru", "ja", "fr"]
+LANGS = ["zh", "en", "ru", "ja", "fr", "pt"]
 
 # t('key') / t("key")
 KEY_RE = re.compile(r"""\bt\(\s*['"]([^'"]+)['"]""")

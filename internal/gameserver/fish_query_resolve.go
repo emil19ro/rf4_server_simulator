@@ -7,6 +7,8 @@ import (
 	"unicode"
 
 	"github.com/mozillazg/go-pinyin"
+
+	"rf4server/internal/i18n"
 )
 
 func fishQueryName(text string) string {
@@ -50,6 +52,9 @@ func (s *Server) resolveFishQuerySpecies(ctx context.Context, text string) (stri
 	}
 	if err := rows.Err(); err != nil {
 		return "", fmt.Errorf("鱼种或地图资料暂不可用")
+	}
+	if key, ok := i18n.FishKeyByName(text); ok {
+		return key, nil
 	}
 	if first != "" {
 		return first, nil

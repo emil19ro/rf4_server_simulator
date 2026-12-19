@@ -18,17 +18,26 @@ var chatEnglishJSON []byte
 //go:embed locales/chat.ru.json
 var chatRussianJSON []byte
 
-var chatCatalog = i18n.MustLoad(map[string][]byte{"zh": chatChineseJSON, "en": chatEnglishJSON, "ru": chatRussianJSON})
+//go:embed locales/chat.pt.json
+var chatPortugueseJSON []byte
+
+var chatCatalog = i18n.MustLoad(map[string][]byte{"zh": chatChineseJSON, "en": chatEnglishJSON, "ru": chatRussianJSON, "pt": chatPortugueseJSON})
 
 func chatText(language string, id i18n.MessageID) string { return chatCatalog.Text(language, id) }
 
 func (s *Server) chatLanguage() string {
 	if s != nil {
+		switch strings.ToLower(strings.TrimSpace(s.cfg.Language)) {
+		case "zh", "en", "ru", "pt":
+			return strings.ToLower(strings.TrimSpace(s.cfg.Language))
+		}
 		switch strings.ToUpper(strings.TrimSpace(s.cfg.Region)) {
 		case "RU":
 			return "ru"
 		case "EN", "US":
 			return "en"
+		case "PT", "BR":
+			return "pt"
 		}
 		// 本仓：gateway.region 未指定俄/英时，按 game.language（en）出英文。
 		if s.cfg.Language == config.LanguageEN {

@@ -24,14 +24,10 @@ func I18nEngineJS() []byte {
 	return b
 }
 
-// SetLanguage 设置后台默认界面语言（game.language）；en 以外按中文。
+// SetLanguage 设置后台默认界面语言（game.language）；中文以外按英文（见 config.UILanguage）。
 // 页面上的 EN/中文 按钮可覆盖，并记在浏览器里（与控制面板共用）。
 func (s *Server) SetLanguage(lang string) {
-	if lang == config.LanguageEN {
-		s.lang = config.LanguageEN
-		return
-	}
-	s.lang = config.LanguageZH
+	s.lang = config.UILanguage(lang)
 }
 
 // i18nVersion 按引擎与字典内容生成的短哈希，拼进脚本地址：升级后字典变了，
@@ -112,8 +108,5 @@ func PageLang(r *http.Request, def string) (string, bool) {
 	if c, err := r.Cookie("lang"); err == nil && isLang(c.Value) {
 		return c.Value, false
 	}
-	if def == config.LanguageEN {
-		return config.LanguageEN, false
-	}
-	return config.LanguageZH, false
+	return config.UILanguage(def), false
 }

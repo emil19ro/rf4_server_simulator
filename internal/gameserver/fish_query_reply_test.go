@@ -161,6 +161,23 @@ func TestFishQueryHelpWaitNotice(t *testing.T) {
 	}
 }
 
+func TestFishQueryPortugueseReplyHasNoChinese(t *testing.T) {
+	result := &FishQueryResponse{Plans: []FishQueryPlan{
+		{MapName: "Rio Tunguska", Bait: "worm_01", BaitName: "蚯蚓", RigType: 1, RigName: "浮钓", TheoreticalPerHour: 12.5, EquivalentBaits: 2},
+	}}
+	result.Plans[0].BaitName = "Minhoca"
+	got := formatFishQueryReplyLang("pt", "Pardelha Comum", result)
+	if strings.ContainsAny(got, "当前地图理论条小时路亚手杆底钓【】") {
+		t.Fatalf("portuguese reply still has Chinese chrome: %s", got)
+	}
+	if !strings.Contains(got, "Pardelha Comum") || !strings.Contains(got, "Minhoca") || !strings.Contains(got, "peixes/hora") {
+		t.Fatalf("portuguese reply missing expected text: %s", got)
+	}
+	if fishQueryCopyFor("pt").isHelp("ajuda") == false || fishQueryCopyFor("zh").isHelp("帮助") == false {
+		t.Fatal("help aliases missing")
+	}
+}
+
 func TestFishQueryReplyExplanationsMovedToHelp(t *testing.T) {
 	result := &FishQueryResponse{WaterFiltered: true, Plans: []FishQueryPlan{{MapName: "铜湖", BaitName: "饵", RigType: 5, CoordinateKind: "inland_region", Region: &FishQueryRegion{MinX: 40, MinZ: 48, MaxX: 48, MaxZ: 56}}}}
 	got := formatFishQueryReply("绯写锦鲤", result)

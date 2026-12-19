@@ -53,7 +53,8 @@ type Gateway struct {
 	AdvertiseHost         string  `yaml:"advertise_host"`          // 写入 <logon><host> 的地址
 	PinAdvertiseHost      bool    `yaml:"pin_advertise_host"`      // 固定使用配置地址（包括回环），供端口映射部署使用
 	AdvertisePort         int     `yaml:"advertise_port"`          // 写入 <logon><port>
-	Region                string  `yaml:"region"`                  // CN → 客户端中文界面
+	Region                string  `yaml:"region"`                  // 客户端区域值，同时作为未设置 language 时的聊天语言依据
+	Language              string  `yaml:"language"`                // 可选：zh/en/ru/pt。空则按 region 推断聊天语言，不改客户端 -region
 	ServerName            string  `yaml:"server_name"`             // 写入 <logon><server>
 	LoginDomain           string  `yaml:"login_domain"`            // api.rf4game.ru（供日志/工具用）
 	MaxConns              int     `yaml:"max_conns"`               // realtime 最大并发连接
@@ -98,7 +99,8 @@ type Game struct {
 
 	KeepaliveIntervalSec float64 `yaml:"keepalive_interval_sec"` // 2/2 世界时钟推送间隔（秒）
 
-	// Language 服务端拼装的聊天播报与鱼名语言：zh | en；留空按 gateway.region 推断。
+	// Language 服务端语言：zh | en | ru | pt。gateway.language 优先；都留空按
+	// gateway.region 推断。ru/pt 只决定聊天播报与鱼名，界面文案见 UILanguage。
 	Language string `yaml:"language"`
 }
 
@@ -106,7 +108,19 @@ type Game struct {
 const (
 	LanguageZH = "zh"
 	LanguageEN = "en"
+	LanguageRU = "ru"
+	LanguagePT = "pt"
 )
+
+// UILanguage 界面文案（托盘、控制面板、管理后台默认语言）只有中英两套：
+// 中文或未配置按中文，其余语言一律按英文。
+func UILanguage(lang string) string {
+	switch strings.ToLower(strings.TrimSpace(lang)) {
+	case "", LanguageZH:
+		return LanguageZH
+	}
+	return LanguageEN
+}
 
 // Weather 控制进程启动时生成的逐日天气 kind 序列。
 // 序列在本进程内固定，每次启动重新随机；关闭时沿用地图模板的固定顺序。
@@ -316,6 +330,7 @@ func (c *Config) applyEnvOverrides() {
 	envStr("RF4_GATEWAY_ADVERTISE_HOST", &c.Gateway.AdvertiseHost)
 	envBool("RF4_GATEWAY_PIN_ADVERTISE_HOST", &c.Gateway.PinAdvertiseHost)
 	envStr("RF4_GATEWAY_REGION", &c.Gateway.Region)
+	envStr("RF4_GATEWAY_LANGUAGE", &c.Gateway.Language)
 	envStr("RF4_GATEWAY_CERT", &c.Gateway.CertFile)
 	envStr("RF4_GATEWAY_KEY", &c.Gateway.KeyFile)
 	envStr("RF4_GATEWAY_USERID_MAP_FILE", &c.Gateway.UseridMapFile)
@@ -342,15 +357,23 @@ func (c *Config) applyEnvOverrides() {
 	envInt("RF4_WEATHER_CYCLE_DAYS", &c.Game.Weather.CycleDays)
 }
 
-// resolveLanguage 规范化 game.language；留空时按 gateway.region 推断：
-// CN 或未配置 → zh（保持旧行为），其他区域 → en。
+// resolveLanguage 合并 gateway.language（上游）与 game.language（本仓）为
+// Game.Language：前者优先；都留空时按 gateway.region 推断：
+// CN 或未配置 → zh（保持旧行为），RU → ru，PT/BR → pt，其他区域 → en。
 func (c *Config) resolveLanguage() {
-	lang := strings.ToLower(strings.TrimSpace(c.Game.Language))
+	lang := strings.ToLower(strings.TrimSpace(c.Gateway.Language))
 	if lang == "" {
-		region := strings.ToUpper(strings.TrimSpace(c.Gateway.Region))
-		if region == "" || region == "CN" {
+		lang = strings.ToLower(strings.TrimSpace(c.Game.Language))
+	}
+	if lang == "" {
+		switch strings.ToUpper(strings.TrimSpace(c.Gateway.Region)) {
+		case "", "CN":
 			lang = LanguageZH
-		} else {
+		case "RU":
+			lang = LanguageRU
+		case "PT", "BR":
+			lang = LanguagePT
+		default:
 			lang = LanguageEN
 		}
 	}
@@ -374,8 +397,10 @@ func (c *Config) validate() error {
 		return fmt.Errorf("sqlite.path 未配置")
 	}
 	// 空值只出现在未经 Load 直接构造的 Config（Load 已按区域推断），按中文处理。
-	if c.Game.Language != "" && c.Game.Language != LanguageZH && c.Game.Language != LanguageEN {
-		return fmt.Errorf("game.language 只能是 zh 或 en，当前为 %q", c.Game.Language)
+	switch c.Game.Language {
+	case "", LanguageZH, LanguageEN, LanguageRU, LanguagePT:
+	default:
+		return fmt.Errorf("gateway.language / game.language 只能是 zh、en、ru 或 pt，当前为 %q", c.Game.Language)
 	}
 	if err := CheckLocalOrLANHost("gateway.advertise_host", c.Gateway.AdvertiseHost); err != nil {
 		return err

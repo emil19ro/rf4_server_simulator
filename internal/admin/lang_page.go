@@ -40,6 +40,8 @@ var langSpecs = []langSpec{
 	// 法文页：拉丁字母加变音符号（é è ç à），判据与 en/ru 一样是「零 CJK」——
 	// 变音符号不在 CJK 区间里，用 cjkRE 判 fr 不会误伤。
 	{code: "fr", htmlLang: "fr", title: "RF4 Console d'administration", native: "FR", menu: "Français", flag: flagFR, aria: "Langue", accept: []string{"fr"}},
+	// Português do Brasil: latino com acentos (á ã ç õ), fora da faixa CJK.
+	{code: "pt", htmlLang: "pt-BR", title: "RF4 Painel de administração", native: "PT", menu: "Português", flag: flagBR, aria: "Idioma", accept: []string{"pt"}},
 }
 
 // menu 是下拉菜单里的语言名，口径是**语言自称**（English / Русский / 日本語 / Français），
@@ -55,6 +57,7 @@ const (
 	flagRU = "<rect width='24' height='6' fill='#fff'/><rect y='6' width='24' height='6' fill='#0039a6'/><rect y='12' width='24' height='6' fill='#d52b1e'/>"
 	flagJP = "<rect width='24' height='18' fill='#fff'/><circle cx='12' cy='9' r='5.4' fill='#bc002d'/>"
 	flagFR = "<rect width='8' height='18' fill='#0055a4'/><rect x='8' width='8' height='18' fill='#fff'/><rect x='16' width='8' height='18' fill='#ef4135'/>"
+	flagBR = "<rect width='24' height='18' fill='#009c3b'/><polygon fill='#ffdf00' points='12,1.6 22.2,9 12,16.4 1.8,9'/><circle cx='12' cy='9' r='3.5' fill='#002776'/>"
 )
 
 // langByCode 按 code 取语言；未注册返回 nil。
