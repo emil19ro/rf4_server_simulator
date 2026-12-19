@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"math"
 	"sort"
@@ -794,19 +793,27 @@ func (s *Session) appendFightHookLureTrees(ctx context.Context, items []*proto.V
 			seen[item.Fields[idx].GuidHex()] = true
 		}
 	}
-	rows := make([]*store.Item, 0, len(keys))
-	numIDs := make([]int64, 0, len(keys))
+	candidateGUIDs := make([]string, 0, len(keys))
+	seenCandidates := make(map[string]struct{}, len(keys))
 	for _, key := range keys {
 		comp := comps[key]
 		if comp.GUID == "" || seen[comp.GUID] {
 			continue
 		}
-		// ErrNoRows = 组件引用的物品行不存在（断件重算窗口的悬空引用），
-		// 跳过该组件；其余数据库错误向上返回、整帧放弃。
-		row, rerr := s.Srv.DB.GetItemByGUID(ctx, comp.GUID)
-		if rerr != nil && rerr != sql.ErrNoRows {
-			return nil, rerr
+		if _, ok := seenCandidates[comp.GUID]; ok {
+			continue
 		}
+		seenCandidates[comp.GUID] = struct{}{}
+		candidateGUIDs = append(candidateGUIDs, comp.GUID)
+	}
+	byGUID, rerr := s.Srv.DB.ItemsByGUIDs(ctx, s.Userid, candidateGUIDs)
+	if rerr != nil {
+		return nil, rerr
+	}
+	rows := make([]*store.Item, 0, len(candidateGUIDs))
+	numIDs := make([]int64, 0, len(keys))
+	for _, guid := range candidateGUIDs {
+		row := byGUID[guid]
 		if row == nil || row.UID != s.Userid {
 			continue
 		}
@@ -858,13 +865,30 @@ func (s *Session) appendFightItemTrees(ctx context.Context, items []*proto.Value
 			seen[item.Fields[idx].GuidHex()] = true
 		}
 	}
+	candidates := make([]string, 0, len(extraGUIDs))
 	for _, g := range extraGUIDs {
 		if g == "" || seen[g] {
 			continue
 		}
 		seen[g] = true
-		row, gerr := s.Srv.DB.GetItemByGUID(ctx, g)
-		if gerr != nil || row == nil || row.UID != s.Userid {
+		candidates = append(candidates, g)
+	}
+	byGUID, batchErr := s.Srv.DB.ItemsByGUIDs(ctx, s.Userid, candidates)
+	if batchErr != nil {
+		// This helper historically skipped an individual read failure and kept
+		// appending the other trees. Preserve that tolerant behavior if the
+		// batched query itself fails.
+		byGUID = make(map[string]*store.Item, len(candidates))
+		for _, g := range candidates {
+			row, gerr := s.Srv.DB.GetItemByGUID(ctx, g)
+			if gerr == nil && row != nil && row.UID == s.Userid {
+				byGUID[g] = row
+			}
+		}
+	}
+	for _, g := range candidates {
+		row := byGUID[g]
+		if row == nil || row.UID != s.Userid {
 			continue
 		}
 		tree, terr := s.Srv.ItemToTree(ctx, row)
@@ -894,13 +918,30 @@ func (s *Session) Push4_22ItemGUIDs(guids []string) {
 	defer cancel()
 	var trees []*proto.Value
 	seen := map[string]bool{}
+	candidates := make([]string, 0, len(guids))
 	for _, g := range guids {
 		if g == "" || seen[g] {
 			continue
 		}
 		seen[g] = true
-		row, err := s.Srv.DB.GetItemByGUID(pctx, g)
-		if err != nil || row == nil || row.UID != s.Userid {
+		candidates = append(candidates, g)
+	}
+	byGUID, batchErr := s.Srv.DB.ItemsByGUIDs(pctx, s.Userid, candidates)
+	if batchErr != nil {
+		// Push4_22ItemGUIDs is deliberately tolerant. A broken optional item
+		// should not suppress the other updates, so retain the old per-item
+		// fallback when the batch query fails.
+		byGUID = make(map[string]*store.Item, len(candidates))
+		for _, g := range candidates {
+			row, err := s.Srv.DB.GetItemByGUID(pctx, g)
+			if err == nil && row != nil && row.UID == s.Userid {
+				byGUID[g] = row
+			}
+		}
+	}
+	for _, g := range candidates {
+		row := byGUID[g]
+		if row == nil || row.UID != s.Userid {
 			continue
 		}
 		tree, err := s.Srv.ItemToTree(pctx, row)

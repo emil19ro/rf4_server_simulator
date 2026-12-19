@@ -229,17 +229,7 @@ func (d *DB) ListItemsByContainersOrdered(ctx context.Context, uid int64, contai
 	defer rows.Close()
 	// 与旧的 GUID 列表 + 逐件读取路径保持一致。单件损坏只跳过该实例，
 	// 不能让同一容器中的其他可读物品全部失去候选资格。
-	var out []*Item
-	for rows.Next() {
-		it := &Item{}
-		var guid sql.NullString
-		if err := it.scan(rows, &guid); err != nil || !guid.Valid {
-			continue
-		}
-		it.GUID = guid.String
-		out = append(out, it)
-	}
-	return out, rows.Err()
+	return scanItemsTolerant(rows)
 }
 
 // UpdateItemQty 只更新 qty 列。没有字段快照的实例适用此函数，

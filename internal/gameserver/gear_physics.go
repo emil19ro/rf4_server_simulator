@@ -879,7 +879,26 @@ func (s *Server) itemByGUIDOrOwnedCategory(ctx context.Context, uid int64, guid 
 	if err != nil {
 		return nil
 	}
+	return s.ownedRowByCategory(ctx, rows, category)
+}
+
+// ownedRowByCategory 先批量读取静态品类，再为缺失编号或活动目录实例保留
+// itemDefForRow 的逐行回退。这样库存中同类物品较多时不会重复查询 item_def，
+// 同时不改变来源目录和损坏实例的兼容语义。
+func (s *Server) ownedRowByCategory(ctx context.Context, rows []*store.Item, category int64) *store.Item {
+	categories, _ := s.DB.ItemDefCategories(ctx, itemNumericIDs(rows))
 	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		if categories != nil {
+			if actual, ok := categories[row.NumericID]; ok {
+				if actual == category {
+					return row
+				}
+				continue
+			}
+		}
 		def, err := s.itemDefForRow(ctx, row)
 		if err == nil && def != nil && def.Category == category {
 			return row
@@ -928,11 +947,8 @@ func (s *Server) firstOwnedItemSystemID(ctx context.Context, uid, category int64
 	if err != nil {
 		return ""
 	}
-	for _, row := range rows {
-		def, err := s.itemDefForRow(ctx, row)
-		if err == nil && def != nil && def.Category == category {
-			return s.itemSystemID(ctx, row)
-		}
+	if row := s.ownedRowByCategory(ctx, rows, category); row != nil {
+		return s.itemSystemID(ctx, row)
 	}
 	return ""
 }
@@ -942,13 +958,26 @@ func (s *Server) firstOwnedItemSystemIDDurability(ctx context.Context, uid, cate
 	if err != nil {
 		return "", 1
 	}
-	for _, row := range rows {
-		def, err := s.itemDefForRow(ctx, row)
-		if err == nil && def != nil && def.Category == category {
-			return s.itemSystemID(ctx, row), row.Durability
-		}
+	if row := s.ownedRowByCategory(ctx, rows, category); row != nil {
+		return s.itemSystemID(ctx, row), row.Durability
 	}
 	return "", 1
+}
+
+func itemNumericIDs(rows []*store.Item) []int64 {
+	seen := make(map[int64]struct{}, len(rows))
+	ids := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		if row == nil || row.NumericID == 0 {
+			continue
+		}
+		if _, ok := seen[row.NumericID]; ok {
+			continue
+		}
+		seen[row.NumericID] = struct{}{}
+		ids = append(ids, row.NumericID)
+	}
+	return ids
 }
 
 func (s *Server) itemDefForRow(ctx context.Context, row *store.Item) (*store.ItemDef, error) {

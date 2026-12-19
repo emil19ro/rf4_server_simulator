@@ -475,7 +475,6 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 		// 先补齐嵌套子配置，再按定义+条件统一投影物理字段。这里不是“零值兜底”：
 		// 强度、曳力、成色、容器枚举都由权威数据推导，保证发给客户端的树一致。
 		s.materializeInto(ctx, class, def, obj, it.GUID, it.Workmanship, it.Durability)
-		s.canonicalizeItemPhysicalFields(ctx, it, obj.Fields)
 		// 旧 PVA 棒和从旧堆拆出的挂载实例可能仍为零克。只补下发值，不改写原堆。
 		if def.Category == catPVAStick {
 			fillFeedUnitWeight(class, obj.Fields, def)
@@ -484,9 +483,21 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 			return nil, err
 		}
 	}
+	// canonicalizeItemPhysicalFields 以前会再次按实例读取同一份定义。
+	// 这里已经完成过一次定义查询，直接复用结果，避免每棵物品树多一次静态库往返。
+	// 定义读取失败时保持旧行为，不进行物理字段投影。
+	if def != nil {
+		s.canonicalizeItemPhysicalFieldsWithDef(ctx, it, obj.Fields, def)
+	}
 	// 鱼竿动态接管（竿上组件/钓组/挂线挂轮必须现算，快照过期会让插槽列表失真）
 	if class == "cnolibojkao" {
-		if err := s.rebuildRod(ctx, it, obj); err != nil {
+		var err error
+		if derr != nil {
+			err = s.rebuildRod(ctx, it, obj)
+		} else {
+			err = s.rebuildRodWithDef(ctx, it, obj, def)
+		}
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -647,6 +658,18 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 		return false
 	}
 	ctx = s.itemContext(ctx, it.UID)
+	def, _ := s.DB.GetItemDefForItem(ctx, it)
+	return s.canonicalizeItemPhysicalFieldsWithDef(ctx, it, fields, def)
+}
+
+// canonicalizeItemPhysicalFieldsWithDef 与 canonicalizeItemPhysicalFields 相同，
+// 但复用调用方已经读取的物品定义。物品树构造会先用定义补齐嵌套对象，再做物理
+// 字段投影，重复读取同一静态行只会增加 SQLite 往返，不会改变结果。
+func (s *Server) canonicalizeItemPhysicalFieldsWithDef(ctx context.Context, it *store.Item, fields []proto.Field, def *store.ItemDef) bool {
+	if s.DB == nil || it == nil || len(fields) == 0 {
+		return false
+	}
+	ctx = s.itemContext(ctx, it.UID)
 	changed := false
 	class := it.WireClass
 	for _, pair := range []struct {
@@ -674,8 +697,7 @@ func (s *Server) canonicalizeItemPhysicalFields(ctx context.Context, it *store.I
 		}
 	}
 
-	def, err := s.DB.GetItemDefForItem(ctx, it)
-	if err != nil || def == nil {
+	if def == nil {
 		return changed
 	}
 	// 渔轮顶部 f0 是客户端的受力/力度上限，不是传动比。优先使用当前
@@ -762,6 +784,12 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 		}
 	}
 	changed := false
+	type nestedObject struct {
+		obj *proto.Value
+		id  int64
+	}
+	nested := make([]nestedObject, 0, len(objs))
+	ids := make([]int64, 0, len(objs))
 	for _, obj := range objs {
 		if obj == nil || obj.Kind != proto.KindObj {
 			continue
@@ -773,10 +801,22 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 		if ni < 0 || ni >= len(obj.Fields) || obj.Fields[ni].Num == nil {
 			continue
 		}
-		def, err := s.DB.GetItemDef(ctx, int64(u64Of(obj.Fields[ni].Num)))
-		if err != nil || def == nil {
+		id := int64(u64Of(obj.Fields[ni].Num))
+		nested = append(nested, nestedObject{obj: obj, id: id})
+		ids = append(ids, id)
+	}
+	defs, batchErr := s.DB.ItemDefsByNumericIDs(ctx, ids)
+	for _, entry := range nested {
+		def := defs[entry.id]
+		if batchErr != nil {
+			// 保持原有的逐项容错语义。批量读取失败时只回退受影响的
+			// 定义查询，不让一个坏的静态行丢掉整棵物品树。
+			def, _ = s.DB.GetItemDef(ctx, entry.id)
+		}
+		if def == nil {
 			continue
 		}
+		obj := entry.obj
 		// 手把节与轴承的显式 0 表示已经磨尽，只有字段缺失才按满耐久初始化；
 		// 轮子其他子件同理（轮体 0 也是真的磨完）。竿坯/导环仍按旧口径用母件耐久补齐。
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
@@ -893,12 +933,28 @@ func setWireFloat(fields []proto.Field, class string, idx int, v float64) bool {
 // rebuildRod 鱼竿 idx {0,1,2,3,4,5,16,18} 动态重建。
 func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Value) error {
 	def, err := s.DB.GetItemDefForItem(ctx, it)
-	if err != nil {
+	if err != nil || def == nil {
+		return nil // 无定义：保留快照
+	}
+	return s.rebuildRodWithDef(ctx, it, obj, def)
+}
+
+// rebuildRodWithDef 使用已读取的鱼竿定义重建动态槽位，避免 ItemToTree 在同一
+// 次物品树构造中重复查询 item_def。保留 rebuildRod 包装器供其他写入路径使用。
+func (s *Server) rebuildRodWithDef(ctx context.Context, it *store.Item, obj *proto.Value, def *store.ItemDef) error {
+	if def == nil {
 		return nil // 无定义：保留快照
 	}
 	// 出厂部件 f0/f1/f2（attrs: ajkflmejnih/ofpkgghjmmf/ddbadcmdkcl，值是内嵌
 	// 部件定义对象，systemID 在 nhjofmmmngl —— 不能当字符串取）
 	slots := []string{"ajkflmejnih", "ofpkgghjmmf", "ddbadcmdkcl"}
+	factoryIDs := make([]string, 0, len(slots))
+	for _, attr := range slots {
+		if sysID, ok := rodPartSystemID(def, attr); ok && sysID != "" {
+			factoryIDs = append(factoryIDs, sysID)
+		}
+	}
+	factoryDefs, _ := s.DB.ItemDefsByItemIDs(ctx, factoryIDs)
 	for i, attr := range slots {
 		if i >= 3 {
 			break
@@ -914,7 +970,7 @@ func (s *Server) rebuildRod(ctx context.Context, it *store.Item, obj *proto.Valu
 		// 部件以独立子对象重建，GUID 由竿 GUID 和槽名稳定派生。
 		// 状态位必须取竿配置中的基值，不能使用部件独立定义中的装配位，
 		// 否则客户端会拒绝渔轮收线输入。
-		child, cerr := s.buildFactoryChild(ctx, it, sysID, i)
+		child, cerr := s.buildFactoryChildWithDef(ctx, it, sysID, i, factoryDefs[sysID])
 		if cerr != nil || child == nil {
 			continue
 		}
@@ -1028,8 +1084,21 @@ func (s *Server) appendFactoryPartsToRig(ctx context.Context, obj *proto.Value) 
 // 必须在 applyDefAttrs 之后写入，否则会被定义属性覆盖。
 func (s *Server) buildFactoryChild(ctx context.Context, rod *store.Item, sysID string, partIdx int) (*proto.Value, error) {
 	def, err := s.DB.GetItemDefByItemID(ctx, sysID)
-	if err != nil || def == nil {
+	if err != nil {
 		return nil, err
+	}
+	return s.buildFactoryChildWithDef(ctx, rod, sysID, partIdx, def)
+}
+
+// buildFactoryChildWithDef 使用调用方已经批量读取的部件定义，避免每个竿槽
+// 单独查询 item_def。传入 nil 时保留单槽路径的容错行为。
+func (s *Server) buildFactoryChildWithDef(ctx context.Context, rod *store.Item, sysID string, partIdx int, def *store.ItemDef) (*proto.Value, error) {
+	if def == nil {
+		var err error
+		def, err = s.DB.GetItemDefByItemID(ctx, sysID)
+		if err != nil || def == nil {
+			return nil, err
+		}
 	}
 	cls, ok := categoryWireClass[def.Category]
 	if !ok {
