@@ -6,6 +6,7 @@ package gameserver
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"rf4server/internal/logging"
@@ -13,53 +14,155 @@ import (
 	"rf4server/internal/store"
 )
 
-func TestRodSetSpeedPersists17_15(t *testing.T) {
-	t.Parallel()
-	srv, db := newRigTestServer(t)
-	ctx := context.Background()
-	rod, err := srv.CreateItem(ctx, testUID, "feeder_10125_FD360", "backpack", 1)
-	if err != nil {
-		t.Fatalf("创建竿失败: %v", err)
-	}
-	sess := newProbeSess(srv)
-
-	tree := proto.Args524(proto.Guid(rod.GUID), proto.U32(41))
+func setReelSpeed(t *testing.T, sess *Session, guid string, speed uint32) {
+	t.Helper()
+	tree := proto.Args524(proto.Guid(guid), proto.U32(speed))
 	body, handled := hRodSetSpeed(&Ctx{Sess: sess, Main: 17, Sub: 15, Tree: tree,
 		DecodeOK: true, Log: logging.Discard()})
 	if !handled || len(body) != 0 {
-		t.Fatalf("17/15 处理失败: handled=%v body=%d", handled, len(body))
+		t.Errorf("17/15 处理失败: handled=%v body=%d", handled, len(body))
 	}
+}
 
-	got, err := db.GetRodSetting(ctx, rod.GUID, reelSpeedSettingKey)
-	if err != nil || got != "41" {
-		t.Fatalf("收线速度未按竿持久化: got=%q err=%v", got, err)
+func checkReelSpeed(t *testing.T, srv *Server, guid string, want int64) {
+	t.Helper()
+	saved, ok := srv.rodReelSpeedSetting(t.Context(), guid)
+	if !ok {
+		t.Fatal("重读收线速度失败")
 	}
-	if speed, ok := srv.rodReelSpeedSetting(ctx, rod.GUID); !ok || speed != 41 {
-		t.Fatalf("收线速度读取失败: got=%d ok=%v", speed, ok)
-	}
-
-	row, err := db.GetItemByGUID(ctx, rod.GUID)
-	if err != nil || row == nil {
-		t.Fatalf("重读竿实例失败: %v", err)
-	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil {
-		t.Fatal(err)
-	}
-	idx := fieldIdxByCS(row.WireClass, csRigObject)
-	if idx < 0 || idx >= len(fields) || fields[idx].Val == nil || fields[idx].Val.FieldCount() <= 7 {
-		t.Fatal("竿实例 f5 缺失")
-	}
-	if got := u32Of(fields[idx].Val.Field(7).Num); got != 41 {
-		t.Fatalf("f5.f7 收线速度=%d，期望 41", got)
-	}
-
-	st := srv.stateFor(testUID)
+	field := storedRigField(t, srv.DB, guid, 7)
+	st := srv.fishingStateForRod(testUID, guid)
 	st.mu.Lock()
-	speed := st.ReelSetting
+	live := st.ReelSetting
 	st.mu.Unlock()
-	if speed != 41 {
-		t.Fatalf("会话收线速度=%d，期望 41", speed)
+	t.Logf("rod_setting=%d f5.f7=%d memory=%d", saved, field, live)
+	if saved != want || int64(field) != want || live != want {
+		t.Fatalf("三处收线速度应均为 %d", want)
+	}
+}
+
+func TestRodSetSpeedPersists17_15(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, block string }{
+		{"normal", ""},
+		{"setting", "CREATE TEMP TRIGGER reject_speed BEFORE INSERT ON rod_setting BEGIN SELECT RAISE(ABORT,'reject setting'); END"},
+		{"fields", "CREATE TEMP TRIGGER reject_speed BEFORE UPDATE OF fields_json ON item BEGIN SELECT RAISE(ABORT,'reject fields'); END"},
+		{"ignored_setting", "CREATE TEMP TRIGGER reject_speed BEFORE UPDATE ON rod_setting BEGIN SELECT RAISE(IGNORE); END"},
+		{"ignored_fields", "CREATE TEMP TRIGGER reject_speed BEFORE UPDATE OF fields_json ON item BEGIN SELECT RAISE(IGNORE); END"},
+		{"commit", `PRAGMA foreign_keys=ON;
+			CREATE TEMP TABLE absent(id INTEGER PRIMARY KEY);
+			CREATE TEMP TABLE deferred_check(id INTEGER REFERENCES absent(id) DEFERRABLE INITIALLY DEFERRED);
+			CREATE TEMP TRIGGER reject_speed AFTER UPDATE OF fields_json ON item BEGIN INSERT INTO deferred_check VALUES(1); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, db := newRigTestServer(t)
+			sess := newProbeSess(srv)
+			rod, err := srv.CreateItem(t.Context(), testUID, "feeder_10125_FD360", "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			setReelSpeed(t, sess, rod.GUID, 17)
+			checkReelSpeed(t, srv, rod.GUID, 17)
+			before := mustItem(t, db, rod.GUID)
+			if tc.block != "" {
+				splitExec(t, db, tc.block)
+				setReelSpeed(t, sess, rod.GUID, 41)
+				checkReelSpeed(t, srv, rod.GUID, 17)
+				if mustItem(t, db, rod.GUID).FieldsJSON != before.FieldsJSON {
+					t.Fatal("写入失败后竿字段或版本戳发生变化")
+				}
+				splitExec(t, db, "DROP TRIGGER reject_speed")
+			}
+			setReelSpeed(t, sess, rod.GUID, 41)
+			checkReelSpeed(t, srv, rod.GUID, 41)
+			if baitStackVersion(t, mustItem(t, db, rod.GUID)) <= baitStackVersion(t, before) {
+				t.Fatal("成功写入后版本戳未推进")
+			}
+			// 同一玩家库、全新内存状态，走 14/1 的速度恢复路径。
+			fresh, _ := preparedRigServer(db, "rig")
+			tree := rigRequestTree(t, proto.Guid(rod.GUID))
+			if _, handled := hCastPrepare(&Ctx{Sess: newProbeSess(fresh), Main: 14, Sub: 1,
+				Tree: tree, DecodeOK: true, ExpectResponse: true, Log: logging.Discard()}); !handled {
+				t.Fatal("14/1 未处理")
+			}
+			checkReelSpeed(t, fresh, rod.GUID, 41)
+		})
+	}
+}
+
+func TestRodSetSpeedConcurrent(t *testing.T) {
+	srv, db := newRigTestServer(t)
+	sess := newProbeSess(srv)
+	held := baitTestRod(t, srv)
+	other := baitTestRod(t, srv)
+	setReelSpeed(t, sess, held, 17)
+	start := make(chan struct{})
+	var writers sync.WaitGroup
+	for speed := uint32(31); speed <= 50; speed++ {
+		writers.Go(func() {
+			<-start
+			setReelSpeed(t, sess, other, speed)
+		})
+	}
+	close(start)
+	writers.Wait()
+	got := storedRigField(t, db, other, 7)
+	if got < 31 || got > 50 {
+		t.Fatalf("并发写入后速度异常: %d", got)
+	}
+	checkReelSpeed(t, srv, other, int64(got))
+	checkReelSpeed(t, srv, held, 17)
+}
+
+func TestRodSetSpeedMissingAndDamagedRig(t *testing.T) {
+	srv, db := newRigTestServer(t)
+	sess := newProbeSess(srv)
+	seedShopRodDef(t, db)
+	insertBareRod(t, db, testUID, testShopRodGUID, "feeder_10126_FD390", 5559)
+	before := mustItem(t, db, testShopRodGUID)
+	setReelSpeed(t, sess, testShopRodGUID, 17)
+	row := mustItem(t, db, testShopRodGUID)
+	if row.FieldsJSON != before.FieldsJSON || u32Of(srv.defaultRig153(t.Context(), row).Field(7).Num) != 17 {
+		t.Fatal("缺少 f5 时应只保存设置并在重建时恢复速度")
+	}
+	for _, damaged := range []string{"[", `[{}, {}, {}, {}, {}, {"f":"val","v":{"t":"str","v":"bad"}}]`} {
+		splitExec(t, db, "UPDATE item SET fields_json=? WHERE guid=?", damaged, testShopRodGUID)
+		setReelSpeed(t, sess, testShopRodGUID, 41)
+		saved, ok := srv.rodReelSpeedSetting(t.Context(), testShopRodGUID)
+		st := srv.stateFor(testUID)
+		st.mu.Lock()
+		live := st.ReelSetting
+		st.mu.Unlock()
+		if !ok || saved != 17 || live != 17 || mustItem(t, db, testShopRodGUID).FieldsJSON != damaged {
+			t.Fatalf("字段损坏时应保留原值: saved=%d live=%d", saved, live)
+		}
+	}
+}
+
+func TestRodSetDragKeepsReelSpeed(t *testing.T) {
+	srv, db := newRigTestServer(t)
+	sess := newProbeSess(srv)
+	rod := baitTestRod(t, srv)
+	setReelSpeed(t, sess, rod, 41)
+	st := srv.fishingStateForRod(testUID, rod)
+	for _, drag := range []uint32{29, 0} {
+		st.mu.Lock()
+		st.reelWear.valid = true
+		st.mu.Unlock()
+		tree := proto.Args524(proto.Guid(rod), proto.U32(drag))
+		body, handled := hRodSetDrag(&Ctx{Sess: sess, Main: 17, Sub: 14, Tree: tree, DecodeOK: true, Log: logging.Discard()})
+		st.mu.Lock()
+		valid := st.reelWear.valid
+		st.mu.Unlock()
+		saved, ok := srv.rodReelDragSetting(t.Context(), rod)
+		if !handled || len(body) != 0 || valid || !ok || saved != int64(drag) || storedRigField(t, db, rod, 6) != drag {
+			t.Fatalf("17/14 摩擦档位=%d，保存值=%d 缓存有效=%v handled=%v body=%d", drag, saved, valid, handled, len(body))
+		}
+		checkReelSpeed(t, srv, rod, 41)
+		setReelSpeed(t, sess, rod, 41)
+		if storedRigField(t, db, rod, 6) != drag {
+			t.Fatal("17/15 覆盖了 f5.f6")
+		}
 	}
 }
 
