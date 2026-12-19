@@ -19,6 +19,7 @@ FILES = sorted({
 def package(stage, tag, commit, channel):
     root = stage.resolve(strict=True)
     identity = json.loads((root / "rf4ss-build.json").read_text(encoding="utf-8"))
+    compatibility = json.loads((root / "rf4ss-compatibility.json").read_text(encoding="utf-8"))
     game = identity["game"]
     if not (identity["schema"] == 1 and identity["component"] == "rf4ss"
             and identity["version"] == tag and identity["commit"] == commit
@@ -28,6 +29,12 @@ def package(stage, tag, commit, channel):
                  or channel == "preview" and re.fullmatch(r"preview-\d{8}T\d{6}Z-" + commit[:7], tag))
             and json.loads((root / "version.json").read_text(encoding="utf-8"))[channel]["version"] == tag):
         raise ValueError("Unexpected core build identity")
+    if not (compatibility.get("schema") == 1 and compatibility.get("component") == "rf4ss" and
+            compatibility.get("version") == tag and compatibility.get("commit") == commit and
+            compatibility.get("channel") == channel and compatibility.get("gameVersion") == game and
+            compatibility.get("hostApi") == "1" and
+            isinstance(compatibility.get("capabilities"), list) and compatibility["capabilities"]):
+        raise ValueError("Unexpected RF4SS compatibility metadata")
     dest = root.parent / f"RF4SS-Core-{tag}-game-{game}-{commit}.zip"
     files = {}
     with zipfile.ZipFile(dest, "x", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
