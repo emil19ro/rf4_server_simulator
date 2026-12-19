@@ -29,11 +29,15 @@ import (
 type AdminCommand = store.AdminCommand
 
 // StartAdminSubscriber 轮询共享 SQLite 队列，每 500ms 处理一批管理指令。
-func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) {
+// 返回的 channel 会在订阅 goroutine 完全退出后关闭，供宿主收口生命周期。
+func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) <-chan struct{} {
+	done := make(chan struct{})
 	if db == nil {
-		return
+		close(done)
+		return done
 	}
 	go func() {
+		defer close(done)
 		ctx := context.Background()
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
@@ -64,6 +68,7 @@ func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) {
 			}
 		}
 	}()
+	return done
 }
 
 // execAdminCmd 执行管理指令。

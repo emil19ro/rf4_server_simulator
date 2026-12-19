@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -111,16 +112,22 @@ func main() {
 
 	// 管理指令订阅（共享 SQLite 队列）+ 在线会话统计键（共享 KV）
 	srvStop := make(chan struct{})
-	srv.StartAdminSubscriber(db, srvStop)
+	var stopAdminOnce sync.Once
+	stopAdmin := func() { stopAdminOnce.Do(func() { close(srvStop) }) }
+	adminDone := srv.StartAdminSubscriber(db, srvStop)
+	statsDone := make(chan struct{})
 	go func() {
+		defer close(statsDone)
 		t := time.NewTicker(5 * time.Second)
 		defer t.Stop()
 		for {
 			select {
 			case <-ctx.Done():
-				close(srvStop)
+				stopAdmin()
 				// 停服即清空在线名单，避免管理后台继续显示已下线的玩家。
 				_ = db.KVSet(context.Background(), "stats:online_uids", "")
+				return
+			case <-srvStop:
 				return
 			case <-t.C:
 				_ = db.KVSet(ctx, "stats:sessions", fmt.Sprintf("%d", srv.SessionCount()))
@@ -141,6 +148,21 @@ func main() {
 	}
 
 	obs.SetReady(false)
+	// Both the normal signal path and an unexpected service/metrics failure use
+	// the same stop-and-wait sequence. This prevents the queue subscriber and
+	// online-stat writer from touching SQLite after the process starts closing it.
+	stopAdmin()
+	_ = db.KVSet(context.Background(), "stats:online_uids", "")
+	select {
+	case <-adminDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("管理指令订阅退出超时")
+	}
+	select {
+	case <-statsDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("在线统计协程退出超时")
+	}
 	srv.CloseAll()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
