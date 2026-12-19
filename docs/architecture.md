@@ -72,7 +72,9 @@ gatewayhost.Run 先同步绑定观测端口，再创建数据库、证书和业�
 
 ## 共享隧道 RPC 与服务端事件
 
-网关通过 `TunnelManager.RequestRPC` 将请求交给主服的 `Server.SetRPCExecutor`。业务编号用于标识同一操作，每次发送还有独立编号，允许并发重试乱序返回。主服可以沿同一条内部隧道发事件，网关用 `TunnelManager.SetServerEventSink` 接收。两侧不需要新端口。
+网关通过 `TunnelManager.RequestRPC` 将请求交给主服的 `Server.SetRPCExecutor`。业务编号用于标识同一操作，每次发送还有独立编号，允许并发重试乱序返回。主服通过 `Server.PublishServerEvent` 沿同一条内部隧道发事件，网关用 `TunnelManager.SetServerEventSink` 接收。两侧不需要新端口。
+
+事件按玩家投递。同一玩家在同一网关上的多个会话共用一次发送，由网关分发给该玩家的订阅者。玩家同时连接不同网关时，每条隧道各发一次。尚未准入或已经关闭的会话不参与路由。某条隧道写入失败不会跳过其他网关，调用方应按可能部分送达处理错误。
 
 执行器须响应上下文取消。断线和停服会取消该隧道的调用，宿主等待执行器退出后再释放资源。网关调用方单独超时只结束本次等待，写操作重试仍应复用业务编号。详见[隧道扩展契约](../specs/changes/shared-tunnel-rpc/spec.md)。
 

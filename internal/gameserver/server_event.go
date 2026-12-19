@@ -1,0 +1,44 @@
+package gameserver
+
+import (
+	"encoding/json"
+	"errors"
+	"strings"
+
+	"rf4server/internal/tunnel"
+)
+
+// ErrEventTargetOffline 表示目标玩家没有已准入且带隧道的会话。
+var ErrEventTargetOffline = errors.New("server event target is offline")
+
+// PublishServerEvent 将事件发往玩家所在的网关。网关按 UserID 分发，
+// 同一玩家在同一隧道上有多个会话时只发一次。失败可能发生在部分送达之后。
+func (s *Server) PublishServerEvent(event tunnel.ServerEvent) error {
+	if event.UserID <= 0 || strings.TrimSpace(event.Event) == "" {
+		return errors.New("invalid server event target or name")
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		return err
+	}
+	// 只在锁内取得快照。事件不使用游戏推送的 call_id，记录由隧道串行写入。
+	s.mu.Lock()
+	targets := make(map[*tunnel.Conn]uint64)
+	for _, sess := range s.sessions {
+		if sess == nil || sess.Userid != event.UserID || sess.tunnel == nil || !sess.admitted.Load() || sess.Closed() {
+			continue
+		}
+		targets[sess.tunnel] = sess.ID
+	}
+	s.mu.Unlock()
+	if len(targets) == 0 {
+		return ErrEventTargetOffline
+	}
+	var failures []error
+	for conn, sid := range targets {
+		if err := conn.WriteRecord(tunnel.TypeServerEvent, sid, payload); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	return errors.Join(failures...)
+}

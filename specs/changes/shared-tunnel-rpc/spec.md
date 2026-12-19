@@ -12,6 +12,9 @@ TunnelManager 读循环、请求匹配、连接代际和停机处理。
 - 新增可选的 RPC request/response 与 server-event 记录类型。未安装执行器时，
   主服返回 rpc_executor_unavailable。未安装事件接收器时，网关忽略事件。
 - `TunnelManager.RequestRPC` 负责请求编号、并发同 ID 匹配、隧道断开和调用方取消。
+- `Server.PublishServerEvent` 按玩家筛选已准入的存活会话，按隧道去重。网关按玩家分发，
+  同一隧道上的多个会话只需一条记录。保留其中一个会话编号作为帧头。无可用隧道返回
+  `ErrEventTargetOffline`。写入失败后继续尝试其余网关，返回汇总错误，可能已经部分送达。
 - `TunnelManager.SetServerEventSink` 只接收格式完整的服务器事件，sink panic 不得带走
   隧道读循环。
 - gameserver 提供 `SetRPCExecutor`，在独立 goroutine 执行请求并返回 JSON 结果。执行器
@@ -27,4 +30,4 @@ OFCM 可以删除自己的 `ofcm_tunnel.go`、RPC 记录常量和 gameserver 隧
 
 ## Testing Decisions
 
-主服通过管道握手和真实记录验证执行中保活、断线取消、停服等待、未装执行器、异常恢复和非法结果。OFCM 联调另覆盖同 ID 并发调用与撤销等待。
+主服通过管道握手和真实记录验证执行中保活、断线取消、停服等待、未装执行器、异常恢复和非法结果。事件测试检查同网关去重、跨网关投递、未准入和离线过滤、部分发送失败。OFCM 联调另覆盖同 ID 并发调用与撤销等待。
