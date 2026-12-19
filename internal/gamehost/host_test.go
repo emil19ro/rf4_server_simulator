@@ -53,6 +53,10 @@ func TestRunCleansUpExtensionsBeforeStorage(t *testing.T) {
 					}
 					return nil
 				},
+				BeforeServe: func(context.Context, Runtime) (func(), error) {
+					t.Fatal("extension process started despite failed installation, configuration or bind")
+					return nil, nil
+				},
 				ConfigureRuntime: func(ctx context.Context, runtime Runtime) (func(), error) {
 					configured++
 					if db == nil || runtime.DB != db || runtime.Server == nil || runtime.Server.DB != db || runtime.Metrics == nil {
@@ -88,6 +92,126 @@ func TestRunCleansUpExtensionsBeforeStorage(t *testing.T) {
 	}
 }
 
+func TestBeforeServeRollback(t *testing.T) {
+	for _, reason := range []string{"failure", "cancel", "cancel-error"} {
+		t.Run(reason, func(t *testing.T) {
+			addr := listenTest(t)
+			cfg := &config.Config{
+				SQLite: config.SQLite{Path: filepath.Join(t.TempDir(), "players.db"),
+					StaticPath: filepath.Join("..", "..", "server_data", "static.sqlite3")},
+				Game: config.Game{ObsAddr: "127.0.0.1:0", Tunnel: config.Tunnel{Addr: addr.Addr().String()}},
+			}
+			_ = addr.Close()
+			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+			defer cancel()
+			injected := errors.New("sidecar refused to start")
+			var configured Runtime
+			var order []string
+			cleanup := func(ext context.Context, name string) func() {
+				return func() {
+					order = append(order, name)
+					if ext.Err() == nil || configured.DB.SQL.PingContext(t.Context()) != nil {
+						t.Error("expected a cancelled extension context and live storage")
+					}
+					assertOnline(t, configured.DB, "17", "previous")
+				}
+			}
+			err := Run(ctx, cfg, logging.Discard(), Hooks{
+				ConfigureRuntime: func(ext context.Context, r Runtime) (func(), error) {
+					configured = r
+					// Failed startup must not publish or clear the previous snapshot.
+					return cleanup(ext, "configure"), writeOnline(ext, r.DB, 17, "previous")
+				},
+				BeforeServe: func(ext context.Context, r Runtime) (func(), error) {
+					if r != configured || r.Ready == nil {
+						t.Fatal("different runtime across startup phases")
+					}
+					if ln, err := net.Listen("tcp", cfg.Game.Tunnel.Addr); err == nil {
+						_ = ln.Close()
+						t.Error("extension started before binding the tunnel")
+					}
+					stop := cleanup(ext, "before")
+					switch reason {
+					case "cancel":
+						cancel()
+						return stop, nil
+					case "cancel-error":
+						cancel()
+						return stop, ext.Err()
+					default:
+						return stop, injected
+					}
+				},
+			})
+			if (reason == "failure" && !errors.Is(err, injected)) || (reason != "failure" && err != nil) {
+				t.Fatalf("unexpected startup result: %v", err)
+			}
+			if strings.Join(order, ",") != "before,configure" {
+				t.Fatalf("cleanup order: %v", order)
+			}
+			select {
+			case <-configured.Ready:
+				t.Fatal("published readiness on unsuccessful startup")
+			default:
+			}
+			ln, err := net.Listen("tcp", cfg.Game.Tunnel.Addr)
+			if err != nil {
+				t.Fatalf("listener leaked: %v", err)
+			}
+			_ = ln.Close()
+		})
+	}
+}
+
+func TestBeforeServeRunsWithoutEarlyConfigure(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	addr := listenTest(t)
+	cfg := &config.Config{
+		SQLite: config.SQLite{Path: filepath.Join(t.TempDir(), "players.db"),
+			StaticPath: filepath.Join("..", "..", "server_data", "static.sqlite3")},
+		Game: config.Game{ObsAddr: "127.0.0.1:0", Tunnel: config.Tunnel{Addr: addr.Addr().String()}},
+	}
+	_ = addr.Close()
+	started := make(chan Runtime, 1)
+	done := make(chan error, 1)
+	cleaned := false
+	go func() {
+		done <- Run(ctx, cfg, logging.Discard(), Hooks{
+			BeforeServe: func(ext context.Context, r Runtime) (func(), error) {
+				started <- r
+				return func() { cleaned = ext.Err() != nil }, nil
+			},
+		})
+	}()
+	select {
+	case r := <-started:
+		select {
+		case <-r.Ready:
+		case <-ctx.Done():
+			t.Fatal("host did not publish readiness")
+		}
+	case err := <-done:
+		t.Fatalf("host exited before starting extension: %v", err)
+	case <-ctx.Done():
+		t.Fatal("host did not start extension")
+	}
+	peer, err := tunnel.DialContext(ctx, cfg.Game.Tunnel.Addr, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = peer.Close()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil || !cleaned {
+			t.Fatalf("host returned %v, cleanup after cancellation = %v", err, cleaned)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("host did not stop")
+	}
+}
+
 func TestServeStopsOnEveryExitPath(t *testing.T) {
 	for _, reason := range []string{"cancel", "metrics", "listener"} {
 		t.Run(reason, func(t *testing.T) {
@@ -100,24 +224,8 @@ func TestServeStopsOnEveryExitPath(t *testing.T) {
 			defer cancel()
 			obsErr := make(chan error, 1)
 			ready := make(chan struct{})
-			afterReady := make(chan struct{})
 			done := make(chan error, 1)
-			go func() {
-				done <- serve(ctx, srv, ln, metrics.NewServer("", "test"), obsErr, log, ready, func() error {
-					select {
-					case <-ready:
-						t.Error("ready closed before AfterReady")
-					default:
-					}
-					close(afterReady)
-					return nil
-				})
-			}()
-			select {
-			case <-afterReady:
-			case <-time.After(5 * time.Second):
-				t.Fatal("serve did not run AfterReady")
-			}
+			go func() { done <- serve(ctx, srv, ln, metrics.NewServer("", "test"), obsErr, log, ready) }()
 			select {
 			case <-ready:
 			case <-time.After(5 * time.Second):

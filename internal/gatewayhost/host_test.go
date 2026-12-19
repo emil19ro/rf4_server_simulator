@@ -91,7 +91,6 @@ func TestRuntimeReadyClosesAfterGatewayStarts(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	ready := make(chan struct{})
-	afterReady := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, cfg, logging.Discard(), Hooks{
@@ -108,22 +107,8 @@ func TestRuntimeReadyClosesAfterGatewayStarts(t *testing.T) {
 				}()
 				return nil, nil
 			},
-			AfterReady: func(_ context.Context, runtime Runtime) error {
-				select {
-				case <-runtime.Ready:
-					return errors.New("ready closed before AfterReady")
-				default:
-				}
-				close(afterReady)
-				return nil
-			},
 		})
 	}()
-	select {
-	case <-afterReady:
-	case <-time.After(5 * time.Second):
-		t.Fatal("gateway did not run AfterReady")
-	}
 	select {
 	case <-ready:
 	case <-time.After(5 * time.Second):

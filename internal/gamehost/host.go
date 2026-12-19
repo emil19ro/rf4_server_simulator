@@ -17,14 +17,14 @@ import (
 
 // Runtime 是主服扩展可以使用的共享运行时。
 //
-// 扩展通过 Hooks.Configure 安装在存档修复和隧道监听之前，复用主服已经
+// 扩展通过 ConfigureRuntime 和 BeforeServe 分阶段装配，复用主服已经
 // 打开的数据库与观测服务，不需要自己复制一套进程生命周期。
 type Runtime struct {
 	DB      *store.DB
 	Metrics *metrics.Server
 	Server  *gameserver.Server
 	// Ready 在主服监听器和后台任务全部启动且观测服务标记就绪后关闭。
-	// 扩展应在 ConfigureRuntime 中异步等待它，并继续监听 Configure 的 context 取消。
+	// 扩展应在 ConfigureRuntime 中异步等待它，并继续监听扩展 context 的取消。
 	Ready <-chan struct{}
 }
 
@@ -39,9 +39,10 @@ type Hooks struct {
 	// ConfigureRuntime 是新扩展的首选入口，除主服实例外还提供共享数据库和
 	// 观测服务。与 Configure 同时设置时优先使用 ConfigureRuntime。
 	ConfigureRuntime func(context.Context, Runtime) (cleanup func(), err error)
-	// AfterReady 在主服监听器和后台任务已启动、但对外就绪状态发布前执行。
-	// 适合启动依赖完整主服运行时的扩展任务。返回错误会走统一停机清理。
-	AfterReady func(context.Context, Runtime) error
+	// BeforeServe 在修复完成、隧道端口绑定成功后同步执行。返回前不会接入会话、
+	// 启动后台任务或发布 Ready。适合启动必须在首个会话前装好的扩展进程。
+	// 不得在此同步等待 Ready。返回的清理函数先于 Configure 的清理执行。
+	BeforeServe func(context.Context, Runtime) (cleanup func(), err error)
 }
 
 // Run 持有观测服务、数据库和隧道监听器，返回前完成清理。调用方只负责进程信号。
@@ -86,27 +87,24 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	}
 	ready := make(chan struct{})
 	runtime := Runtime{DB: db, Metrics: obs, Server: srv, Ready: ready}
-	runtimeCtx := ctx
-	var hookCancel context.CancelFunc
-	var cleanup func()
-	if hooks.Configure != nil || hooks.ConfigureRuntime != nil || hooks.AfterReady != nil {
-		runtimeCtx, hookCancel = context.WithCancel(ctx)
-		defer func() {
-			hookCancel()
-			if cleanup != nil {
-				cleanup()
-			}
-		}()
+	runtimeCtx, cancelRuntime := context.WithCancel(ctx)
+	var cleanup, stopExtension func()
+	defer func() {
+		cancelRuntime()
+		if stopExtension != nil {
+			stopExtension()
+		}
+		if cleanup != nil {
+			cleanup()
+		}
+	}()
+	if hooks.ConfigureRuntime != nil {
+		cleanup, err = hooks.ConfigureRuntime(runtimeCtx, runtime)
+	} else if hooks.Configure != nil {
+		cleanup, err = hooks.Configure(runtimeCtx, srv)
 	}
-	if hooks.Configure != nil || hooks.ConfigureRuntime != nil {
-		if hooks.ConfigureRuntime != nil {
-			cleanup, err = hooks.ConfigureRuntime(runtimeCtx, runtime)
-		} else {
-			cleanup, err = hooks.Configure(runtimeCtx, srv)
-		}
-		if err != nil {
-			return fmt.Errorf("装配主服扩展: %w", err)
-		}
+	if err != nil {
+		return fmt.Errorf("装配主服扩展: %w", err)
 	}
 	if err := prepare(ctx, srv, log); err != nil {
 		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
@@ -123,15 +121,26 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	if err != nil {
 		return fmt.Errorf("隧道监听 %s: %w", cfg.Game.Tunnel.Addr, err)
 	}
-	return serve(ctx, srv, ln, obs, obsErr, log, ready, func() error {
-		if hooks.AfterReady == nil {
-			return nil
+	// 监听器已占用端口，但只有 serve 会 Accept。扩展启动失败时没有待回收的会话。
+	defer ln.Close()
+	if hooks.BeforeServe != nil && ctx.Err() == nil {
+		stopExtension, err = hooks.BeforeServe(runtimeCtx, runtime)
+		if err != nil && !(errors.Is(err, context.Canceled) && ctx.Err() != nil) {
+			return fmt.Errorf("启动主服扩展: %w", err)
 		}
-		return hooks.AfterReady(runtimeCtx, runtime)
-	})
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	select {
+	case err := <-obsErr:
+		return err
+	default:
+	}
+	return serve(ctx, srv, ln, obs, obsErr, log, ready)
 }
 
-func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *metrics.Server, obsErr <-chan error, log *slog.Logger, ready chan<- struct{}, afterReady func() error) error {
+func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *metrics.Server, obsErr <-chan error, log *slog.Logger, ready chan<- struct{}) error {
 	workerCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	adminDone := srv.StartAdminSubscriber(srv.DB, workerCtx.Done())
@@ -146,25 +155,18 @@ func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *me
 		served <- srv.Serve(ln)
 	}()
 
-	var cause error
-	if afterReady != nil {
-		if err := afterReady(); err != nil && !(errors.Is(err, context.Canceled) && ctx.Err() != nil) {
-			cause = fmt.Errorf("启动主服扩展: %w", err)
-		}
+	log.Info("gameserver 就绪，等待网关接入", "addr", ln.Addr())
+	obs.SetReady(true)
+	if ready != nil {
+		close(ready)
 	}
-	if cause == nil && ctx.Err() == nil {
-		log.Info("gameserver 就绪，等待网关接入", "addr", ln.Addr())
-		obs.SetReady(true)
-		if ready != nil {
-			close(ready)
-		}
-		select {
-		case <-ctx.Done():
-		case err := <-obsErr:
-			cause = fmt.Errorf("观测端口异常退出: %w", err)
-		case err := <-served:
-			cause = fmt.Errorf("隧道服务异常退出: %w", err)
-		}
+	var cause error
+	select {
+	case <-ctx.Done():
+	case err := <-obsErr:
+		cause = fmt.Errorf("观测端口异常退出: %w", err)
+	case err := <-served:
+		cause = fmt.Errorf("隧道服务异常退出: %w", err)
 	}
 	obs.SetReady(false)
 	stop()

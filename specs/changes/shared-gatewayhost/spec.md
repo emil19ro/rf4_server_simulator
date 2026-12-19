@@ -12,7 +12,6 @@ Status: in-progress
 - `Hooks.AfterMigrate` 在数据库迁移完成后执行，供扩展安装表和默认数据。
 - `Hooks.Configure` 在所有服务构建完成且开始监听前执行，可通过 `Runtime.Login.SetHTTPExtension` 把扩展挂到现有 HTTPS 登录端口。
 - `Runtime.Ready` 在所有客户端服务和观测服务进入就绪状态后关闭。扩展可以在 `Configure` 中启动等待 goroutine，并同时监听 hook context 的取消，避免在存档修复完成前对外提供自己的活动接口。
-- `Hooks.AfterReady` 在服务已启动、`Runtime.Ready` 关闭前执行，适合需要完整运行时的扩展启动。返回错误会进入同一条网络、扩展和数据库清理路径。
 - 扩展返回的清理函数在网络服务停止后、数据库关闭前执行一次。
 - 原版 `cmd/gateway` 保持零配置扩展行为，协议、端口和响应格式不变。
 
