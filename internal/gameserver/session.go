@@ -29,12 +29,13 @@ type Session struct {
 	playMu        sync.Mutex
 	playFlushedAt time.Time
 	workshopClock atomic.Pointer[workshopClockAnchor] // 最近下发的档案游戏分钟及发送时刻
-	ID            uint64                              // 网关分配的会话号
+	ID            uint64                              // 主服内的会话编号，活跃会话间唯一
 	Token         string
 	Userid        int64
 	Metadata      *tunnel.SessionMetadata // OPEN 携带的只读扩展信息，原版为 nil。
 	Srv           *Server
 
+	gatewaySID        uint64 // 仅在所属隧道上有意义的网关编号
 	tunnel            *tunnel.Conn
 	sendMu            sync.Mutex
 	locationPushOnce  sync.Once
@@ -79,15 +80,16 @@ type Session struct {
 
 func newSession(srv *Server, id uint64, token string, userid int64, c *tunnel.Conn) *Session {
 	return &Session{
-		ID:        id,
-		Token:     token,
-		Userid:    userid,
-		Srv:       srv,
-		tunnel:    c,
-		state:     map[string]any{},
-		startedAt: time.Now(),
-		stopCh:    make(chan struct{}),
-		log:       srv.log.With("userid", userid, "sid", id),
+		ID:         id,
+		gatewaySID: id,
+		Token:      token,
+		Userid:     userid,
+		Srv:        srv,
+		tunnel:     c,
+		state:      map[string]any{},
+		startedAt:  time.Now(),
+		stopCh:     make(chan struct{}),
+		log:        srv.log.With("userid", userid, "sid", id),
 	}
 }
 
@@ -139,7 +141,7 @@ func (s *Session) SendEnvelope(env []byte) {
 	}
 	s.sendMu.Lock()
 	defer s.sendMu.Unlock()
-	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.ID, env); err != nil {
+	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.gatewaySID, env); err != nil {
 		s.log.Warn("隧道发送失败", "err", err)
 		s.Close("tunnel_send_failed")
 	}
@@ -169,7 +171,7 @@ func (s *Session) Push(main, sub uint8, body *proto.Value) uint32 {
 		s.log.Info("TRACE 推", "cmd", cmdKey(main, sub), "len", len(bodyBytes),
 			"hex", traceHexHead(bodyBytes, traceHexMax))
 	}
-	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.ID, env); err != nil {
+	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.gatewaySID, env); err != nil {
 		s.log.Warn("推送发送失败", "cmd", cmdKey(main, sub), "err", err)
 		s.Close("tunnel_send_failed")
 		return 0
@@ -207,7 +209,7 @@ func (s *Session) PushRaw(main, sub uint8, bodyBytes []byte) uint32 {
 	defer s.sendMu.Unlock()
 	callID := uint32(s.Srv.nextCallID(s.Token))
 	env := proto.BuildRequestEnvelope(callID, main, sub, append(bodyBytes, 0x01))
-	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.ID, env); err != nil {
+	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.gatewaySID, env); err != nil {
 		return 0
 	}
 	s.Srv.metrics.pushes.Inc()
@@ -422,7 +424,7 @@ func (s *Session) disconnectWithBan(reason string, ban store.Ban) {
 			payload = append([]byte(tunnel.BanNoticePrefix), env...)
 		}
 	}
-	if err := s.tunnel.WriteRecord(tunnel.TypeClose, s.ID, payload); err != nil && s.log != nil {
+	if err := s.tunnel.WriteRecord(tunnel.TypeClose, s.gatewaySID, payload); err != nil && s.log != nil {
 		s.log.Warn("向网关发送断开指令失败", "reason", reason, "err", err)
 	}
 }

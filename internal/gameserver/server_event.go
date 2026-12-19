@@ -28,7 +28,7 @@ func (s *Server) PublishServerEvent(event tunnel.ServerEvent) error {
 		if sess == nil || sess.Userid != event.UserID || sess.tunnel == nil || !sess.admitted.Load() || sess.Closed() {
 			continue
 		}
-		targets[sess.tunnel] = sess.ID
+		targets[sess.tunnel] = sess.gatewaySID
 	}
 	s.mu.Unlock()
 	if len(targets) == 0 {

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"log/slog"
 	"net"
-	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -37,10 +36,9 @@ type Server struct {
 	tunnelExtMu sync.RWMutex
 	rpcExecutor RPCExecutor
 
-	locationMu sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
-	mu         sync.Mutex
-	sessions   map[uint64]*Session // 网关 sid -> 会话
-	byToken    map[string]*Session // 活跃会话（重连接管）
+	locationMu      sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
+	mu              sync.Mutex
+	sessionRegistry // 所有索引统一由 mu 保护
 
 	revokedMu     sync.Mutex
 	revokedTokens map[string]revokedGatewayToken
@@ -186,8 +184,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
 		cfg:             cfg,
 		log:             log,
 		table:           wiregen.Table(),
-		sessions:        map[uint64]*Session{},
-		byToken:         map[string]*Session{},
+		sessionRegistry: newSessionRegistry(),
 		callSeq:         map[string]uint64{},
 		fishStates:      map[int64]map[string]*FishState{},
 		heldFishingRods: map[int64]string{},
@@ -267,13 +264,13 @@ func (s *Server) handleTunnel(parent context.Context, c *tunnel.Conn) {
 		case tunnel.TypeOpen:
 			s.openSession(c, sid, payload)
 		case tunnel.TypeData:
-			if sess := s.byID(sid); sess != nil {
+			if sess := s.sessionOnTunnel(c, sid); sess != nil {
 				s.handleEnvelopePayload(sess, payload)
 			} else {
 				s.log.Warn("未知会话的数据", "sid", sid)
 			}
 		case tunnel.TypeClose:
-			if sess := s.byID(sid); sess != nil {
+			if sess := s.sessionOnTunnel(c, sid); sess != nil {
 				sess.Close("gateway_close")
 			}
 		case tunnel.TypePing:
@@ -282,21 +279,6 @@ func (s *Server) handleTunnel(parent context.Context, c *tunnel.Conn) {
 			// ReadRecord 为每条记录独立分配正文，可直接交给异步执行器。
 			calls.Go(func() { s.handleTunnelRPC(ctx, c, sid, payload) })
 		}
-	}
-}
-
-// closeTunnelSessions 停止断开隧道所属会话的保活，保留其他隧道会话。
-func (s *Server) closeTunnelSessions(c *tunnel.Conn) {
-	s.mu.Lock()
-	var owned []*Session
-	for _, sess := range s.sessions {
-		if sess.tunnel == c {
-			owned = append(owned, sess)
-		}
-	}
-	s.mu.Unlock()
-	for _, sess := range owned {
-		sess.Close("tunnel_closed")
 	}
 }
 
@@ -322,27 +304,7 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	sess := newSession(s, sid, op.Token, userid, c)
 	sess.Metadata = op.Metadata
 
-	// 同 token 重连时替换原会话。原会话不能在持有 s.mu 时关闭，
-	// 因为 Close 会经 removeSession 再次获取该锁；先更新映射，再在锁外关闭。
-	s.locationMu.Lock()
-	s.mu.Lock()
-	if old := s.byToken[op.Token]; old != nil && locationKnown(old) {
-		ch := sessChannel(old)
-		sess.SetState("channel", map[string]any{"name": ch.Name, "region": ch.Region, "users": ch.Users, "private": ch.Private})
-	}
-	var superseded *Session
-	if old, ok := s.byToken[op.Token]; ok && old != nil {
-		s.log.Info("同 token 旧会话被接管", "old_sid", old.ID, "new_sid", sid)
-		superseded = old
-		delete(s.sessions, old.ID)
-	}
-	s.sessions[sid] = sess
-	s.byToken[op.Token] = sess
-	s.mu.Unlock()
-	s.locationMu.Unlock()
-	if superseded != nil {
-		superseded.Close("superseded")
-	}
+	s.registerSession(sess)
 
 	sess.log.Info("会话开启", "reconnect", op.Reconnect, "client_ip", op.ClientIP)
 	// 同步校验封禁：必须在发 0/1 引导包和启保活之前拦截，否则客户端收到 0/1 后
@@ -390,32 +352,6 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	s.notifySessionOpened(sess)
 }
 
-// byID 取会话。
-func (s *Server) byID(sid uint64) *Session {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.sessions[sid]
-}
-
-// removeSession 移除会话注册。
-func (s *Server) removeSession(sess *Session) {
-	s.gearMenuClear(sess.Userid) // 二级菜单状态只在会话内有效，断线即回一级
-	s.locationMu.Lock()
-	defer s.locationMu.Unlock()
-	level := s.currentLevel(sess.Userid)
-	s.mu.Lock()
-	if s.sessions[sess.ID] == sess {
-		delete(s.sessions, sess.ID)
-	}
-	if s.byToken[sess.Token] == sess {
-		delete(s.byToken, sess.Token)
-	}
-	s.mu.Unlock()
-	if locationKnown(sess) {
-		s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
-	}
-}
-
 // clearPlayerRuntimeState 清理只存在于进程内的 per-uid 状态。
 // 删除档案后必须调用：本机固定 UID / IP 映射玩家重登会复用 uid，
 // 旧的钓竿状态和地图缓存不能留给新档案；重连建号兜底前也调用一次。
@@ -428,22 +364,6 @@ func (s *Server) clearPlayerRuntimeState(uid int64) {
 	s.levelMu.Lock()
 	delete(s.levelMap, uid)
 	s.levelMu.Unlock()
-}
-
-// CloseAll 关闭全部会话。
-// 先快照并清空映射，再在锁外关闭，避免 Close 回调 removeSession 造成死锁。
-func (s *Server) CloseAll() {
-	s.mu.Lock()
-	all := make([]*Session, 0, len(s.sessions))
-	for _, sess := range s.sessions {
-		all = append(all, sess)
-	}
-	s.sessions = map[uint64]*Session{}
-	s.byToken = map[string]*Session{}
-	s.mu.Unlock()
-	for _, sess := range all {
-		sess.Close("server_shutdown")
-	}
 }
 
 // useridFromToken 从四段 token 的第三段读取 userid；解析失败返回 0。
@@ -475,35 +395,4 @@ func splitToken(token string) []string {
 	}
 	out = append(out, string(cur))
 	return out
-}
-
-// SessionCount 在线会话数（观测/管理后台用）。
-func (s *Server) SessionCount() int64 {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return int64(len(s.sessions))
-}
-
-// OnlineUIDs 在线玩家 UID（去重升序，同一玩家的重连会话只算一个；管理后台在线灯用）。
-func (s *Server) OnlineUIDs() []int64 {
-	_, uids := s.OnlineSnapshot()
-	return uids
-}
-
-// OnlineSnapshot 在同一次锁定中读取会话数和去重名单。一个玩家可以有多个会话。
-func (s *Server) OnlineSnapshot() (int64, []int64) {
-	s.mu.Lock()
-	count := int64(len(s.sessions))
-	out := make([]int64, 0, len(s.sessions))
-	seen := make(map[int64]bool, len(s.sessions))
-	for _, sess := range s.sessions {
-		if sess == nil || sess.Closed() || sess.Userid <= 0 || seen[sess.Userid] {
-			continue
-		}
-		seen[sess.Userid] = true
-		out = append(out, sess.Userid)
-	}
-	s.mu.Unlock()
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return count, out
 }
