@@ -6,6 +6,7 @@ import (
 	"net"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"rf4server/internal/config"
 	"rf4server/internal/gateway"
@@ -58,5 +59,68 @@ func TestConfigureRunsBeforeRealtimeListen(t *testing.T) {
 	})
 	if !errors.Is(err, stop) {
 		t.Fatalf("Run error = %v, want %v", err, stop)
+	}
+}
+
+func TestRuntimeReadyClosesAfterGatewayStarts(t *testing.T) {
+	root := t.TempDir()
+	cfg := &config.Config{
+		SQLite: config.SQLite{
+			Path:       filepath.Join(root, "gateway.db"),
+			StaticPath: filepath.Join("..", "..", "server_data", "static.sqlite3"),
+		},
+		Gateway: config.Gateway{
+			LoginAddr:     "127.0.0.1:0",
+			RealtimeAddr:  "127.0.0.1:0",
+			ObsAddr:       "127.0.0.1:0",
+			CertFile:      filepath.Join(root, "cert.pem"),
+			KeyFile:       filepath.Join(root, "key.pem"),
+			AdvertiseHost: "127.0.0.1",
+			LoginDomain:   "localhost",
+			MaxConns:      4,
+			TokenTTL:      1,
+			UseridStart:   1,
+			Tunnel:        config.Tunnel{Addr: "127.0.0.1:0", PSK: "test-psk"},
+		},
+	}
+	if err := gateway.EnsureCertForHost(cfg.Gateway.CertFile, cfg.Gateway.KeyFile,
+		cfg.Gateway.LoginDomain, cfg.Gateway.AdvertiseHost); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- Run(ctx, cfg, logging.Discard(), Hooks{
+			Configure: func(hookCtx context.Context, runtime Runtime) (func(), error) {
+				if runtime.Ready == nil {
+					return nil, errors.New("Configure did not receive a ready signal")
+				}
+				go func() {
+					select {
+					case <-runtime.Ready:
+						close(ready)
+					case <-hookCtx.Done():
+					}
+				}()
+				return nil, nil
+			},
+		})
+	}()
+	select {
+	case <-ready:
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not publish ready")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("gateway did not stop")
 	}
 }

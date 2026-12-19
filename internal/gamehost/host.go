@@ -23,6 +23,9 @@ type Runtime struct {
 	DB      *store.DB
 	Metrics *metrics.Server
 	Server  *gameserver.Server
+	// Ready 在主服监听器和后台任务全部启动且观测服务标记就绪后关闭。
+	// 扩展应在 ConfigureRuntime 中异步等待它，并继续监听 Configure 的 context 取消。
+	Ready <-chan struct{}
 }
 
 // Hooks 只参与启动装配。零值使用原版主服。
@@ -78,12 +81,13 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	if ctx.Err() != nil {
 		return nil
 	}
+	ready := make(chan struct{})
 	if hooks.Configure != nil || hooks.ConfigureRuntime != nil {
 		runtimeCtx, cancel := context.WithCancel(ctx)
 		var cleanup func()
 		if hooks.ConfigureRuntime != nil {
 			cleanup, err = hooks.ConfigureRuntime(runtimeCtx, Runtime{
-				DB: db, Metrics: obs, Server: srv,
+				DB: db, Metrics: obs, Server: srv, Ready: ready,
 			})
 		} else {
 			cleanup, err = hooks.Configure(runtimeCtx, srv)
@@ -113,10 +117,10 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 	if err != nil {
 		return fmt.Errorf("隧道监听 %s: %w", cfg.Game.Tunnel.Addr, err)
 	}
-	return serve(ctx, srv, ln, obs, obsErr, log)
+	return serve(ctx, srv, ln, obs, obsErr, log, ready)
 }
 
-func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *metrics.Server, obsErr <-chan error, log *slog.Logger) error {
+func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *metrics.Server, obsErr <-chan error, log *slog.Logger, ready ...chan<- struct{}) error {
 	workerCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	adminDone := srv.StartAdminSubscriber(srv.DB, workerCtx.Done())
@@ -133,6 +137,9 @@ func serve(ctx context.Context, srv *gameserver.Server, ln net.Listener, obs *me
 
 	log.Info("gameserver 就绪，等待网关接入", "addr", ln.Addr())
 	obs.SetReady(true)
+	if len(ready) > 0 && ready[0] != nil {
+		close(ready[0])
+	}
 	var cause error
 	select {
 	case <-ctx.Done():

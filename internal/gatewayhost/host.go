@@ -26,6 +26,9 @@ type Runtime struct {
 	Tunnel   *gateway.TunnelManager
 	Realtime *gateway.RealtimeServer
 	Login    *gateway.LoginServer
+	// Ready 在登录、realtime 和隧道服务全部启动且观测服务标记就绪后关闭。
+	// 扩展应在 Configure 中异步等待它，并继续监听 Configure 的 context 取消。
+	Ready <-chan struct{}
 }
 
 // Hooks 只参与启动装配。零值使用原版网关。
@@ -93,11 +96,12 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 
 	var hookCancel context.CancelFunc
 	var hookCleanup func()
+	ready := make(chan struct{})
 	if hooks.Configure != nil {
 		runtimeCtx, cancel := context.WithCancel(ctx)
 		hookCancel = cancel
 		hookCleanup, err = hooks.Configure(runtimeCtx, Runtime{
-			DB: db, Metrics: obs, Tunnel: tm, Realtime: rt, Login: login,
+			DB: db, Metrics: obs, Tunnel: tm, Realtime: rt, Login: login, Ready: ready,
 		})
 		if err != nil {
 			cancel()
@@ -154,6 +158,7 @@ func Run(ctx context.Context, cfg *config.Config, log *slog.Logger, hooks Hooks)
 		"advertise", fmt.Sprintf("%s:%d", cfg.Gateway.AdvertiseHost, cfg.Gateway.AdvertisePort),
 		"lan_ips", lanStrs)
 	obs.SetReady(true)
+	close(ready)
 
 	var cause error
 	select {
