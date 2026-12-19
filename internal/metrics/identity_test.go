@@ -31,6 +31,8 @@ func TestBuildIdentityIsScopedToTheRunningComponent(t *testing.T) {
 		want := map[string]any{
 			"process": tc.process, "pid": float64(os.Getpid()), "version": "0.1.13",
 			"commit": "1234567", "buildts": "20261219000000",
+			"host_api": buildinfo.HostAPIVersion, "game_version": buildinfo.GameVersion,
+			"capabilities": []any{"build-info", "request-hooks", "session-events", "server-events", "shared-tunnel-rpc", "room-invite-v1"},
 		}
 		if tc.overlay {
 			want["overlay_commit"], want["overlay_api"] = "abc1234", "0.9.0"

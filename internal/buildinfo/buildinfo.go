@@ -3,6 +3,29 @@ package buildinfo
 
 import "strings"
 
+// HostAPIVersion is the stable integration contract exposed by RF4SS.
+//
+// It changes only when an extension point or the /buildinfo contract becomes
+// incompatible.  Patch and feature releases keep the same host API version.
+const HostAPIVersion = "1"
+
+// GameVersion is the client protocol baseline served by this release line.
+// Keeping it next to HostAPIVersion gives consumers one source of truth for
+// compatibility negotiation without importing internal server packages.
+const GameVersion = "4.0.25034"
+
+// HostCapabilities lists the extension points currently available to an
+// overlay.  The values are stable capability names, so a consumer can select
+// a compatible combination without comparing source commits.
+var HostCapabilities = []string{
+	"build-info",
+	"request-hooks",
+	"session-events",
+	"server-events",
+	"shared-tunnel-rpc",
+	"room-invite-v1",
+}
+
 var (
 	Version   = "dev"
 	GitCommit = "unknown"

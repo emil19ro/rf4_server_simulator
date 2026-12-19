@@ -20,6 +20,14 @@ check_case() {
 import json,sys
 with open(sys.argv[1],encoding='utf8') as f: m=json.load(f)
 assert (m['component'],m['channel'],m['version'],m['game'])==('rf4ss',sys.argv[2],'test-version','4.0.25034')
+assert m['host_api']=='1'
+assert 'request-hooks' in m['capabilities']
+PY
+  "${PYTHON:-python3}" - "${stage}/rf4ss-compatibility.json" "$channel" <<'PY'
+import json,sys
+with open(sys.argv[1],encoding='utf8') as f: m=json.load(f)
+assert (m['component'],m['channel'],m['version'],m['gameVersion'],m['hostApi'])==('rf4ss',sys.argv[2],'test-version','4.0.25034','1')
+assert 'shared-tunnel-rpc' in m['capabilities']
 PY
   [[ ! -f "${stage}/启动服务器.cmd" ]]
   [[ ! -f "${stage}/加入服务器.cmd" ]]

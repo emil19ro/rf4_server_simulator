@@ -9,7 +9,7 @@ import zipfile
 from stage_preview import PORTAL_CSS, STATIC_FILES
 
 FILES = sorted({
-    "LICENSE", "config.example.yaml", "version.json", "rf4ss-build.json",
+    "LICENSE", "config.example.yaml", "version.json", "rf4ss-build.json", "rf4ss-compatibility.json",
     *(f"bin/{cmd}.exe" for cmd in ("admin", "gateway", "gameserver", "seed")),
     *(f"internal/portal/web/{css}" for css in PORTAL_CSS),
     *STATIC_FILES,

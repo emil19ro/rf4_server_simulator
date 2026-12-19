@@ -208,6 +208,22 @@ $manifestPath = Join-Path $OutDir 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $manifestPath -Encoding UTF8
 Write-OK 'build-manifest.json'
 
+# Stable compatibility metadata consumed by RF4 Hub and OFCM.  The exact
+# source commit remains in build-manifest.json for reproduction, while this
+# file lets normal installs negotiate by API and game version.
+$compatibility = [ordered]@{
+    schema       = 1
+    component    = 'rf4ss'
+    version      = $version
+    commit       = $commit
+    channel      = 'local'
+    gameVersion  = '4.0.25034'
+    hostApi      = '1'
+    capabilities = @('build-info', 'request-hooks', 'session-events', 'server-events', 'shared-tunnel-rpc', 'room-invite-v1')
+}
+$compatibility | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutDir 'rf4ss-compatibility.json') -Encoding UTF8
+Write-OK 'rf4ss-compatibility.json'
+
 # ---- 可选：嵌入 RF4 Hub 客户端（两个仓库的唯一衔接点）----
 # 只做一次 zip 内 → 产物目录的文件搬运，不联网、不改 RF4 Hub 的目录结构：
 # stage_rf4hub_compatibility.py 已经定义了「哪些文件属于客户端、放在哪个位置」以及
