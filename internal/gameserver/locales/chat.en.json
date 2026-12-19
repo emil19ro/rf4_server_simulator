@@ -32,6 +32,7 @@
   "chat.report.stamina": "[Stamina] %.1f%%",
   "chat.report.overload": " · [Overload] %.0f%%",
   "chat.report.drink": "[Alcohol effect] Bottles: %d · Remaining %02d:%02d",
+  "chat.fish.hooked_public": "Fish on!",
   "chat.fish.hooked": "[Hooked] %s: %s %d.%03d kg",
   "chat.rod.label": "Rod (%s)",
   "chat.rod.shortcut": "Rod in slot %d",

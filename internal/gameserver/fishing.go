@@ -4472,13 +4472,14 @@ func (s *Server) fishLandedKV(f *RolledFish) *proto.Value {
 	return fishTVKv(name, f.WeightG)
 }
 
-// notifyFishLanded 播报达标、奖杯和蓝冠；普通鱼由结算卡展示。
+// notifyFishLanded 保留达标、奖杯和蓝冠模板。普通鱼仅向同区其他玩家播报。
 func (s *Server) notifyFishLanded(sess *Session, f *RolledFish, newRecord bool) {
 	if sess == nil || f == nil {
 		return
 	}
 	kind := fishAnnouncementKind(f.Grade)
 	if kind == 0 {
+		s.announceFishingToPeers(sess, f, "")
 		return
 	}
 	level := f.LocLevel

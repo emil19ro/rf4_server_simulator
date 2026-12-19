@@ -673,6 +673,7 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 		}
 	}
 	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
+	sess.SetState("chat.entered", key)
 	sess.rememberWeather(key, nowUnix)
 	// 兼容旧存档：只对 last_consume_ts=0 的历史已购行补启表；新购票已在
 	// 3/38 购买事务中启表。
@@ -756,6 +757,7 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 		sess.Push2_1()
 	}
 	srv.moveLocationMember(uid, oldLevel, level)
+	sess.SetState("chat.entered", level)
 	sess.rememberWeather(level, nowUnix)
 	// 兼容旧存档：重登时补启 last_consume_ts=0 的历史已购行。
 	pushCtx, cancelPush = sess.newPushContext()

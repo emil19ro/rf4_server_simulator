@@ -32,6 +32,7 @@
   "chat.report.stamina": "[耐力] %.1f%%",
   "chat.report.overload": " · [超载] %.0f%%",
   "chat.report.drink": "[酒兴] 已喝 %d 瓶 · 剩余 %02d分%02d秒",
+  "chat.fish.hooked_public": "中鱼了！",
   "chat.fish.hooked": "[上钩] %s：%s %d.%03dkg",
   "chat.rod.label": "鱼竿（%s）",
   "chat.rod.shortcut": "快捷栏%d号竿",

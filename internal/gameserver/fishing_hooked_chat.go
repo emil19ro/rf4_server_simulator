@@ -16,10 +16,9 @@ func (st *FishState) takeHookedChatFishLocked() (RolledFish, bool) {
 	return *fish, true
 }
 
-// notifyFishHooked 只通知中鱼玩家，使用本根竿已经生成的鱼，不参与判鱼或结算。
+// notifyFishHooked 仅在开启详细播报时向同区玩家同步竿号、鱼名和重量。
 func (s *Server) notifyFishHooked(sess *Session, fish RolledFish, rod string) bool {
-	if s == nil || sess == nil || fish.FishGUID == "" || fish.Species == "" || fish.WeightG <= 0 ||
-		s.tunableF("fish_hooked_chat", 0) <= 0 {
+	if s == nil || sess == nil || fish.FishGUID == "" || fish.Species == "" || fish.WeightG <= 0 {
 		return false
 	}
 	if rod == "" {
@@ -28,13 +27,47 @@ func (s *Server) notifyFishHooked(sess *Session, fish RolledFish, rod string) bo
 	if rod == "" {
 		return false
 	}
+	if s.tunableF("fish_hooked_chat", 0) <= 0 {
+		s.announceFishingToPeers(sess, &fish, s.chatText(msgFishHookedPublic))
+		return false
+	}
 	format := s.chatText(msgFishHooked)
 	label := s.hookedRodLabel(sess.Userid, rod)
 	ctx, cancel := newDBContext()
 	species := s.speciesChatName(ctx, fish.Species)
 	cancel()
 	text := fmt.Sprintf(format, label, species, fish.WeightG/1000, fish.WeightG%1000)
+	s.announceFishingToPeers(sess, &fish, text)
 	return sess.Push(24, 27, buildChatEchoPush("", text, uint64(sess.Userid), 1)) != 0
+}
+
+// The handler deduplicates confirmed hooks by fish GUID. Ordinary catches
+// are published only after settlement, without mirroring the owner's result.
+func (s *Server) announceFishingToPeers(sess *Session, fish *RolledFish, msg string) {
+	if s == nil || sess == nil || sess.Closed() || sess.Userid <= 0 || !locationKnown(sess) || fish == nil || fish.WeightG <= 0 || fish.Species == "" {
+		return
+	}
+	level, ch := s.currentLevel(sess.Userid), sessChannel(sess)
+	if ch.Private || (fish.LocLevel != "" && fish.LocLevel != level) || (fish.LocChannel != "" && fish.LocChannel != ch.Name) {
+		return
+	}
+	peers := s.locationPeers(level, ch.Name)
+	users := locationPlayerCount(peers)
+	if users < 2 {
+		return
+	}
+	if msg == "" {
+		ctx, cancel := newDBContext()
+		name := s.speciesChatName(ctx, fish.Species)
+		cancel()
+		msg = fmt.Sprintf(s.chatText(msgFishLanded), s.chatText(msgGradeOrdinary), name, formatWeightG(fish.WeightG))
+	}
+	body := buildChatEchoPush("", msg, uint64(sess.Userid), users)
+	for _, peer := range peers {
+		if peer.Userid != sess.Userid && !sessChannel(peer).Private {
+			peer.queueLocationPush(level, ch.Name, 27, body)
+		}
+	}
 }
 
 func (s *Server) hookedRodLabel(uid int64, rod string) string {

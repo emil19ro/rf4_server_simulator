@@ -19,7 +19,7 @@ func (s *Session) allowPublicChat(now time.Time) bool {
 	return true
 }
 
-// Only an explicitly reported (or inherited) zone participates in membership.
+// Membership requires a completed map entry, explicit zone move or inherited channel.
 func locationKnown(s *Session) bool {
 	if s == nil {
 		return false
@@ -199,6 +199,32 @@ func (s *Server) moveLocationMember(uid int64, oldLevel, newLevel string) {
 	for channel := range channels {
 		s.notifyLocationMember(uid, oldLevel, channel, false)
 	}
+}
+
+// A client without a zone trigger can explicitly request a public channel
+// via social/auto or social/current after successful map entry. The map
+// key keeps this room disjoint from the stock nav1_03 display fallback.
+func (sess *Session) joinDefaultLocation() {
+	entered, _ := sess.GetState("chat.entered")
+	level, _ := entered.(string)
+	if level == "" {
+		return
+	}
+	srv := sess.Srv
+	srv.locationMu.Lock()
+	defer srv.locationMu.Unlock()
+	if sess.Closed() || sess.Userid <= 0 || locationKnown(sess) || sessChannel(sess).Private {
+		return
+	}
+	srv.mu.Lock()
+	registered := srv.sessions[sess.ID] == sess
+	srv.mu.Unlock()
+	if !registered || srv.currentLevel(sess.Userid) != level {
+		return
+	}
+	ch := sessChannel(sess)
+	sess.SetState("channel", map[string]any{"name": level, "region": ch.Region})
+	srv.joinLocationChannel(sess, level, level)
 }
 
 func locationPlayerCount(peers []*Session) uint32 {

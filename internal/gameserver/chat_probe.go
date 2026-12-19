@@ -419,6 +419,10 @@ func fishKVElem(key byte, weight uint32, typed bool) []byte {
 // hSocialCurrent 处理 24/3 social/current / 24/2 social/auto：
 // 返回当前公共聊天频道。客户端没有频道时聊天输入框不会发送 24/10。
 func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
+	// 24/1 also uses this encoder, while holding locationMu.
+	if ctx.Sub == 2 || ctx.Sub == 3 {
+		ctx.Sess.joinDefaultLocation()
+	}
 	ch := sessChannel(ctx.Sess)
 	srv := ctx.Sess.Srv
 	users := int64(locationPlayerCount(srv.locationPeers(srv.currentLevel(ctx.Sess.Userid), ch.Name)))

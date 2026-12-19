@@ -34,6 +34,7 @@ const (
 	msgStaminaReport           i18n.MessageID = "chat.report.stamina"
 	msgOverloadReport          i18n.MessageID = "chat.report.overload"
 	msgDrinkReport             i18n.MessageID = "chat.report.drink"
+	msgFishHookedPublic        i18n.MessageID = "chat.fish.hooked_public"
 	msgFishHooked              i18n.MessageID = "chat.fish.hooked"
 	msgRodLabel                i18n.MessageID = "chat.rod.label"
 	msgRodShortcut             i18n.MessageID = "chat.rod.shortcut"

@@ -32,6 +32,7 @@
   "chat.report.stamina": "[Выносливость] %.1f%%",
   "chat.report.overload": " · [Перегрузка] %.0f%%",
   "chat.report.drink": "[Алкоголь] Бутылок: %d · Осталось %02d:%02d",
+  "chat.fish.hooked_public": "Есть поклёвка!",
   "chat.fish.hooked": "[На крючке] %s: %s %d.%03d кг",
   "chat.rod.label": "Удилище (%s)",
   "chat.rod.shortcut": "Удилище в слоте %d",
