@@ -3,6 +3,7 @@ package gameserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 
 	"rf4server/internal/tunnel"
 )
@@ -41,7 +42,13 @@ func (s *Server) handleTunnelRPC(ctx context.Context, c *tunnel.Conn, attempt ui
 		// 扩展返回非法 JSON 时保留请求编号，让网关立即结束本次等待。
 		encoded, _ = json.Marshal(tunnel.RPCResponse{ID: request.ID, Error: "invalid_rpc_result"})
 	}
-	if err := c.WriteRecord(tunnel.TypeRPCResponse, attempt, encoded); err != nil && ctx.Err() == nil {
+	err = c.WriteRecordContext(ctx, tunnel.TypeRPCResponse, attempt, encoded)
+	if errors.Is(err, tunnel.ErrPayloadTooLarge) {
+		// 超长结果在写帧头前被拒绝，可在同一条连接上回传紧凑错误。
+		encoded, _ = json.Marshal(tunnel.RPCResponse{ID: request.ID, Error: "rpc_result_too_large"})
+		err = c.WriteRecordContext(ctx, tunnel.TypeRPCResponse, attempt, encoded)
+	}
+	if err != nil && ctx.Err() == nil {
 		s.log.Warn("隧道 RPC 响应发送失败", "err", err)
 	}
 }

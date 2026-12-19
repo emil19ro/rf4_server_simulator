@@ -37,6 +37,7 @@ const (
 
 	maxRecordPayload = 32 << 20 // 32MB（1/4 LZMA 大包 ~2.3MB，留余量）
 	handshakeTimeout = 5 * time.Second
+	rpcWriteTimeout  = 30 * time.Second
 )
 
 // RecordType 记录类型。
@@ -89,6 +90,9 @@ type OpenPayload struct {
 }
 
 var ErrClosed = errors.New("tunnel: connection closed")
+
+// ErrPayloadTooLarge 是本地校验错误，未写出任何字节，连接仍可继续使用。
+var ErrPayloadTooLarge = errors.New("tunnel: payload 过大")
 
 // Conn 一条隧道连接。
 type Conn struct {
@@ -164,29 +168,59 @@ func newConn(nc net.Conn, name string) *Conn {
 
 // WriteRecord 写一条记录（并发安全）。
 func (c *Conn) WriteRecord(t RecordType, sessionID uint64, payload []byte) error {
+	return c.WriteRecordContext(context.Background(), t, sessionID, payload)
+}
+
+// WriteRecordContext 在取得写锁后再次检查排队期间的取消。已经开始发送的
+// 记录必须完整写出，否则下条记录会被当成残缺正文。RPC 调用者可独立停止等待。
+func (c *Conn) WriteRecordContext(ctx context.Context, t RecordType, sessionID uint64, payload []byte) error {
+	if len(payload) > maxRecordPayload {
+		return fmt.Errorf("%w %d", ErrPayloadTooLarge, len(payload))
+	}
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
 	select {
 	case <-c.closed:
 		return ErrClosed
 	default:
 	}
-	if len(payload) > maxRecordPayload {
-		return fmt.Errorf("tunnel: payload 过大 %d", len(payload))
-	}
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	head := make([]byte, 0, 13)
-	head = binary.LittleEndian.AppendUint32(head, uint32(9+len(payload)))
-	head = append(head, byte(t))
-	head = binary.LittleEndian.AppendUint64(head, sessionID)
-	if _, err := c.nc.Write(head); err != nil {
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(payload) > 0 {
-		if _, err := c.nc.Write(payload); err != nil {
+	if t == TypeRPCRequest || t == TypeRPCResponse {
+		// 使用传输层的写入期限，防止停止读取的对端永久占有共享写锁。
+		if err := c.nc.SetWriteDeadline(time.Now().Add(rpcWriteTimeout)); err != nil {
+			_ = c.Close()
 			return err
 		}
+		defer func() {
+			if err := c.nc.SetWriteDeadline(time.Time{}); err != nil {
+				_ = c.Close()
+			}
+		}()
 	}
-	return nil
+
+	var head [13]byte
+	binary.LittleEndian.PutUint32(head[:4], uint32(9+len(payload)))
+	head[4] = byte(t)
+	binary.LittleEndian.PutUint64(head[5:], sessionID)
+	n, err := c.nc.Write(head[:])
+	if err == nil && n != len(head) {
+		err = io.ErrShortWrite
+	}
+	if err == nil && len(payload) > 0 {
+		var count int
+		count, err = c.nc.Write(payload)
+		if err == nil && count != len(payload) {
+			err = io.ErrShortWrite
+		}
+	}
+	if err == nil {
+		return nil
+	}
+	// 在释放写锁前废弃损坏的字节流，唤醒读循环和这条连接上的其他调用。
+	_ = c.Close()
+	return err
 }
 
 // ReadRecord 读一条记录（阻塞）。并发读不安全：每条连接约定单读 goroutine。

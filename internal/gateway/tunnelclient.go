@@ -79,15 +79,13 @@ type TunnelManager struct {
 	onState    func(up bool)
 	// gen 是连接代际号：每成功拨号一次 +1，读循环带着自己的代际跑。
 	// 收尾时比较代际，就能区分「我退出了，通道也没了」与「我退出了，
-	// 但别人已经换上新连接」。只看 m.conn 指针不够：send() 写失败时会先把
-	// m.conn 清成 nil 再关连接，此时读循环看到 nil 既可能是「没有新连接」，
+	// 但别人已经换上新连接」。只看 m.conn 指针不够：写失败时可能把
+	// m.conn 清成 nil，此时读循环看到 nil 既可能是「没有新连接」，
 	// 也可能是「新连接刚被别处换走」，两种情形处理方式相反。
 	gen       uint64
-	rpcMu     sync.Mutex
 	eventMu   sync.RWMutex
 	eventSink func(tunnel.ServerEvent)
-	rpcSeq    uint64
-	rpcCalls  map[string]map[uint64]chan tunnel.RPCResponse
+	rpc       tunnelRPCClient
 
 	// tl 是本实例持有的隧道指标句柄：构造时确定，之后只由本实例的拨号路径、
 	// 读循环与 send 访问。同一观测注册表下多个实例共用同一份句柄，句柄本身
@@ -101,7 +99,10 @@ var errTunnelClosed = errors.New("隧道已关闭")
 // NewTunnelManager 构建隧道管理器（不拨号；首次 sendOpen 时懒拨）。
 func NewTunnelManager(addr, psk string, log *slog.Logger, obs *metrics.Server, onState func(up bool)) *TunnelManager {
 	tl := tunnelMetricsFor(tunnelRegistryOf(obs))
-	return &TunnelManager{addr: addr, psk: psk, log: log, onState: onState, tl: tl, rpcCalls: make(map[string]map[uint64]chan tunnel.RPCResponse)}
+	return &TunnelManager{
+		addr: addr, psk: psk, log: log, onState: onState, tl: tl,
+		rpc: newTunnelRPCClient(),
+	}
 }
 
 // SetServerEventSink installs an optional sink for server-originated events.
@@ -128,58 +129,6 @@ func (m *TunnelManager) dispatchServerEvent(payload []byte) {
 		}
 	}()
 	sink(event)
-}
-
-func (m *TunnelManager) takeRPC(id string, attempt uint64) chan tunnel.RPCResponse {
-	m.rpcMu.Lock()
-	defer m.rpcMu.Unlock()
-	calls := m.rpcCalls[id]
-	if attempt == 0 && len(calls) == 1 {
-		for only := range calls {
-			attempt = only
-		}
-	}
-	ch := calls[attempt]
-	delete(calls, attempt)
-	if len(calls) == 0 {
-		delete(m.rpcCalls, id)
-	}
-	return ch
-}
-
-// RequestRPC sends an optional extension request over the existing tunnel.
-func (m *TunnelManager) RequestRPC(ctx context.Context, request tunnel.RPCRequest) (tunnel.RPCResponse, error) {
-	ch := make(chan tunnel.RPCResponse, 1)
-	m.rpcMu.Lock()
-	m.rpcSeq++
-	attempt := m.rpcSeq
-	calls := m.rpcCalls[request.ID]
-	if calls == nil {
-		calls = make(map[uint64]chan tunnel.RPCResponse)
-		m.rpcCalls[request.ID] = calls
-	}
-	calls[attempt] = ch
-	m.rpcMu.Unlock()
-	defer m.takeRPC(request.ID, attempt)
-	payload, err := json.Marshal(request)
-	if err != nil {
-		return tunnel.RPCResponse{}, err
-	}
-	conn, err := m.getConnContext(ctx)
-	if err != nil {
-		return tunnel.RPCResponse{}, err
-	}
-	if err := conn.WriteRecord(tunnel.TypeRPCRequest, attempt, payload); err != nil {
-		return tunnel.RPCResponse{}, err
-	}
-	select {
-	case response := <-ch:
-		return response, nil
-	case <-conn.Done():
-		return tunnel.RPCResponse{}, tunnel.ErrClosed
-	case <-ctx.Done():
-		return tunnel.RPCResponse{}, ctx.Err()
-	}
 }
 
 // SetGateway 绑定 realtime 服务（收下行记录时派发）。
@@ -294,8 +243,8 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
 		//   2. 别人已经换上新连接（代际变大了）——旧连接只关自己，
 		//      不能碰任何全局状态，否则会把新隧道上的健康会话一起杀掉。
 		//
-		// 判据用代际而不是 m.conn == c：send() 写失败时会先把 m.conn 清成
-		// nil 再关连接，读循环随后看到 nil。若把「指针不等」当成已被接替，
+		// 判据用代际而不是 m.conn == c：写失败时可能把 m.conn 清成
+		// nil，读循环随后看到 nil。若把「指针不等」当成已被接替，
 		// nil 这两种含义（没有新连接 / 新连接刚被换走）就被混在一处，
 		// 结果是离线回调与 dropAll 都被跳过，主服已没有对应隧道会话、
 		// 网关侧会话却还挂着，后续请求全部静默丢失。
@@ -344,7 +293,7 @@ func (m *TunnelManager) readLoop(c *tunnel.Conn, gen uint64) {
 		case tunnel.TypeRPCResponse:
 			var response tunnel.RPCResponse
 			if json.Unmarshal(payload, &response) == nil {
-				if ch := m.takeRPC(response.ID, sid); ch != nil {
+				if ch := m.rpc.take(rpcKey{c, response.ID}, sid); ch != nil {
 					ch <- response
 				}
 			}
@@ -380,14 +329,24 @@ func (m *TunnelManager) send(rt tunnel.RecordType, sid uint64, payload []byte) e
 	if err != nil {
 		return err
 	}
-	if err := c.WriteRecord(rt, sid, payload); err != nil {
-		m.log.Warn("隧道发送失败", "type", rt, "err", err)
-		_ = c.Close()
-		m.mu.Lock()
-		if m.conn == c {
-			m.conn = nil
+	return m.writeRecord(context.Background(), c, rt, sid, payload)
+}
+
+// 写入和响应等待必须绑定同一条连接。写失败时不能在这里隐式重拨并重发。
+func (m *TunnelManager) writeRecord(ctx context.Context, c *tunnel.Conn, rt tunnel.RecordType, sid uint64, payload []byte) error {
+	if err := c.WriteRecordContext(ctx, rt, sid, payload); err != nil {
+		select {
+		case <-c.Done():
+			m.mu.Lock()
+			if m.conn == c {
+				m.conn = nil
+			}
+			m.mu.Unlock()
+		default:
 		}
-		m.mu.Unlock()
+		if ctx.Err() == nil {
+			m.log.Warn("隧道发送失败", "type", rt, "err", err)
+		}
 		return err
 	}
 	m.tl.sent.WithLabelValues(rt.String()).Inc()
@@ -408,4 +367,5 @@ func (m *TunnelManager) Close() {
 	if c != nil {
 		_ = c.Close()
 	}
+	m.rpc.writes.Wait()
 }
