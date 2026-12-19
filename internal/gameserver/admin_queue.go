@@ -36,9 +36,21 @@ func (s *Server) StartAdminSubscriber(db *store.DB, stop <-chan struct{}) <-chan
 		close(done)
 		return done
 	}
+	ctx, cancel := context.WithCancel(context.Background())
+	// QueuePop and malformed-claim cleanup use the same context as the worker.
+	// A stop signal therefore interrupts an in-flight SQLite operation instead
+	// of waiting for the next polling tick before the worker can exit.
+	go func() {
+		select {
+		case <-stop:
+			cancel()
+		case <-done:
+			cancel()
+		}
+	}()
 	go func() {
 		defer close(done)
-		ctx := context.Background()
+		defer cancel()
 		ticker := time.NewTicker(500 * time.Millisecond)
 		defer ticker.Stop()
 		for {
