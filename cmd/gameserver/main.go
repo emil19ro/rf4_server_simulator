@@ -148,6 +148,10 @@ func main() {
 	}
 
 	obs.SetReady(false)
+	// The listener is owned by this process entry point. Close it before
+	// draining sessions so Serve's Accept loop and any pending handshake path
+	// cannot outlive the shutdown sequence.
+	_ = ln.Close()
 	// Both the normal signal path and an unexpected service/metrics failure use
 	// the same stop-and-wait sequence. This prevents the queue subscriber and
 	// online-stat writer from touching SQLite after the process starts closing it.
