@@ -53,9 +53,9 @@ func TestRunCleansUpExtensionsBeforeStorage(t *testing.T) {
 					}
 					return nil
 				},
-				Configure: func(ctx context.Context, srv *gameserver.Server) (func(), error) {
+				Configure: func(ctx context.Context, runtime Runtime) (func(), error) {
 					configured++
-					if db == nil || srv.DB != db {
+					if db == nil || runtime.DB != db || runtime.Server == nil || runtime.Server.DB != db || runtime.Metrics == nil {
 						t.Fatal("Configure must run after the migrated store is attached")
 					}
 					cleanup := func() {
