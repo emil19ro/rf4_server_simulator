@@ -20,13 +20,10 @@ func TestSessionCloseWithoutStopChannel(t *testing.T) {
 		Srv:    srv,
 		log:    logging.Discard(),
 	}
-	// 按真实会话生命周期注册并计数，避免 Close -> removeSession 把未计数的
-	// 全局在线会话 Gauge 递减成负数。
 	srv.mu.Lock()
 	srv.sessions[sess.ID] = sess
 	srv.byToken[sess.Token] = sess
 	srv.mu.Unlock()
-	gsSessionsActive.Add(1)
 
 	sess.Close("test_missing_stop_ch")
 

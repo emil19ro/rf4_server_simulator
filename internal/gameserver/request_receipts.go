@@ -145,14 +145,14 @@ func (d *Dispatch) executeRequest(ctx *Ctx, interceptReplies bool) (result reque
 
 	// 兜底链中 body==nil 表示无需回包。
 	if body, kind := d.srv.fallbackFor(ctx.Main, ctx.Sub); body != nil {
-		gsFallbacks.WithLabelValues(kind).Inc()
+		d.srv.metrics.fallbacks.WithLabelValues(kind).Inc()
 		if traceCommand(ctx.Key()) {
 			ctx.Sess.log.Info("TRACE 回(兜底)", "cmd", ctx.Key(), "kind", kind, "len", len(body),
 				"hex", traceHexHead(body, traceHexMax))
 		}
 		return requestExecutionResult{body: body, hasResponse: true}
 	} else if kind != "" {
-		gsFallbacks.WithLabelValues(kind).Inc()
+		d.srv.metrics.fallbacks.WithLabelValues(kind).Inc()
 		return noResponseResult()
 	}
 	ctx.Sess.log.Warn("无兜底可回（跳过）", "cmd", ctx.Key())
@@ -161,7 +161,7 @@ func (d *Dispatch) executeRequest(ctx *Ctx, interceptReplies bool) (result reque
 
 func (d *Dispatch) finishHandlerResponse(ctx *Ctx, body []byte) requestExecutionResult {
 	if reason := d.checkRegisteredResponse(uint8(ctx.Main), uint8(ctx.Sub), body, d.srv.table); reason != "" {
-		gsFallbacks.WithLabelValues("contract_rejected").Inc()
+		d.srv.metrics.fallbacks.WithLabelValues("contract_rejected").Inc()
 		ctx.Sess.log.Error("拒发响应：顶层合同不符", "cmd", ctx.Key(), "reason", reason)
 		return failedRequestResult("response contract rejected: " + reason)
 	}

@@ -172,7 +172,7 @@ func (s *Session) Push(main, sub uint8, body *proto.Value) uint32 {
 		s.Close("tunnel_send_failed")
 		return 0
 	}
-	gsPushes.Inc()
+	s.Srv.metrics.pushes.Inc()
 	return callID
 }
 
@@ -183,13 +183,13 @@ func (s *Session) encodePush(main, sub uint8, body *proto.Value) []byte {
 		return nil
 	}
 	if len(bodyBytes) == 0 || bodyBytes[0] != 0x03 {
-		gsPushRejected.Inc()
+		s.Srv.metrics.pushRejected.Inc()
 		s.log.Error("拒发推送：body 顶层不是 args(0x03)",
 			"cmd", cmdKey(main, sub), "first_byte", firstByte(bodyBytes))
 		return nil
 	}
 	if reason := checkPushArgsStrict(main, sub, body); reason != "" {
-		gsPushRejected.Inc()
+		s.Srv.metrics.pushRejected.Inc()
 		s.log.Error("拒发推送：形状与合同不符", "cmd", cmdKey(main, sub), "reason", reason)
 		return nil
 	}
@@ -208,7 +208,7 @@ func (s *Session) PushRaw(main, sub uint8, bodyBytes []byte) uint32 {
 	if err := s.tunnel.WriteRecord(tunnel.TypeData, s.ID, env); err != nil {
 		return 0
 	}
-	gsPushes.Inc()
+	s.Srv.metrics.pushes.Inc()
 	return callID
 }
 

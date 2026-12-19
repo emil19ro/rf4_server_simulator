@@ -50,7 +50,6 @@ func TestTunnelDisconnectClosesOnlyOwnedSessions(t *testing.T) {
 	unrelated.SetState("channel", map[string]any{"name": "nav1_03"})
 	srv.sessions[owned.ID], srv.sessions[unrelated.ID] = owned, unrelated
 	srv.byToken[owned.Token], srv.byToken[unrelated.Token] = owned, unrelated
-	gsSessionsActive.Add(2)
 	t.Cleanup(func() { unrelated.Close("test_finished") })
 	done := make(chan struct{})
 	go func() {

@@ -24,7 +24,6 @@ func registerHappyHourTestSession(t *testing.T, s *Server, sid uint64) *Session 
 	t.Helper()
 	addFishingRecoverySession(s, 1000001, sid)
 	sess := s.byID(sid)
-	gsSessionsActive.Add(1)
 	t.Cleanup(func() { sess.Close("test_finished") })
 	return sess
 }

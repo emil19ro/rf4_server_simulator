@@ -47,7 +47,6 @@ func progressNotificationSession(t *testing.T, srv *Server, sid uint64) (*Sessio
 	srv.mu.Lock()
 	srv.sessions[sid], srv.byToken[sess.Token] = sess, sess
 	srv.mu.Unlock()
-	gsSessionsActive.Add(1)
 	done := make(chan struct{})
 	t.Cleanup(func() {
 		close(done)

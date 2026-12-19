@@ -158,7 +158,6 @@ func TestDrinkClockClosesOnlyAfterLastSession(t *testing.T) {
 		s.mu.Lock()
 		s.sessions[id], s.byToken[sess.Token] = sess, sess
 		s.mu.Unlock()
-		gsSessionsActive.Add(1)
 		t.Cleanup(func() { sess.Close("test_finished") })
 		return sess
 	}

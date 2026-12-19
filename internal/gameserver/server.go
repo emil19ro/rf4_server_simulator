@@ -14,8 +14,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"rf4server/internal/config"
 	"rf4server/internal/metrics"
 	"rf4server/internal/proto"
@@ -24,29 +22,13 @@ import (
 	"rf4server/internal/wiregen"
 )
 
-// 指标。
-var (
-	gsSessionsActive prometheus.Gauge
-	gsRequests       *prometheus.CounterVec
-	gsPushes         prometheus.Counter
-	gsPushRejected   prometheus.Counter
-	gsFallbacks      *prometheus.CounterVec
-)
-
-func initMetrics(reg *prometheus.Registry) {
-	gsSessionsActive = metrics.NewGauge(reg, "gameserver_sessions_active", "在线会话数")
-	gsRequests = metrics.NewLabeledCounter(reg, "gameserver_requests_total", "请求数", "cmd")
-	gsPushes = metrics.NewCounter(reg, "gameserver_pushes_total", "服务器推送数")
-	gsPushRejected = metrics.NewCounter(reg, "gameserver_push_rejected_total", "被守卫拒发的推送数")
-	gsFallbacks = metrics.NewLabeledCounter(reg, "gameserver_fallbacks_total", "兜底响应数", "kind")
-}
-
 // Server 主服务器。
 type Server struct {
 	cfg      config.Game
 	log      *slog.Logger
 	table    *proto.OpsTable
 	dispatch *Dispatch
+	metrics  serverMetrics
 	DB       *store.DB // 可空：模板兜底降级（生产由 cmd 装配）
 	workshop workshopPriceCache
 
@@ -181,8 +163,6 @@ type Server struct {
 
 // NewServer 构建主服务器。
 func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
-	reg := obsRegistry(obs)
-	initMetrics(reg)
 	if cfg.Weather.Randomize {
 		seed, err := InitWeatherSchedule(WeatherScheduleOptions{
 			Randomize: true,
@@ -209,6 +189,7 @@ func NewServer(cfg config.Game, log *slog.Logger, obs *metrics.Server) *Server {
 		levelMap:        map[int64]string{},
 		hookProfiles:    map[string]store.HookBiteProfile{},
 	}
+	s.metrics = newServerMetrics(obsRegistry(obs), s)
 	s.dispatch = NewDispatch(s)
 	registerHandlers(s.dispatch)
 	return s
@@ -346,7 +327,6 @@ func (s *Server) openSession(c *tunnel.Conn, sid uint64, payload []byte) {
 	s.byToken[op.Token] = sess
 	s.mu.Unlock()
 	s.locationMu.Unlock()
-	gsSessionsActive.Add(1)
 	if superseded != nil {
 		superseded.Close("superseded")
 	}
@@ -420,7 +400,6 @@ func (s *Server) removeSession(sess *Session) {
 	if locationKnown(sess) {
 		s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
 	}
-	gsSessionsActive.Add(-1)
 }
 
 // clearPlayerRuntimeState 清理只存在于进程内的 per-uid 状态。

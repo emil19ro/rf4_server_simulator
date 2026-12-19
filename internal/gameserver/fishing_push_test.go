@@ -15,7 +15,6 @@ func registerBiteTestSession(t *testing.T, srv *Server, sid uint64, c *tunnel.Co
 	srv.mu.Lock()
 	srv.sessions[sid], srv.byToken[sess.Token] = sess, sess
 	srv.mu.Unlock()
-	gsSessionsActive.Add(1)
 	t.Cleanup(func() { sess.Close("test_finished") })
 	return sess
 }

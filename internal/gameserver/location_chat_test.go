@@ -54,7 +54,6 @@ func registerLocationTestPeers(s *Server, peers ...*locationTestPeer) {
 	for _, peer := range peers {
 		s.sessions[peer.session.ID] = peer.session
 		s.byToken[peer.session.Token] = peer.session
-		gsSessionsActive.Add(1)
 	}
 }
 

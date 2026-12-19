@@ -187,7 +187,7 @@ func (s *Server) handleEnvelopePayload(sess *Session, payload []byte) {
 		return
 	}
 	cmd := cmdKeyI(int(env.Main), int(env.Sub))
-	gsRequests.WithLabelValues(cmd).Inc()
+	s.metrics.requests.WithLabelValues(cmd).Inc()
 	ctx := &Ctx{
 		Sess:   sess,
 		Main:   int(env.Main),
