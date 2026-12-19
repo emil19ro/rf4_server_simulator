@@ -38,6 +38,20 @@ func gbSpotState(t *testing.T, s *Server, uid int64) groundbaitSpotState {
 		int64(100/groundbaitCellSizeM), int64(100/groundbaitCellSizeM))
 }
 
+// gbHoldClock 让投放和读取处于同一游戏时刻，只测份数和落点权重。
+// groundbaitGameHours 按 Unix 整秒推进，跨一秒就会让一份窝衰减至 0.989。
+// 仅把当前测试库的取样时间设到未来，过期测试仍可用 gbAge 主动推进。
+func gbHoldClock(t *testing.T, s *Server, uids ...int64) {
+	t.Helper()
+	until := time.Now().Add(time.Hour).Unix()
+	for _, uid := range uids {
+		if _, err := s.DB.SQL.ExecContext(t.Context(), `INSERT INTO groundbait_clock(uid,real_ts,game_hours,updated_ts)
+			VALUES(?,?,0,?)`, uid, until, until); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // gbAge 把某格所有批次往前推 gameHours 游戏小时（改投放时的游戏钟读数）。
 func gbAge(t *testing.T, s *Server, uid int64, gameHours float64) {
 	t.Helper()
@@ -73,6 +87,7 @@ func TestGroundbaitLedgerPortionTimeAndOverdose(t *testing.T) {
 	ctx := t.Context()
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uid = int64(1000001)
+	gbHoldClock(t, s, uid)
 
 	gbDeposit(t, s, uid, "feed_karp", 10, "catapult", "gb:t1")
 	st := gbSpotState(t, s, uid)
@@ -99,9 +114,8 @@ func TestGroundbaitLedgerPortionTimeAndOverdose(t *testing.T) {
 	// 死窝：再堆 12 份，N=22 → 开口率归零。
 	gbDeposit(t, s, uid, "feed_karp", 12, "spod", "gb:t2")
 	st2 := gbSpotState(t, s, uid)
-	// 上限卡死 22（重复上报不能多算）；下限留一点余量：读窝的每一次都会推进
-	// 玩家游戏钟，窝按比例稀释，整包并发跑时几次数据库往返就是秒级误差。
-	if st2.units < 21.9 || st2.units > 22.01 {
+	// 两批窝料在同一时刻入账，重复上报不能多算。
+	if st2.units != 22 {
 		t.Fatalf("堆完应为 N=22，实得 %.3f", st2.units)
 	}
 	if gate := s.groundbaitBiteGate(ctx, uid, "gb-test-loc", 100, 100, true, 7, 1); gate > 0.001 {
@@ -378,6 +392,7 @@ func TestGroundbaitSpodDeductsOnSplashDown(t *testing.T) {
 	ctx := t.Context()
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uid = int64(1000001)
+	gbHoldClock(t, s, uid)
 
 	rod, err := s.CreateItem(ctx, uid, "spod_10132_3_5LB", "backpack", 1)
 	if err != nil {
@@ -468,6 +483,7 @@ func TestGroundbaitUnknownLandingStillWorks(t *testing.T) {
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uidUnknown = int64(1000001)
 	const uidKnown = int64(1000002)
+	gbHoldClock(t, s, uidUnknown, uidKnown)
 
 	// 落点未知：hasPos=false，落点退化成「整个钓点一格」(spot,-1)。
 	s.groundbaitDeposit(ctx, uidUnknown, "gb-test-loc", 0, 0, false, 7, "feed_karp", 8, "catapult", "gb:n1", "")
@@ -537,6 +553,7 @@ func TestGroundbaitNeighborCellCountsWeaker(t *testing.T) {
 		uidFar  = int64(1000002)
 		uidSame = int64(1000003)
 	)
+	gbHoldClock(t, s, uidNear, uidFar, uidSame)
 	// 浮标在 (300,300)，即格子 (60,60)。
 	s.groundbaitDeposit(ctx, uidNear, "gb-test-loc", 305, 302, true, 7, "feed_karp", 8, "catapult", "gb:nb1", "")
 	s.groundbaitDeposit(ctx, uidFar, "gb-test-loc", 320, 300, true, 7, "feed_karp", 8, "catapult", "gb:nb2", "")
@@ -619,6 +636,7 @@ func TestGroundbaitThrowFallsBackToPlayerCell(t *testing.T) {
 	ctx := t.Context()
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uid = int64(1000001)
+	gbHoldClock(t, s, uid)
 
 	hand, err := s.CreateItem(ctx, uid, "wh_pc_gb", "backpack", 1)
 	if err != nil {
@@ -930,6 +948,7 @@ func TestGroundbaitHandThrowConsumesAndDeposits(t *testing.T) {
 	ctx := t.Context()
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uid = int64(1000001)
+	gbHoldClock(t, s, uid)
 
 	stack, err := s.CreateItem(ctx, uid, "feedcompleted", "backpack", 1)
 	if err != nil {
