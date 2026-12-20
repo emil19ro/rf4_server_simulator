@@ -315,7 +315,7 @@ func (s *Server) refillSourceTx(ctx context.Context, tx *sql.Tx, uid int64, r sl
 func (s *Server) reloadSlotBait(ctx context.Context, uid int64, rodGUID string) (baitChange, error) {
 	ctx = s.itemContext(ctx, uid)
 	var out baitChange
-	tx, err := beginEconomyTx(ctx, s.DB)
+	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
 		return out, err
 	}

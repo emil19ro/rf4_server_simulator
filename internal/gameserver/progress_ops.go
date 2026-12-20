@@ -800,7 +800,7 @@ func (s *Server) syncReelInRewards(ctx *Ctx, cctx context.Context, r *reelInSett
 
 func (s *Server) reloadReelInBait(ctx *Ctx, cctx context.Context, uid int64, gearGUID string) {
 	// 收竿时补挂同种库存，供客户端校验下一次抛竿；搏鱼中不补挂。
-	// 补挂后的钓组和背包数量在 801 响应发送后同步，避免结算覆盖数量更新。
+	// 补挂后的钓组和背包数量在收竿、入护或放生响应发送后同步，避免结算覆盖数量更新。
 	if gearGUID != "" {
 		if change, rerr := s.reloadBaitForCast(cctx, uid, gearGUID); rerr != nil {
 			ctx.Log.Warn("收竿后补饵失败", "rod", shortGUID(gearGUID), "err", rerr)

@@ -675,7 +675,7 @@ func (s *Server) consumeBaitEvent(ctx context.Context, uid int64, rod, event str
 	if cast {
 		kind = "bait_cast"
 	}
-	tx, err := beginEconomyTx(ctx, s.DB)
+	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
 		return out, err
 	}
@@ -903,8 +903,7 @@ func (s *Server) pushBaitedFish(sess *Session, f *RolledFish, rod string, rigTyp
 	return sess.Push14_14(f, hook, rod, rigType)
 }
 
-// consumeHookedBait 在客户端确认中鱼后扣除本次咬口使用的饵。
-// FishGUID 作为事务幂等键，重复 14/11 不会重复扣除。
+// consumeHookedBait 在搏鱼终局扣饵。14/4、14/5、14/6 和 14/12 共享 FishGUID 回执。
 func (s *Server) consumeHookedBait(sess *Session, f *RolledFish, rod string) error {
 	if sess == nil || f == nil || !f.BaitsKnown {
 		return nil
@@ -916,6 +915,28 @@ func (s *Server) consumeHookedBait(sess *Session, f *RolledFish, rod string) err
 		return err
 	}
 	sess.pushHookBaitChange(change)
+	return nil
+}
+
+// 入护或放生可能先于收竿，此时仍由 14/4 补饵。若 14/4 已结束，扣饵可能
+// 直到这次才成功，也可能上次只完成了扣饵。只重试竿上尚未完成的补挂。
+func (s *Server) finishCatchBait(ctx *Ctx, fish *RolledFish, rod string, reeledIn bool) error {
+	if err := s.consumeHookedBait(ctx.Sess, fish, rod); err != nil {
+		return err
+	}
+	if !reeledIn || !fish.BaitsKnown || rod == "" {
+		return nil
+	}
+	cctx, cancel := ctx.Sess.newPushContext()
+	defer cancel()
+	var pending bool
+	if err := s.DB.SQL.QueryRowContext(cctx, `SELECT EXISTS(
+		SELECT 1 FROM rod_setting WHERE guid=? AND (key LIKE 'rebait:%' OR key LIKE 'refill:%'))`, rod).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		s.reloadReelInBait(ctx, cctx, ctx.Sess.Userid, rod)
+	}
 	return nil
 }
 
@@ -1194,7 +1215,7 @@ func (s *Server) orderBaitsByHook(ctx context.Context, uid int64, rod string) er
 		bait.Ordinal = int64(i)
 		comps[rigCompKey(catBait, int64(i))] = bait
 	}
-	tx, err := beginEconomyTx(ctx, s.DB)
+	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
 		return err
 	}
