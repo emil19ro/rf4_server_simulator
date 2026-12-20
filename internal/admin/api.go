@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -1459,34 +1460,44 @@ func (s *Server) findReleaseNotes() (string, error) {
 }
 
 func findLocalFile(name string) (string, error) {
-	seen := map[string]struct{}{}
-	var candidates []string
-	add := func(dir string) {
-		if dir == "" {
-			return
-		}
-		path := filepath.Clean(filepath.Join(dir, name))
-		if _, ok := seen[path]; ok {
-			return
-		}
-		seen[path] = struct{}{}
-		candidates = append(candidates, path)
-	}
-	if cwd, err := os.Getwd(); err == nil {
-		add(cwd)
-		add(filepath.Dir(cwd))
-	}
-	if exe, err := os.Executable(); err == nil {
-		dir := filepath.Dir(exe)
-		add(dir)
-		add(filepath.Dir(dir))
-	}
-	for _, path := range candidates {
-		if info, err := os.Stat(path); err == nil && !info.IsDir() {
-			return path, nil
-		}
+	if path, ok := findResourceFile(name); ok {
+		return path, nil
 	}
 	return "", apiMessage("admin.api.file_missing", map[string]any{"v0": name})
+}
+
+// findResourceFile 按工作目录、工作目录的上级、可执行文件目录、可执行文件目录的上级查找。
+func findResourceFile(name string) (string, bool) {
+	cwd, err := os.Getwd()
+	if err != nil {
+		cwd = ""
+	}
+	var exeDir string
+	if exe, err := os.Executable(); err == nil && exe != "" {
+		exeDir = filepath.Dir(exe)
+	}
+	for _, path := range resourceFileCandidates(cwd, exeDir, name) {
+		if info, err := os.Stat(path); err == nil && !info.IsDir() {
+			return path, true
+		}
+	}
+	return "", false
+}
+
+func resourceFileCandidates(cwd, exeDir, name string) []string {
+	var paths []string
+	for _, dir := range []string{cwd, exeDir} {
+		if dir == "" {
+			continue
+		}
+		for _, root := range []string{dir, filepath.Dir(dir)} {
+			path := filepath.Join(root, name)
+			if !slices.Contains(paths, path) {
+				paths = append(paths, path)
+			}
+		}
+	}
+	return paths
 }
 
 func readLocalTextFile(path string) (string, error) {

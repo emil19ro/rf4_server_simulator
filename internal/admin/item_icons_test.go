@@ -131,6 +131,36 @@ func newIconHandlerServer(t *testing.T, files map[string]*zip.File) *Server {
 	return s
 }
 
+func TestHandleIconsPrefersLooseFileOverArchive(t *testing.T) {
+	root := t.TempDir()
+	work := filepath.Join(root, "bin")
+	archive := filepath.Join(work, "ref", "icons.zip")
+	loose := filepath.Join(root, "ref", "item_icons", "lookup.webp")
+	writeResourceFile(t, archive, testIconZip(t, []zipEntry{
+		{name: "item_icons/lookup.webp", body: []byte("archive")},
+	}))
+	writeResourceFile(t, loose, []byte("loose"))
+	t.Chdir(work)
+	if got, ok := findRefAsset("", "icons.zip"); !ok || got != archive {
+		t.Fatalf("findRefAsset = (%q, %t), want %q", got, ok, archive)
+	}
+
+	s := &Server{}
+	check := func(want string) {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		s.handleIcons(rec, httptest.NewRequest(http.MethodGet, "/icons/items/lookup.webp", nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != want {
+			t.Fatalf("图标响应 = (%d, %q), want (200, %q)", rec.Code, rec.Body.String(), want)
+		}
+	}
+	check("loose")
+	if err := os.Remove(loose); err != nil {
+		t.Fatal(err)
+	}
+	check("archive")
+}
+
 func TestHandleIconsServesArchiveEntry(t *testing.T) {
 	s := newIconHandlerServer(t, loadTestIconFiles(t))
 	rec := httptest.NewRecorder()
