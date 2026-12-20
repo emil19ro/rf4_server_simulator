@@ -33,6 +33,7 @@
   "chat.report.stamina": "[Stamina] %.1f%%",
   "chat.report.overload": " · [Sobrecarga] %.0f%%",
   "chat.report.drink": "[Efeito do álcool] Garrafas: %d · Restante %02d:%02d",
+  "chat.fish.hooked_public": "Peixe fisgado!",
   "chat.fish.hooked": "[Fisgado] %s: %s %d.%03d kg",
   "chat.rod.label": "Vara (%s)",
   "chat.rod.shortcut": "Vara no espaço %d",

@@ -5,7 +5,6 @@ import (
 	_ "embed"
 	"strings"
 
-	"rf4server/internal/config"
 	"rf4server/internal/i18n"
 )
 
@@ -38,10 +37,6 @@ func (s *Server) chatLanguage() string {
 			return "en"
 		case "PT", "BR":
 			return "pt"
-		}
-		// 本仓：gateway.region 未指定俄/英时，按 game.language（en）出英文。
-		if s.cfg.Language == config.LanguageEN {
-			return "en"
 		}
 	}
 	return "zh"

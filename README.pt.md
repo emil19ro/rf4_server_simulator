@@ -74,7 +74,7 @@ docker compose -f docker/compose.yaml up -d --build --wait
 
 O painel no Docker fica em `http://127.0.0.1:8080/`. Configure e inicie o cliente à parte. Veja o [guia do Docker Compose](docker/README.md) para requisitos de plataforma, saves e acesso do cliente. Também existe a [opção de um único container](DOCKER.md).
 
-Os scripts `开发启动服务端.cmd` e `开发打包服务端.cmd` são ferramentas de desenvolvimento. Pedem Go **1.27.3+**, não incluem o launcher/join do RF4 Hub e não substituem o pacote Windows da Release/Preview. Para compilar, configurar e iniciar na mão, leia o [guia de implantação](docs/deploy.md).
+Os scripts `start-server.cmd` e `package-server.cmd` são ferramentas de desenvolvimento. Pedem Go **1.27.3+**, não incluem o launcher/join do RF4 Hub e não substituem o pacote Windows da Release/Preview. Para compilar, configurar e iniciar na mão, leia o [guia de implantação](docs/deploy.md).
 
 ## Comunidade
 
