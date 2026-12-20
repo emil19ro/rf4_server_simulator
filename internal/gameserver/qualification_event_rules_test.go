@@ -119,6 +119,13 @@ func TestEventQualificationFilters(t *testing.T) {
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
 	}
+	end := strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)
+	if err := db.TunableSet(t.Context(), eventEndKey, end, "test"); err != nil {
+		t.Fatal(err)
+	}
+	srv.tunMu.Lock()
+	srv.tunCache = nil
+	srv.tunMu.Unlock()
 	sess := newProbeSess(srv)
 	ctx := &Ctx{Sess: sess, Log: logging.Discard()}
 	uid := sess.Userid
@@ -170,6 +177,20 @@ func TestEventQualificationFilters(t *testing.T) {
 	catch(qualificationEvent{Species: "f1", LocLevel: evLocKomarino, RigType: 1})
 	if n, _ := state(9003); n != 1 {
 		t.Fatalf("浮钓钓组应计入 9003，实得 %d", n)
+	}
+
+	// 19001 仅在克马羚诺也湖用浮子钓具和鱼饵（品类 27）时按饵计数。
+	catch(qualificationEvent{Species: "perch", LocLevel: evLocKuori, RigType: 1, Bait: "maggot", BaitCat: 27})
+	catch(qualificationEvent{Species: "perch", LocLevel: evLocKomarino, RigType: 5, Bait: "maggot", BaitCat: 27})
+	catch(qualificationEvent{Species: "perch", LocLevel: evLocKomarino, RigType: 1, Bait: "spoon_a", BaitCat: 17})
+	if n, _ := state(19001); n != 0 {
+		t.Fatalf("水域、钓组或饵品类不符不应计入 19001，实得 %d", n)
+	}
+	for _, bait := range []string{"maggot", "maggot", "worm_01"} {
+		catch(qualificationEvent{Species: "perch", LocLevel: evLocKomarino, RigType: 1, Bait: bait, BaitCat: 27})
+	}
+	if n, _ := state(19001); n != 2 {
+		t.Fatalf("19001 应计入两种鱼饵，实得 %d", n)
 	}
 
 	// 19501 单尾二选一：塞凡湖鳟 >=3.5kg 或廓里湖红点鲑 >=5kg。

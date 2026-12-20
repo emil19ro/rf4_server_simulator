@@ -488,12 +488,7 @@ func qCountSingle(filters ...qFilter) func(qualificationEvent) string {
 
 // qCountLureItem 过滤通过则按拟饵 item_id 去重计数（「用 N 种不同拟饵钓到鱼」）。
 func qCountLureItem(filters ...qFilter) func(qualificationEvent) string {
-	return func(ev qualificationEvent) string {
-		if !qPassAll(ev, filters) || ev.Bait == "" {
-			return ""
-		}
-		return ev.Bait
-	}
+	return qCountBaitItem(filters...)
 }
 
 // qCountBaitItem 过滤通过则按饵 item_id 去重计数（「用 N 种不同的鱼饵」）。

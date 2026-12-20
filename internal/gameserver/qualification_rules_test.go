@@ -13,6 +13,40 @@ import (
 	"rf4server/internal/wiregen"
 )
 
+func TestQualificationBaitItemKeys(t *testing.T) {
+	for name, count := range map[string]func(...qFilter) func(qualificationEvent) string{
+		"lure": qCountLureItem,
+		"bait": qCountBaitItem,
+	} {
+		t.Run(name, func(t *testing.T) {
+			for _, id := range []string{"", "  ", " Lure01 ", "123", "plt_cb_pch14", "plt_cb_pch18"} {
+				if got := count()(qualificationEvent{Bait: id, CatchGUID: "fish"}); got != id {
+					t.Errorf("item_id %q 的键为 %q", id, got)
+				}
+			}
+
+			ev := qualificationEvent{Bait: "lure01", BaitCat: 17}
+			var calls string
+			first := func(qualificationEvent) bool { calls += "1"; return true }
+			second := func(ev qualificationEvent) bool { calls += "2"; return ev.BaitCat == 17 }
+			third := func(qualificationEvent) bool { calls += "3"; return true }
+			key := count(first, second, third)
+			if got := key(ev); got != "lure01" || calls != "123" {
+				t.Errorf("全部通过时键为 %q，过滤顺序为 %q", got, calls)
+			}
+			calls = ""
+			if got := key(qualificationEvent{BaitCat: 17}); got != "" || calls != "123" {
+				t.Errorf("空饵料应先按 123 顺序过滤再返回空键，实得键 %q，过滤顺序 %q", got, calls)
+			}
+			calls = ""
+			ev.BaitCat = 27
+			if got := key(ev); got != "" || calls != "12" {
+				t.Errorf("第二个过滤器拒绝时键为 %q，过滤顺序为 %q", got, calls)
+			}
+		})
+	}
+}
+
 // 1001「钓获 3 种不同的鱼」：按鱼种去重计数，集满目标值（3）记完成时刻并封顶。
 // 判定只由上鱼事件驱动，重复鱼种不增加分子；达标后不再计数（增量下发为空，
 // 客户端不会重复弹完成窗），完成时刻保持稳定。
@@ -806,6 +840,7 @@ func TestQualificationBranches56Filters(t *testing.T) {
 	}
 
 	// 5003 博洛尼亚钓组 + 5 种幼虫饵：蚯蚓(6) 不算幼虫。
+	catch(qualificationEvent{Species: "perch", RigType: 5, Bait: "larva", BaitCat: 27, BaitClass: 2})
 	catch(qualificationEvent{Species: "perch", RigType: 2, Bait: "maggot", BaitCat: 27, BaitClass: 2})
 	catch(qualificationEvent{Species: "perch", RigType: 2, Bait: "bloodworm", BaitCat: 27, BaitClass: 2})
 	catch(qualificationEvent{Species: "perch", RigType: 2, Bait: "worm_01", BaitCat: 27, BaitClass: 6})
@@ -1272,6 +1307,11 @@ func TestQualificationMountedBaitReadsLureType(t *testing.T) {
 // item_def.acclagajcdn 全是同一档位（25），按它数永远到不了 10。
 // 同一味道的不同尺寸（plt_cb_pch14/18/24）算 1 种。
 func TestQualificationRule7002PelletFlavors(t *testing.T) {
+	for _, id := range []string{"plt_cb_pch14", "plt_cb_pch18"} {
+		if got := qCountBaitFlavor()(qualificationEvent{Bait: id}); got != "flavor:plt_cb_pch" {
+			t.Errorf("%q 的味型键为 %q", id, got)
+		}
+	}
 	srv, db := newDetachTestServer(t)
 	if err := db.Migrate(); err != nil {
 		t.Fatal(err)
