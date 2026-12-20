@@ -55,8 +55,9 @@ def build(flavor: str, tag: str, game: str, channel: str, hub: Path, server: Pat
             shutil.copy2(ofcm_dir/client['name'],components/f"client-{game}-{game_manifest['apiVersion']}.zip")
             extract_interop(ofcm_dir/interop['name'],components/f'interop-{game}')
             ofcm_target=app/'components/ofcm'; ofcm_target.mkdir(parents=True,exist_ok=True)
-            for name in ('OFCM-Server-win-x64.zip','OFCM-ServerOverlay.zip',interop['name']): shutil.copy2(ofcm_dir/name,ofcm_target/name)
-            manifest['ofcm']={'releaseTag':release['release_tag'],'clientAsset':client['name'],'clientSha256':client['digest'],'interopAsset':interop['name'],'interopSha256':interop['digest'],'serverAsset':'OFCM-Server-win-x64.zip','overlayAsset':'OFCM-ServerOverlay.zip'}
+            compatibility=assets['ofcm-compatibility.json']
+            for name in ('OFCM-Server-win-x64.zip','OFCM-ServerOverlay.zip','ofcm-compatibility.json',interop['name']): shutil.copy2(ofcm_dir/name,ofcm_target/name)
+            manifest['ofcm']={'releaseTag':release['release_tag'],'clientAsset':client['name'],'clientSha256':client['digest'],'interopAsset':interop['name'],'interopSha256':interop['digest'],'serverAsset':'OFCM-Server-win-x64.zip','overlayAsset':'OFCM-ServerOverlay.zip','compatibilityAsset':compatibility['name'],'compatibilitySha256':compatibility['digest']}
         write_json(app/'rf4ss-distribution.json',manifest)
         name=f"RF4SS-{'Hub-Mod' if flavor=='hub-mod' else 'Hub'}-{tag}-win-x64.zip"; target=out/name
         with zipfile.ZipFile(target,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as zf:

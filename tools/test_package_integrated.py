@@ -24,8 +24,9 @@ class IntegratedPackageTests(unittest.TestCase):
         interop = self.ofcm / 'ofcm-interop-win-x64-4.0.25034.zip'
         with zipfile.ZipFile(interop, 'w') as z: z.writestr('BepInEx/interop/Assembly-CSharp.dll', b'assembly')
         for name in ('OFCM-Server-win-x64.zip', 'OFCM-ServerOverlay.zip'): (self.ofcm / name).write_bytes(b'asset')
+        (self.ofcm / 'ofcm-compatibility.json').write_text(json.dumps({'schema':1,'gameVersion':'4.0.25034'}), encoding='utf-8')
         assets = {}
-        for name in ('OFCM-Client-win-x64.zip','OFCM-Server-win-x64.zip','OFCM-ServerOverlay.zip','ofcm-interop-win-x64-4.0.25034.zip'):
+        for name in ('OFCM-Client-win-x64.zip','OFCM-Server-win-x64.zip','OFCM-ServerOverlay.zip','ofcm-compatibility.json','ofcm-interop-win-x64-4.0.25034.zip'):
             data=(self.ofcm/name).read_bytes(); assets[name]={'name':name,'size':len(data),'digest':'sha256:'+hashlib.sha256(data).hexdigest()}
         (self.ofcm/'ofcm-release.json').write_text(json.dumps({'release_tag':'preview-test','assets':assets}), encoding='utf-8')
 

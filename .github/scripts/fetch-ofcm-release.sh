@@ -22,7 +22,7 @@ def valid(row):
     if channel == 'stable' and not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag): return False
     if channel == 'preview' and not re.fullmatch(r'preview-[0-9a-f]{12}', tag): return False
     names = {str(a.get('name') or '') for a in row.get('assets', []) if a.get('state') == 'uploaded'}
-    return {'OFCM-Client-win-x64.zip', 'OFCM-Server-win-x64.zip', 'OFCM-ServerOverlay.zip'} <= names and any(n.startswith('ofcm-interop-win-x64-') and n.endswith('.zip') for n in names)
+    return {'OFCM-Client-win-x64.zip', 'OFCM-Server-win-x64.zip', 'OFCM-ServerOverlay.zip', 'ofcm-compatibility.json'} <= names and any(n.startswith('ofcm-interop-win-x64-') and n.endswith('.zip') for n in names)
 rows = [r for r in rows if valid(r)]
 rows.sort(key=lambda r: (str(r.get('published_at') or r.get('created_at') or ''), int(r.get('id') or 0)), reverse=True)
 if not rows: raise SystemExit('no OFCM release with the required four assets')
@@ -30,7 +30,7 @@ row = rows[0]
 assets = {a['name']: a for a in row['assets'] if a.get('state') == 'uploaded'}
 interop = sorted(n for n in assets if n.startswith('ofcm-interop-win-x64-') and n.endswith('.zip'))
 if len(interop) != 1: raise SystemExit('expected exactly one OFCM interop asset')
-names = ['OFCM-Client-win-x64.zip', 'OFCM-Server-win-x64.zip', 'OFCM-ServerOverlay.zip', interop[0]]
+names = ['OFCM-Client-win-x64.zip', 'OFCM-Server-win-x64.zip', 'OFCM-ServerOverlay.zip', 'ofcm-compatibility.json', interop[0]]
 selected = {'channel': channel, 'release_tag': row['tag_name'], 'published_at': row.get('published_at'), 'assets': {n: {'name': n, 'url': assets[n]['url'], 'browser_download_url': assets[n].get('browser_download_url'), 'size': assets[n].get('size'), 'digest': assets[n].get('digest')} for n in names}}
 json.dump(selected, open(sys.argv[3], 'w', encoding='utf-8'), ensure_ascii=False, indent=2)
 PY
