@@ -2,7 +2,9 @@ package store
 
 import (
 	"context"
+	"errors"
 	"math"
+	"slices"
 	"testing"
 
 	"rf4server/internal/ecology/paint"
@@ -10,12 +12,93 @@ import (
 
 // PR-4 存储口径：深度带与固定点几何在两条写路径上都不丢，判鱼/预算同源。
 
-func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
-	db, ctx := openMigratedTestDB(t), context.Background()
+func openEmptyFishPaintDB(t *testing.T) *DB {
+	t.Helper()
+	db := openMigratedTestDB(t)
 	// 隔离 00117 内置数据：本用例只验证自己写入的行（ListAllFishPaint 是全表读）。
 	if _, err := db.SQL.Exec(`DELETE FROM fish_paint`); err != nil {
 		t.Fatal(err)
 	}
+	return db
+}
+
+func TestListFishPaintFiltersAndFields(t *testing.T) {
+	db, ctx := openEmptyFishPaintDB(t), t.Context()
+	// 编辑器按非零值解码 enabled，判鱼侧只加载恰为 1 的行。
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO fish_paint(loc,fish_key,enabled) VALUES
+		('lake','perch',2), ('lake','bream',0)`); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := db.ListAllFishPaint(ctx); err != nil || rows != nil {
+		t.Fatalf("无启用行: rows=%+v err=%v", rows, err)
+	}
+	if rows, err := db.ListFishPaint(ctx, "missing"); err != nil || rows != nil {
+		t.Fatalf("未知水域: rows=%+v err=%v", rows, err)
+	}
+
+	if _, err := db.SQL.ExecContext(ctx, `INSERT INTO fish_paint(
+		loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,
+		zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth)
+		VALUES
+		('lake','pike','global',12,'#123',1,20,'bob','',0,'bad','{','bad',0),
+		('bay','trout','deep',18,'#456',1,30,'sam','',1,'','','[]',0),
+		('lake','carp','area',37,'#abcdef',1,1234.5,'alice','cyprinids',2,
+		 '[[0.25,2],[4,7.5]]','[{"gx":-2,"gz":3,"source":" local "}]',
+		 '[{"gx":1,"gz":-1,"source":"other"}]',5.75)`); err != nil {
+		t.Fatal(err)
+	}
+	local, err := db.ListFishPaint(ctx, "lake")
+	if err != nil || len(local) != 4 || local[0].FishKey != "bream" || local[0].Enabled ||
+		local[2].FishKey != "perch" || !local[2].Enabled {
+		t.Fatalf("分水域读取: rows=%+v err=%v", local, err)
+	}
+	all, err := db.ListAllFishPaint(ctx)
+	if err != nil || len(all) != 3 || all[0].Loc != "bay" || all[0].FishKey != "trout" ||
+		!all[0].Enabled || all[0].DepthBands != nil || all[0].FixedPoints != nil || all[0].SharedPoints != nil {
+		t.Fatalf("全局读取: rows=%+v err=%v", all, err)
+	}
+	for _, rows := range [][]FishPaint{local, all} {
+		p := rows[1]
+		if p.Loc != "lake" || p.FishKey != "carp" || p.Mode != "area" || p.Weight != 37 ||
+			p.Color != "#abcdef" || !p.Enabled || p.UpdatedTs != 1234.5 || p.UpdatedBy != "alice" ||
+			p.Group != "cyprinids" || !p.ZoneEnabled || p.PrefDepth != 5.75 ||
+			!slices.Equal(p.DepthBands, [][2]float64{{0.25, 2}, {4, 7.5}}) ||
+			!slices.Equal(p.FixedPoints, []paint.FixedPoint{{GX: -2, GZ: 3, X: -12, Z: 28, Source: "local"}}) ||
+			!slices.Equal(p.SharedPoints, []paint.FixedPoint{{GX: 1, GZ: -1, X: 12, Z: -4, Source: "group_shared"}}) {
+			t.Fatalf("完整配置解码错误: %+v", p)
+		}
+		last := rows[len(rows)-1]
+		if last.Loc != "lake" || last.FishKey != "pike" || !last.Enabled || last.ZoneEnabled ||
+			last.DepthBands != nil || last.FixedPoints != nil || last.SharedPoints != nil {
+			t.Fatalf("异常 JSON 兼容读取错误: %+v", last)
+		}
+	}
+}
+
+func TestListFishPaintErrors(t *testing.T) {
+	db := openEmptyFishPaintDB(t)
+	// 第二行的权重无法扫描为整数，不能返回已读到的第一行。
+	if _, err := db.SQL.Exec(`INSERT INTO fish_paint(loc,fish_key,weight) VALUES
+		('lake','carp',10), ('lake','pike','bad')`); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, list := range []func(context.Context) ([]FishPaint, error){
+		func(ctx context.Context) ([]FishPaint, error) { return db.ListFishPaint(ctx, "lake") },
+		db.ListAllFishPaint,
+	} {
+		if rows, err := list(ctx); !errors.Is(err, context.Canceled) || rows != nil {
+			t.Fatalf("取消查询: rows=%+v err=%v", rows, err)
+		}
+		if rows, err := list(t.Context()); err == nil || rows != nil {
+			t.Fatalf("扫描失败: rows=%+v err=%v", rows, err)
+		}
+	}
+}
+
+func TestPaintDepthBandsAndFixedPointsReadBack(t *testing.T) {
+	db, ctx := openEmptyFishPaintDB(t), context.Background()
 	p := FishPaint{Loc: "lake", FishKey: "bream", Mode: "area", Weight: 40, Color: "#fff", Enabled: true,
 		DepthBands:  [][2]float64{{0.05, 5.0}},
 		FixedPoints: []paint.FixedPoint{{X: 12.5, Z: 34.5, Radius: 5, Shape: "round"}}}

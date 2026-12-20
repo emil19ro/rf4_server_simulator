@@ -121,17 +121,31 @@ func (d *DB) FishPaintPresets(ctx context.Context, loc string) map[string]int {
 	return out
 }
 
-// ListFishPaint 按水域取全部鱼群设置。
 // 读整行（含固定点/共享点/偏爱水深/深度带），窄写入口看不见这几列，
 // 若 SELECT 漏列，读侧会把库内几何当成空，写回时会被抹掉。
+const fishPaintSelect = `SELECT loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,
+	zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth
+	FROM fish_paint`
+
+// ListFishPaint 按水域取全部鱼群设置，包含停用行。
 func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error) {
-	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,
-		        zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth
-		   FROM fish_paint WHERE loc=? ORDER BY fish_key`, loc)
+	rows, err := d.SQL.QueryContext(ctx, fishPaintSelect+` WHERE loc=? ORDER BY fish_key`, loc)
 	if err != nil {
 		return nil, err
 	}
+	return scanFishPaintRows(rows)
+}
+
+// ListAllFishPaint 供判鱼侧一次性加载所有水域中启用的鱼群设置。
+func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
+	rows, err := d.SQL.QueryContext(ctx, fishPaintSelect+` WHERE enabled=1 ORDER BY loc,fish_key`)
+	if err != nil {
+		return nil, err
+	}
+	return scanFishPaintRows(rows)
+}
+
+func scanFishPaintRows(rows *sql.Rows) ([]FishPaint, error) {
 	defer rows.Close()
 	var out []FishPaint
 	for rows.Next() {
@@ -144,39 +158,6 @@ func (d *DB) ListFishPaint(ctx context.Context, loc string) ([]FishPaint, error)
 			return nil, err
 		}
 		p.Enabled = enabled != 0
-		p.ZoneEnabled = zoneEnabled != 0
-		if bands != "" {
-			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
-		}
-		p.FixedPoints = decodeFixedPoints(fixed, false)
-		p.SharedPoints = decodeFixedPoints(shared, true)
-		out = append(out, p)
-	}
-	return out, rows.Err()
-}
-
-// ListAllFishPaint 判鱼侧一次性加载所有水域（带缓存）。
-// 与 ListFishPaint 读同样的整行，避免判鱼链拿不到库内固定点/偏爱水深。
-func (d *DB) ListAllFishPaint(ctx context.Context) ([]FishPaint, error) {
-	rows, err := d.SQL.QueryContext(ctx,
-		`SELECT loc,fish_key,mode,weight,color,enabled,updated_ts,updated_by,group_name,zone_enabled,
-		        zone_depth_bands_json,zone_fixed_points_json,zone_shared_points_json,zone_pref_depth
-		   FROM fish_paint WHERE enabled=1 ORDER BY loc,fish_key`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []FishPaint
-	for rows.Next() {
-		var p FishPaint
-		var bands, fixed, shared string
-		var enabled, zoneEnabled int
-		if err := rows.Scan(&p.Loc, &p.FishKey, &p.Mode, &p.Weight, &p.Color,
-			&enabled, &p.UpdatedTs, &p.UpdatedBy, &p.Group, &zoneEnabled,
-			&bands, &fixed, &shared, &p.PrefDepth); err != nil {
-			return nil, err
-		}
-		p.Enabled = true
 		p.ZoneEnabled = zoneEnabled != 0
 		if bands != "" {
 			_ = json.Unmarshal([]byte(bands), &p.DepthBands)
