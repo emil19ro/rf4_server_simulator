@@ -89,6 +89,23 @@ jobs:
           SERVER_STAGE: ${{ steps.package.outputs.stage }}
         run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
 
+      - name: Resolve latest OFCM stable resources
+        id: ofcm
+        env:
+          OFCM_COMPATIBILITY_TOKEN: ${{ secrets.OFCM_COMPATIBILITY_TOKEN }}
+        run: bash .github/scripts/fetch-ofcm-release.sh stable "$RUNNER_TEMP/ofcm-stable"
+
+      - name: Build Hub and Hub Mod distributions
+        id: bundles
+        env:
+          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
+          PURE_SERVER_PACKAGE: ${{ steps.package.outputs.asset_path }}
+          OFCM_RELEASE_DIR: ${{ steps.ofcm.outputs.release_dir }}
+          BUNDLE_OUTPUT: ${{ steps.package.outputs.stage }}/../bundles
+          RF4SS_VERSION: ${{ steps.package.outputs.version }}
+          RF4SS_CHANNEL: stable
+        run: bash .github/scripts/package-release-bundles.sh "$RF4HUB_PACKAGE" "$PURE_SERVER_PACKAGE" "$OFCM_RELEASE_DIR" "$BUNDLE_OUTPUT" "$RF4SS_VERSION" "$RF4SS_CHANNEL"
+
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。
       - name: Publish release (tag push)
         if: github.event_name == 'push'
@@ -101,15 +118,19 @@ jobs:
             ${{ steps.package.outputs.asset_path }}
             ${{ steps.package.outputs.core_path }}
             ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
+            ${{ steps.bundles.outputs.hub_path }}
+            ${{ steps.bundles.outputs.hub_mod_path }}
+            ${{ steps.bundles.outputs.hub_path }}.sha256
+            ${{ steps.bundles.outputs.hub_mod_path }}.sha256
           prerelease: false
 
       # 入口 2：网页发布 —— release 已由人创建，只补传附件并覆盖同名文件。
-      - name: Upload asset to existing release (published from web)
+      - name: Upload assets to existing release (published from web)
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" "${{ steps.package.outputs.stage }}/rf4ss-compatibility.json" --clobber
+        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" "${{ steps.package.outputs.stage }}/rf4ss-compatibility.json" "${{ steps.bundles.outputs.hub_path }}" "${{ steps.bundles.outputs.hub_mod_path }}" "${{ steps.bundles.outputs.hub_path }}.sha256" "${{ steps.bundles.outputs.hub_mod_path }}.sha256" --clobber
 
       # 回写 version.json（stable 通道）供客户端更新检测；[skip ci] 防回环。
       - name: Write back version.json (stable)

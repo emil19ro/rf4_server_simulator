@@ -66,6 +66,23 @@ jobs:
           SERVER_STAGE: ${{ steps.package.outputs.stage }}
         run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
 
+      - name: Resolve latest OFCM preview resources
+        id: ofcm
+        env:
+          OFCM_COMPATIBILITY_TOKEN: ${{ secrets.OFCM_COMPATIBILITY_TOKEN }}
+        run: bash .github/scripts/fetch-ofcm-release.sh preview "$RUNNER_TEMP/ofcm-preview"
+
+      - name: Build Hub and Hub Mod distributions
+        id: bundles
+        env:
+          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
+          PURE_SERVER_PACKAGE: ${{ steps.package.outputs.asset_path }}
+          OFCM_RELEASE_DIR: ${{ steps.ofcm.outputs.release_dir }}
+          BUNDLE_OUTPUT: ${{ steps.package.outputs.stage }}/../bundles
+          RF4SS_VERSION: ${{ steps.package.outputs.version }}
+          RF4SS_CHANNEL: preview
+        run: bash .github/scripts/package-release-bundles.sh "$RF4HUB_PACKAGE" "$PURE_SERVER_PACKAGE" "$OFCM_RELEASE_DIR" "$BUNDLE_OUTPUT" "$RF4SS_VERSION" "$RF4SS_CHANNEL"
+
       - name: Publish preview release
         uses: softprops/action-gh-release@v2
         with:
@@ -76,6 +93,10 @@ jobs:
             ${{ steps.package.outputs.asset_path }}
             ${{ steps.package.outputs.core_path }}
             ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
+            ${{ steps.bundles.outputs.hub_path }}
+            ${{ steps.bundles.outputs.hub_mod_path }}
+            ${{ steps.bundles.outputs.hub_path }}.sha256
+            ${{ steps.bundles.outputs.hub_mod_path }}.sha256
           prerelease: true
 
       # 回写 version.json（preview 通道）供客户端更新检测；[skip ci] 防回环。

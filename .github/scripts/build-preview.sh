@@ -113,7 +113,17 @@ cat > "${RELEASE_NOTES}" <<EOF
 - 构建时间（UTC）：${BUILD_TS}
 - 构建方式：GitHub Actions
 
-RF4SS-Core 附件仅供新版 Hub 自动安装。独立开服请选择 rf4_server_simulator 完整包。
+## 玩家应该下载哪个版本
+
+| 目的 | 附件 | 适合人群 |
+| --- | --- | --- |
+| 自己维护 Hosts 并手动启动 | `RF4SS-Core-${VERSION}-game-4.0.25034-${COMMIT_SHA}.zip` | 只需要 RF4SS 核心服务端的高级用户 |
+| 纯净单机、开服或加入联机 | `RF4SS-Hub-${VERSION}-win-x64.zip` | 不使用 Mod，希望解压后由 RF4 Hub 统一启动的人 |
+| 使用 OFCM Mod | `RF4SS-Hub-Mod-${VERSION}-win-x64.zip` | 需要客户端、服务端和 interop 依赖一体化的人 |
+
+Preview 会同时锁定 RF4HUB 和 OFCM 的最新 Preview。Mod 整合包内的 interop 固定对应 RF4 `4.0.25034`。
+
+RF4SS-Core 附件仅供新版 Hub 自动安装。独立开服请选择带 Hub 的整合包。
 
 ## 完整包内容
 
