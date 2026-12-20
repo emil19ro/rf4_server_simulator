@@ -88,22 +88,47 @@ jobs:
           & ./tools/test-guard-dirs.ps1
           if (-not $?) { exit 1 }
 
-  test:
-    name: Test
+  suites:
+    name: Go tests (${{ matrix.suite }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [gameserver, store, other]
+    env:
+      CGO_ENABLED: "0"
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
+      - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
           cache: true
-
-      # 原生 linux 跑测试；串行执行包，避免 SQLite/网络集成测试在共享 runner 上互相争抢导致超时。
-      # RF4HUB launcher/join 由客户端仓库测试，本仓库只验证服务端命令。
-      - name: go test
+      # Each SQLite-heavy package gets a separate runner. Preserve serial
+      # package execution within a runner and include new packages automatically.
+      - name: Run suite
         env:
-          CGO_ENABLED: "0"
-        run: go test -p 1 ./internal/... ./cmd/gameserver/... ./cmd/gateway/... ./cmd/seed/...
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          case "$SUITE" in
+            gameserver|store) go test -p 1 "./internal/$SUITE" ;;
+            other)
+              go list ./internal/... ./cmd/gameserver/... ./cmd/gateway/... ./cmd/seed/... > "$RUNNER_TEMP/packages"
+              grep -vxF -e rf4server/internal/gameserver -e rf4server/internal/store "$RUNNER_TEMP/packages" > "$RUNNER_TEMP/other"
+              mapfile -t packages < "$RUNNER_TEMP/other"
+              go test -p 1 "${packages[@]}"
+              ;;
+            *) exit 1 ;;
+          esac
+
+  test:
+    name: Test
+    needs: suites
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every suite to succeed
+        env:
+          RESULT: ${{ needs.suites.result }}
+        run: test "$RESULT" = success

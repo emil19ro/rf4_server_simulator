@@ -53,7 +53,7 @@ jobs:
         uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-          cache: false
+          cache: true
 
       - name: Vet
         run: go vet ./...
@@ -75,24 +75,21 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: Resolve latest RF4HUB stable package
-        id: rf4hub
+      # Hub and OFCM downloads are independent. Resolve them in parallel so
+      # the slower network fetch does not make the other wait.
+      - name: Resolve latest Hub and OFCM stable resources
+        id: dependencies
         env:
           RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
-        run: bash .github/scripts/fetch-rf4hub-release.sh stable "$RUNNER_TEMP/rf4hub-stable.zip"
-
-      - name: Resolve latest OFCM stable resources
-        id: ofcm
-        env:
           OFCM_COMPATIBILITY_TOKEN: ${{ secrets.OFCM_COMPATIBILITY_TOKEN }}
-        run: python3 tools/fetch_ofcm_release.py stable "$RUNNER_TEMP/ofcm-stable"
+        run: bash .github/scripts/fetch-distribution-dependencies.sh stable
 
       - name: Build Hub and Hub Mod distributions
         id: bundles
         env:
-          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
+          RF4HUB_PACKAGE: ${{ steps.dependencies.outputs.package_path }}
           CORE_PACKAGE: ${{ steps.package.outputs.core_path }}
-          OFCM_RELEASE_DIR: ${{ steps.ofcm.outputs.release_dir }}
+          OFCM_RELEASE_DIR: ${{ steps.dependencies.outputs.release_dir }}
           BUNDLE_OUTPUT: ${{ steps.package.outputs.stage }}/../bundles
           RF4SS_VERSION: ${{ steps.package.outputs.version }}
           RF4SS_CHANNEL: stable
