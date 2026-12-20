@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"unicode"
 
 	"rf4server/internal/i18n"
 )
@@ -127,16 +128,23 @@ func portugueseEntityNames() entityNames {
 
 func portugueseSeriesTerm(key, english string) string {
 	trimmed := strings.TrimSpace(strings.ReplaceAll(key, "\u00a0", " "))
-	if strings.HasSuffix(trimmed, "系列饵") {
-		return "Iscas da série " + strings.TrimSpace(strings.TrimSuffix(trimmed, "系列饵"))
+	if stem, ok := strings.CutSuffix(trimmed, "系列饵"); ok && !containsHan(stem) {
+		return "Iscas da série " + strings.TrimSpace(stem)
 	}
-	if strings.HasSuffix(trimmed, "系列") {
-		return "Série " + strings.TrimSpace(strings.TrimSuffix(trimmed, "系列"))
+	if stem, ok := strings.CutSuffix(trimmed, "系列"); ok && !containsHan(stem) {
+		return "Série " + strings.TrimSpace(stem)
 	}
 	if english != "" {
 		return english
 	}
+	if containsHan(trimmed) {
+		return ""
+	}
 	return trimmed
+}
+
+func containsHan(text string) bool {
+	return strings.IndexFunc(text, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0
 }
 
 func requestNames(r *http.Request) entityNames {

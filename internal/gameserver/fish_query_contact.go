@@ -49,23 +49,38 @@ func (s *Server) fishQueryReply(ctx context.Context, sess *Session, text string)
 		return copy.help
 	}
 	for _, prefix := range copy.queryPrefixes {
-		if args[0] == prefix {
+		if strings.EqualFold(args[0], prefix) {
 			args = args[1:]
 			break
 		}
 	}
-	if len(args) == 0 || len(args) > 2 {
+	if len(args) == 0 {
 		return copy.help
 	}
 	// The contact queries the whole species, without a trophy-grade filter.
 	req := FishQueryRequest{UID: sess.Userid, Map: s.currentLevel(sess.Userid), Grade: 1}
 	var err error
-	req.Fish, err = s.resolveFishQuerySpecies(ctx, args[0])
+	// Multi-word localized fish names share the space separator with the
+	// optional map argument. Try the whole remaining text as a fish name first.
+	req.Fish, err = s.resolveFishQuerySpecies(ctx, strings.Join(args, " "))
 	if err != nil {
-		return s.localizeFishQueryError(s.chatLanguage(), err)
-	}
-	if len(args) == 2 {
-		req.Map, err = s.resolveFishQueryMap(ctx, args[1])
+		resolved := false
+		for i := len(args) - 1; i >= 1; i-- {
+			fishKey, fishErr := s.resolveFishQuerySpecies(ctx, strings.Join(args[:i], " "))
+			if fishErr != nil {
+				continue
+			}
+			if len(args)-i > 1 {
+				return copy.help
+			}
+			req.Fish = fishKey
+			req.Map, err = s.resolveFishQueryMap(ctx, strings.Join(args[i:], " "))
+			resolved = true
+			break
+		}
+		if !resolved {
+			return s.localizeFishQueryError(s.chatLanguage(), err)
+		}
 		if err != nil {
 			return s.localizeFishQueryError(s.chatLanguage(), err)
 		}

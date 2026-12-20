@@ -96,7 +96,7 @@ var fishQueryZH = fishQueryCopy{
 
 var fishQueryPT = fishQueryCopy{
 	contactName: "Assistente de peixes",
-	help: "Envie: nome do peixe [mapa]\nExemplo: Pardelha; Pardelha Rio Tunguska.\nO nome aceita o nome em português, o nome chinês, o prefixo em pinyin ou o código da espécie.\nO mapa padrão é o atual. A resposta agrupa artificial, boia e fundo, com até três planos por grupo (área, isca e método). Só entram mapas com coordenadas conferidas. A taxa é teórica por hora e não inclui a espera do cliente.\nA consulta costuma ser rápida; em mapas complexos, reserve cerca de 3 segundos. O resultado volta por mensagem pessoal.\n\n" +
+	help: "Envie: nome do peixe [mapa]\nExemplo: Pardelha Comum; Pardelha Comum level_015_tunguska.\nO nome aceita o nome em português, o nome chinês, o prefixo em pinyin ou o código da espécie.\nO mapa padrão é o atual. A resposta agrupa artificial, boia e fundo, com até três planos por grupo (área, isca e método). Só entram mapas com coordenadas conferidas. A taxa é teórica por hora e não inclui a espera do cliente.\nA consulta costuma ser rápida; em mapas complexos, reserve cerca de 3 segundos. O resultado volta por mensagem pessoal.\n\n" +
 		"Cálculo: uma vara, uma isca e sem ceva. Primeiro filtra a área, depois escolhe a isca; não garante o melhor ponto do mapa. A área não calcula ponto a ponto profundidade, fundo e correnteza.\n" +
 		"Água e terra: com dados do mapa, a consulta olha o centro e os quatro cantos; qualquer ponto com água mantém a célula. Células mistas podem ter terra. Sem dados do mapa, a terra não é excluída.\n" +
 		"A taxa teórica não inclui espera do cliente, vara ocupada, briga, recolhimento, novo arremesso nem a proteção ao cair na água. Não é a captura real nem uma previsão da próxima hora.",
@@ -137,7 +137,7 @@ var fishQueryPT = fishQueryCopy{
 	mapMissing:      "Mapa não reconhecido. Use o nome completo do mapa ou o código level.",
 	saveFailed:      "Não foi possível salvar a resposta da consulta",
 	helpCommands:    []string{"ajuda", "menu", "help", "帮助", "菜单"},
-	queryPrefixes:   []string{"consultar", "peixe", "查鱼", "查询"},
+	queryPrefixes:   []string{"consultar", "查鱼", "查询"},
 }
 
 func fishQueryCopyFor(language string) fishQueryCopy {

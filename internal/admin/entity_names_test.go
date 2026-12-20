@@ -81,6 +81,18 @@ func TestAdminEntityPage(t *testing.T) {
 	if en.Items["boils_hvz_sc_pu15"] != "Sweet corn Pop-up 15" || en.Items["dip_mm_hd"] != "Hot Devil" || en.Terms["蚯蚓"] != "Worm" {
 		t.Error("missing size, dip or bait term")
 	}
+	pt := namesForLanguage("pt")
+	for term, label := range pt.Terms {
+		if strings.IndexFunc(label, func(r rune) bool { return unicode.Is(unicode.Han, r) }) >= 0 {
+			t.Errorf("pt: rule %q still contains Chinese: %q", term, label)
+		}
+	}
+	if pt.Terms["旋转饵系列"] != "Spinner series" || pt.Terms["普遍旋转饵3号 系列"] != "Standard spinner #3 series" {
+		t.Errorf("pt: Chinese series stems must fall back to English: %q / %q", pt.Terms["旋转饵系列"], pt.Terms["普遍旋转饵3号 系列"])
+	}
+	if pt.Terms["Hornet系列"] != "Série Hornet" {
+		t.Errorf("pt: ASCII series term = %q, want Série Hornet", pt.Terms["Hornet系列"])
+	}
 }
 
 func TestAdminEntitySearch(t *testing.T) {

@@ -234,6 +234,40 @@ func TestFishQuerySpeciesOnlyCommands(t *testing.T) {
 	}
 }
 
+func TestFishQueryPortugueseMultiWordNames(t *testing.T) {
+	s, db := seedBaitWeightTest(t)
+	const uid int64 = 1000001
+	const mapKey = "level_015_tunguska"
+	if _, err := db.SQL.Exec(`UPDATE loc_alias SET alias=? WHERE alias='level_900_rules'`, mapKey); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	s.setLevel(uid, mapKey)
+	setChatTestLanguage(t, s, "pt")
+	sess := &Session{Srv: s, Userid: uid}
+	for _, input := range []string{
+		"Pardelha Comum",
+		"Pardelha Comum rules-test",
+		"consultar Pardelha Comum rules-test",
+		"Consultar Pardelha Comum " + mapKey,
+	} {
+		t.Run(input, func(t *testing.T) {
+			got := s.fishQueryReply(t.Context(), sess, input)
+			if !strings.HasPrefix(got, "rules-test · Pardelha Comum\n[") || !strings.Contains(got, "peixes/hora") {
+				t.Fatalf("Portuguese multi-word query returned %q", got)
+			}
+		})
+	}
+	if got, want := s.fishQueryReply(t.Context(), sess, "Peixe branco amplo"), "Peixe branco amplo\n"+fishQueryPT.noPlan; got != want {
+		t.Fatalf("Peixe-prefixed fish name = %q; want %q", got, want)
+	}
+	if !strings.Contains(fishQueryPT.help, "Pardelha Comum level_015_tunguska") {
+		t.Fatalf("Portuguese help example is not a queryable name/map pair: %s", fishQueryPT.help)
+	}
+}
+
 func TestFishQueryReplyExpiredDeadline(t *testing.T) {
 	s, _ := seedBaitWeightTest(t)
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))

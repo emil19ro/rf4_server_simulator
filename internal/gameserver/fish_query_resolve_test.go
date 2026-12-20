@@ -50,6 +50,24 @@ func TestFishQuerySpeciesPinyinPrefix(t *testing.T) {
 	}
 }
 
+func TestFishQuerySpeciesPortugueseNames(t *testing.T) {
+	s, _ := seedBaitWeightTest(t)
+	for _, tc := range []struct {
+		input, want string
+	}{
+		{"Pardelha Comum", "c.roach"},
+		{"pardelha comum", "c.roach"},
+		{"Peixe branco amplo", "chir"},
+		{"peixe branco amplo", "chir"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			if got, err := s.resolveFishQuerySpecies(t.Context(), tc.input); err != nil || got != tc.want {
+				t.Fatalf("resolve(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
+			}
+		})
+	}
+}
+
 func TestFishQueryPinyinReply(t *testing.T) {
 	s, db := seedBaitWeightTest(t)
 	const uid int64 = 1000001
