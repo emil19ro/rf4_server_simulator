@@ -97,16 +97,43 @@ func TestCrawfishBaitRules(t *testing.T) {
 
 func TestCrawfishMixedBaitAttribution(t *testing.T) {
 	s, _ := newStaticRigTestServer(t)
-	setBiteGateSwitch(t, s, "1")
 	setBaitRuleSwitch(t, s, "0")
-	for _, scale := range []string{"0", "1"} {
-		setBaitRuleTunable(t, s, "bait_pref_scale", scale)
-		c := fishRollContext{rigType: 1, depthCM: 18, baits: []string{"fly", "worm_01"},
-			now: time.Now(), forcedSpecies: "crawfish", cache: newFishingRollCache()}
-		for range 20 {
-			f := s.rollFishForHook("level_010_belaya", 0, neutralFishingSkillBonus(), c)
-			if f == nil || f.Species != "crawfish" || f.BaitItem != "worm_01" {
-				t.Fatalf("只开硬门时组合饵应归属蚯蚓，scale=%s fish=%+v", scale, f)
+	for _, gate := range []string{"0", "1"} {
+		setBiteGateSwitch(t, s, gate)
+		for _, scale := range []string{"0", "1"} {
+			setBaitRuleTunable(t, s, "bait_pref_scale", scale)
+			c := fishRollContext{rigType: 1, depthCM: 18, baits: []string{"fly", "worm_01"},
+				now: time.Now(), forcedSpecies: "crawfish", cache: newFishingRollCache()}
+			for range 20 {
+				f := s.rollFishForHook("level_010_belaya", 0, neutralFishingSkillBonus(), c)
+				if f == nil || f.Species != "crawfish" || f.BaitItem != "worm_01" {
+					t.Fatalf("组合饵应归属蚯蚓，gate=%s scale=%s fish=%+v", gate, scale, f)
+				}
+			}
+		}
+	}
+}
+
+func TestCrawfishMixedBottomBaitGate(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	setBiteGateSwitch(t, s, "1")
+	setBaitRuleSwitch(t, s, "1")
+	c := fishRollContext{rigType: 12, baits: []string{"fly", "worm_01"}, now: time.Now(), cache: newFishingRollCache()}
+	r := dbFishRoll{s: s, c: c, statLoc: "白河", keys: []string{"crawfish"}, wts: []float64{1}}
+	if !r.applyGates(t.Context()) || len(r.keys) != 1 || r.keys[0] != "crawfish" {
+		t.Fatalf("底钓混挂成虫与蚯蚓时，硬门不应整鱼剔除河螯虾: keys=%v", r.keys)
+	}
+	for _, rules := range []string{"0", "1"} {
+		setBaitRuleSwitch(t, s, rules)
+		for _, gate := range []string{"0", "1"} {
+			setBiteGateSwitch(t, s, gate)
+			c := fishRollContext{rigType: 12, baits: []string{"fly", "worm_01"},
+				now: time.Now(), forcedSpecies: "crawfish", cache: newFishingRollCache()}
+			for range 20 {
+				f := s.rollFishForHook("level_010_belaya", 0, neutralFishingSkillBonus(), c)
+				if f == nil || f.Species != "crawfish" || f.BaitItem != "worm_01" {
+					t.Fatalf("底钓组合饵应归属蚯蚓，rules=%s gate=%s fish=%+v", rules, gate, f)
+				}
 			}
 		}
 	}

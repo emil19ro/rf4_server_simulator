@@ -166,23 +166,27 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 			continue
 		}
 		// 河螯虾浮钓按距底 10 cm 容差判定，缺少实测水深时跳过距离检查。
-		if key == "crawfish" && floatRigTypes[c.rigType] {
-			if layerKnown && c.measuredWaterDepthM > (float64(c.depthCM)+10)/100 {
-				continue
-			}
-			// 混挂时把允许归属的饵传给偏好加权及无权重时的等概率抽取。
-			if c.baitScores != nil && len(baits.natural) > 1 {
-				var eligible []string
-				for _, b := range baits.natural {
-					if !crawfishFloatInsect(key, c, b) {
-						eligible = append(eligible, b.id)
-					}
-				}
-				if len(eligible) == 0 {
+		if key == "crawfish" && floatRigTypes[c.rigType] && layerKnown &&
+			c.measuredWaterDepthM > (float64(c.depthCM)+10)/100 {
+			continue
+		}
+		var rule fishBaitRule
+		if dietReady {
+			rule, _ = s.resolveBaitRule(ctx, names.at(statLoc, key), names.global[key])
+		}
+		// 混挂时把硬门允许归属的饵传给偏好加权及无权重时的等概率抽取。
+		if c.baitScores != nil && len(baits.natural) > 1 {
+			eligible := make([]string, 0, len(baits.natural))
+			for _, b := range baits.natural {
+				if crawfishFloatInsect(key, c, b) || (dietReady && baitBlockedByRule(rule, c, b)) {
 					continue
 				}
-				c.baitScores[key] = baitScores{eligible: eligible}
+				eligible = append(eligible, b.id)
 			}
+			if len(eligible) == 0 {
+				continue
+			}
+			c.baitScores[key] = baitScores{eligible: eligible}
 		}
 		p := s.cachedFishEcology(ctx, c, key)
 		diet := fishEcologyJSONMap(p.DietJSON)
@@ -190,7 +194,6 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 			continue
 		}
 		if dietReady {
-			rule, _ := s.resolveBaitRule(ctx, names.at(statLoc, key), names.global[key])
 			score := s.biteGateDietScore(key, diet, baits.natural, rule, companion, local, c, cfg)
 			if score <= 0 {
 				continue
@@ -214,8 +217,38 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 	return outKeys, outWts
 }
 
+// applyForcedBaitEligibility 为饵优先预抽到的鱼种保留可归属饵集合。
+// 预抽候选已按 filterFishBaitSet 筛过；即使硬门和食性规则都关，后续
+// 混挂归属也不能落到预抽已排除的饵上。
+func (s *Server) applyForcedBaitEligibility(ctx context.Context, c fishRollContext, statLoc string) bool {
+	key := c.forcedSpecies
+	baits := s.biteGateBaitSet(ctx, c)
+	if !baits.defsOK || len(baits.natural) <= 1 {
+		return true
+	}
+	var rule fishBaitRule
+	dietReady := false
+	if names, ok := s.cachedFishNames(ctx, c); ok {
+		rule, _ = s.resolveBaitRule(ctx, names.at(statLoc, key), names.global[key])
+		dietReady = true
+	}
+	eligible := make([]string, 0, len(baits.natural))
+	for _, b := range baits.natural {
+		if crawfishFloatInsect(key, c, b) || (dietReady && baitBlockedByRule(rule, c, b)) {
+			continue
+		}
+		eligible = append(eligible, b.id)
+	}
+	if len(eligible) == 0 {
+		return false
+	}
+	c.baitScores[key] = baitScores{eligible: eligible}
+	return true
+}
+
 // biteGateDietScore 天然饵双票：返回 0（剔除）/ dietFloor（单票）/ 1（双票）。
-// 多饵/多钩取最好的一票；任一饵命中明确禁饵直接剔除（与 strict 通道同语义）。
+// 多饵/多钩取最好的一票；明确禁饵保持整组剔除，不符合「底钓只吃」的饵
+// 只跳过该饵，不连坐同杆其它合法饵。
 func (s *Server) biteGateDietScore(key string, diet map[string]float64,
 	baits []ruleBait, r fishBaitRule, companion []map[string]int64, local []map[string]bool, c fishRollContext, cfg biteGateConfig) float64 {
 	best := 0.0
@@ -223,8 +256,11 @@ func (s *Server) biteGateDietScore(key string, diet map[string]float64,
 		if crawfishFloatInsect(key, c, b) {
 			continue
 		}
-		if baitBlockedByRule(r, c, b) {
+		if baitDeniedByRule(r, b) {
 			return 0
+		}
+		if bottomRigTypes[c.rigType] && len(r.bottomOnly) > 0 && !b.matchesAny(r.bottomOnly) {
+			continue
 		}
 		allowed := b.matchesAny(r.allow)
 		evidence := allowed || companion[j][key] > 0 || local[j][key]

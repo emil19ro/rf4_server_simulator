@@ -1865,6 +1865,12 @@ func (r *dbFishRoll) applyGates(cctx context.Context) bool {
 			}
 			return false
 		}
+	} else if r.c.forcedSpecies != "" && r.c.baitScores != nil && len(r.c.baits) > 1 {
+		// 饵优先预抽已筛过候选；硬门关闭时仍沿用同一份可归属饵集合。
+		if !s.applyForcedBaitEligibility(cctx, r.c, statLoc) {
+			r.markEmpty("饵优先预抽与当前饵不匹配")
+			return false
+		}
 	}
 	// 区域固定鱼种名册（fish_zone，后台可编辑，默认无配置=不限制）：
 	// 落点命中独占区只出名单鱼种，命中增益区名单内加权、名单外打折。
