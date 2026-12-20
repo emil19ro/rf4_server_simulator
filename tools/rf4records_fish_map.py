@@ -86,7 +86,7 @@ FISH_MAP = {
     "Clupeonella": "tiulka",
     "Coho Salmon": "kijuch",
     "Common Barbel": "c_barbel",
-    "Common Carp": "common_carp",
+    "Common Carp": "carp",
     "Common Ghost Carp": "carp_ghost",
     "Common Minnow": "l_minnow",
     "Common Roach": "c.roach",
@@ -263,7 +263,7 @@ FISH_MAP = {
     "White-eye Bream": "wa_bream",
     "Whitespotted Char": "kunja",
     "Whiting": "merlang",
-    "Wild Carp": "carp",
+    "Wild Carp": "common_carp",
     "Yotsushiro": "yotsushiro",
     "Zander": "e.pikeperch",
     "Zebra Mussel": "dreissena"

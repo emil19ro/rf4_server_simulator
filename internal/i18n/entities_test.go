@@ -28,6 +28,22 @@ func TestEntityNamesUseTheirCatalog(t *testing.T) {
 	}
 }
 
+func TestCarpNamesByFishKey(t *testing.T) {
+	for _, tc := range []struct{ language, carp, commonCarp string }{
+		{"zh", "普通鲤鱼", "三花鲤鱼"},
+		{"ru", "Карп чешуйчатый", "Сазан"},
+		{"en", "Common Carp", "Wild Carp"},
+	} {
+		names := FishNames(tc.language)
+		if got := names["carp"]; got != tc.carp {
+			t.Errorf("%s carp = %q, want %q", tc.language, got, tc.carp)
+		}
+		if got := names["common_carp"]; got != tc.commonCarp {
+			t.Errorf("%s common_carp = %q, want %q", tc.language, got, tc.commonCarp)
+		}
+	}
+}
+
 func TestEntityNameFallbacks(t *testing.T) {
 	catalog := Catalog{
 		"zh":   {"known": "Base name", "missing-translation": "Base fallback"},
