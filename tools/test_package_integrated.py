@@ -17,8 +17,8 @@ class IntegratedPackageTests(unittest.TestCase):
         inventory = {}
         with zipfile.ZipFile(self.server, 'w') as z:
             for name in FILES:
-                if name == 'server_data/static.sqlite3': data = (Path(name)).read_bytes()
-                elif name == 'server_data/compat_parts.json': data = (Path(name)).read_bytes().replace(b'\\r\\n', b'\\n')
+                if name == 'server_data/static.sqlite3': data = (Path(__file__).resolve().parents[1] / name).read_bytes()
+                elif name == 'server_data/compat_parts.json': data = (Path(__file__).resolve().parents[1] / name).read_bytes().replace(b'\\r\\n', b'\\n')
                 else: data = b'fixture-' + name.encode()
                 if name not in ('rf4ss-build.json', 'version.json'):
                     z.writestr(name, data)
