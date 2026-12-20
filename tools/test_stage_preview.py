@@ -5,6 +5,16 @@ import unittest
 from stage_preview import allowed, optional_local_files, release_resources, stage
 
 class StagingTests(unittest.TestCase):
+    def test_static_resource_hash_does_not_depend_on_checkout_line_endings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            name = "server_data/compat_parts.json"
+            (root / name).parent.mkdir()
+            (root / name).write_bytes(b"{}\r\n")
+            stage(root, root / "stage", [name])
+            self.assertEqual((root / "stage" / name).read_bytes(), b"{}\n")
+            self.assertEqual((root / name).read_bytes(), b"{}\r\n")
+
     def test_only_allowed_resources_are_copied(self):
         keep = ['README.md', 'LICENSE', 'config.example.yaml', 'server_data/static.sqlite3',
                 'server_data/compat_parts.json', 'docs/deploy.md', 'local-service/local_server.py',

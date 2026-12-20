@@ -81,6 +81,12 @@ class SelectRF4HubReleaseTest(unittest.TestCase):
         )
         self.assertEqual(got["release_tag"], "v1.0.1")
 
+    def test_broken_latest_must_not_select_an_older_release(self):
+        latest = release("preview-abcdef123456", True, 300)
+        latest["assets"] = []
+        with self.assertRaises(ValueError):
+            select([latest, release("preview-abcdef123457", True, 200)], "preview")
+
     def test_requires_one_canonical_asset(self):
         broken = release("preview-new", True, 300)
         broken["assets"] = []

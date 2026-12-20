@@ -53,7 +53,8 @@ fi
 DIST="${ROOT}/dist/release/${VERSION}"
 PACKAGE_NAME="rf4_server_simulator-${VERSION}-windows-amd64"
 STAGE="${DIST}/${PACKAGE_NAME}"
-ASSET_NAME="${PACKAGE_NAME}.zip"
+ASSET_NAME="RF4SS-Hub-${VERSION}-win-x64.zip"
+if [[ "${RF4SS_CORE_ONLY:-0}" != 1 ]]; then ASSET_NAME="${PACKAGE_NAME}.zip"; fi
 ASSET_PATH="${DIST}/${ASSET_NAME}"
 RELEASE_NOTES="${DIST}/release-notes.md"
 
@@ -118,28 +119,7 @@ cat > "${RELEASE_NOTES}" <<EOF
 - 构建时间（UTC）：${BUILD_TS}
 - 构建方式：GitHub Actions
 
-## 玩家应该下载哪个版本
-
-| 目的 | 附件 | 适合人群 |
-| --- | --- | --- |
-| 自己维护 Hosts 并手动启动 | `RF4SS-Core-${VERSION}-game-4.0.25034-${COMMIT_SHA}.zip` | 只需要 RF4SS 核心服务端的高级用户 |
-| 纯净单机、开服或加入联机 | `RF4SS-Hub-${VERSION}-win-x64.zip` | 不使用 Mod，希望解压后由 RF4 Hub 统一启动的人 |
-| 使用 OFCM Mod | `RF4SS-Hub-Mod-${VERSION}-win-x64.zip` | 需要客户端、服务端和 interop 依赖一体化的人 |
-
-Release 会同时锁定 RF4HUB 和 OFCM 的最新正式版。Mod 整合包内的 interop 固定对应 RF4 `4.0.25034`。
-
-RF4SS-Core 附件仅供新版 Hub 自动安装。独立开服请选择带 Hub 的整合包。
-
-## 完整包内容
-
-- Windows x64 可执行程序与 launcher
-- 自动嵌入的 RF4HUB 客户端工具（launcher / join / join-config-key）
-- config.yaml 和 config.example.yaml
-- server_data 静态资产
-- certs 本地开发证书
-- README、LICENSE、docs
-- 快速开始.txt（玩家统一从 RF4 Hub 进入）
-- version.json（结构同仓库根：本次构建写进 stable 通道）
+$(python3 tools/distribution_notes.py "$VERSION" 4.0.25034 "$COMMIT_SHA" stable)
 
 ## 问题反馈
 
@@ -154,6 +134,7 @@ cp "${RELEASE_NOTES}" "${STAGE}/发布说明.md"
 
 CORE_PATH="$(python3 tools/package_core.py "$STAGE" "$VERSION" "$COMMIT_SHA" stable)"
 echo "CORE=$CORE_PATH"
+(cd "$DIST" && sha256sum "$(basename "$CORE_PATH")" > "$(basename "$CORE_PATH").sha256")
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   {
     echo "version=$VERSION"

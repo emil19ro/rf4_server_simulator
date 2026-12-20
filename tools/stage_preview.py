@@ -53,7 +53,12 @@ def stage(root, target, tracked):
             raise ValueError('Invalid release source: ' + name)
         dest = target / name
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, dest)
+        # The host contract identifies the exact bytes. Match the LF source
+        # blob even in an existing Windows checkout with core.autocrlf.
+        if name == 'server_data/compat_parts.json':
+            dest.write_bytes(source.read_bytes().replace(b'\r\n', b'\n'))
+        else:
+            shutil.copyfile(source, dest)
         copied.append(name)
     return copied
 

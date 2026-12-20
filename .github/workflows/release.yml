@@ -4,7 +4,7 @@ name: Release
 #   1. 命令行推 tag：git push upstream v0.1.9  → push 事件
 #   2. 网页 Draft a new release 后点 Publish  → release 事件
 #      网页创建 tag 不会发 push 事件，所以历史上只配 push 时，网页发布从未触发过构建。
-# 网页路径下 release 已存在，只补传附件（--clobber），不改写人工写的正文。
+# 网页路径下 release 已存在，上传附件并合并下载指南，保留人工正文。
 on:
   push:
     tags: ['v*']
@@ -62,10 +62,11 @@ jobs:
         id: package
         env:
           RF4SS_CORE_ONLY: "1"
+          WITH_OFFLINE_TOOLS: "0"
           TAG: ${{ github.event.release.tag_name || github.ref_name }}
         run: bash .github/scripts/build-release.sh "$TAG" "$GITHUB_SHA"
 
-      - name: Retain keyless core independently of standalone assembly
+      - name: Retain keyless Core before resolving integrations
         uses: actions/upload-artifact@v4
         with:
           name: rf4ss-core
@@ -80,31 +81,22 @@ jobs:
           RF4HUB_COMPATIBILITY_TOKEN: ${{ secrets.RF4HUB_COMPATIBILITY_TOKEN }}
         run: bash .github/scripts/fetch-rf4hub-release.sh stable "$RUNNER_TEMP/rf4hub-stable.zip"
 
-      - name: Assemble standalone server
-        env:
-          RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
-          RF4HUB_RELEASE_TAG: ${{ steps.rf4hub.outputs.release_tag }}
-          RF4HUB_ASSET_NAME: ${{ steps.rf4hub.outputs.asset_name }}
-          RF4HUB_SHA256: ${{ steps.rf4hub.outputs.sha256 }}
-          SERVER_STAGE: ${{ steps.package.outputs.stage }}
-        run: bash .github/scripts/finish-standalone.sh "$SERVER_STAGE"
-
       - name: Resolve latest OFCM stable resources
         id: ofcm
         env:
           OFCM_COMPATIBILITY_TOKEN: ${{ secrets.OFCM_COMPATIBILITY_TOKEN }}
-        run: bash .github/scripts/fetch-ofcm-release.sh stable "$RUNNER_TEMP/ofcm-stable"
+        run: python3 tools/fetch_ofcm_release.py stable "$RUNNER_TEMP/ofcm-stable"
 
       - name: Build Hub and Hub Mod distributions
         id: bundles
         env:
           RF4HUB_PACKAGE: ${{ steps.rf4hub.outputs.package_path }}
-          PURE_SERVER_PACKAGE: ${{ steps.package.outputs.asset_path }}
+          CORE_PACKAGE: ${{ steps.package.outputs.core_path }}
           OFCM_RELEASE_DIR: ${{ steps.ofcm.outputs.release_dir }}
           BUNDLE_OUTPUT: ${{ steps.package.outputs.stage }}/../bundles
           RF4SS_VERSION: ${{ steps.package.outputs.version }}
           RF4SS_CHANNEL: stable
-        run: bash .github/scripts/package-release-bundles.sh "$RF4HUB_PACKAGE" "$PURE_SERVER_PACKAGE" "$OFCM_RELEASE_DIR" "$BUNDLE_OUTPUT" "$RF4SS_VERSION" "$RF4SS_CHANNEL"
+        run: bash .github/scripts/package-release-bundles.sh "$RF4HUB_PACKAGE" "$CORE_PACKAGE" "$OFCM_RELEASE_DIR" "$BUNDLE_OUTPUT" "$RF4SS_VERSION" "$RF4SS_CHANNEL"
 
       # 入口 1：命令行推 tag —— release 还不存在，由工作流创建。
       - name: Publish release (tag push)
@@ -115,7 +107,7 @@ jobs:
           name: RF4 Server Simulator ${{ github.ref_name }}
           body_path: ${{ steps.package.outputs.release_notes }}
           files: |
-            ${{ steps.package.outputs.asset_path }}
+            ${{ steps.package.outputs.core_path }}.sha256
             ${{ steps.package.outputs.core_path }}
             ${{ steps.package.outputs.stage }}/rf4ss-compatibility.json
             ${{ steps.bundles.outputs.hub_path }}
@@ -124,13 +116,20 @@ jobs:
             ${{ steps.bundles.outputs.hub_mod_path }}.sha256
           prerelease: false
 
-      # 入口 2：网页发布 —— release 已由人创建，只补传附件并覆盖同名文件。
+      # 入口 2：网页发布 —— release 已由人创建，补充附件与下载指南。
       - name: Upload assets to existing release (published from web)
         if: github.event_name == 'release'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$TAG" "${{ steps.package.outputs.asset_path }}" "${{ steps.package.outputs.core_path }}" "${{ steps.package.outputs.stage }}/rf4ss-compatibility.json" "${{ steps.bundles.outputs.hub_path }}" "${{ steps.bundles.outputs.hub_mod_path }}" "${{ steps.bundles.outputs.hub_path }}.sha256" "${{ steps.bundles.outputs.hub_mod_path }}.sha256" --clobber
+        run: |
+          gh release upload "$TAG" "${{ steps.package.outputs.core_path }}" "${{ steps.package.outputs.core_path }}.sha256" \
+            "${{ steps.package.outputs.stage }}/rf4ss-compatibility.json" \
+            "${{ steps.bundles.outputs.hub_path }}" "${{ steps.bundles.outputs.hub_path }}.sha256" \
+            "${{ steps.bundles.outputs.hub_mod_path }}" "${{ steps.bundles.outputs.hub_mod_path }}.sha256" --clobber
+          gh release view "$TAG" --json body --jq .body > "$RUNNER_TEMP/original.md"
+          python3 tools/distribution_notes.py --web "$RUNNER_TEMP/original.md" "${{ steps.package.outputs.release_notes }}" > "$RUNNER_TEMP/notes.md"
+          gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md"
 
       # 回写 version.json（stable 通道）供客户端更新检测；[skip ci] 防回环。
       - name: Write back version.json (stable)
@@ -143,7 +142,7 @@ jobs:
           chmod 600 "$key_file"
           ssh-keyscan -H -p 443 ssh.github.com > "$RUNNER_TEMP/rf4-known-hosts"
           export GIT_SSH_COMMAND="ssh -p 443 -i $key_file -o IdentitiesOnly=yes -o UserKnownHostsFile=$RUNNER_TEMP/rf4-known-hosts -o StrictHostKeyChecking=yes"
-          bash .github/scripts/update-version-json.sh stable "${{ steps.package.outputs.version }}" "${{ steps.package.outputs.build_ts }}" "${{ steps.package.outputs.asset_name }}"
+          bash .github/scripts/update-version-json.sh stable "${{ steps.package.outputs.version }}" "${{ steps.package.outputs.build_ts }}" "${{ steps.bundles.outputs.hub_asset_name }}"
 
       # jsDelivr 对 @main 引用有最长约 12h 缓存；best-effort 清缓存，失败不阻塞。
       - name: Purge jsDelivr cache

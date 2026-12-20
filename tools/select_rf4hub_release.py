@@ -20,7 +20,7 @@ def select(releases, channel):
         tag = str(release.get("tag_name") or "")
         prerelease = bool(release.get("prerelease"))
         if channel == "stable":
-            if prerelease or not tag.startswith("v"):
+            if prerelease or not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
                 continue
         elif channel == "preview":
             if not prerelease or not tag.startswith("preview-"):
@@ -37,10 +37,8 @@ def select(releases, channel):
                        if a.get("name") == f"RF4-Hub-Desktop-{tag}-win-x64.zip"]
             if desktop:
                 assets = desktop
-        if len(assets) != 1:
-            continue
         item = dict(release)
-        item["asset"] = assets[0]
+        item["asset"] = assets[0] if len(assets) == 1 else None
         eligible.append(item)
     eligible.sort(
         key=lambda r: (
@@ -53,6 +51,8 @@ def select(releases, channel):
         raise ValueError(f"no RF4HUB {channel} release with a Windows package")
     release = eligible[0]
     asset = release["asset"]
+    if asset is None:
+        raise ValueError(f"no RF4HUB {channel} release package for latest tag {release['tag_name']}")
     return {
         "channel": channel,
         "release_tag": release.get("tag_name"),
