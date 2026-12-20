@@ -8,7 +8,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	"strconv"
 	"testing"
 	"time"
 
@@ -540,7 +539,9 @@ func TestKitchenEatFreeMealCooldown(t *testing.T) {
 	srv, db := newRigTestServer(t)
 	ctx0 := context.Background()
 	const uid = int64(1000001)
-	future := float64(time.Now().Unix()) + 3600
+	now := freeMealTime()
+	clock := func() time.Time { return now }
+	future := float64(now.Unix())
 	if err := db.UpsertPlayerCondition(ctx0, store.PlayerCondition{
 		UID: uid, Primary: 0.5, Secondary: 0.30, Comfort: 1.0, UpdatedTS: future,
 	}); err != nil {
@@ -549,7 +550,7 @@ func TestKitchenEatFreeMealCooldown(t *testing.T) {
 	sess, _ := progressNotificationSession(t, srv, 88)
 	first := &Ctx{Sess: sess, Main: 3, Sub: 13, CallID: 60, ExpectResponse: true,
 		Log: logging.Discard(), replyCapture: &ctxReplyCapture{}}
-	if body, handled := hKitchenEat(first); !handled || len(body) != 1 || body[0] != 0x00 {
+	if body, handled := kitchenEat(first, clock); !handled || len(body) != 1 || body[0] != 0x00 {
 		t.Fatalf("首次进食应成功回 null: handled=%v body=%v", handled, body)
 	}
 	if row, err := db.EnsurePlayerCondition(ctx0, uid); err != nil || row.Secondary != 1.0 {
@@ -563,7 +564,7 @@ func TestKitchenEatFreeMealCooldown(t *testing.T) {
 	}
 	second := &Ctx{Sess: sess, Main: 3, Sub: 13, CallID: 61, ExpectResponse: true,
 		Log: logging.Discard(), replyCapture: &ctxReplyCapture{}}
-	if body, handled := hKitchenEat(second); !handled || body != nil {
+	if body, handled := kitchenEat(second, clock); !handled || body != nil {
 		t.Fatalf("同游戏日二次进食应回结果码 16: handled=%v body=%v", handled, body)
 	}
 	_, present, _, failure := second.replyCapture.snapshot()
@@ -573,19 +574,21 @@ func TestKitchenEatFreeMealCooldown(t *testing.T) {
 	if row, err := db.EnsurePlayerCondition(ctx0, uid); err != nil || row.Secondary != 0.5 {
 		t.Fatalf("冷却期内不应恢复饱食度: %+v %v", row, err)
 	}
-	// 游戏日翻天（冷却戳写成昨日）后恢复可用。
-	gameDay := gameDayNumberAt(time.Now())
-	if _, err := db.SQL.Exec(`UPDATE kv SET v=? WHERE k=?`,
-		strconv.FormatInt(gameDay-1, 10), fmt.Sprintf(conditionFreeMealKV, uid)); err != nil {
-		t.Fatal(err)
+	// 相隔一秒跨过世界钟日界，不必等待滚动一小时。
+	if day, err := db.KVGetInt64(ctx0, freeMealKey); err != nil || day != 199999 {
+		t.Fatalf("首日标记不符: %d %v", day, err)
 	}
+	now = now.Add(time.Second)
 	third := &Ctx{Sess: sess, Main: 3, Sub: 13, CallID: 62, ExpectResponse: true,
 		Log: logging.Discard(), replyCapture: &ctxReplyCapture{}}
-	if body, handled := hKitchenEat(third); !handled || len(body) != 1 || body[0] != 0x00 {
+	if body, handled := kitchenEat(third, clock); !handled || len(body) != 1 || body[0] != 0x00 {
 		t.Fatalf("新游戏日进食应恢复: handled=%v body=%v", handled, body)
 	}
 	if row, err := db.EnsurePlayerCondition(ctx0, uid); err != nil || row.Secondary != 1.0 {
 		t.Fatalf("新游戏日应恢复饱食度: %+v %v", row, err)
+	}
+	if day, err := db.KVGetInt64(ctx0, freeMealKey); err != nil || day != 200000 {
+		t.Fatalf("次日标记不符: %d %v", day, err)
 	}
 }
 
