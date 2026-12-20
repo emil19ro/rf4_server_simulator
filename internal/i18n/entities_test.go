@@ -44,6 +44,22 @@ func TestCarpNamesByFishKey(t *testing.T) {
 	}
 }
 
+func TestHerringNamesByFishKey(t *testing.T) {
+	for _, tc := range []struct{ language, chaHerring, cHerring string }{
+		{"zh", "长体西鯡", "里海西鲱"},
+		{"ru", "Сельдь черноморская", "Пузанок каспийский"},
+		{"en", "Pontic shad", "Black-spined Herring"},
+	} {
+		names := FishNames(tc.language)
+		if got := names["cha_herring"]; got != tc.chaHerring {
+			t.Errorf("%s cha_herring = %q, want %q", tc.language, got, tc.chaHerring)
+		}
+		if got := names["c_herring"]; got != tc.cHerring {
+			t.Errorf("%s c_herring = %q, want %q", tc.language, got, tc.cHerring)
+		}
+	}
+}
+
 func TestEntityNameFallbacks(t *testing.T) {
 	catalog := Catalog{
 		"zh":   {"known": "Base name", "missing-translation": "Base fallback"},
