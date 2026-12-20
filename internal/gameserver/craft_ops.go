@@ -1438,8 +1438,14 @@ func (r *craftRun) replySuccess(producedQty, skillCat int64, masteryGain float64
 	if skillCat == craftCookSkillID {
 		cookPoints, _ = srv.DB.GetSkillPoints(cctx, uid, craftCookSkillID)
 	}
+	// 409/411-416 的制作历史：成功路径落库配方与连续次数，再读回全量装配事件。
+	// 非烹饪制作（饵料/路亚/线组等）也记配方，但族集合只含 craft_cook_*，不会串台。
+	sameStreak := srv.recordCookMade(cctx, uid, r.recipe.RecipeID)
+	cooked := srv.cookedRecipes(cctx, uid)
 	srv.evaluateAchievements(ctx, achievementEvent{
 		Kind: evCraftOK, RecipeID: r.recipe.RecipeID, CookPoints: cookPoints,
+		CookedRecipes: cooked, CookSameStreak: sameStreak,
+		FeedTiers: feedTiersOfMaterials(r.usedMats),
 	})
 	return srv.replyCraftResultWithSkill(ctx, true, produced, upsert, removed, progress, skillTree)
 }

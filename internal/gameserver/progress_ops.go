@@ -740,10 +740,25 @@ func (s *Server) evaluateReelInAchievements(ctx *Ctx, cctx context.Context, r *r
 			// 读取/累加故障不能当成 0 或沿用旧值判定，否则会静默漏判或误判 904。
 			ctx.Log.Warn("连续上鱼计数读取失败，跳过成就判定", "uid", uid, "err", streakErr)
 		} else {
+			// 901-903 的已用钓组集合：上鱼成功路径落库本杆钓组类型，再读回
+			// 全量集合装配事件（Check 不查库）。回执重放不重复记一条集合。
+			if !res.replayed {
+				s.recordRigUsed(cctx, uid, rigType)
+			}
+			usedRigs := s.usedRigTypes(cctx, uid)
+			// 106/108 浮钓技能解锁型能力：浮钓族钓组上，按本次竿上的饵/浮漂判。
+			var achFloatMastery float64
+			achFloatMastery, _ = s.DB.GetSkillPoints(cctx, uid, 1) // cat=1 浮钓
+			sandwich, glowBobber := false, false
+			if floatRigTypes[rigType] {
+				sandwich = isSandwichBaits(s.currentBaits(cctx, r.gearGUID))
+				glowBobber = s.rodGlowBobber(cctx, r.gearGUID)
+			}
 			s.evaluateAchievements(ctx, achievementEvent{
 				Kind: evFishLanded, WeightG: pending.WeightG, RigType: rigType, Bait: bait,
 				RodType: achRodType, ReelType: achReelType,
-				Streak: streak, PVALoaded: pvaLoaded,
+				Streak: streak, PVALoaded: pvaLoaded, UsedRigs: usedRigs,
+				FloatMastery: achFloatMastery, SandwichBaits: sandwich, GlowBobber: glowBobber,
 			})
 		}
 	}
