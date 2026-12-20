@@ -103,7 +103,8 @@ func (s *Server) baitFirstTier(fishKey, baitID string, c fishRollContext) int {
 	ev := s.baitFirstEvidence[fishKey]
 	s.baitFirstMu.RUnlock()
 	carnivore := s.DB != nil && carnivoreByDiet(s.cachedFishEcology(ctx, c, fishKey).DietJSON)
-	if queried, ok := s.cachedBaitDefinition(ctx, c, baitDefinitionID(baitID)); ok && s.baitRejectedByCarnivoreDiet(ctx, c, fishKey, queried) {
+	if queried, ok := s.cachedBaitDefinition(ctx, c, baitDefinitionID(baitID)); ok &&
+		(crawfishFloatInsect(fishKey, c, queried) || s.baitRejectedByCarnivoreDiet(ctx, c, fishKey, queried)) {
 		return baitfirst.TierBad
 	}
 	want := canonicalBaitID(baitID)

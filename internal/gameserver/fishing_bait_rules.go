@@ -536,6 +536,8 @@ func baitPreferredMultiplier(preferred int) float64 {
 type baitScores struct {
 	ids     []string
 	weights []float64
+	// 硬门限定的可归属饵。即使食性规则和偏好倍率都关了，也只能从这些饵中抽。
+	eligible []string
 }
 
 func (c fishRollContext) recordBaitScore(species, id string, score float64) {
@@ -651,7 +653,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			}
 			// 禁饵与“底钓只吃”只作用于这一款饵：多钩组上挂一条被禁的饵，
 			// 不能把同一杆上其它合法饵一起判死（那会让整条鱼消失）。
-			if baitBlockedByRule(r, c, b) {
+			if crawfishFloatInsect(key, c, b) || baitBlockedByRule(r, c, b) {
 				continue
 			}
 			// scoreFloor 只属于当前这款饵：同一只鱼在前的稀疏饵被饵型证据救回，
@@ -875,6 +877,11 @@ func baitAllowedByRule(r fishBaitRule, b ruleBait, activeGroup []string) bool {
 		return true
 	}
 	return activeGroup != nil && b.matchesAny(activeGroup)
+}
+
+// 河螯虾浮钓排除成虫。按单饵判断，历史渔获不能放行成虫，同钩幼虫仍可独立计分。
+func crawfishFloatInsect(key string, c fishRollContext, b ruleBait) bool {
+	return key == "crawfish" && floatRigTypes[c.rigType] && b.category == catBait && b.baitType == 7
 }
 
 // baitBlockedByRule 判断一款饵是否被禁饵或「底钓只吃」挡下。

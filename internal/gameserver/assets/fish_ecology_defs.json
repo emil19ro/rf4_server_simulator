@@ -1892,9 +1892,9 @@
   },
   {
     "fish_key": "crawfish",
-    "layer_min": 0.3,
-    "layer_pref": 0.615,
-    "layer_max": 0.72,
+    "layer_min": 0.90,
+    "layer_pref": 0.98,
+    "layer_max": 1.0,
     "temp_min_c": 5.4459,
     "temp_pref_c": 17.4217,
     "temp_max_c": 26.3776,

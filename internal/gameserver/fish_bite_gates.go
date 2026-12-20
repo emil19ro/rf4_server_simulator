@@ -165,6 +165,25 @@ func (s *Server) applyBiteGates(ctx context.Context, keys []string, wts []float6
 		if wts[i] <= 0 {
 			continue
 		}
+		// 河螯虾浮钓按距底 10 cm 容差判定，缺少实测水深时跳过距离检查。
+		if key == "crawfish" && floatRigTypes[c.rigType] {
+			if layerKnown && c.measuredWaterDepthM > (float64(c.depthCM)+10)/100 {
+				continue
+			}
+			// 混挂时把允许归属的饵传给偏好加权及无权重时的等概率抽取。
+			if c.baitScores != nil && len(baits.natural) > 1 {
+				var eligible []string
+				for _, b := range baits.natural {
+					if !crawfishFloatInsect(key, c, b) {
+						eligible = append(eligible, b.id)
+					}
+				}
+				if len(eligible) == 0 {
+					continue
+				}
+				c.baitScores[key] = baitScores{eligible: eligible}
+			}
+		}
 		p := s.cachedFishEcology(ctx, c, key)
 		diet := fishEcologyJSONMap(p.DietJSON)
 		if baits.lure && diet["lure"] < cfg.lureDietMin {
@@ -201,6 +220,9 @@ func (s *Server) biteGateDietScore(key string, diet map[string]float64,
 	baits []ruleBait, r fishBaitRule, companion []map[string]int64, local []map[string]bool, c fishRollContext, cfg biteGateConfig) float64 {
 	best := 0.0
 	for j, b := range baits {
+		if crawfishFloatInsect(key, c, b) {
+			continue
+		}
 		if baitBlockedByRule(r, c, b) {
 			return 0
 		}

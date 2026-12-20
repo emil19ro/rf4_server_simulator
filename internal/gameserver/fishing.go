@@ -1580,6 +1580,8 @@ func (s *Server) rollFishForHook(loc string, capKg float64, bonus fishingSkillBo
 		f.BaitItem = weightedChoice(scores.ids, scores.weights)
 	case len(scores.ids) == 1:
 		f.BaitItem = scores.ids[0]
+	case len(scores.eligible) > 0:
+		f.BaitItem = scores.eligible[rand.Intn(len(scores.eligible))]
 	case c.baitScores != nil:
 		// 未启用饵效或没有任何偏好资料时，各槽等概率。
 		f.BaitItem = c.baits[rand.Intn(len(c.baits))]
@@ -2097,7 +2099,11 @@ func (s *Server) applyCompanionBaitWeights(ctx context.Context, c fishRollContex
 		coverage := math.Min(1, float64(meta[key])/200)
 		unlisted := 0.9 - 0.6*coverage
 		var strongest float64
+		eligible := c.baitScores[key].eligible
 		for j, id := range ids {
+			if eligible != nil && !slices.Contains(eligible, id) {
+				continue
+			}
 			mult := unlisted
 			if tier := byBait[j][key]; tier > 0 {
 				if len(ids) > 1 {
