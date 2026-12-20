@@ -31,6 +31,7 @@ func locationKnown(s *Session) bool {
 }
 
 type locationPush struct {
+	room    *chatRoom // 非 nil 时以房间身份校验，允许跨地图。
 	level   string
 	channel string
 	sub     uint8
@@ -40,6 +41,10 @@ type locationPush struct {
 // Location broadcasts never wait on another gateway's socket. Chat is lossy
 // under backpressure; membership has a separate coalesced snapshot-repair slot.
 func (s *Session) queueLocationPush(level, channel string, sub uint8, body *proto.Value) {
+	s.queueChatPush(locationPush{level: level, channel: channel, sub: sub, body: body})
+}
+
+func (s *Session) queueChatPush(push locationPush) {
 	if s.Closed() || s.tunnel == nil {
 		return
 	}
@@ -50,9 +55,9 @@ func (s *Session) queueLocationPush(level, channel string, sub uint8, body *prot
 	})
 	select {
 	case <-s.Done():
-	case s.locationPushes <- locationPush{level: level, channel: channel, sub: sub, body: body}:
+	case s.locationPushes <- push:
 	default:
-		if sub == 28 || sub == 29 {
+		if push.sub == 28 || push.sub == 29 {
 			// A full snapshot repairs dropped deltas. Keep the latest scope in a
 			// separate slot so chat cannot starve membership synchronization.
 			s.locationRefreshMu.Lock()
@@ -60,12 +65,18 @@ func (s *Session) queueLocationPush(level, channel string, sub uint8, body *prot
 			case <-s.locationRefreshes:
 			default:
 			}
-			s.locationRefreshes <- locationPush{level: level, channel: channel, sub: 31, body: proto.Args524(proto.StrVal(channel))}
+			s.locationRefreshes <- push.refresh()
 			s.locationRefreshMu.Unlock()
 		} else if s.log != nil {
 			s.log.Debug("location_chat_dropped", "reason", "queue_full")
 		}
 	}
+}
+
+func (push locationPush) refresh() locationPush {
+	push.sub = 31
+	push.body = proto.Args524(proto.StrVal(push.channel))
+	return push
 }
 
 // runLocationPushes owns delivery order and coalesces queued membership deltas
@@ -96,7 +107,7 @@ func (s *Session) runLocationPushes() {
 				flush()
 			}
 			if s.deliverLocationPush(push) && (push.sub == 28 || push.sub == 29) {
-				r := locationPush{level: push.level, channel: push.channel, sub: 31, body: proto.Args524(proto.StrVal(push.channel))}
+				r := push.refresh()
 				refresh = &r
 			}
 			if i >= 63 {
@@ -114,7 +125,10 @@ func (s *Session) runLocationPushes() {
 }
 
 func (s *Session) deliverLocationPush(push locationPush) bool {
-	if s.Srv == nil || s.Closed() || s.Srv.currentLevel(s.Userid) != push.level || sessChannel(s).Name != push.channel {
+	if s.Srv == nil || s.Closed() || s.activeRoom.Load() != push.room {
+		return false
+	}
+	if push.room == nil && (s.Srv.currentLevel(s.Userid) != push.level || sessChannel(s).Name != push.channel) {
 		return false
 	}
 	if push.body == nil || checkPushArgsStrict(24, push.sub, push.body) != "" {

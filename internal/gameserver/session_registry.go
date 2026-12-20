@@ -78,6 +78,8 @@ func (s *Server) registerSession(sess *Session) {
 	previous := s.routes[route]
 	old := s.byToken[sess.Token]
 	if old != nil {
+		sess.joinedRoom = old.joinedRoom
+		sess.activeRoom.Store(old.activeRoom.Load())
 		if locationKnown(old) {
 			ch := sessChannel(old)
 			sess.SetState("channel", map[string]any{"name": ch.Name, "region": ch.Region, "users": ch.Users, "private": ch.Private})
@@ -125,6 +127,7 @@ func (s *Server) removeSession(sess *Session) {
 	s.mu.Lock()
 	s.unregisterLocked(sess)
 	s.mu.Unlock()
+	s.notifyRoomMember(sess.joinedRoom, sess.Userid, false)
 	if locationKnown(sess) {
 		s.notifyLocationMember(sess.Userid, level, sessChannel(sess).Name, false)
 	}

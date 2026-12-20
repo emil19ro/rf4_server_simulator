@@ -23,8 +23,7 @@ type chatChannel struct {
 	Private bool
 }
 
-// sessChannel 读取会话当前频道；没有记录时返回默认频道 nav1_03[CN]。
-// 状态值支持 map 形态，便于后续切换频道功能复用。
+// sessChannel 读取会话的地理区域，独立于当前选中的自定义频道。
 func sessChannel(sess *Session) chatChannel {
 	def := chatChannel{Name: "nav1_03", Region: "CN", Users: 1}
 	if v, ok := sess.GetState("channel"); ok {
@@ -416,35 +415,13 @@ func fishKVElem(key byte, weight uint32, typed bool) []byte {
 	return b
 }
 
-// hSocialCurrent 处理 24/3 social/current / 24/2 social/auto：
-// 返回当前公共聊天频道。客户端没有频道时聊天输入框不会发送 24/10。
+// 自动刷新和查询均保留显式选择。24/1 的区域更新只改变地理位置。
 func hSocialCurrent(ctx *Ctx) ([]byte, bool) {
-	// 24/1 also uses this encoder, while holding locationMu.
-	if ctx.Sub == 2 || ctx.Sub == 3 {
-		ctx.Sess.joinDefaultLocation()
-	}
-	ch := sessChannel(ctx.Sess)
-	srv := ctx.Sess.Srv
-	users := int64(locationPlayerCount(srv.locationPeers(srv.currentLevel(ctx.Sess.Userid), ch.Name)))
-	if users < 1 {
-		users = 1
-	}
-	obj := wiregen.MustMakeObj("godhiicbgng", map[int]*proto.Value{
-		0: proto.StrVal(ch.Name),
-		1: proto.StrVal(ch.Name),
-		2: proto.StrVal(ch.Region),
-		3: proto.U32(uint32(users)),
-		4: proto.U32(0), // 0=Public
-		5: proto.Bool(false),
-		6: proto.Null(), // 成员列表懒加载
-		7: proto.U32(1),
-		8: proto.Bool(false),
-	})
-	body, err := proto.EncodeValue(obj, ctx.Sess.Table())
-	if err != nil {
-		return nil, false
-	}
-	return body, true
+	sess := ctx.Sess
+	sess.joinDefaultLocation()
+	sess.Srv.locationMu.Lock()
+	defer sess.Srv.locationMu.Unlock()
+	return encodeSocialTree(ctx, sess.channelDTO(sess.activeRoom.Load()))
 }
 
 // hSocialMove 处理 24/1 social/move：客户端在上船、跨水域时上报目标频道名。
@@ -480,13 +457,14 @@ func hSocialMove(ctx *Ctx) ([]byte, bool) {
 		}
 		ctx.Sess.Srv.joinLocationChannel(ctx.Sess, level, name)
 	}
-	return hSocialCurrent(ctx)
+	// 24/1 必须确认上报的区域名。当前选中的房间由 24/2、24/3 单独返回。
+	return encodeSocialTree(ctx, ctx.Sess.channelDTO(nil))
 }
 
 // hSocialPublic 处理 24/10 公聊，命令本身不返回响应。
 //
 // 普通发言通过 24/27 回显，客户端只接受 27..31 的聊天推送，不能直接推送 24/10。
-// 推送由 buildChatEpochPush 构造并经过形状合同校验。空消息不广播；
+// 推送由 buildChatEchoPush 构造并经过形状合同校验。空消息不广播；
 // GM 指令不回显原文也不广播。
 func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.allowPublicChat(time.Now()) {
@@ -504,17 +482,27 @@ func hSocialPublic(ctx *Ctx) ([]byte, bool) {
 	// still scopes recipients and rejects stale events before delivery.
 	srv := ctx.Sess.Srv
 	srv.locationMu.Lock()
-	if !locationKnown(ctx.Sess) || ctx.Sess.Closed() {
+	room := ctx.Sess.activeRoom.Load()
+	if ctx.Sess.Closed() || (room == nil && !locationKnown(ctx.Sess)) {
 		srv.locationMu.Unlock()
 		return nil, true
 	}
-	level := srv.currentLevel(ctx.Sess.Userid)
-	channel := sessChannel(ctx.Sess).Name
-	peers := srv.locationPeers(level, channel)
+	push := locationPush{room: room, sub: 27}
+	var peers []*Session
+	if room != nil {
+		push.channel = room.name
+		peers = srv.roomPeers(room)
+	} else {
+		push.level = srv.currentLevel(ctx.Sess.Userid)
+		push.channel = sessChannel(ctx.Sess).Name
+		peers = srv.locationPeers(push.level, push.channel)
+	}
 	srv.locationMu.Unlock()
-	users := locationPlayerCount(peers)
-	for _, sess := range peers {
-		sess.queueLocationPush(level, channel, 27, buildChatEchoPush("", msg, uint64(ctx.Sess.Userid), uint32(users)))
+	push.body = buildChatEchoPush("", msg, uint64(ctx.Sess.Userid), locationPlayerCount(peers))
+	for _, peer := range peers {
+		if peer.activeRoom.Load() == room {
+			peer.queueChatPush(push)
+		}
 	}
 	return nil, true // fire-and-forget，不返回响应
 }

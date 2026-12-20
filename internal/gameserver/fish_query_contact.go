@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strings"
 	"time"
 
@@ -18,16 +17,13 @@ const fishQueryContactName = "查鱼助手"
 
 func hSocialMembers(ctx *Ctx) ([]byte, bool) {
 	s := ctx.Sess.Srv
-	level, channel := s.currentLevel(ctx.Sess.Userid), sessChannel(ctx.Sess).Name
-	ids := []uint32{uint32(fishQueryContactUID), uint32(gearAssistantUID)}
-	seen := map[int64]bool{fishQueryContactUID: true, gearAssistantUID: true}
-	for _, peer := range s.locationPeers(level, channel) {
-		if peer != nil && !peer.Closed() && peer.Userid > 0 && !seen[peer.Userid] {
-			ids = append(ids, uint32(peer.Userid))
-			seen[peer.Userid] = true
-		}
+	s.locationMu.Lock()
+	defer s.locationMu.Unlock()
+	if room := ctx.Sess.activeRoom.Load(); room != nil {
+		return encodeSocialTree(ctx, proto.U32Arr(chatMemberIDs(s.roomPeers(room))))
 	}
-	sort.Slice(ids[2:], func(i, j int) bool { return ids[i+2] < ids[j+2] })
+	level, channel := s.currentLevel(ctx.Sess.Userid), sessChannel(ctx.Sess).Name
+	ids := chatMemberIDs(s.locationPeers(level, channel), uint32(fishQueryContactUID), uint32(gearAssistantUID))
 	ctx.Log.Debug("location_chat_members", "level", level,
 		"channel", channel, "player_count", len(ids)-2)
 	return encodeSocialTree(ctx, proto.U32Arr(ids))

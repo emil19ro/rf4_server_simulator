@@ -63,7 +63,7 @@ func registerLocationTestPeers(s *Server, peers ...*locationTestPeer) {
 func locationPushBatch(t *testing.T, sess *Session, received <-chan *proto.Envelope) []*proto.Envelope {
 	t.Helper()
 	marker := "location-test-barrier-" + newFishGUID()
-	sess.queueLocationPush(sess.Srv.currentLevel(sess.Userid), sessChannel(sess).Name, 27, buildChatEchoPush("", marker, uint64(sess.Userid), 0))
+	sess.queueChatPush(locationPush{room: sess.activeRoom.Load(), level: sess.Srv.currentLevel(sess.Userid), channel: sessChannel(sess).Name, sub: 27, body: buildChatEchoPush("", marker, uint64(sess.Userid), 0)})
 	timer := time.NewTimer(3 * time.Second)
 	defer timer.Stop()
 	var batch []*proto.Envelope

@@ -18,6 +18,12 @@ func registerSocialHandlers(d *Dispatch) {
 	d.Register(24, 3, hSocialCurrent)
 	d.Register(24, 4, hSocialMembers)
 	d.RegisterResponseContract(24, 4, ResponseContractRule{Kind: proto.KindU32Arr})
+	d.Register(24, 5, hSocialChatList)
+	d.RegisterResponseContract(24, 5, ResponseContractRule{Kind: proto.KindArgs, ArgCode: "137", ArgItemTypeIDs: []uint32{402}})
+	for _, sub := range []uint8{6, 7} {
+		d.Register(24, sub, hSocialSelect)
+		d.RegisterResponseContract(24, sub, ResponseContractRule{Kind: proto.KindObj, TypeIDs: []uint32{402}})
+	}
 	d.Register(24, 10, hSocialPublic)
 	d.Register(24, 18, hSocialUserProfile)
 	d.Register(24, 19, hSocialUserCard)

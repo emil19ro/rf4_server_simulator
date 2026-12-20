@@ -38,6 +38,8 @@ type Session struct {
 	gatewaySID        uint64 // 仅在所属隧道上有意义的网关编号
 	tunnel            *tunnel.Conn
 	sendMu            sync.Mutex
+	joinedRoom        *chatRoom                // locationMu 保护，切回区域后仍可从列表选择。
+	activeRoom        atomic.Pointer[chatRoom] // nil 表示选中区域，推送出队时复核。
 	locationPushOnce  sync.Once
 	locationPushes    chan locationPush
 	locationRefreshes chan locationPush

@@ -46,6 +46,11 @@ func TestInboundTraceSkipsHighFrequencyCommands(t *testing.T) {
 	}
 	send(11, 2, 1)
 	send(12, 250, 1)
+	send(13, 24, 6)
+	send(14, 24, 7)
+	if strings.Contains(buf.String(), `msg="TRACE 收" cmd=24/`) {
+		t.Fatal("channel credentials may be logged")
+	}
 
 	logs := buf.String()
 	if strings.Contains(logs, `msg="TRACE 收" cmd=2/1`) {

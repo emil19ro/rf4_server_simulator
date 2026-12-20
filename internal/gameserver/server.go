@@ -36,6 +36,7 @@ type Server struct {
 	tunnelExtMu sync.RWMutex
 	rpcExecutor RPCExecutor
 
+	nextChatRoomID  uint32     // locationMu 保护，频道编号 1 留给区域。
 	locationMu      sync.Mutex // Serializes membership transitions; never held during socket or DB teardown.
 	mu              sync.Mutex
 	sessionRegistry // 所有索引统一由 mu 保护

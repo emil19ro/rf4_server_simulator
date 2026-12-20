@@ -203,7 +203,8 @@ func (s *Server) handleEnvelopePayload(sess *Session, payload []byte) {
 	// expect_response：尾字节 0x00 期望响应 / 0x01 fire-and-forget；缺失按期望处理
 	expect := env.Expect == nil || *env.Expect == 0
 	ctx.ExpectResponse = expect
-	if traceCommand(cmd) {
+	// 频道创建和加入可能携带口令，入站日志不记录其原始参数。
+	if traceCommand(cmd) && cmd != "24/6" && cmd != "24/7" {
 		sess.log.Info("TRACE 收", "cmd", cmd, "expect", expect,
 			"len", len(env.Body), "hex", traceHexHead(env.Body, traceHexMax))
 	}
