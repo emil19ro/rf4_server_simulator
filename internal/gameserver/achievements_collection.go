@@ -102,7 +102,7 @@ func (s *Server) usedRigTypes(ctx context.Context, uid int64) map[int64]bool {
 // 累计次数 +1；同一道菜连续次数 +1，换菜则把上一条连续键清零并从 1 重来。
 // 返回值是本次「连续做同一道菜」的次数（供 409 直接装配）。
 func (s *Server) recordCookMade(ctx context.Context, uid int64, recipeID string) int64 {
-	if recipeID == "" || s.DB == nil {
+	if !strings.HasPrefix(recipeID, "craft_cook_") || s.DB == nil {
 		return 0
 	}
 	if err := s.bumpAchCounter(ctx, uid, achCookMadeKey(recipeID)); err != nil {

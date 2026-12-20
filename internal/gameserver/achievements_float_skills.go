@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"strings"
 
 	"rf4server/internal/store"
 )
@@ -75,4 +76,31 @@ func isSandwichBaits(baits []string) bool {
 		n++
 	}
 	return n >= 2
+}
+
+// sandwichBaitsForCatch 在 14/4 扣饵前读取本尾鱼实际钩位上的天然饵。
+// 扣饵会删除最后一份饵实例，若等收竿结算后再读竿上组件，三明治会只剩一种饵。
+func (s *Server) sandwichBaitsForCatch(ctx context.Context, fish *RolledFish) bool {
+	if s == nil || s.DB == nil || fish == nil {
+		return false
+	}
+	ids := make([]string, 0, 4)
+	for _, guid := range strings.Fields(fish.BaitGUIDs) {
+		row, err := s.DB.GetItemByGUID(ctx, guid)
+		if err != nil || row == nil {
+			continue
+		}
+		def, err := s.itemDefForRow(ctx, row)
+		if err != nil || def == nil || def.Category != catBait {
+			continue
+		}
+		id := row.ItemID
+		if id == "" {
+			id = def.ItemID
+		}
+		if id != "" {
+			ids = append(ids, id)
+		}
+	}
+	return isSandwichBaits(ids)
 }

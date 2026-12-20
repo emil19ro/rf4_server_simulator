@@ -1,8 +1,10 @@
 package gameserver
 
 import (
+	"strings"
 	"testing"
 
+	"rf4server/internal/logging"
 	"rf4server/internal/store"
 )
 
@@ -62,6 +64,58 @@ func TestAchievement106Sandwich(t *testing.T) {
 	})
 	if !achievementsByID(t, env.invoke(t, 3, 3, nil))[106].unlocked {
 		t.Error("浮钓熟练度 80 + 三明治应点亮 106")
+	}
+}
+
+// 真实 14/4 收竿会先扣掉本尾鱼使用的钩饵，再判成就。若在扣饵后读竿上组件，
+// 双饵中的一份已经删除，106 会永远漏判。
+func TestAchievement106SandwichRealReelIn(t *testing.T) {
+	s, db := newRigTestServer(t)
+	t.Cleanup(func() { stopFishingRecoveryTimers(s) })
+	sess := newProbeSess(s)
+	uid := sess.Userid
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO skill(uid,skill_id,points) VALUES(?,?,80)
+		ON CONFLICT(uid,skill_id) DO UPDATE SET points=excluded.points`, uid, 1); err != nil {
+		t.Fatal(err)
+	}
+	rod, err := s.CreateItem(t.Context(), uid, "tele_10012_tl16", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.rigSetType(t.Context(), uid, rod.GUID, 1) {
+		t.Fatal("手竿浮钓装配失败")
+	}
+	hook := mountHookForBaitTest(t, s, rod.GUID, 0)
+	_, worm := baitTestMount(t, s, rod.GUID, "worm_01", 5, 350)
+	_, muckworm := baitTestMount(t, s, rod.GUID, "muckworm", 5, 351)
+
+	fish := &RolledFish{
+		FishGUID: "10610610610610610610610610610610", Species: "crucian", Grade: 1,
+		WeightG: 500, LengthM: .25, HookGUID: hook, BaitItem: "worm_01",
+		BaitGUIDs: strings.Join([]string{worm, muckworm}, " "), BaitsKnown: true,
+	}
+	st := s.stateFor(uid)
+	st.mu.Lock()
+	st.GearGuid = rod.GUID
+	st.RigType = 1
+	st.CastActive, st.Hooked = true, true
+	st.Pending = fish
+	st.mu.Unlock()
+
+	body, handled := s.fishingEndSettle(&Ctx{Sess: sess, CallID: 1, Main: 14, Sub: 4,
+		ExpectResponse: true, Log: logging.Discard()})
+	if !handled || len(body) == 0 {
+		t.Fatalf("14/4 未处理: handled=%v bytes=%d", handled, len(body))
+	}
+	states, err := db.PlayerAchievementStates(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !states[106].Unlocked || !states[106].Claimed {
+		t.Errorf("双饵浮钓上鱼后应点亮 106，实际 %+v", states[106])
 	}
 }
 

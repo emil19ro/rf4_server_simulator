@@ -157,4 +157,44 @@ func TestAchievementCollectionPersistence(t *testing.T) {
 	if !cooked["craft_cook_blini"] || !cooked["craft_cook_uha_red"] {
 		t.Fatalf("已做配方集合 = %v", cooked)
 	}
+	if n := env.srv.recordCookMade(ctx, uid, "craft_feed_karas"); n != 0 {
+		t.Fatalf("非烹饪配方不应累计连续次数, got %d", n)
+	}
+	if got := env.srv.cookStreakFor(ctx, uid, "craft_feed_karas"); got != 0 {
+		t.Errorf("非烹饪配方不应写入连续键, got %d", got)
+	}
+}
+
+// 连续做五次同一种窝料不是「连续五次煮同一道菜」，409 不应被非烹饪制作点亮；
+// 同时走真实 9/1 路径验证供养人等级仍会按本次用料正常判定。
+func TestAchievement409IgnoresNonCookingCrafts(t *testing.T) {
+	db := openRecipeTestDB(t)
+	s := newSkillsCraftServer(t, db)
+	const uid = int64(1000081)
+	if _, err := db.EnsureProfile(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	mix := economyTestItem(t, s, uid, "mix_groundcrackers", "backpack", 5)
+	millet := economyTestItem(t, s, uid, "feedadds_milletporridge", "backpack", 5)
+	oil := economyTestItem(t, s, uid, "aroma_sunoil", "backpack", 5)
+	slots := []craftSlot{
+		{ItemID: "craft_feed_mix_suhari", GUID: mix.GUID},
+		{ItemID: "craft_feed_add_var_psheno", GUID: millet.GUID},
+		{ItemID: "craft_feed_aroma_sunoil", GUID: oil.GUID},
+	}
+	for i := 0; i < 5; i++ {
+		if !craftOKSlots(t, s, uid, "craft_feed_karas", slots, 1) {
+			t.Fatalf("第 %d 次窝料制作失败", i+1)
+		}
+	}
+	states, err := db.PlayerAchievementStates(t.Context(), uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if states[409].Unlocked {
+		t.Fatalf("连续五次制作窝料不应点亮 409: %+v", states[409])
+	}
+	if !states[300].Unlocked {
+		t.Errorf("真实窝料制作使用第1级成分后应点亮 300: %+v", states[300])
+	}
 }

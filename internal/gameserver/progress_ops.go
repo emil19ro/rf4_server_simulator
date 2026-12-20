@@ -408,6 +408,9 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 	settlement := reelInSettlement{
 		uid: uid, pending: pending, rigType: rigType, gearGUID: gearGUID, hasFish: hasFish,
 	}
+	if hasFish && floatRigTypes[rigType] {
+		settlement.sandwichBaits = s.sandwichBaitsForCatch(cctx, pending)
+	}
 	if hasFish {
 		if !s.settlePrimaryOnReelIn(ctx, cctx, st, &settlement) {
 			return nil, true
@@ -477,17 +480,18 @@ type reelInSettlement struct {
 	gearGUID string
 	hasFish  bool
 
-	res          *settleXpResult
-	stats813     *proto.Value
-	profileTree  *proto.Value
-	skill312     *proto.Value
-	toolUnlocked bool
-	qualChanges  map[int64]store.QualificationState
-	extraResults []*settleXpResult
-	qualCups     []*store.Item
-	stageGifts   []*store.Item
-	extraGifts   []*store.Item
-	cardGUIDs    []string
+	res           *settleXpResult
+	stats813      *proto.Value
+	profileTree   *proto.Value
+	skill312      *proto.Value
+	toolUnlocked  bool
+	sandwichBaits bool
+	qualChanges   map[int64]store.QualificationState
+	extraResults  []*settleXpResult
+	qualCups      []*store.Item
+	stageGifts    []*store.Item
+	extraGifts    []*store.Item
+	cardGUIDs     []string
 }
 
 func (s *Server) settlePrimaryOnReelIn(ctx *Ctx, cctx context.Context, st *FishState, r *reelInSettlement) bool {
@@ -751,7 +755,7 @@ func (s *Server) evaluateReelInAchievements(ctx *Ctx, cctx context.Context, r *r
 			achFloatMastery, _ = s.DB.GetSkillPoints(cctx, uid, 1) // cat=1 浮钓
 			sandwich, glowBobber := false, false
 			if floatRigTypes[rigType] {
-				sandwich = isSandwichBaits(s.currentBaits(cctx, r.gearGUID))
+				sandwich = r.sandwichBaits
 				glowBobber = s.rodGlowBobber(cctx, r.gearGUID)
 			}
 			s.evaluateAchievements(ctx, achievementEvent{
