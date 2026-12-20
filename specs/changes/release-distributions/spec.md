@@ -1,6 +1,6 @@
-# Status: proposed
-
 # RF4SS 三种分发包
+
+Status: proposed
 
 ## 目标和边界
 
