@@ -179,7 +179,7 @@ var playerDeleteDirectTables = []string{
 
 // playerDeleteRetainedTables 是 PlayerTables 中不属于单个玩家、删除档案时必须保留的表。
 // cafe_order 是当前批次的咖啡馆订单菜单，按 completion 表由各玩家分别领取。
-var playerDeleteRetainedTables = []string{"cafe_order"}
+var playerDeleteRetainedTables = []string{"cafe_order", "star_resident_catch"}
 
 // playerDeleteIndirectTables 没有 uid 列，按父表 GUID 关联删除。
 // query 里的 ? 数量由 args 指定，调用方统一填目标 uid。
@@ -196,10 +196,10 @@ var playerDeleteIndirectTables = []struct {
 }
 
 // DeletePlayerProfile 在一个事务里删除该玩家的全部可写档案数据，返回影响行数
-// （包含清空 market_offer 买家、named_fish 去名这类 UPDATE）。
+// （包含清空 market_offer 买家、star_resident 去名这类 UPDATE）。
 //
 // 共享/世界级数据不整行删除：market_offer 中该玩家作为买家的成交记录只清空
-// buyer_uid；named_fish 是全世界可见的命名鱼纪录，只在角色名唯一时清空 owner
+// buyer_uid；star_resident 是全世界可见的命名鱼纪录，只在角色名唯一时清空 owner
 // 名字并保留纪录。该玩家创建的竞赛连同成员/成绩一并删除，避免留下无主的运行中竞赛。
 // audit_log 不属于玩家数据，保留以便追溯这次删除动作本身。
 func (d *DB) DeletePlayerProfile(ctx context.Context, uid int64) (int64, error) {
@@ -275,7 +275,7 @@ func DeletePlayerProfileTx(ctx context.Context, tx *sql.Tx, uid int64) (int64, e
 		}
 	}
 
-	// 世界纪录只去名，不丢鱼。named_fish 只存角色名不存 uid：
+	// 世界纪录只去名，不丢鱼。旧的明星居民可能只有角色名，
 	// 同名角色存在时无法判断纪录归属，贸然按名字清空会误伤别人，因此跳过。
 	if name != "" {
 		var sameName int
@@ -283,7 +283,7 @@ func DeletePlayerProfileTx(ctx context.Context, tx *sql.Tx, uid int64) (int64, e
 			return 0, err
 		}
 		if sameName == 0 {
-			if err := exec("named_fish", `UPDATE named_fish SET owner='' WHERE owner=?`, name); err != nil {
+			if err := exec("star_resident", `UPDATE star_resident SET owner='' WHERE owner=?`, name); err != nil {
 				return 0, err
 			}
 		}

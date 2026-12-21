@@ -26,6 +26,11 @@ func (d *DB) KeepFishingCatchWithCapacity(ctx context.Context, e *KeepnetEntry, 
 		return false, err
 	}
 	defer tx.Rollback()
+	if e.StarResidentID != "" {
+		if err := KVLockTx(ctx, tx, e.StarResidentID); err != nil {
+			return false, err
+		}
+	}
 	var owner int64
 	err = tx.QueryRowContext(ctx, `SELECT uid FROM keepnet_items WHERE echo_guid=?`, e.EchoGUID).Scan(&owner)
 	if err == nil && owner != e.UID {
@@ -43,6 +48,12 @@ func (d *DB) KeepFishingCatchWithCapacity(ctx context.Context, e *KeepnetEntry, 
 			fmt.Sprintf("catch-release:%d:%s", e.UID, strings.ToLower(e.EchoGUID))).Scan(&consumed)
 		if err != nil {
 			return false, err
+		}
+		// 不同玩家可能同时挂到同一尾居民。先入护者取得它，迟到的选择只清理待处理状态。
+		if !consumed && e.StarResidentID != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT state=0 FROM star_resident WHERE fish_id=?`, e.StarResidentID).Scan(&consumed); err != nil {
+				return false, err
+			}
 		}
 		if !consumed && capacity >= 0 {
 			var used int64
@@ -80,6 +91,11 @@ func (d *DB) KeepFishingCatchWithCapacity(ctx context.Context, e *KeepnetEntry, 
 				// 结算行不存在（补丁上线前的旧 pending、或结算写库被跳过）时补插一行。
 				err = insertKeptCatchLogTx(ctx, tx, e, xp, silver)
 				if err != nil {
+					return false, err
+				}
+			}
+			if e.StarResidentID != "" {
+				if err := starResidentNoteKeepTx(ctx, tx, e); err != nil {
 					return false, err
 				}
 			}

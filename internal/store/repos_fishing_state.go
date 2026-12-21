@@ -43,6 +43,7 @@ type FishingFish struct {
 	Silver         int64   `json:"silver"`
 	LocLevel       string  `json:"loc_level"`
 	LocChannel     string  `json:"loc_channel,omitempty"`
+	StarRecatch    bool    `json:"star_recatch,omitempty"`
 	NamedID        string  `json:"named_id"`
 	Name           string  `json:"name"`
 	// 咬钩快照：天然饵在 14/11 被消耗删除，重启后也不能再按 GUID 反查。

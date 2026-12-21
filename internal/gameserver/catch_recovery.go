@@ -99,7 +99,7 @@ func (s *Server) recoverCompletedCatchLocked(st *FishState) (*store.KeepnetEntry
 			caughtAt = float64(time.Now().UnixNano()) / 1e9
 		}
 	}
-	entry := &store.KeepnetEntry{UID: uid, EchoGUID: fish.FishGUID, Species: fish.Species,
+	entry := &store.KeepnetEntry{StarResidentID: fish.residentID(), UID: uid, EchoGUID: fish.FishGUID, Species: fish.Species,
 		NameZh: fish.Name, WeightG: fish.WeightG, LengthM: fish.LengthM, Cat: fish.Grade,
 		KeepLoc: st.Loc, KeepSpot: int64(st.Spot), KeepBait: catchBaitItem(fish, st.Bait), KeepLevel: level, TS: caughtAt,
 		TackleCat: tackleCatForRig(st.RigType)}

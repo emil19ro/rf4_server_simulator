@@ -2285,33 +2285,20 @@ func releaseFishName(tree *proto.Value) string {
 	return ""
 }
 
-// insertNamedFish 蓝冠鱼命名落库（named_fish.name_fish）：校验名字 → 落
-// named_fish 行（已命名冲突时 ON CONFLICT DO NOTHING = 保留原名）。
-func (s *Server) insertNamedFish(ctx context.Context, uid int64, f *RolledFish, fishID, name, place string) (bool, string) {
-	if fishID == "" {
-		return false, "缺少鱼 id"
+// 首次命名只准备快照，由放生回执事务写入居民与第一条历史。
+func (s *Server) prepareNamedFish(ctx context.Context, uid int64, f *RolledFish, name, place string) (*store.StarResident, string) {
+	if ok, why := canNameFish(ctx, s.DB, f.Grade, f.FishGUID); !ok {
+		return nil, why
 	}
 	if ok, why := validateFishName(name); !ok {
-		return false, why
+		return nil, why
 	}
-	clean := strings.TrimSpace(name)
-	owner := ""
-	if p, err := s.DB.EnsureProfile(ctx, uid); err == nil {
-		owner = p.Name
-	}
-	err := s.DB.NamedFishInsert(ctx, &store.NamedFish{
-		FishID:  fishID,
-		Species: f.Species,
-		Name:    clean,
-		Owner:   owner,
-		Place:   place,
-		WeightG: f.WeightG,
-		LengthM: f.LengthM,
-		Grade:   f.Grade,
-		TS:      float64(time.Now().Unix()),
-	})
+	profile, err := s.DB.EnsureProfile(ctx, uid)
 	if err != nil {
-		return false, fmt.Sprintf("存储失败：%v", err)
+		return nil, err.Error()
 	}
-	return true, ""
+	return &store.StarResident{
+		FishID: f.FishGUID, Species: f.Species, Name: strings.TrimSpace(name), Owner: profile.Name,
+		UID: uid, Place: place, WeightG: f.WeightG, LengthM: f.LengthM, Grade: f.Grade, TS: float64(time.Now().Unix()),
+	}, ""
 }

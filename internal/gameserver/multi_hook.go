@@ -243,6 +243,10 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		used[strings.ToLower(primary.HookGUID)] = true
 	}
 	usedKg := float64(primary.WeightG) / 1000
+	c.hookedResidents = map[string]bool{}
+	if id := primary.residentID(); id != "" {
+		c.hookedResidents[id] = true
+	}
 
 	rand.Shuffle(len(groups), func(i, j int) { groups[i], groups[j] = groups[j], groups[i] })
 	out := make([]*RolledFish, 0, cfg.MaxTotal-1)
@@ -308,6 +312,9 @@ func (s *Server) rollExtraFishForRig(ctx context.Context, uid int64, gearGUID, l
 		used[strings.ToLower(group.hookGUID)] = true
 		out = append(out, f)
 		outKg += float64(f.WeightG) / 1000
+		if id := f.residentID(); id != "" {
+			c.hookedResidents[id] = true
+		}
 	}
 	return out
 }

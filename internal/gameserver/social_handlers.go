@@ -3,6 +3,7 @@ package gameserver
 import (
 	"database/sql"
 	"encoding/json"
+	"hash/fnv"
 	"sort"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ func registerSocialHandlers(d *Dispatch) {
 	d.Register(24, 21, hSocialAbsoluteRecords)
 	d.Register(24, 22, hSocialRecordFish)
 	d.Register(24, 24, hSocialNamedFish)
+	d.RegisterResponseContract(24, 24, ResponseContractRule{Kind: proto.KindBytes})
 }
 
 func firstRequestUID(ctx *Ctx) int64 {
@@ -611,14 +613,69 @@ func hSocialRecordFish(ctx *Ctx) ([]byte, bool) {
 	return encodeSocialTree(ctx, v)
 }
 
+type namedFishHistory struct {
+	ID      int64   `json:"id"`
+	Catched int64   `json:"catched"`
+	Weight  float64 `json:"weight"`
+	Length  float64 `json:"length"`
+	BaitID  string  `json:"baitID"`
+}
+
+type namedFishEntry struct {
+	ID       string             `json:"id"`
+	SystemID string             `json:"systemID"`
+	Name     string             `json:"name"`
+	History  []namedFishHistory `json:"history"`
+}
+
+func namedFishWire(r *store.StarResident, history []store.StarResidentCatch) namedFishEntry {
+	id := r.FishID
+	if len(id) == 32 {
+		id = id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:]
+	}
+	e := namedFishEntry{ID: id, SystemID: r.Species, Name: r.Name}
+	for _, c := range history {
+		e.History = append(e.History, namedFishHistory{ID: c.UID, Catched: c.CaughtAt, Weight: float64(c.WeightG) / 1000, Length: c.LengthM, BaitID: c.Bait})
+	}
+	if len(history) == 0 {
+		// 没有关联日志的旧命名鱼仍需一行卡片数据。
+		uid := r.UID
+		if uid == 0 {
+			h := fnv.New32a()
+			_, _ = h.Write([]byte(r.FishID))
+			uid = int64(h.Sum32()&0x7fffffff) + 1
+		}
+		e.History = []namedFishHistory{{ID: uid, Catched: int64(r.TS), Weight: float64(r.WeightG) / 1000, Length: r.LengthM}}
+	}
+	return e
+}
+
 func hSocialNamedFish(ctx *Ctx) ([]byte, bool) {
 	key := argFirstStr(ctx.Tree)
 	payload := struct {
-		Success   bool              `json:"success"`
-		Modified  int64             `json:"modified"`
-		PlaceID   string            `json:"placeid"`
-		NamedFish []json.RawMessage `json:"namedfish"`
-	}{Success: true, PlaceID: key, NamedFish: []json.RawMessage{}}
+		Success   bool             `json:"success"`
+		Modified  int64            `json:"modified"`
+		PlaceID   string           `json:"placeid"`
+		NamedFish []namedFishEntry `json:"namedfish"`
+	}{Success: true, Modified: time.Now().Unix(), PlaceID: key, NamedFish: []namedFishEntry{}}
+	if s := ctx.Sess.Srv; s != nil && s.DB != nil {
+		dbCtx, cancel := newDBContext()
+		defer cancel()
+		residents, err := s.DB.StarResidentList(dbCtx, key)
+		if err != nil {
+			ctx.Log.Error("24/24 明星居民查询失败", "place", key, "err", err)
+			payload.Success = false
+		}
+		for _, r := range residents {
+			history, err := s.DB.StarResidentHistoryList(dbCtx, r.FishID)
+			if err != nil {
+				ctx.Log.Error("24/24 捕获历史查询失败", "fish", r.FishID, "err", err)
+				payload.Success = false
+				break
+			}
+			payload.NamedFish = append(payload.NamedFish, namedFishWire(r, history))
+		}
+	}
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		ctx.Log.Error("24/24 JSON 编码失败", "err", err)

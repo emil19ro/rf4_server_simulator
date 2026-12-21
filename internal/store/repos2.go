@@ -155,18 +155,20 @@ func (d *DB) BindShortcut(ctx context.Context, uid, slot int64, guid string) err
 
 // KeepnetEntry 鱼护条目。
 type KeepnetEntry struct {
-	EchoGUID  string  `json:"echo_guid"`
-	UID       int64   `json:"uid"`
-	Species   string  `json:"species"`
-	NameZh    string  `json:"name_zh"`
-	WeightG   int64   `json:"weight_g"`
-	LengthM   float64 `json:"length_m"`
-	Cat       int64   `json:"cat"`
-	KeepLoc   string  `json:"keep_loc"`
-	KeepSpot  int64   `json:"keep_spot"`
-	KeepBait  string  `json:"keep_bait"`
-	KeepLevel string  `json:"keep_level"`
-	TS        float64 `json:"ts"`
+	// 仅供本次入护事务同步移出明星居民池。
+	StarResidentID string  `json:"-"`
+	EchoGUID       string  `json:"echo_guid"`
+	UID            int64   `json:"uid"`
+	Species        string  `json:"species"`
+	NameZh         string  `json:"name_zh"`
+	WeightG        int64   `json:"weight_g"`
+	LengthM        float64 `json:"length_m"`
+	Cat            int64   `json:"cat"`
+	KeepLoc        string  `json:"keep_loc"`
+	KeepSpot       int64   `json:"keep_spot"`
+	KeepBait       string  `json:"keep_bait"`
+	KeepLevel      string  `json:"keep_level"`
+	TS             float64 `json:"ts"`
 	// XP 是 14/4 结算后的真实经验（含 xp_gain），仅供鱼卡 f14 显示；不入库。
 	XP int64 `json:"-"`
 	// ModelVariant 这尾鱼在客户端用的 FishFamily 族名（a_salmon_f2 等）；
@@ -1020,52 +1022,15 @@ func (d *DB) ItemPriceFallbackList(ctx context.Context, limit int64) ([]*ShopPri
 
 // ---- 被命名鱼 ----
 
-// NamedFish 命名鱼行。
-type NamedFish struct {
-	FishID  string
-	Species string
-	Name    string
-	Owner   string
-	Place   string
-	WeightG int64
-	LengthM float64
-	Grade   int64
-	TS      float64
-	Catches int64
-}
+// NamedFish 保留旧调用入口，居民与历史以 StarResident 为准。
+type NamedFish = StarResident
 
 func (d *DB) NamedFishGet(ctx context.Context, fishID string) (*NamedFish, error) {
-	row := d.SQL.QueryRowContext(ctx, `
-		SELECT fish_id, species, name, COALESCE(owner,''), COALESCE(place,''),
-		       COALESCE(weight_g,0), COALESCE(length_m,0), COALESCE(grade,0), COALESCE(ts,0), catches
-		FROM named_fish WHERE fish_id=?`, fishID)
-	nf := &NamedFish{}
-	if err := row.Scan(&nf.FishID, &nf.Species, &nf.Name, &nf.Owner, &nf.Place,
-		&nf.WeightG, &nf.LengthM, &nf.Grade, &nf.TS, &nf.Catches); err != nil {
-		return nil, err
-	}
-	return nf, nil
+	return d.StarResidentGet(ctx, fishID)
 }
 
-// NamedFishInsert 首次命名。并发下只有第一个 INSERT 成功；冲突必须返回错误，
-// 不能把 ON CONFLICT DO NOTHING 的 0 行影响误报成命名成功。
 func (d *DB) NamedFishInsert(ctx context.Context, nf *NamedFish) error {
-	res, err := d.SQL.ExecContext(ctx, `
-		INSERT INTO named_fish(fish_id, species, name, owner, place, weight_g, length_m, grade, ts, catches)
-		VALUES(?,?,?,?,?,?,?,?,?,?)
-		ON CONFLICT (fish_id) DO NOTHING`,
-		nf.FishID, nf.Species, nf.Name, nf.Owner, nf.Place, nf.WeightG, nf.LengthM, nf.Grade, nf.TS, nf.Catches)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return fmt.Errorf("named fish %s already exists", nf.FishID)
-	}
-	return nil
+	return d.StarResidentInsert(ctx, nf, nil)
 }
 
 // ---- 运行参数 / KV / 队列（跨进程共享）----

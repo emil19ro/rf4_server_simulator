@@ -12,7 +12,7 @@ import (
 )
 
 // TestFishingReleaseWarnsWhenNamedFishRecatchFails 锁住 14/6 放生路径对
-// NamedFishNoteRecatch 返回值的检查：计数失败只告警，不回滚已经完成的放生。
+// 明星居民历史与增长写入结果的检查：计数失败只告警，不回滚已经完成的放生。
 //
 // 用 BEFORE UPDATE 触发器只让命名鱼计数写失败，放生回执事务本身照常提交；
 // 回退成忽略返回值时这条测试会因为缺少 warn 而失败。
@@ -31,7 +31,7 @@ func TestFishingReleaseWarnsWhenNamedFishRecatchFails(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_named_recatch BEFORE UPDATE ON named_fish
+	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_named_recatch BEFORE UPDATE ON star_resident
 BEGIN
   SELECT RAISE(ABORT, '模拟命名鱼计数写失败');
 END`); err != nil {
@@ -40,7 +40,7 @@ END`); err != nil {
 
 	fish := &RolledFish{
 		FishGUID: strings.Repeat("a", 32), Species: "perch", Grade: 4,
-		XP: 10, LocLevel: "level_019_american_pond", NamedID: namedID,
+		XP: 10, LocLevel: "level_019_american_pond", NamedID: namedID, StarRecatch: true,
 	}
 	st := s.stateFor(uid)
 	st.mu.Lock()
@@ -65,6 +65,9 @@ END`); err != nil {
 	got, err := db.NamedFishGet(bg, namedID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if history, err := db.StarResidentHistoryList(bg, namedID); err != nil || len(history) != 0 {
+		t.Fatalf("增长失败留下了部分历史: %+v err=%v", history, err)
 	}
 	if got.Catches != 0 {
 		t.Fatalf("触发器中止后 catches 应保持 0，实际 %d", got.Catches)

@@ -418,19 +418,20 @@ type RolledFish struct {
 	HuntLoc          string
 	HuntSpot         uint64
 
-	FishGUID   string
-	Species    string
-	Grade      int64
-	WeightG    int64
-	LengthM    float64
-	XP         int64
-	Silver     int64
-	LocLevel   string
-	LocChannel string  // Chat zone at bite time; persisted with the fish.
-	Stamina    float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
-	Force      float64 // obj27#08 拉力；0=按体重和已验证比例计算
-	NamedID    string  // 被命名鱼
-	Name       string
+	FishGUID    string
+	Species     string
+	Grade       int64
+	WeightG     int64
+	LengthM     float64
+	XP          int64
+	Silver      int64
+	LocLevel    string
+	LocChannel  string  // Chat zone at bite time; persisted with the fish.
+	Stamina     float64 // obj27#05 搏鱼体力池；0=按体重和已验证兜底比例计算
+	Force       float64 // obj27#08 拉力；0=按体重和已验证比例计算
+	NamedID     string  // 明星居民稳定标识，FishGUID 仍是本次钓获标识
+	StarRecatch bool
+	Name        string
 	// DepthCM/OnBoat 是咬钩瞬间的钓深与船只状态，只供资格判定读取；随
 	// pending_json 持久化，重启恢复后仍按咬钩时条件判定。
 	DepthCM int64
@@ -1697,6 +1698,42 @@ func (s *Server) lureFamilyBaits(ctx context.Context, c fishRollContext, ids []s
 }
 
 func (s *Server) rollFishWithRules(loc, bait string, gearCapKg float64, bonus fishingSkillBonus, contexts ...fishRollContext) *RolledFish {
+	f := s.rollFishWithRulesBase(loc, bait, gearCapKg, bonus, contexts...)
+	if f == nil || s.DB == nil {
+		return f
+	}
+	chance := s.tunableF("star_resident_recatch_chance", 0.05)
+	if !(chance > 0) || rand.Float64() >= chance {
+		return f
+	}
+	ctx, cancel := newDBContext()
+	defer cancel()
+	place := s.DB.ResolveLevelKey(ctx, loc)
+	if place == "" {
+		place = loc
+	}
+	pool, err := s.DB.StarResidentCandidates(ctx, place, f.Species)
+	if err != nil {
+		s.log.Warn("明星居民查询失败", "place", place, "err", err)
+		return f
+	}
+	// 沿用钓组和多钩的实际重量上限，不能把居民截轻后再结算。
+	c := rollContext(contexts)
+	pool = slices.DeleteFunc(pool, func(r *store.StarResident) bool {
+		return c.hookedResidents[r.FishID] || (gearCapKg > 0 && float64(r.WeightG) > gearCapKg*1000)
+	})
+	if len(pool) == 0 {
+		return f
+	}
+	resident := pool[rand.Intn(len(pool))]
+	f.NamedID, f.Name, f.StarRecatch = resident.FishID, resident.Name, true
+	f.Grade, f.WeightG, f.LengthM = max(superTrophyGrade, resident.Grade), resident.WeightG, resident.LengthM
+	s.applyHookBiteQuality(f, c.hook)
+	f.BaitItem = bait
+	return f
+}
+
+func (s *Server) rollFishWithRulesBase(loc, bait string, gearCapKg float64, bonus fishingSkillBonus, contexts ...fishRollContext) *RolledFish {
 	c := rollContext(contexts)
 	if c.baits == nil {
 		c.baits = []string{bait}
@@ -3513,7 +3550,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 	}
 	if named == nil && f.NamedID != "" {
 		dbCtx, cancelDB := newDBContext()
-		nf, err := s.DB.NamedFishGet(dbCtx, f.NamedID)
+		nf, err := s.DB.StarResidentGet(dbCtx, f.NamedID)
 		cancelDB()
 		if err == nil && nf != nil {
 			named = &nf.Name

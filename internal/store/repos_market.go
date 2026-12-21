@@ -302,6 +302,6 @@ func (d *DB) NamedFishNoteRecatch(ctx context.Context, fishID string) error {
 		return nil
 	}
 	_, err := d.SQL.ExecContext(ctx,
-		`UPDATE named_fish SET catches = catches + 1 WHERE fish_id=?`, fishID)
+		`UPDATE star_resident SET catches = catches + 1 WHERE fish_id=?`, fishID)
 	return err
 }

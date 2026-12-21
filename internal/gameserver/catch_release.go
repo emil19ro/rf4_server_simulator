@@ -21,6 +21,59 @@ type releaseReceipt struct {
 // 第二返回值是本次直发的升级礼物行（仅非重放；重放回执返回 nil），
 // 供调用方推 4/22——807 无奖励列表字段，礼物只在背包同步中体现。
 func (s *Server) releaseCatchOnce(ctx context.Context, uid int64, fishGUID string, bonus, rigType, grade int64) (releaseReceipt, []*store.Item, bool, error) {
+	return s.releaseCatchWithResident(ctx, uid, fishGUID, bonus, rigType, grade, nil)
+}
+
+type residentRelease struct {
+	first     *store.StarResident
+	id, place string
+	catch     store.StarResidentCatch
+	growth    float64
+	warning   error
+}
+
+func (f *RolledFish) residentID() string {
+	if f.StarRecatch {
+		return f.NamedID
+	}
+	return ""
+}
+
+func (s *Server) prepareResidentRelease(ctx context.Context, req *Ctx, f *RolledFish, name, loc, bait string) *residentRelease {
+	if f.residentID() == "" && (name == "" || f.StarRecatch || f.NamedID != "") {
+		return nil
+	}
+	if f.LocLevel != "" {
+		loc = f.LocLevel
+	}
+	uid := req.Sess.Userid
+	r := &residentRelease{id: f.residentID(), place: loc, catch: store.StarResidentCatch{
+		UID: uid, CatchGUID: f.FishGUID, CaughtAt: time.Now().Unix(), WeightG: f.WeightG, LengthM: f.LengthM, Bait: catchBaitItem(f, bait),
+	}}
+	if r.id != "" {
+		r.growth = s.tunableF("star_resident_growth_per_catch", 0.12)
+	} else {
+		var why string
+		r.first, why = s.prepareNamedFish(ctx, uid, f, name, loc)
+		if r.first == nil {
+			req.Log.Warn("蓝冠命名被拒", "原因", why, "鱼种", f.Species)
+			return nil
+		}
+	}
+	return r
+}
+
+func (r *residentRelease) save(ctx context.Context, tx *sql.Tx) error {
+	if err := store.StarResidentCatchTimeTx(ctx, tx, &r.catch); err != nil {
+		return err
+	}
+	if r.first != nil {
+		return store.StarResidentInsertTx(ctx, tx, r.first, &r.catch)
+	}
+	return store.StarResidentNoteCatchTx(ctx, tx, r.id, r.place, &r.catch, r.growth)
+}
+
+func (s *Server) releaseCatchWithResident(ctx context.Context, uid int64, fishGUID string, bonus, rigType, grade int64, resident *residentRelease) (releaseReceipt, []*store.Item, bool, error) {
 	var result releaseReceipt
 	var gifts []*store.Item
 	if fishGUID == "" {
@@ -88,6 +141,20 @@ func (s *Server) releaseCatchOnce(ctx context.Context, uid int64, fishGUID strin
 	// 返回，不会重复累加。
 	if grade >= recordTrophyGrade {
 		if err := store.BumpPlayerCounter(ctx, tx, uid, rareReleasedCounterKey); err != nil {
+			return result, nil, false, err
+		}
+	}
+	if resident != nil {
+		// 居民写入失败只告警，保留放生奖励与回执。保存点保证历史和当前体型一起回滚。
+		if _, err := tx.ExecContext(ctx, "SAVEPOINT resident_release"); err != nil {
+			return result, nil, false, err
+		}
+		if resident.warning = resident.save(ctx, tx); resident.warning != nil {
+			if _, err := tx.ExecContext(ctx, "ROLLBACK TO resident_release"); err != nil {
+				return result, nil, false, err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, "RELEASE resident_release"); err != nil {
 			return result, nil, false, err
 		}
 	}

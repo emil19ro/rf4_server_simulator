@@ -141,7 +141,7 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 		}
 		// 落库
 		keptInNet, err := s.DB.KeepFishingCatchWithCapacity(cctx, &store.KeepnetEntry{
-			EchoGUID: echo, UID: uid, Species: kept.Species, NameZh: kept.Name,
+			StarResidentID: kept.residentID(), EchoGUID: echo, UID: uid, Species: kept.Species, NameZh: kept.Name,
 			WeightG: kept.WeightG, LengthM: kept.LengthM, Cat: kept.Grade,
 			KeepLoc: st.Loc, KeepSpot: int64(st.Spot), KeepBait: catchBaitItem(&kept, st.Bait),
 			KeepLevel: keepLevel, TS: float64(time.Now().UnixNano()) / 1e9,
@@ -198,13 +198,17 @@ func (s *Server) fishingKeep(ctx *Ctx) ([]byte, bool) {
 			// 玩家在其他地方看不到，这里用一行汇总播报交代清楚：几尾、合计多重。
 			ctx.Sess.pushSystemChat(multiHookKeepChat(extraKept, s.chatLanguage()))
 		}
-		s.notifyFishKept(ctx.Sess, &kept)
+		if keptInNet {
+			s.notifyFishKept(ctx.Sess, &kept)
+		}
 		// 稀有鱼 / 超级稀有鱼鱼种数奖座**不在这里判定**：官方结算界面（801）在
 		// 玩家选择入护或放生之前就弹出奖座礼物卡，因此口径是「钓到过的鱼种数」，
 		// 已在 14/4 结算时按 catch_seen 判定并随 801.f4 下发（见 rarity_milestones.go）。
 		// 图鉴与 307.f16 现在同一口径：catch_log 在结算就落库，放生也点亮。
 		// 钓获礼包：入护成功后按概率当场开箱（异步，避免拖慢入护回包）。
-		s.scheduleLootBox(ctx.Sess, &kept)
+		if keptInNet {
+			s.scheduleLootBox(ctx.Sess, &kept)
+		}
 		// 本尾已在 14/4 结算事务里落 catch_log，f7 的档案快照就含它；
 		// 这里再推一次 307，让护网变化与等级旁星号（f16）在入护后立刻刷新。
 		ctx.Sess.Push2_1()
@@ -297,7 +301,7 @@ func (s *Server) keepBatchCatches(ctx context.Context, uid int64, batch []*Rolle
 			level = f.LocLevel
 		}
 		e := &store.KeepnetEntry{
-			EchoGUID: f.FishGUID, UID: uid, Species: f.Species, NameZh: f.Name,
+			StarResidentID: f.residentID(), EchoGUID: f.FishGUID, UID: uid, Species: f.Species, NameZh: f.Name,
 			WeightG: f.WeightG, LengthM: f.LengthM, Cat: f.Grade,
 			KeepLoc: loc, KeepSpot: spot, KeepBait: catchBaitItem(f, bait),
 			KeepLevel: level, TS: float64(time.Now().UnixNano()) / 1e9,
@@ -349,7 +353,7 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 		ctx.ReplyFailure("System.ArgumentException", s.chatText(msgReleaseFishMismatch))
 		return nil, true
 	}
-	loc := st.Loc
+	loc, bait := st.Loc, st.Bait
 	rigType := st.RigType
 	rodGUID := st.GearGuid
 	reeledIn := completedCatchPending(st)
@@ -365,26 +369,9 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 	if pending != nil {
 		cctx, cancel := ctx.Sess.newPushContext()
 		defer cancel()
-		// 只有蓝冠鱼可以命名，已命名的鱼不能改名。
-		// 命名条件不满足时按普通放生处理，并记录日志。
-		if name := releaseFishName(ctx.Tree); name != "" {
-			fid := pending.NamedID
-			if fid == "" {
-				fid = pending.FishGUID
-			}
-			if ok, why := canNameFish(cctx, s.DB, pending.Grade, fid); ok {
-				if ok2, why2 := s.insertNamedFish(cctx, uid, pending, fid, name, loc); ok2 {
-					st.mu.Lock()
-					pending.Name = strings.TrimSpace(name)
-					pending.NamedID = fid
-					st.mu.Unlock()
-					ctx.Log.Info("蓝冠命名成功", "鱼种", pending.Species, "重量", pending.WeightG, "名字", pending.Name)
-				} else {
-					ctx.Log.Warn("蓝冠命名被拒", "原因", why2, "鱼种", pending.Species, "名字", name)
-				}
-			} else {
-				ctx.Log.Warn("蓝冠命名被拒", "原因", why, "鱼种", pending.Species, "名字", name)
-			}
+		var resident *residentRelease
+		if hooked {
+			resident = s.prepareResidentRelease(cctx, ctx, pending, releaseFishName(ctx.Tree), loc, bait)
 		}
 		// 放生奖励：base × release_xp_ratio（默认 0.5）
 		base := pending.XP
@@ -394,13 +381,23 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 		}
 		ratio := s.tunableF("release_xp_ratio", 0.5)
 		bonus := int64(math.Round(float64(base) * ratio))
-		result, gifts, replayed, err := s.releaseCatchOnce(cctx, uid, pending.FishGUID, bonus, rigType, pending.Grade)
+		result, gifts, replayed, err := s.releaseCatchWithResident(cctx, uid, pending.FishGUID, bonus, rigType, pending.Grade, resident)
 		if err != nil {
 			ctx.Log.Warn("放生保存失败", "err", err)
 			ctx.ReplyFailure("System.IO.IOException", s.chatText(msgReleaseFishSaveFailed))
 			return nil, true
 		}
+		if resident != nil && resident.warning != nil {
+			if resident.first != nil {
+				ctx.Log.Warn("蓝冠命名失败", "fish", shortGUID(pending.FishGUID), "err", resident.warning)
+			} else {
+				ctx.Log.Warn("命名鱼重复钓获计数失败", "fish", shortGUID(resident.id), "err", resident.warning)
+			}
+		}
 		st.mu.Lock()
+		if !replayed && resident != nil && resident.first != nil && resident.warning == nil {
+			pending.Name, pending.NamedID = resident.first.Name, resident.first.FishID
+		}
 		st.Pending = nil
 		st.CastActive = false
 		st.Hooked = false
@@ -425,7 +422,11 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 				base = b
 			}
 			extraReleaseBonus := int64(math.Round(float64(base) * ratio))
-			res, extraGifts, replayedExtra, err := s.releaseCatchOnce(cctx, uid, f.FishGUID, extraReleaseBonus, rigType, f.Grade)
+			extra := s.prepareResidentRelease(cctx, ctx, f, "", loc, bait)
+			res, extraGifts, replayedExtra, err := s.releaseCatchWithResident(cctx, uid, f.FishGUID, extraReleaseBonus, rigType, f.Grade, extra)
+			if extra != nil && extra.warning != nil {
+				ctx.Log.Warn("多钩命名鱼放生记录失败", "fish", shortGUID(f.FishGUID), "err", extra.warning)
+			}
 			if err != nil {
 				ctx.Log.Warn("14/6 多钩额外鱼放生失败", "fish", shortGUID(f.FishGUID), "err", err)
 				continue
@@ -453,12 +454,6 @@ func (s *Server) fishingRelease(ctx *Ctx) ([]byte, bool) {
 		}
 		if extraLevel > result.Level {
 			ctx.Sess.Push2_6(max(1, extraLevel-1))
-		}
-		if !replayed && pending.NamedID != "" {
-			if err := s.DB.NamedFishNoteRecatch(cctx, pending.NamedID); err != nil {
-				// 计数只用于展示，失败不阻断放生主流程。
-				ctx.Log.Warn("命名鱼重复钓获计数失败", "fish", shortGUID(pending.NamedID), "err", err)
-			}
 		}
 		if !replayed {
 			// 放生的鱼在 14/4 结算时已落 catch_log 并点亮图鉴，这里补推新档案，
