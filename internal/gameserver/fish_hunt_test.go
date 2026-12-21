@@ -157,20 +157,80 @@ func TestFishHuntPityForcesTrophy(t *testing.T) {
 }
 
 func TestHuntBaitMultiplierStaysInsideSelectedBand(t *testing.T) {
-	lo, hi, _, ok := huntBandBounds(100, 200, 400, 3)
-	if !ok {
-		t.Fatal("奖杯档位边界缺失")
+	s := huntWeightsTestServer(nil)
+	c := fishRollContext{cache: newFishingRollCache()}
+	c.cache.settleStatics["test"] = [6]int64{100, 200, 400}
+	var neutral, boosted int64
+	for range 1000 {
+		neutral += s.sampleHuntBand(t.Context(), "test", 3, 1, 1.5, 0, c)
+		w := s.sampleHuntBand(t.Context(), "test", 3, 2, 1.5, 0, c)
+		if w < 306 || w > 588 {
+			t.Fatalf("饵效倍率越过缩放后的奖杯档: %dg", w)
+		}
+		boosted += w
 	}
-	low, high := lo*2, hi*2
-	for _, weight := range []float64{low, (low + high) / 2, high} {
-		got := clampHuntBandWeight(weight, low, high, 2, 0)
-		if got < low || got > high {
-			t.Fatalf("饵效倍率越过奖杯档: weight=%.2f got=%.2f range=[%.2f,%.2f]",
-				weight, got, low, high)
+	if boosted <= neutral {
+		t.Fatalf("饵效未提高均重: neutral=%d boosted=%d", neutral, boosted)
+	}
+}
+
+func TestTwoStageHuntWeightSpread(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	ctx := t.Context()
+	c := fishRollContext{cache: newFishingRollCache()}
+	s.tunCache = map[string]float64{"grade_ratio_enabled": 0, "fish_hunt_enabled": 0, "two_stage_hunt_enabled": 1}
+	s.tunAt = time.Now()
+	keys, _ := twoStageWeightKeys(true)
+	for _, tc := range []struct {
+		fish, bait string
+		grade      int64
+		scale      float64
+		capG, high int64
+	}{
+		{"bream", "dough_garlic", 1, 1, 0, 735},
+		{"bream", "dough_garlic", 2, 1, 0, 4312},
+		{"bream", "dough_garlic", 3, 1, 0, 6860},
+		{"bream", "dough_cottage", 4, 1, 0, 11200},
+		{"e.chub", "worm_01", 4, 1, 0, 11200},
+		{"perch", "muckworm", 3, 1, 2000, 2000},
+		{"bream", "craft_bait_dough_cottage", 4, 2, 0, 11200},
+	} {
+		for _, key := range keys {
+			s.tunCache[key] = 0
+		}
+		s.tunCache[keys[tc.grade-1]] = 100
+		mult := s.baitWeightModeForRoll(tc.fish, []string{tc.bait}, c)
+		if mult <= 1 {
+			t.Fatalf("%s/%s 未命中饵效", tc.fish, tc.bait)
+		}
+		const n = 1000
+		counts := make(map[int64]int)
+		for range n {
+			w, grade, _, _ := s.sampleHuntWeight(ctx, tc.fish, mult, tc.scale, float64(tc.capG), c, nil)
+			if grade != tc.grade || w > tc.high || s.rollGradeForRoll(ctx, tc.fish, w, c) != tc.grade {
+				t.Fatalf("%+v 重量或档位越界: %dg grade=%d", tc, w, grade)
+			}
+			counts[w]++
+		}
+		t.Logf("%+v 不同克重 %d 种，触顶 %d/%d", tc, len(counts), counts[tc.high], n)
+		for w, count := range counts {
+			if count > n/25 {
+				t.Errorf("%+v 有 %d/%d 尾堆在 %dg", tc, count, n, w)
+				break
+			}
 		}
 	}
-	if got := clampHuntBandWeight(high, low, high, 2, 0); got >= 400*2 {
-		t.Fatalf("奖杯档被饵效倍率推入蓝冠档: %.2f", got)
+}
+
+func TestHuntNarrowBands(t *testing.T) {
+	if _, _, _, ok := huntBandBounds(13999, 14000, 20000, 2); ok {
+		t.Fatal("隆头鳟的合格档没有可抽区间，应回落到下一可用档")
+	}
+	for i, line := range []int64{15, 24, 28} {
+		_, hi, _, ok := huntBandBounds(15, 24, 28, int64(i+1))
+		if !ok || int64(math.Round(hi)) >= line {
+			t.Errorf("第 %d 档上界 %g 取整后应低于 %dg", i+1, hi, line)
+		}
 	}
 }
 

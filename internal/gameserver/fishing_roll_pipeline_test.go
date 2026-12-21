@@ -40,13 +40,13 @@ func TestRollPipelineDB(t *testing.T) {
 	}{
 		{name: "normal", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "luck", cap: .42, luck: 1, next: 1511248768889155858, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 405, Grade: 2, LengthM: 0.26273, FishGUID: "9df350e029d2921c965568f00b62b7fe", BiteQuality: "solid", HookHoldP: 1}},
-		{name: "ratio", luck: 1, next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 643, Grade: 2, LengthM: 0.29548, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1}},
+		{name: "ratio", luck: 1, next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 642, Grade: 2, LengthM: 0.29537, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "retry", cap: .5, next: 1511248768889155858, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 469, Grade: 2, LengthM: 0.27271, FishGUID: "9df350e029d2921c965568f00b62b7fe", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "restore", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "forced", next: 8010381174302647193, bites: 0, want: &RolledFish{Species: "frog", WeightG: 1625, Grade: 3, LengthM: 0.2515, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "promised", next: 8010381174302647193, bites: 0, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
 		{name: "happy", next: 8010381174302647193, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "64181f0351a59ea7234450327d582996", BiteQuality: "solid", HookHoldP: 1}},
-		{name: "hunt", next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 141, Grade: 1, LengthM: 0.20093, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1, HookSpawnMatched: true, HuntStageKnown: true, HuntLoc: "original", HuntSpot: 0x200000000}},
+		{name: "hunt", next: 6067682202614262490, bites: 1, want: &RolledFish{Species: "c.roach", WeightG: 120, Grade: 1, LengthM: 0.19286, FishGUID: "2b16818c96e29914351718ecda699f98", BiteQuality: "solid", HookHoldP: 1, HookSpawnMatched: true, HuntStageKnown: true, HuntLoc: "original", HuntSpot: 0x200000000}},
 		{name: "randomBite", next: 9096234990080600110, bites: 0, want: &RolledFish{Species: "c.roach", WeightG: 1186, Grade: 2, LengthM: 0.34523, FishGUID: "a7234450327d982996e02d5146589923", BiteQuality: "solid", HookHoldP: 1}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

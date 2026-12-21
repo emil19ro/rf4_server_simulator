@@ -39,6 +39,54 @@ func gradeRatioGradeOf(w int64, val, tro, sup int64) int64 {
 	return gradeFromLines(&v, &t, &s, w)
 }
 
+func TestGradeRatioRoundedBands(t *testing.T) {
+	s := huntWeightsTestServer(map[string]float64{"grade_ratio_enabled": 1})
+	lines := cachedGradeLines{val: ptrI64(15), trophy: ptrI64(24), blue: ptrI64(28)}
+	keys := []string{"grade_pct_below", "grade_pct_qualified", "grade_pct_trophy", "grade_pct_super"}
+	for i, key := range keys {
+		for _, k := range keys {
+			s.tunCache[k] = 0
+		}
+		s.tunCache[key] = 100
+		for range 1000 {
+			w, ok := s.sampleWeightByGradeRatio(lines, 2, 1, 0)
+			if !ok || w <= 0 || gradeRatioGradeOf(w, 15, 24, 28) != int64(i+1) {
+				t.Errorf("只开第 %d 档却抽到 %dg", i+1, w)
+				break
+			}
+		}
+	}
+	// 上限不足蓝冠线时，不能靠取整放出蓝冠或改走旧体重模型。
+	if w, ok := s.sampleWeightByGradeRatio(lines, 1, 1, 27.99); !ok || w != 0 {
+		t.Errorf("蓝冠不可达时应无鱼，实得 (%d, %v)", w, ok)
+	}
+}
+
+func TestGradeRatioSingleGramQualifiedBand(t *testing.T) {
+	s := huntWeightsTestServer(map[string]float64{"grade_ratio_enabled": 1})
+	lines := cachedGradeLines{val: ptrI64(13999), trophy: ptrI64(14000), blue: ptrI64(20000)}
+	weights, ok := s.gradeRatioGradeWeights(lines, 1, 1, 0)
+	if !ok || weights != [4]float64{90.5, 0, 9, .5} {
+		t.Fatalf("只有一克的合格档应并入普通鱼，保持奖杯和蓝冠比例: %v", weights)
+	}
+	lines.lureSizeCM = 38
+	if weights, ok = s.gradeRatioGradeWeights(lines, 1, 1, 0); !ok || weights != [4]float64{87.5, 0, 9, .5} {
+		t.Fatalf("长拟饵不能把普通鱼压到占位线: %v", weights)
+	}
+}
+
+func TestGradeRatioLureAvoidsSingleGramFloor(t *testing.T) {
+	if hasWeightSpread(33.5, 34.5, 1) || !hasWeightSpread(33, 34.5, 1) {
+		t.Fatal("半克端点取整后只剩一个克重时应排除该档")
+	}
+	s := huntWeightsTestServer(map[string]float64{"grade_ratio_enabled": 1})
+	lines := cachedGradeLines{val: ptrI64(15), trophy: ptrI64(24), blue: ptrI64(28), minG: ptrI64(12), lureSizeCM: 10}
+	weights, ok := s.gradeRatioGradeWeights(lines, 1, 1, 0)
+	if !ok || weights != [4]float64{0, 87.5, 9, .5} {
+		t.Fatalf("拟饵抬升后只剩 14g 的未达标档应退出抽样: %v", weights)
+	}
+}
+
 // 档位比例开启时，四档出鱼占比应接近控制台默认值（3 / 87.5 / 9 / 0.5）。
 func TestGradeRatioSamplingMatchesDefaultPercent(t *testing.T) {
 	srv, db := newDetachTestServer(t)

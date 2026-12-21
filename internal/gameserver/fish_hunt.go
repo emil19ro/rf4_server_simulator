@@ -25,6 +25,7 @@ const (
 const (
 	fishHuntCompWindowSeconds = 10 * 60
 	fishHuntSpotResetM        = 20.0
+	fishHuntBlueMaxFactor     = 1.60
 )
 
 const (
@@ -852,33 +853,19 @@ func huntBandBounds(q, t, b float64, grade int64) (lo, hi, mode float64, ok bool
 	if q <= 0 || t <= q || b <= t {
 		return 0, 0, 0, false
 	}
+	// 小鱼的 2% 间隔可能不足半克，取整后仍须留在本档。
+	upper := func(line float64) float64 { return math.Min(.98*line, line-1) }
 	switch grade {
 	case 1:
-		lo, hi, mode = math.Max(1, .15*q), .98*q, .45*q
+		lo, hi, mode = math.Max(1, .15*q), upper(q), .45*q
 	case 2:
-		lo, hi, mode = 1.02*q, .98*t, math.Min(1.25*q, .92*t)
+		lo, hi, mode = 1.02*q, upper(t), math.Min(1.25*q, .92*t)
 	case 3:
-		lo, hi, mode = 1.02*t, .98*b, math.Min(1.15*t, .92*b)
+		lo, hi, mode = 1.02*t, upper(b), math.Min(1.15*t, .92*b)
 	default:
-		lo, hi, mode = 1.02*b, 1.60*b, 1.10*b
+		lo, hi, mode = 1.02*b, fishHuntBlueMaxFactor*b, 1.10*b
 	}
-	return lo, hi, mode, true
-}
-
-func clampHuntBandWeight(weight, low, high, modeMult, capG float64) float64 {
-	if modeMult > 1 {
-		weight *= math.Min(modeMult, 2)
-	}
-	if weight < low {
-		weight = low
-	}
-	if weight > high {
-		weight = high
-	}
-	if capG > 0 && weight > capG {
-		weight = capG
-	}
-	return weight
+	return lo, hi, mode, hi > lo
 }
 
 func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, modeMult, scale, capG float64, c fishRollContext) int64 {
@@ -887,24 +874,22 @@ func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, mo
 	if !ok {
 		return 0
 	}
+	// 全局缩放超出蓝冠硬上限时，整个区间等比缩回，余下倍率只抬高峰值。
+	if maxScale := fishHuntBlueMaxFactor * float64(lines[2]) / hi; scale > maxScale {
+		mode *= scale / maxScale
+		scale = maxScale
+	}
 	if capG > 0 {
-		cap := capG / math.Max(scale, .0001)
-		if cap < lo {
-			return 0
-		}
-		if hi > cap {
-			hi = cap
-		}
-		if mode > hi {
-			mode = hi
-		}
+		hi = math.Min(hi, math.Floor(capG)/scale)
 	}
-	w := triangularLog(lo, hi, mode) * scale
-	if w < 1 {
-		w = 1
+	if !hasWeightSpread(lo, hi, scale) {
+		return 0
 	}
-	w = clampHuntBandWeight(w, lo*scale, hi*scale, modeMult, capG)
-	return int64(math.Round(w))
+	// 饵效移动分布峰值，抽完再乘会把所有超限样本堆到同一克重。
+	// 对数三角采样器把端点视为无效峰值，因此最高取上界内侧。
+	mode *= clampFloat(modeMult, 1, 2)
+	mode = math.Min(mode, math.Nextafter(hi, lo))
+	return max(1, int64(math.Round(triangularLog(lo, hi, mode)*scale)))
 }
 
 func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, scale, capG float64, c fishRollContext,
@@ -957,7 +942,7 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 	}
 	lines := s.cachedSettleStatics(ctx, c, key)
 	if weight > 0 && lines[2] > 0 {
-		if maxBlue := int64(math.Round(float64(lines[2]) * 1.60)); weight > maxBlue {
+		if maxBlue := int64(math.Round(float64(lines[2]) * fishHuntBlueMaxFactor)); weight > maxBlue {
 			weight = maxBlue
 		}
 	}

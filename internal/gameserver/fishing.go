@@ -2192,24 +2192,23 @@ func (s *Server) baitWeightModeForRoll(species string, baits []string, c fishRol
 // 过大会把绝大多数体重压到平均值附近；1.6 能让小、中、大个体分布更明显。
 const weightSkewK = 1.6
 
+// 判鱼和查鱼共用结算档位线、自然最小体重和拟饵长度。
+func (s *Server) ratioLinesForRoll(ctx context.Context, key string, c fishRollContext) cachedGradeLines {
+	lines := s.cachedSettleStatics(ctx, c, key)
+	l := cachedGradeLines{val: &lines[0], trophy: &lines[1], blue: &lines[2], lureSizeCM: lureLengthCM(c)}
+	if minG, ok := s.cachedSpeciesMinG(ctx, c, key); ok {
+		l.minG = &minG
+	}
+	return l
+}
+
 // sampleWeightDB 按鱼种自然体重分布采样。
 // 在自然体重范围与装备上限的交集中按对数正态分布采样。
 func (s *Server) sampleWeightDB(ctx context.Context, key string, modeMult, scale, capG float64, c fishRollContext) int64 {
 	// 控制台可配置的档位比例（未达标/合格/奖杯/蓝冠）优先；
 	// 抽样与最终判档必须共用 settleStatics 同一真源，避免鱼档占比失真。
 	if s.tunableF("grade_ratio_enabled", 1) == 1 {
-		settle := s.cachedSettleStatics(ctx, c, key)
-		ratioLines := cachedGradeLines{
-			val: &settle[0], trophy: &settle[1], blue: &settle[2],
-			lureSizeCM: lureLengthCM(c),
-		}
-		// 「未达标」档的下界取该鱼种自然最小体重（species_weight.min_g）。
-		if minG, ok := s.cachedSpeciesMinG(ctx, c, key); ok {
-			ratioLines.minG = &minG
-		} else if floor := belowGradeFloorFromVal(settle[0]); floor > 0 {
-			// min_g 未登记时用达标线按比例推下界，钳到 [1, 50] g。
-			ratioLines.minG = &floor
-		}
+		ratioLines := s.ratioLinesForRoll(ctx, key, c)
 		if w, ok := s.sampleWeightByGradeRatio(ratioLines, modeMult, scale, capG); ok {
 			return w
 		}
@@ -2250,6 +2249,12 @@ func (s *Server) rollGradeDB(ctx context.Context, key string, weightG int64) int
 type gradeRatioBand struct {
 	grade  int64
 	lo, hi float64
+}
+
+// 大拟饵抬高下界或装备压低上界后，区间内至少要能容纳两个不同的整克重量。
+// 例如 [33.5, 34.5) 虽然宽 1g，四舍五入后却全是 34g。
+func hasWeightSpread(lo, hi, scale float64) bool {
+	return math.Ceil(lo*scale) < math.Floor(hi*scale)
 }
 
 // Shared deterministic bands for grade-ratio sampling and read-only inspection.
@@ -2326,8 +2331,8 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 	if l.blue != nil {
 		supf = float64(*l.blue)
 	}
-	// 未达标档下界：有鱼种自然最小体重且低于达标线时直接采用；否则与
-	// sampleWeightDB 的兜底共用同一口径——达标线的 15%、钳到 [1, 50] g。
+	// 未达标档下界：有鱼种自然最小体重且低于达标线时直接采用，否则按
+	// 达标线的 15% 推算下界，钳到 [1, 50] g。
 	lo := 1.0
 	if vf > 0 {
 		lo = float64(belowGradeFloorFromVal(int64(math.Round(vf))))
@@ -2335,10 +2340,12 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 	if l.minG != nil && *l.minG > 0 && float64(*l.minG) < vf {
 		lo = float64(*l.minG)
 	}
+	// 隆头鳟没有独立达标线，奖杯线前 1g 只是占位，不能用作拟饵抬升目标。
+	noQualifiedBand := vf > 0 && trof == vf+1
 	// 拟饵越长，目标鱼体型越大：把最小鱼重量从兜底向达标线抬升，
 	// 并同步压缩未达标档占比，避免"大饵仍频繁出小鱼未达标"。
 	lureGain := lureLengthFloorFactor(l.lureSizeCM)
-	if lureGain > 0 && vf > lo {
+	if lureGain > 0 && vf > lo && !noQualifiedBand {
 		lo += (vf - lo) * lureGain
 	}
 	bands := make([]gradeRatioBand, 0, 4)
@@ -2372,11 +2379,12 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 	// 装备上限远低于该鱼种奖杯线（< 7.2%，与旧标定 lo=M*0.12 同量级）时，
 	// 认为该鱼种在当前钓组下不可钓，交给上层换鱼种或空竿。
 	if capG > 0 {
+		capG = math.Floor(capG)
 		ref := trof
 		if ref <= 0 {
 			ref = supf
 		}
-		if ref > 0 && capG/scale < ref*0.072 {
+		if capG < 1 || ref > 0 && capG/scale < ref*0.072 {
 			return fishGradeRatioModel{}, true
 		}
 	}
@@ -2386,17 +2394,26 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		3: s.tunableF("grade_pct_trophy", 9),
 		4: s.tunableF("grade_pct_super", 0.5),
 	}
-	usable := make([]gradeRatioBand, 0, len(bands)) // 档位比例是后台配置的绝对占比：饵效倍率只影响鱼种和体重分布，
-	// 不得再把“合格”份额挪给“奖杯”，否则实际上星率会高于面板显示值。
+	// 合并两档普通鱼，避免把占位档的概率分给奖杯和蓝冠。
+	if noQualifiedBand {
+		w[1] += w[2]
+		w[2] = 0
+	}
+	// 档位比例是后台配置的绝对占比，饵效倍率不得改写。
 	_ = modeMult
 
+	usable := make([]gradeRatioBand, 0, len(bands))
 	wts := make([]float64, 0, len(bands))
 	total := 0.0
 	for _, b := range bands {
-		if capG > 0 && capG/scale < b.lo*0.999 {
-			continue // 装备上限够不到该档起点
+		// 上界是下一档的起点，给整克四舍五入留出半克。
+		if b.grade < 4 {
+			b.hi -= .5
 		}
-		if w[b.grade] <= 0 {
+		if capG > 0 {
+			b.hi = math.Min(b.hi, capG/scale)
+		}
+		if !hasWeightSpread(b.lo, b.hi, scale) || w[b.grade] <= 0 {
 			continue
 		}
 		usable = append(usable, b)
@@ -2404,7 +2421,8 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		total += w[b.grade]
 	}
 	if len(usable) == 0 || total <= 0 {
-		return fishGradeRatioModel{}, false
+		// 已启用的档位均不可达，不能回退自然体重模型发出禁用档。
+		return fishGradeRatioModel{}, true
 	}
 	return fishGradeRatioModel{bands: usable, weights: wts, total: total, scale: scale, capG: capG}, true
 }
@@ -2425,23 +2443,8 @@ func (s *Server) sampleWeightByGradeRatio(l cachedGradeLines, modeMult, scale, c
 		r -= ww
 	}
 	b := usable[idx]
-	a, z := b.lo, b.hi
-	if a < 1 {
-		a = 1
-	}
-	if capG > 0 && z > capG/scale {
-		z = capG / scale
-	}
-	var base float64
-	if z > a*1.0001 {
-		base = math.Exp(math.Log(a) + rand.Float64()*(math.Log(z)-math.Log(a)))
-	} else {
-		base = a
-	}
+	base := math.Exp(math.Log(b.lo) + rand.Float64()*(math.Log(b.hi)-math.Log(b.lo)))
 	val := math.Max(1, math.Round(base*scale))
-	if capG > 0 && val > capG {
-		val = math.Round(capG)
-	}
 	if math.IsNaN(val) || math.IsInf(val, 0) || val >= float64(math.MaxInt64) {
 		return 0, true
 	}
