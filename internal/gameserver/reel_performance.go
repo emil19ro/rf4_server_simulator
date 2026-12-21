@@ -90,9 +90,8 @@ func reelLockMultiplier(durability float64) float64 {
 	return 0.9 + stage*0.1
 }
 
-// reelBearingFactor 把轴承品质与剩余耐久映射为传力效率。低档轴承会让制动力产生
-// 少量损失，高档轴承接近完整传递摩擦片的制动力；轴承磨旧后再掉一截（最多 −15%），
-// 所以换轴承是真的能把泄力与锁轮承力找回来。
+// reelBearingFactor 把轴承品质与剩余耐久映射为传力效率。
+// 普通泄力只取相对出厂状态的损失（最多 15%），电机和无规格锁轮仍取完整效率。
 func reelBearingFactor(quality, durability float64) float64 {
 	quality = math.Max(0, math.Min(100, quality))
 	return (0.90 + quality/1000) * (0.85 + 0.15*clampUnit(durability))
