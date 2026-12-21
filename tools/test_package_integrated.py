@@ -34,7 +34,8 @@ class IntegratedPackageTests(unittest.TestCase):
                 'layout':'hub-core-v1','requires':['local-identity','hub-supervisor'],'files':inventory}))
         self.hub = self.tmp / 'hub.zip'
         with zipfile.ZipFile(self.hub, 'w') as z:
-            for name in ('RF4Hub.exe','compatibility/bin/launcher.exe','compatibility/bin/join.exe','compatibility/bin/join-config-key.exe'):
+            for name in ('RF4Hub.exe','WebView2Loader.dll','compatibility/bin/launcher.exe',
+                         'compatibility/bin/join.exe','compatibility/bin/join-config-key.exe'):
                 z.writestr('RF4-Hub/' + name, b'hub')
             z.writestr('RF4-Hub/catalog/rf4ss-distribution.json',
                 json.dumps({'schema':1,'gameVersion':'4.0.25034','flavors':['hub','hub-mod']}))
@@ -48,6 +49,7 @@ class IntegratedPackageTests(unittest.TestCase):
         with zipfile.ZipFile(pure) as z:
             names = set(z.namelist())
             self.assertIn('RF4-Hub/components/' + self.server.name, names)
+            self.assertIn('RF4-Hub/WebView2Loader.dll', names)
             self.assertFalse(any('/ofcm/' in name for name in names))
             manifest = json.loads(z.read('RF4-Hub/rf4ss-distribution.json'))
             self.assertEqual(manifest['flavor'], 'hub')

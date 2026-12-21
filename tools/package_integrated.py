@@ -18,6 +18,7 @@ ROOT = "RF4-Hub/"
 MARKER = "catalog/rf4ss-distribution.json"
 HUB_TOOLS = {"RF4Hub.exe", "compatibility/bin/launcher.exe",
              "compatibility/bin/join.exe", "compatibility/bin/join-config-key.exe"}
+HUB_ROOT_FILES = {"LICENSE", "README.md", "WebView2Loader.dll"}
 BINARIES = {"LICENSE-OFCM", "LICENSE-RF4SS",
             *(f"bin/{cmd}.exe" for cmd in ("admin", "gateway", "gameserver", "seed"))}
 
@@ -109,7 +110,7 @@ def copy_hub(z, target, game):
             "Unsupported Hub distribution contract")
     for name in sorted(listing):
         relative = name.removeprefix(ROOT)
-        require(name.startswith(ROOT) and (relative in HUB_TOOLS or relative in {"LICENSE", "README.md"} or
+        require(name.startswith(ROOT) and (relative in HUB_TOOLS or relative in HUB_ROOT_FILES or
                 re.fullmatch(r"web/[a-z0-9/_-]+\.(?:svg|webp|js|html|css)|catalog/[a-z0-9/_.-]+\.json|"
                              r"catalog/themes/[a-z0-9-]+\.rf4theme|docs/[\w-]+\.md|notices/[\w.-]+\.(?:txt|md)|"
                              r"compatibility/(?:docs/[\w-]+\.md|README\.md|LICENSE|rf4hub-compatibility\.json|"
