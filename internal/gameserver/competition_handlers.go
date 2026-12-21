@@ -58,6 +58,22 @@ func hCompetitionNoReply(ctx *Ctx) ([]byte, bool) {
 	return nil, true
 }
 
+func competitionMemberList(members []store.CompetitionMember) *proto.Value {
+	items := make([]*proto.Value, 0, len(members))
+	for _, member := range members {
+		state := uint32(1)
+		if member.Ready {
+			state = 2
+		}
+		items = append(items, wiregen.MustMakeObj("khkhngaihbk", map[int]*proto.Value{
+			0: proto.U32(uint32(member.UID)),
+			1: proto.U32(uint32(member.Team)),
+			2: proto.U32(state),
+		}))
+	}
+	return proto.Args(proto.S("5"), items...)
+}
+
 func buildCompetitionObject(c *store.Competition) *proto.Value {
 	var numericID uint64
 	if len(c.ID) >= 8 {
@@ -99,7 +115,7 @@ func buildCompetitionObject(c *store.Competition) *proto.Value {
 		20: proto.U32(0),
 		21: proto.U32(uint32(competitionWinCond(c))),
 		22: proto.Null(),
-		23: proto.Null(),
+		23: competitionMemberList(c.Members),
 		24: proto.U64(0),
 		25: proto.F32(0),
 		26: proto.StrVal("CN"),
@@ -162,29 +178,48 @@ func hCompetitionLoad(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-func competitionCreateParams(ctx *Ctx, fallbackName string) (string, string, int64, int64) {
-	strs := deepStrings(ctx.Tree)
-	ints := deepInts(ctx.Tree)
-	name := fallbackName
-	if len(strs) > 0 && strs[0] != "" {
-		name = strs[0]
-	}
-	mapKey := ""
-	if len(strs) > 1 {
-		mapKey = strs[1]
-	}
-	var maxMembers int64
-	if len(ints) > 0 && ints[0] >= 0 {
-		maxMembers = ints[0]
-	}
-	winCond := int64(2)
-	for _, v := range ints[1:] {
-		if validCompetitionWinCond(v) {
-			winCond = v
-			break
+// 6/4、6/5 共用比赛对象。按位置取设置，避免把 f1 的编号当成人数上限。
+func competitionSettings(ctx *Ctx) (string, store.CompetitionPatch) {
+	var id string
+	var patch store.CompetitionPatch
+	var winCond int64
+	if obj := findObj(ctx.Tree, "idmlhhjaepi"); obj != nil && obj.FieldCount() > 21 {
+		id = obj.Fields[0].StrOr()
+		patch.Name = obj.Fields[2].Str
+		limit := int64(obj.Fields[7].U32())
+		patch.MaxMembers = &limit
+		patch.MapKey = obj.Fields[8].Str
+		winCond = int64(obj.Fields[21].Byte())
+	} else {
+		// 平铺请求只有 6/5 在名称之前带比赛 ID。
+		strs := deepStrings(ctx.Tree)
+		if ctx.Sub == 5 && len(strs) > 0 {
+			id, strs = strs[0], strs[1:]
+		}
+		if len(strs) > 0 {
+			patch.Name = &strs[0]
+		}
+		if len(strs) > 1 {
+			patch.MapKey = &strs[1]
+		}
+		if ints := deepInts(ctx.Tree); len(ints) > 0 {
+			if ints[0] >= 0 {
+				patch.MaxMembers = &ints[0]
+			}
+			for _, v := range ints[1:] {
+				if validCompetitionWinCond(v) {
+					winCond = v
+					break
+				}
+			}
 		}
 	}
-	return name, mapKey, maxMembers, winCond
+	if validCompetitionWinCond(winCond) {
+		cond, _ := json.Marshal(map[string]int64{"win_cond": winCond})
+		value := string(cond)
+		patch.CondJSON = &value
+	}
+	return id, patch
 }
 
 func newCompetitionID() (string, error) {
@@ -195,7 +230,7 @@ func newCompetitionID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func createCompetition(ctx *Ctx, name, mapKey string, maxMembers, winCond int64) (*store.Competition, error) {
+func createCompetition(ctx *Ctx, fallbackName string, settings store.CompetitionPatch) (*store.Competition, error) {
 	db := competitionDB(ctx)
 	if db == nil {
 		return nil, errors.New("database unavailable")
@@ -204,11 +239,13 @@ func createCompetition(ctx *Ctx, name, mapKey string, maxMembers, winCond int64)
 	if err != nil {
 		return nil, err
 	}
-	cond, _ := json.Marshal(map[string]int64{"win_cond": winCond})
 	c := &store.Competition{
-		ID: id, Name: name, State: store.CompetitionCreated, Owner: ctx.Sess.Userid,
-		MapKey: mapKey, MaxMembers: maxMembers, CondJSON: string(cond),
-		DurationSec: defaultCompetitionDurationSec,
+		ID: id, State: store.CompetitionCreated, Owner: ctx.Sess.Userid,
+		CondJSON: `{"win_cond":2}`, DurationSec: defaultCompetitionDurationSec,
+	}
+	c.ApplyPatch(settings)
+	if c.Name == "" {
+		c.Name = fallbackName
 	}
 	dbCtx, cancelDB := newDBContext()
 	createErr := db.CreateCompetition(dbCtx, c, true)
@@ -222,8 +259,8 @@ func createCompetition(ctx *Ctx, name, mapKey string, maxMembers, winCond int64)
 }
 
 func hCompetitionCreate(ctx *Ctx) ([]byte, bool) {
-	name, mapKey, maxMembers, winCond := competitionCreateParams(ctx, "新竞赛")
-	c, err := createCompetition(ctx, name, mapKey, maxMembers, winCond)
+	_, settings := competitionSettings(ctx)
+	c, err := createCompetition(ctx, "新竞赛", settings)
 	if err != nil {
 		ctx.Log.Error("6/4 创建竞赛失败", "err", err)
 		return competitionNull(ctx)
@@ -232,7 +269,7 @@ func hCompetitionCreate(ctx *Ctx) ([]byte, bool) {
 }
 
 func hCompetitionTestCreate(ctx *Ctx) ([]byte, bool) {
-	c, err := createCompetition(ctx, "测试竞赛", "", 0, 2)
+	c, err := createCompetition(ctx, "测试竞赛", store.CompetitionPatch{})
 	if err != nil {
 		ctx.Log.Error("6/13 创建测试竞赛失败", "err", err)
 		return competitionNull(ctx)
@@ -298,6 +335,18 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
+// 6/16 只通知已提交的中止结果，避免准备面板继续使用换图前的比赛。
+func notifyCompetitionAborted(ctx *Ctx, c *store.Competition) {
+	push := func() {
+		ctx.Sess.Push(6, 16, proto.Args524(buildCompetitionObject(c)))
+	}
+	if ctx.ExpectResponse {
+		ctx.AfterResponse(push)
+	} else {
+		push()
+	}
+}
+
 func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
 	if db == nil {
@@ -312,6 +361,7 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 		noArgs := ctx.Tree == nil && len(ctx.Body) == 0 || ctx.Tree.IsKind(proto.KindNull) ||
 			ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 0
 		if !noArgs {
+			ctx.Log.Warn("6/8 未识别退赛参数", "decoded", ctx.DecodeOK, "args", ctx.Tree.ArgCount())
 			return competitionNull(ctx)
 		}
 		c, err := db.CompetitionForUser(dbCtx, uid)
@@ -324,8 +374,10 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 		}
 		compID = c.ID
 	}
-	if _, err := db.LeaveCompetition(dbCtx, compID, uid); err != nil {
+	if c, err := db.LeaveCompetition(dbCtx, compID, uid); err != nil {
 		ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", uid, "err", err)
+	} else if c != nil && c.State == store.CompetitionAborted {
+		notifyCompetitionAborted(ctx, c)
 	}
 	return competitionNull(ctx)
 }
@@ -403,32 +455,9 @@ func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return competitionNull(ctx)
 	}
-	strs := deepStrings(ctx.Tree)
-	if len(strs) == 0 {
+	compID, patch := competitionSettings(ctx)
+	if compID == "" {
 		return competitionNull(ctx)
-	}
-	compID := strs[0]
-	patch := store.CompetitionPatch{}
-	if len(strs) > 1 {
-		name := strs[1]
-		patch.Name = &name
-	}
-	if len(strs) > 2 {
-		mapKey := strs[2]
-		patch.MapKey = &mapKey
-	}
-	ints := deepInts(ctx.Tree)
-	if len(ints) > 0 && ints[0] >= 0 {
-		maxMembers := ints[0]
-		patch.MaxMembers = &maxMembers
-	}
-	for _, v := range ints[1:] {
-		if validCompetitionWinCond(v) {
-			cond, _ := json.Marshal(map[string]int64{"win_cond": v})
-			condJSON := string(cond)
-			patch.CondJSON = &condJSON
-			break
-		}
 	}
 	dbCtx, cancelDB := newDBContext()
 	c, err := db.UpdateCompetition(dbCtx, compID, ctx.Sess.Userid, patch)

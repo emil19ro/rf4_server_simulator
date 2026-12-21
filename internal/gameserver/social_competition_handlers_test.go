@@ -271,6 +271,116 @@ func mustHex(t *testing.T, h string) []byte {
 	return raw
 }
 
+func TestCompetitionObjectSettingsAndMembers(t *testing.T) {
+	t.Parallel()
+	const uid = 1000001
+	env := newDLineTestEnv(t, uid)
+	settings := func(id, name string, limit uint32) *proto.Value {
+		return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
+			0: proto.StrVal(id), 1: proto.U32(uid), 2: proto.StrVal(name),
+			3: proto.U32(1), 7: proto.U32(limit), 8: proto.StrVal("level_018_moskitnoe"),
+			21: proto.U32(8),
+		})
+	}
+	check := func(v *proto.Value, name string, limit uint32, members ...uint32) {
+		t.Helper()
+		if v.Class != "idmlhhjaepi" || v.Fields[2].StrOr() != name || v.Fields[7].U32() != limit ||
+			v.Fields[8].StrOr() != "level_018_moskitnoe" || v.Fields[21].Byte() != 8 {
+			t.Fatalf("比赛名称、水域、人数上限或胜负条件不符: %+v", v)
+		}
+		list := v.Fields[23].Val
+		if list.ArgCodeStr() != "5" || list.ArgCount() != len(members) {
+			t.Fatalf("参赛者数组应为 args(5)，人数应为 %d，实得 %+v", len(members), list)
+		}
+		for i, id := range members {
+			m := list.Items[i]
+			if m.Class != "khkhngaihbk" || m.Fields[0].U32() != id {
+				t.Fatalf("参赛者 %d 应为 %d，实得 %+v", i, id, m)
+			}
+		}
+	}
+	created := env.invoke(t, 6, 4, proto.Args524(settings("", "Cup", 4)))
+	check(created, "Cup", 4, uid)
+	id := created.Fields[0].StrOr()
+	changed := env.invoke(t, 6, 5, proto.Args524(settings(id, "Open", 8)))
+	check(changed, "Open", 8, uid)
+	env.sess.Userid = uid + 1
+	target := proto.Args524(proto.StrVal(id))
+	env.invoke(t, 6, 7, proto.Args524(proto.StrVal(id), proto.U32(1)))
+	env.invoke(t, 6, 10, target)
+	check(env.invoke(t, 6, 2, nil), "Open", 8, uid, uid+1)
+	listed := singleListItem(t, env.invoke(t, 6, 1, nil), "3")
+	check(listed, "Open", 8, uid, uid+1)
+	if m := listed.Fields[23].Val.Items[1]; m.Fields[1].Byte() != 1 || m.Fields[2].Byte() != 2 {
+		t.Fatalf("未同步参赛者队伍和准备状态: %+v", m)
+	}
+	env.invoke(t, 6, 8, proto.Args524())
+	env.sess.Userid = uid
+	check(env.invoke(t, 6, 2, nil), "Open", 8, uid)
+}
+
+func TestSoloCompetitionAbortNotification(t *testing.T) {
+	t.Parallel()
+	const uid = 1000001
+	db := connectTestDB(t)
+	seedTravelTestPlayer(t, db, uid, 10000)
+	srv := newLocationTestServer(t, db)
+	h := newMailTestSession(t, srv, 1, uid)
+	h.sess.Token = "competition-abort"
+	request := func(main, sub uint8, call uint32, args ...*proto.Value) *proto.Value {
+		t.Helper()
+		body, err := proto.EncodeValue(proto.Args524(args...), srv.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.handleEnvelopePayload(h.sess, proto.BuildRequestEnvelope(call, main, sub, append(body, 0)))
+		reply := nextPush(t, h.envelopes)
+		v, n, err := proto.DecodeValue(reply.Body, 0, srv.Table())
+		if reply.Marker != -2 || reply.CallID != call || err != nil || n != len(reply.Body) {
+			t.Fatalf("%d/%d 应先收到应答，实得 marker=%d call=%d err=%v", main, sub, reply.Marker, reply.CallID, err)
+		}
+		return v
+	}
+	assertAbort := func(id string) {
+		t.Helper()
+		c := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
+		if c.Class != "idmlhhjaepi" || c.Fields[0].StrOr() != id || c.Fields[3].Byte() != 0 ||
+			c.Fields[23].Val.ArgCodeStr() != "5" || c.Fields[23].Val.ArgCount() != 0 {
+			t.Fatalf("中止通知的场次、状态或参赛者不符: %+v", c)
+		}
+	}
+	lake := proto.StrVal("level_018_moskitnoe")
+	river := proto.StrVal("level_002_kirzah_river")
+	request(1, 14, 1, lake)
+	settings := wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
+		1: proto.U32(uid), 2: proto.StrVal("Cup"), 7: proto.U32(4), 8: lake, 21: proto.U32(2),
+	})
+	c := request(6, 4, 2, settings, proto.StrVal(""))
+	if c.Class != "idmlhhjaepi" || c.Fields[7].U32() != 4 || c.Fields[23].Val.ArgCount() != 1 {
+		t.Fatal("创建后未收到正确的名额与报名记录")
+	}
+	if err := db.CreateCompetition(t.Context(), &store.Competition{ID: "stale", Owner: uid}, true); err != nil {
+		t.Fatal(err)
+	}
+	request(1, 14, 3, river)
+	assertAbort(c.Fields[0].StrOr())
+	if request(6, 2, 4).Kind != proto.KindNull {
+		t.Fatal("切图后仍有当前比赛")
+	}
+	request(1, 14, 5, lake)
+	next := request(6, 13, 6)
+	request(1, 14, 3, river) // 重放切图不能再次通知或误退新比赛
+	if srv.currentLevel(uid) != lake.StrOr() {
+		t.Fatal("旧切图请求改变了当前位置")
+	}
+	if request(6, 8, 7).Kind != proto.KindNull {
+		t.Fatal("离开比赛应返回 null")
+	}
+	assertAbort(next.Fields[0].StrOr())
+	request(6, 8, 7)
+	assertNoMailTestPush(t, h)
+}
+
 func TestCompetitionLeaveWithoutID(t *testing.T) {
 	t.Parallel()
 	env := newDLineTestEnv(t, 1000001)

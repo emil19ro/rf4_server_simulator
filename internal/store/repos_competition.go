@@ -65,6 +65,25 @@ type CompetitionPatch struct {
 	DurationSec *int64
 }
 
+// ApplyPatch 只应用允许创建者设置的比赛参数，保留服务端维护的场次和报名关系。
+func (c *Competition) ApplyPatch(patch CompetitionPatch) {
+	if patch.Name != nil {
+		c.Name = *patch.Name
+	}
+	if patch.MapKey != nil {
+		c.MapKey = *patch.MapKey
+	}
+	if patch.MaxMembers != nil {
+		c.MaxMembers = *patch.MaxMembers
+	}
+	if patch.CondJSON != nil {
+		c.CondJSON = *patch.CondJSON
+	}
+	if patch.DurationSec != nil && *patch.DurationSec > 0 {
+		c.DurationSec = *patch.DurationSec
+	}
+}
+
 const competitionCols = `id, COALESCE(name,''), state, owner, COALESCE(map_key,''),
 	COALESCE(max_members,0), COALESCE(cond_json,''), COALESCE(created_ts,0),
 	COALESCE(duration_sec,3600), COALESCE(started_ts,0), COALESCE(finished_ts,0)`
@@ -73,21 +92,22 @@ type competitionScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanCompetition(scanner competitionScanner, c *Competition) error {
-	return scanner.Scan(&c.ID, &c.Name, &c.State, &c.Owner, &c.MapKey,
-		&c.MaxMembers, &c.CondJSON, &c.CreatedTS, &c.DurationSec, &c.StartedTS, &c.FinishedTS)
+func scanCompetition(scanner competitionScanner, c *Competition, extra ...any) error {
+	fields := []any{&c.ID, &c.Name, &c.State, &c.Owner, &c.MapKey,
+		&c.MaxMembers, &c.CondJSON, &c.CreatedTS, &c.DurationSec, &c.StartedTS, &c.FinishedTS}
+	return scanner.Scan(append(fields, extra...)...)
 }
 
 func (d *DB) ListCompetitions(ctx context.Context, state *int64) ([]*Competition, error) {
-	var (
-		rows *sql.Rows
-		err  error
-	)
-	if state == nil {
-		rows, err = d.SQL.QueryContext(ctx, `SELECT `+competitionCols+` FROM competition ORDER BY created_ts, id`)
-	} else {
-		rows, err = d.SQL.QueryContext(ctx, `SELECT `+competitionCols+` FROM competition WHERE state=? ORDER BY created_ts, id`, *state)
+	// 一次查询拿到比赛与报名名单，未报名的比赛也保留在列表中。
+	query := `SELECT ` + competitionCols + `, m.uid, m.team, m.ready
+		FROM competition c LEFT JOIN competition_member m ON m.comp_id=c.id`
+	var args []any
+	if state != nil {
+		query += " WHERE c.state=?"
+		args = append(args, *state)
 	}
+	rows, err := d.SQL.QueryContext(ctx, query+" ORDER BY c.created_ts, c.id, m.uid", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -95,10 +115,18 @@ func (d *DB) ListCompetitions(ctx context.Context, state *int64) ([]*Competition
 	out := make([]*Competition, 0)
 	for rows.Next() {
 		c := &Competition{}
-		if err := scanCompetition(rows, c); err != nil {
+		var uid, team, ready sql.NullInt64
+		if err := scanCompetition(rows, c, &uid, &team, &ready); err != nil {
 			return nil, err
 		}
-		out = append(out, c)
+		if len(out) == 0 || out[len(out)-1].ID != c.ID {
+			out = append(out, c)
+		} else {
+			c = out[len(out)-1]
+		}
+		if uid.Valid {
+			c.Members = append(c.Members, CompetitionMember{UID: uid.Int64, Team: team.Int64, Ready: ready.Int64 != 0})
+		}
 	}
 	return out, rows.Err()
 }
@@ -144,11 +172,11 @@ func scanCompetitionMembers(rows *sql.Rows) ([]CompetitionMember, error) {
 	return out, rows.Err()
 }
 
+const currentCompetitionIDSQL = `SELECT comp_id FROM competition_member WHERE uid=? ORDER BY rowid LIMIT 1`
+
 func (d *DB) CompetitionForUser(ctx context.Context, uid int64) (*Competition, error) {
 	var compID string
-	err := d.SQL.QueryRowContext(ctx, `
-		SELECT comp_id FROM competition_member WHERE uid=?
-		ORDER BY rowid LIMIT 1`, uid).Scan(&compID)
+	err := d.SQL.QueryRowContext(ctx, currentCompetitionIDSQL, uid).Scan(&compID)
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -357,7 +385,58 @@ func (d *DB) SetCompetitionTeam(ctx context.Context, compID string, uid, team in
 	return out, n > 0, err
 }
 
+func deleteCompetitionTx(ctx context.Context, tx *sql.Tx, compID string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_result WHERE comp_id=?`, compID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=?`, compID); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `DELETE FROM competition WHERE id=?`, compID)
+	return err
+}
+
+// EndSoloWaitingCompetitionsTx 在切图事务已取得写锁后调用。旧档可能同时留有多场报名，
+// 全部清理符合条件的单人等待赛，但只返回 6/2 当前展示的那一场用于提交后通知。
+func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*Competition, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+competitionCols+`, m.comp_id=(`+currentCompetitionIDSQL+`)
+		FROM competition_member m JOIN competition c ON c.id=m.comp_id
+		WHERE m.uid=? AND c.owner=m.uid AND c.state IN (?,?)
+		  AND NOT EXISTS (SELECT 1 FROM competition_member other
+		                  WHERE other.comp_id=m.comp_id AND other.uid<>m.uid)`,
+		uid, uid, CompetitionCreated, CompetitionRegistration)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var current *Competition
+	var ids []string
+	for rows.Next() {
+		c := &Competition{}
+		var visible bool
+		if err := scanCompetition(rows, c, &visible); err != nil {
+			return nil, err
+		}
+		if visible {
+			c.State = CompetitionAborted
+			current = c
+		}
+		ids = append(ids, c.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if err := deleteCompetitionTx(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	return current, nil
+}
+
 // LeaveCompetition 允许报名阶段退出；队长退出时事务内确定性地转移给最小 uid 成员。
+// 最后一人离开时删除比赛，返回已中止的快照供客户端清理准备面板。
 func (d *DB) LeaveCompetition(ctx context.Context, compID string, uid int64) (*Competition, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
@@ -387,16 +466,14 @@ func (d *DB) LeaveCompetition(ctx context.Context, compID string, uid int64) (*C
 		return nil, err
 	}
 	if count <= 1 {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM competition_result WHERE comp_id=?`, compID); err != nil {
+		if err := deleteCompetitionTx(ctx, tx, compID); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=?`, compID); err != nil {
+		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM competition WHERE id=?`, compID); err != nil {
-			return nil, err
-		}
-		return nil, tx.Commit()
+		c.State = CompetitionAborted
+		return c, nil
 	}
 	if c.Owner == uid {
 		var next int64
@@ -436,21 +513,7 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, ErrCompetitionState
 	}
-	if patch.Name != nil {
-		c.Name = *patch.Name
-	}
-	if patch.MapKey != nil {
-		c.MapKey = *patch.MapKey
-	}
-	if patch.MaxMembers != nil {
-		c.MaxMembers = *patch.MaxMembers
-	}
-	if patch.CondJSON != nil {
-		c.CondJSON = *patch.CondJSON
-	}
-	if patch.DurationSec != nil && *patch.DurationSec > 0 {
-		c.DurationSec = *patch.DurationSec
-	}
+	c.ApplyPatch(patch)
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE competition SET name=?, map_key=?, max_members=?, cond_json=?, duration_sec=?
 		WHERE id=?`, c.Name, c.MapKey, c.MaxMembers, c.CondJSON, c.DurationSec, compID); err != nil {

@@ -618,10 +618,23 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 		return false, false
 	}
+	// TAB 只关闭准备面板，可能没有 6/8。仅主动换到另一水域时结束单人等待赛。
+	var aborted *store.Competition
+	if charge && !sameLevel {
+		aborted, err = store.EndSoloWaitingCompetitionsTx(cctx, tx, uid)
+		if err != nil {
+			ctx.Log.Warn("切图结束单人等待赛失败", "level", level, "err", err)
+			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
+			return false, false
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		ctx.Log.Warn("切图事务提交失败，扣款已回滚", "level", level, "err", err)
 		ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
 		return false, false
+	}
+	if aborted != nil {
+		notifyCompetitionAborted(ctx, aborted)
 	}
 	if charged {
 		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)

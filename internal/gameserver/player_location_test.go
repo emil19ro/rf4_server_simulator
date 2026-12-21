@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 
@@ -116,6 +117,111 @@ func TestPlayerLocationFirstLoginTravelReconnectAndRestart(t *testing.T) {
 	}
 	if got := restarted.currentLevel(uid); got != target {
 		t.Fatalf("重启后 currentLevel=%q，期望 %q", got, target)
+	}
+}
+
+func TestTravelEndsSoloWaitingCompetition(t *testing.T) {
+	t.Parallel()
+	const uid = 1000001
+	const lake, river = "level_018_moskitnoe", "level_002_kirzah_river"
+	db := connectTestDB(t)
+	seedTravelTestPlayer(t, db, uid, 10000)
+	srv := newLocationTestServer(t, db)
+	env := &dlineTestEnv{srv: srv, db: db, sess: locationTestSession(srv, uid)}
+	env.invoke(t, 1, 13, proto.Args524(proto.StrVal(lake)))
+
+	// 旧档的比赛水域可以和当前落点不同，人数上限也不能代替报名人数。
+	c := &store.Competition{ID: "solo", Owner: uid, MapKey: "level_003_viiveri_lake", MaxMembers: uid}
+	if err := db.CreateCompetition(t.Context(), c, true); err != nil {
+		t.Fatal(err)
+	}
+	env.invoke(t, 1, 13, proto.Args524())
+	env.invoke(t, 1, 14, proto.Args524(proto.StrVal(lake)))
+	if v := env.invoke(t, 6, 2, nil); v.Class != "idmlhhjaepi" || v.Fields[0].StrOr() != c.ID {
+		t.Fatalf("登录恢复或同图重入误退赛: %+v", v)
+	}
+
+	// 只关闭面板，不发 6/8。换图再返回，旧比赛不应被重新加载。
+	env.invoke(t, 1, 14, proto.Args524(proto.StrVal(river)))
+	if srv.currentLevel(uid) != river || env.invoke(t, 6, 2, nil).Kind != proto.KindNull {
+		t.Fatal("切换水域后仍在等待单人比赛")
+	}
+	env.invoke(t, 1, 14, proto.Args524(proto.StrVal(lake)))
+	if v := env.invoke(t, 6, 1, nil); v.ArgCodeStr() != "3" || v.ArgCount() != 0 {
+		t.Fatalf("返回原水域仍有旧比赛: %+v", v)
+	}
+	env.invoke(t, 6, 13, nil)
+	env.invoke(t, 1, 13, proto.Args524(proto.StrVal(river)))
+	if v := env.invoke(t, 6, 2, nil); v.Kind != proto.KindNull {
+		t.Fatal("带水域的 1/13 切图后仍能加载单人等待赛")
+	}
+}
+
+func TestTravelPreservesOtherCompetitions(t *testing.T) {
+	t.Parallel()
+	const uid, other = 1000001, 1000002
+	db := connectTestDB(t)
+	seedTravelTestPlayer(t, db, uid, 10000)
+	srv := newLocationTestServer(t, db)
+	ctx := t.Context()
+	for _, c := range []*store.Competition{
+		{ID: "shared", Owner: uid},
+		{ID: "running", Owner: uid, State: store.CompetitionRunning},
+		{ID: "finished", Owner: uid, State: store.CompetitionFinished},
+		{ID: "other", Owner: other},
+		{ID: "waiting", Owner: uid},
+	} {
+		if err := db.CreateCompetition(ctx, c, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := db.JoinCompetition(ctx, "shared", other, 0); err != nil {
+		t.Fatal(err)
+	}
+	if body, ok := hTravel(travelTestCtx(srv, uid, "level_002_kirzah_river")); !ok || len(body) == 0 {
+		t.Fatal("切图失败")
+	}
+	for id, state := range map[string]int64{
+		"shared": store.CompetitionRegistration, "other": store.CompetitionRegistration,
+		"running": store.CompetitionRunning, "finished": store.CompetitionFinished,
+	} {
+		c, err := db.GetCompetition(ctx, id)
+		if err != nil || c.State != state || len(c.Members) == 0 {
+			t.Fatalf("切图误改比赛 %s: %+v err=%v", id, c, err)
+		}
+		if id == "shared" && (c.Owner != uid || len(c.Members) != 2) {
+			t.Fatalf("多人赛的队长和成员应保持不变: %+v", c)
+		}
+	}
+	if _, err := db.GetCompetition(ctx, "waiting"); !errors.Is(err, store.ErrCompetitionNotFound) {
+		t.Fatalf("残留的单人等待赛未清理: %v", err)
+	}
+}
+
+func TestTravelSoloCompetitionCleanupRollsBack(t *testing.T) {
+	t.Parallel()
+	const uid, start = 1000001, 10000
+	const target = "level_004_torfyanoe_ozero"
+	db := connectTestDB(t)
+	seedTravelTestPlayer(t, db, uid, start)
+	srv := newLocationTestServer(t, db)
+	c := &store.Competition{ID: "solo", Owner: uid}
+	if err := db.CreateCompetition(t.Context(), c, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`CREATE TRIGGER fail_competition_delete BEFORE DELETE ON competition
+		BEGIN SELECT RAISE(ABORT, 'competition delete failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if body, ok := hTravel(travelTestCtx(srv, uid, target)); !ok || len(body) != 0 {
+		t.Fatal("退赛写入失败应中止切图")
+	}
+	got, err := db.CompetitionForUser(t.Context(), uid)
+	if err != nil || got == nil || got.ID != c.ID || len(got.Members) != 1 {
+		t.Fatalf("切图失败后报名未回滚: %+v err=%v", got, err)
+	}
+	if newLocationTestServer(t, db).currentLevel(uid) == target || travelTestSilver(t, db, uid) != start || travelTestTxns(t, db, uid) != 0 {
+		t.Fatal("退赛失败后位置、旅费或流水未回滚")
 	}
 }
 
