@@ -2,7 +2,6 @@ package gameserver
 
 import (
 	"context"
-	"math"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -39,7 +38,7 @@ func qualificationCounterObject(ruleID int64, counted []store.QualificationFish,
 }
 
 // qualificationFishObject 构造一条渔获记录（mhnenmanmfn / nanehfeohjh 5005），
-// 供任务鱼表渲染。体长 wire 侧为 U32 整数子单位，按厘米下发（显示换算待实机核对）。
+// 任务鱼表按 float32 千克和米读取 f3、f4。U32 只承载位型，汇总重量也使用 f3。
 //
 // f5 与渔护 25.f11、溜鱼 27.f22、纪录卡 320.f13 同名字段（oajeeklppia），是客户端
 // 取 FishFamily 模型族的 key，f6 才是名称文本——和 25 的 f11/f12 是同一对。
@@ -68,8 +67,8 @@ func (s *Server) qualificationFishObject(f store.QualificationFish) *proto.Value
 		0: proto.Guid(f.GUID),
 		1: proto.StrVal(f.Species),
 		2: proto.U32(uint32(f.Grade)),
-		3: proto.U32(uint32(f.WeightG)),
-		4: proto.U32(uint32(math.Round(f.LengthM * 100))),
+		3: proto.U32(proto.F32Bits(float32(f.WeightG) / 1000)),
+		4: proto.U32(proto.F32Bits(float32(f.LengthM))),
 		5: proto.StrVal(key),
 		6: proto.Str(name),
 		7: proto.U32(uint32(f.RodType)),

@@ -155,6 +155,45 @@ func TestQualificationCounterObjectShape(t *testing.T) {
 	}
 }
 
+// 5005 的体重、体长按 float32 千克和米读取。用非整千克、非整厘米的渔获，
+// 分别验证 14/4 结算、重放回执和换会话后的 28/2 快照。
+func TestQualificationFishMeasurements(t *testing.T) {
+	s, db := newStaticRigTestServer(t)
+	defer db.Close()
+	sess := newProbeSess(s)
+	if _, err := db.EnsureProfile(t.Context(), sess.Userid); err != nil {
+		t.Fatal(err)
+	}
+	fish := &RolledFish{FishGUID: newFishGUID(), Species: "perch", WeightG: 1234, LengthM: 0.376, Grade: 2, LocLevel: evLocBelaya}
+	check := func(source string, progress *proto.Value) {
+		t.Helper()
+		if progress == nil || progress.TypeID != 5003 || progress.Fields[1].Val == nil || len(progress.Fields[1].Val.Items) == 0 {
+			t.Fatalf("%s 缺少资格鱼记录", source)
+		}
+		row := progress.Fields[1].Val.Items[0]
+		if row.TypeID != 5005 || row.Fields[3].Num == nil || row.Fields[4].Num == nil {
+			t.Fatalf("%s 的资格鱼记录缺少重量或体长", source)
+		}
+		kg := proto.F32FromBits(row.Fields[3].U32())
+		metres := proto.F32FromBits(row.Fields[4].U32())
+		if kg != 1.234 || metres != 0.376 {
+			t.Errorf("%s 得到 %g kg、%g m，期望 1.234 kg、0.376 m", source, kg, metres)
+		}
+	}
+	check("14/4", wlSettle(t, s, sess, fish, 1).Fields[3].Val)
+	check("14/4 重放", wlSettle(t, s, sess, fish, 2).Fields[3].Val)
+	fresh := newProbeSess(s)
+	body, ok := hFog(&Ctx{Sess: fresh, Main: 28, Sub: 2, Log: logging.Discard()})
+	if !ok {
+		t.Fatal("28/2 未处理")
+	}
+	progress, end, err := proto.DecodeValue(body, 0, fresh.Table())
+	if err != nil || end != len(body) {
+		t.Fatalf("28/2 解码到 %d/%d: %v", end, len(body), err)
+	}
+	check("28/2", progress)
+}
+
 // 5003 快照：Idx2 计数器（容器 "201"）与 Idx1 鱼记录（容器 "202"）配套下发，
 // 计数器 Guid[] 引用的每条 GUID 都能在鱼记录列表里找到（任务鱼表渲染所需）。
 func TestBuild5003CarriesCountersAndFishRecords(t *testing.T) {
