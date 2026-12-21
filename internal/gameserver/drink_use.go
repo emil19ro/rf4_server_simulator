@@ -137,19 +137,18 @@ func (s *Server) useAlcoholDrink(ctx *Ctx) ([]byte, bool) {
 		return fail("饮品数量无效，请刷新背包")
 	}
 
-	// 同一事务中先判饱，再扣物或写入酒兴。药品独立按健康值判断。
-	// 已成功请求的重放已在前面返回原回执，不会因本次吃饱被误拒。
-	if cond.Enabled {
+	// 只有进食受饱食度限制。饮品和药品按实际恢复效果判断，酒类独立计算酒兴。
+	if isConsumable {
 		cur, err := store.EnsurePlayerConditionTx(cctx, tx, uid)
 		if err != nil {
 			return failed(err)
 		}
-		if restoreKind != "medicine" && cur.Secondary >= foodSatietyFullThreshold {
+		if restoreKind == "food" && cur.Secondary >= foodSatietyFullThreshold {
 			_ = tx.Rollback()
 			ctx.ReplyOperationResult(operationResultPlayerFull)
 			return nil, true
 		}
-		if isConsumable && !consumableRestoreChanges(*cur, restoreKind, cond) {
+		if !consumableRestoreChanges(*cur, restoreKind, cond) {
 			// 例如舒适度已满时喝茶，维持原背包快照，不白扣一份。
 			return nil, false
 		}

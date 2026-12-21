@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"bytes"
+	"math"
 	"testing"
 
 	"rf4server/internal/proto"
@@ -28,9 +29,9 @@ func assertPlayerFull(t *testing.T, ctx *Ctx, use Handler) {
 	}
 }
 
-func TestSatietyFullBeforeOtherEffects(t *testing.T) {
+func TestSatietyFullBlocksFood(t *testing.T) {
 	s := newDrinkUseTestServer(t)
-	for i, id := range []string{"carrot", "big_coffee", "ab_tea_can", "food_cacao", "tungus_vodka"} {
+	for i, id := range []string{"carrot", "ff_ins_noodles"} {
 		t.Run(id, func(t *testing.T) {
 			setConditionForUse(t, s, store.PlayerCondition{Primary: .50, Secondary: .995, Comfort: .10})
 			item := drinkUseTestItem(t, s, id, 2, 0)
@@ -44,6 +45,54 @@ func TestSatietyFullBeforeOtherEffects(t *testing.T) {
 	}
 	drinkUseTestCount(t, s, "SELECT COUNT(*) FROM drink_bonus_effect", 0)
 	drinkUseTestCount(t, s, "SELECT COUNT(*) FROM kv WHERE k LIKE 'drink-use:%'", 0)
+}
+
+func TestDrinksAtFullSatiety(t *testing.T) {
+	for _, tc := range []struct {
+		id              string
+		energy, comfort float64
+		bonuses         int
+	}{
+		{"big_coffee", .65, .10, 0},
+		{"ab_tea_can", .50, .40, 0},
+		{"food_cacao", .55, .10, 0},
+		{"tungus_vodka", .50, .10, 1},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			s := newDrinkUseTestServer(t)
+			setConditionForUse(t, s, store.PlayerCondition{Primary: .50, Secondary: 1, Comfort: .10})
+			item := drinkUseTestItem(t, s, tc.id, 2, 0)
+			ctx := drinkUseTestCtx(t, s, 21, item.GUID, 0)
+			body, ok := hItemUse(ctx)
+			if _, _, _, failure := ctx.replyCapture.snapshot(); !ok || failure || len(body) == 0 {
+				t.Fatal("满饱食度不应拒绝饮用")
+			}
+			retry := drinkUseTestCtx(t, s, ctx.CallID, item.GUID, 0)
+			if replay, ok := hItemUse(retry); !ok || !bytes.Equal(body, replay) || len(retry.afterResponse) != 0 {
+				t.Fatal("重放应复用饮用回执")
+			}
+			drinkUseTestQty(t, s, item.GUID, 1, 0)
+			drinkUseTestCount(t, s, "SELECT COUNT(*) FROM drink_bonus_effect", tc.bonuses)
+			got, err := s.DB.EnsurePlayerCondition(t.Context(), 1000001)
+			if err != nil || got.Secondary != 1 || math.Abs(got.Primary-tc.energy) > 1e-9 || math.Abs(got.Comfort-tc.comfort) > 1e-9 {
+				t.Fatalf("饮用后状态不符 %+v err=%v", got, err)
+			}
+		})
+	}
+}
+
+func TestDrinksWithNoRestoreAtFullSatiety(t *testing.T) {
+	s := newDrinkUseTestServer(t)
+	setConditionForUse(t, s, store.PlayerCondition{Primary: 1, Secondary: 1, Comfort: 1})
+	for i, id := range []string{"big_coffee", "ab_tea_can", "food_cacao"} {
+		item := drinkUseTestItem(t, s, id, 2, 0)
+		ctx := drinkUseTestCtx(t, s, uint32(i+1), item.GUID, 0)
+		body, ok := hItemUse(ctx)
+		if _, _, _, failure := ctx.replyCapture.snapshot(); !ok || failure || len(body) == 0 || len(ctx.afterResponse) != 0 {
+			t.Fatalf("%s 无可恢复状态时应保留物品且不报饱食错误", id)
+		}
+		drinkUseTestQty(t, s, item.GUID, 2, 0)
+	}
 }
 
 func TestSatietyFullAfterLastBite(t *testing.T) {

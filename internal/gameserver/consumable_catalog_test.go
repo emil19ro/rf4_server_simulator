@@ -65,13 +65,30 @@ func TestConsumableCatalogUse(t *testing.T) {
 					satiety = .55
 				}
 			}
-			// 吃饱时即使精力或舒适度偏低，也不能继续消耗食物、热饮或酒。
+			// 部分罐装茶、咖啡和乳饮在静态库标成食品，按实际用途核验。
 			if pushes != 0 {
 				setSatiety(t, s, 1)
-				full := drinkUseTestCtx(t, s, uint32(len(ids)+i+1), item.GUID, 0)
-				assertPlayerFull(t, full, hItemUse)
-				drinkUseTestQty(t, s, item.GUID, item.Qty, 0)
-				setSatiety(t, s, .30)
+				fullItem := drinkUseTestItem(t, s, id, 2, 0)
+				full := drinkUseTestCtx(t, s, uint32(len(ids)+i+1), fullItem.GUID, 0)
+				def, err := db.GetItemDefByItemID(t.Context(), id)
+				if err != nil || def == nil {
+					t.Fatalf("读取消耗品定义 %s: %v", id, err)
+				}
+				hot := energy > .50 || comfort > .10
+				wantQty := int64(2)
+				if itemDefInt(def, "fopbhlmkcpe") == 2 || hot || id == "farm_milk" || id == "ff_pack_milk" || id == "ff_pack_kefir" {
+					body, ok := hItemUse(full)
+					if _, _, _, failed := full.replyCapture.snapshot(); failed || !ok || len(body) == 0 {
+						t.Fatal("饱食度满时饮品不应报错")
+					}
+					if alcohol || hot {
+						wantQty--
+					}
+				} else {
+					assertPlayerFull(t, full, hItemUse)
+				}
+				drinkUseTestQty(t, s, fullItem.GUID, wantQty, 0)
+				setConditionForUse(t, s, store.PlayerCondition{Primary: .50, Secondary: .30, Comfort: .10})
 			}
 			ctx := drinkUseTestCtx(t, s, uint32(i+1), item.GUID, 0)
 			ctx.Sess = sess
