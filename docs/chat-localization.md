@@ -55,7 +55,7 @@ Fish-escape messages include the reason and available fish details.
 `fish_escape_taunt=0` uses the client’s official reason templates. Keepnet-entry chat stays
 disabled. Keepnet/release, gear-break, and card-album errors in these interactions
 are localized. With `gateway.language: pt`, the fish query assistant also replies
-in Portuguese; map names may stay in the source text. Other errors may still use Chinese.
+in Portuguese; map names use the official client catalog. Other errors may still use Chinese.
 
 Resources are embedded from `internal/gameserver/locales/chat.*.json` (stable IDs
 in `chat_ids.go`) and `internal/i18n/locales/fish.*.json` / `items.*.json`.

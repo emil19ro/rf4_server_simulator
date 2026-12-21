@@ -255,7 +255,7 @@ func TestFishQueryPortugueseMultiWordNames(t *testing.T) {
 	} {
 		t.Run(input, func(t *testing.T) {
 			got := s.fishQueryReply(t.Context(), sess, input)
-			if !strings.HasPrefix(got, "rules-test · Pardelha Comum\n[") || !strings.Contains(got, "peixes/hora") {
+			if !strings.HasPrefix(got, "Baixo Rio Tunguska · Pardelha Comum\n[") || !strings.Contains(got, "peixes/hora") {
 				t.Fatalf("Portuguese multi-word query returned %q", got)
 			}
 		})
@@ -265,6 +265,22 @@ func TestFishQueryPortugueseMultiWordNames(t *testing.T) {
 	}
 	if !strings.Contains(fishQueryPT.help, "Pardelha Comum level_015_tunguska") {
 		t.Fatalf("Portuguese help example is not a queryable name/map pair: %s", fishQueryPT.help)
+	}
+}
+
+func TestLocalizeFishQueryPlanPortugueseMapName(t *testing.T) {
+	s := &Server{}
+	got := s.localizeFishQueryPlan("pt", FishQueryPlan{
+		Map: "level_001_lake", MapName: "克马羚诺也湖", Bait: "worm_01", BaitName: "蚯蚓",
+	})
+	if got.MapName != "Lago Mosquito" || got.BaitName != "Minhoca" {
+		t.Fatalf("portuguese plan names = %+v", got)
+	}
+	kept := s.localizeFishQueryPlan("zh", FishQueryPlan{
+		Map: "level_001_lake", MapName: "克马羚诺也湖", Bait: "worm_01", BaitName: "蚯蚓",
+	})
+	if kept.MapName != "克马羚诺也湖" {
+		t.Fatalf("chinese map name changed: %+v", kept)
 	}
 }
 

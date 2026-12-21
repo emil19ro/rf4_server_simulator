@@ -39,6 +39,15 @@ func TestFishNamesPortuguese(t *testing.T) {
 	if ItemNames("pt")["papermap_ladoga_01"] != "Mapa de Ladoga" {
 		t.Fatalf("papermap_ladoga_01 = %q", ItemNames("pt")["papermap_ladoga_01"])
 	}
+	if ItemName("pt", "level_001_lake", "") != "Lago Mosquito" {
+		t.Fatalf("level_001_lake = %q", ItemName("pt", "level_001_lake", ""))
+	}
+	if ItemName("pt", "level_019_american_pond", "") != "Lago Elk" {
+		t.Fatalf("level_019_american_pond = %q", ItemName("pt", "level_019_american_pond", ""))
+	}
+	if ItemName("pt", "level_002_kirzah_river", "") != "Winding Rivulet" {
+		t.Fatalf("level_002_kirzah_river = %q", ItemName("pt", "level_002_kirzah_river", ""))
+	}
 	if ItemNames("pt")["aroma_aniseoil"] != "Óleo De Anis" {
 		t.Fatalf("aroma_aniseoil = %q", ItemNames("pt")["aroma_aniseoil"])
 	}

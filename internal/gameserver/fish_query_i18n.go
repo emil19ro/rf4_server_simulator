@@ -184,6 +184,9 @@ func (s *Server) localizeFishQueryPlan(language string, plan FishQueryPlan) Fish
 		return plan
 	}
 	plan.BaitName = i18n.ItemName(language, plan.Bait, plan.BaitName)
+	if language == "pt" {
+		plan.MapName = i18n.ItemName(language, plan.Map, plan.MapName)
+	}
 	return plan
 }
 
