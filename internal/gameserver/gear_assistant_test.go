@@ -357,6 +357,10 @@ func TestGearAssistantToggleKeepsWearBoundaries(t *testing.T) {
 	// 满红不爆保护只管断件（17/9），不再有磨损层语义（锁轮烧穿曲线已删）：
 	// 搏鱼受力磨损照常累计，开关只重置时间边界，切换后的一小时空窗不得补记。
 	sendGearAssistantForTest(t, s, sess, "1 开")
+	// 同步模拟保护开启后已经过的时间，避免三次上报落在同一系统时钟刻度。
+	st.mu.Lock()
+	st.reelWear.protectionChangedAt = st.reelWear.protectionChangedAt.Add(-6 * time.Second)
+	st.mu.Unlock()
 	load := miscCtx(sess, 14, 8, nil)
 	for i := 0; i < 3; i++ {
 		st.mu.Lock()
