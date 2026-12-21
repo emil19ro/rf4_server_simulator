@@ -61,7 +61,7 @@ func lookupStrictFishBaitRule(fishZh string) (fishBaitRule, bool) {
 //   - 组合饵必须每一项都在 allow 清单里，任何一项不在，整组不咬；
 //   - deny / bottomOnly 仍然逐项生效；
 //   - 不再看 companion 证据、rf4 实测占比或同食性杂口兜底。
-func strictBaitScore(r fishBaitRule, baits []ruleBait, c fishRollContext, loc, key string, period int64) (float64, bool) {
+func strictBaitScore(r fishBaitRule, baits []ruleBait, c fishRollContext, loc, key string, period int64, naturalFood bool) (float64, bool) {
 	if len(r.allow) == 0 || len(baits) == 0 {
 		return 0, false
 	}
@@ -80,6 +80,9 @@ func strictBaitScore(r fishBaitRule, baits []ruleBait, c fishRollContext, loc, k
 	for _, b := range baits {
 		variation := fishVariation(fmt.Sprintf("%s/%s/%s/%d", loc, key, b.id, period))
 		score := baitVariationScore(variation)
+		if naturalFood {
+			score *= speciesNaturalHistory[key].foodAffinity(naturalHookFood(b))
+		}
 		c.recordBaitScore(key, b.id, score)
 		best = math.Max(best, score)
 		preferred++

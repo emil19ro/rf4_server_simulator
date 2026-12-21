@@ -56,6 +56,7 @@ type FishingFish struct {
 	QualBaitSizeMM   float64         `json:"qual_bait_size_mm,omitempty"`
 	QualBaitMounted  []QualBaitMount `json:"qual_bait_mounted,omitempty"`
 	SurfaceBite      bool            `json:"surface_bite,omitempty"`
+	FightBiteLayer   float64         `json:"fight_bite_layer,omitempty"`
 	SmallTopwater    bool            `json:"small_topwater,omitempty"`
 	CastM            float64         `json:"cast_m,omitempty"`
 	IsNight          bool            `json:"is_night,omitempty"`

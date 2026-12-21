@@ -96,7 +96,7 @@ func TestBaitRuleGateParity(t *testing.T) {
 		{"both allowed", all, pair, 0, 1.3549725},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := strictBaitScore(tc.r, tc.baits, fishRollContext{rigType: tc.rig}, "rules-test", "c.roach", 23)
+			got, ok := strictBaitScore(tc.r, tc.baits, fishRollContext{rigType: tc.rig}, "rules-test", "c.roach", 23, false)
 			if ok != (tc.want > 0) {
 				t.Fatalf("strict accepted = %t", ok)
 			}

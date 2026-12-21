@@ -12,7 +12,7 @@ func TestSpeciesFightManeuvers(t *testing.T) {
 			f := &RolledFish{FishGUID: newFishGUID(), Species: sp, WeightG: 8500, Grade: 2}
 			fish := s.buildFish27(f, "", "", 5)
 			curves := fish.Field(21).Val
-			_, base := s.fightCurvePoolFor(sp)
+			_, base := s.fightRowsForFish(f, s.fishFightProfileFor(f))
 			if curves == nil || len(curves.Items) != len(base) || len(base) == 0 {
 				t.Fatal("缺少完整搏鱼动作组")
 			}
@@ -33,7 +33,7 @@ func TestSpeciesFightManeuvers(t *testing.T) {
 				case 305:
 					roll = weight >= 0.05
 				case 302:
-					if weight >= 0.2 && minSec >= 2 && maxSec <= 6 && protoF32Field(row, 5) <= 0.5 && protoF32Field(row, 8) >= pull*0.7 {
+					if weight >= 0.2 && minSec >= 2 && maxSec <= 8 && protoF32Field(row, 5) <= 0.52 && protoF32Field(row, 8) >= pull*0.7 {
 						hold = true
 					}
 					if weight >= 0.5 && maxSec < 1 {

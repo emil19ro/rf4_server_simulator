@@ -6,14 +6,14 @@ import (
 )
 
 // fishFightProfile 是一次搏鱼中鱼种与体重共同决定的动态参数。
-// 官方模式只用 StaminaScale/SizeRatio；legacy 模式额外使用 ForceScale/
-// DurationScale/RestScale 恢复 3166958 之前的手感。
+// MotionSizeRatio 专用于新动作节奏。其它字段保留耐力和旧模式的标定。
 type fishFightProfile struct {
-	ForceScale    float64
-	DurationScale float64
-	RestScale     float64
-	StaminaScale  float64
-	SizeRatio     float64
+	ForceScale      float64
+	DurationScale   float64
+	RestScale       float64
+	StaminaScale    float64
+	SizeRatio       float64
+	MotionSizeRatio float64
 }
 
 type fishFightArchetype struct {
@@ -163,24 +163,32 @@ func (s *Server) fishFightProfileFor(f *RolledFish) fishFightProfile {
 			ratio = 1.0
 		}
 	}
+	motionRatio := ratio
 	if f != nil && f.WeightG > 0 && s != nil && s.DB != nil {
-		var maxG int64
+		var maxG, referenceG int64
 		dbCtx, cancelDB := newDBContext()
 		err := s.DB.SQL.QueryRowContext(dbCtx,
-			`SELECT COALESCE(max_g,0) FROM species_weight WHERE fish_key=?`,
-			f.Species).Scan(&maxG)
+			`SELECT COALESCE(max_g,0), COALESCE(NULLIF(trophy_line_g,0),trophy_g,0)
+			FROM species_weight WHERE fish_key=?`, f.Species).Scan(&maxG, &referenceG)
 		cancelDB()
 		if err == nil && maxG > 0 {
 			ratio = float64(f.WeightG) / float64(maxG)
+			motionRatio = ratio
+		} else if err == nil && referenceG > 0 {
+			// 发布库有不少鱼只有奖杯参考线。平滑过渡，让同档不同
+			// 体重的鱼也能分出节奏，并给奖杯以上的体重留下空间。
+			g := float64(f.WeightG)
+			motionRatio = g / (g + .45*float64(referenceG))
 		}
 	}
 	ratio = math.Max(0.03, math.Min(1.0, ratio))
 	root := math.Sqrt(ratio)
 	return fishFightProfile{
-		ForceScale:    arch.Burst * (0.84 + 0.28*root),
-		DurationScale: arch.Duration * (0.72 + 0.58*ratio),
-		RestScale:     arch.Rest * (0.82 + 0.30*root),
-		StaminaScale:  arch.Stamina * (0.66 + 0.58*root),
-		SizeRatio:     ratio,
+		ForceScale:      arch.Burst * (0.84 + 0.28*root),
+		DurationScale:   arch.Duration * (0.72 + 0.58*ratio),
+		RestScale:       arch.Rest * (0.82 + 0.30*root),
+		StaminaScale:    arch.Stamina * (0.66 + 0.58*root),
+		SizeRatio:       ratio,
+		MotionSizeRatio: clampFloat(motionRatio, .03, 1),
 	}
 }

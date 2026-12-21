@@ -117,21 +117,21 @@ func (s *Server) loadFightCurves() {
 
 // buildFightCurves 构造 27.f21，搏鱼动作按鱼种配置，张力按 pull/池基准统一缩放。
 func (s *Server) buildFightCurves(species string, pull float64) *proto.Value {
-	return s.buildFightCurvesWithProfile(species, pull,
-		s.fishFightProfileFor(&RolledFish{Species: species}), surfaceStrike{})
+	return s.buildFightCurvesForFish(&RolledFish{Species: species}, pull)
 }
 
 // buildFightCurvesForFish 用实际鱼的档位/体重生成 profile，legacy 模式下
 // 需要 profile.DurationScale/RestScale 恢复旧节奏。
 func (s *Server) buildFightCurvesForFish(f *RolledFish, pull float64) *proto.Value {
 	if f == nil {
-		return s.buildFightCurves("", pull)
+		f = &RolledFish{}
 	}
-	return s.buildFightCurvesWithProfile(f.Species, pull, s.fishFightProfileFor(f), f.topwaterStrike())
+	profile := s.fishFightProfileFor(f)
+	_, rows := s.fightRowsForFish(f, profile)
+	return s.buildFightCurvesWithProfile(rows, pull, profile)
 }
 
-// fightCurvePoolFor 同时供中鱼推送和诊断日志使用。变种共享拉力标定，
-// 但用各自的鱼种键选择动作；未登记的新鱼种保留原始池。
+// fightCurvePoolFor 返回原有逐鱼种动作池，供对照测试使用。
 func (s *Server) fightCurvePoolFor(species string) (string, [][19]float64) {
 	pool, rows := s.fightCurveBaseFor(species)
 	if plan, ok := speciesFightPlans[species]; ok && len(rows) > 0 {
@@ -157,8 +157,8 @@ func (s *Server) fightCurveBaseFor(species string) (string, [][19]float64) {
 // fightCurveDebugFor 只读取诊断信息：实际池名、池基准张力（首行 f8）、uniform 缩放
 // 与缩放后的曲线最大张力（f8/f9 列）。用于 14/14 发鱼日志，定位「小鱼力度条异常」
 // 是 f8 异常还是曲线/客户端兜底行导致，不参与任何结算。
-func (s *Server) fightCurveDebugFor(species string, pull float64) (pool string, baseTension, scale, maxTension float64) {
-	pool, rows := s.fightCurvePoolFor(species)
+func (s *Server) fightCurveDebugFor(f *RolledFish, pull float64, profile fishFightProfile) (pool string, baseTension, scale, maxTension float64) {
+	pool, rows := s.fightRowsForFish(f, profile)
 	if len(rows) == 0 {
 		return pool, 0, 1, 0
 	}
@@ -177,22 +177,34 @@ func (s *Server) fightCurveDebugFor(species string, pull float64) (pool string, 
 	return pool, baseTension, scale, maxTension
 }
 
-func (s *Server) buildFightCurvesWithProfile(species string, pull float64, profile fishFightProfile, strike surfaceStrike) *proto.Value {
-	_, rows := s.fightCurvePoolFor(species)
-
-	out := proto.Args(proto.S("27"))
+func (s *Server) fightRowsForFish(f *RolledFish, profile fishFightProfile) (string, [][19]float64) {
+	pool, rows := s.fightCurveBaseFor(f.Species)
 	if len(rows) == 0 {
+		return pool, rows
+	}
+	if s.tunableF("fight_curves_fixture", 0) != 0 {
+		return pool, knownRealFightCurveRows()
+	}
+	if plan, ok := speciesFightPlans[f.Species]; ok {
+		pool = f.Species
+		if s.fightLegacyModel() {
+			rows = plan.maneuvers(rows)
+		} else {
+			rows = ecologicalFightRows(f, profile.MotionSizeRatio, plan, rows)
+		}
+	}
+	if strike := f.topwaterStrike(); strike.biteMax > 0 {
+		rows = strike.addTo(rows, f.Species)
+	}
+	return pool, rows
+}
+
+func (s *Server) buildFightCurvesWithProfile(selected [][19]float64, pull float64, profile fishFightProfile) *proto.Value {
+	out := proto.Args(proto.S("27"))
+	if len(selected) == 0 {
 		return out
 	}
-	selected := rows
-	if s.tunableF("fight_curves_fixture", 0) != 0 {
-		selected = knownRealFightCurveRows()
-	} else if strike.biteMax > 0 {
-		selected = strike.addTo(rows, species)
-	}
-	// 依据 14/14 抓包，各段张力统一按 pull/基准缩放，保留原池的强度比例。
-	// 鱼种动作的时长与权重不随体重变化。仅显式启用旧模式或阶段倍率时
-	// 叠加原有分阶段调整。见 specs/changes/fish-pull-k-table/spec.md。
+	// 依据 14/14 抓包，各段张力统一按 pull/基准缩放。动作的起落由 f6/f7 控制。
 	baseTension := selected[0][8]
 	scale := 1.0
 	if baseTension > 0 {

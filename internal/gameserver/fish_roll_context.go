@@ -67,7 +67,9 @@ type fishRollContext struct {
 	paceOn bool
 	// forcedSpecies 是生态发鱼预抽到的鱼种。预抽链已经过食性/昼夜/权重门，
 	// 后续判鱼不能再被同一套门二次否掉，否则会 100% 空轮。
-	forcedSpecies string
+	forcedSpecies  string
+	forcedHook     string // 预抽时使用的钩位。只作用于这杆主鱼。
+	baitFirstHooks []baitedHookSet
 	// baitFirst 标记当前链路正在构造饵优先候选表。窝料/分布里的昼夜档在此跳过，
 	// 昼夜统一由候选表的单一 diel 乘子处理。
 	baitFirst bool

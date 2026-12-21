@@ -215,7 +215,7 @@ func defaultFishEcology(key string) fishEcologyProfile {
 	})
 	if profile, ok := fishEcologyDefs[key]; ok {
 		if profile.Source == "" {
-			profile.Source = "local-sim:deterministic-v3"
+			profile.Source = builtInEcologySource
 		}
 		return profile
 	}
@@ -308,7 +308,7 @@ func (s *Server) fishLayerWeight(ctx context.Context, key string, c fishRollCont
 	if !p.Enabled {
 		return 0
 	}
-	return s.fishLayerWeightProfile(p, c)
+	return s.fishLayerWeightProfile(naturalLayerProfile(p), c)
 }
 
 // fishLayerWeightProfile 按当前钓法水层与鱼种区间计算软匹配权重：
@@ -355,7 +355,7 @@ func (s *Server) fishBiteEnvironmentWeightEx(ctx context.Context, key string, c 
 		tolerance float64
 	}
 	factors := []weightedFactor{{
-		value: s.fishLayerWeightProfile(p, c), tolerance: c.skill.LayerAccuracy,
+		value: s.fishLayerWeightProfile(naturalLayerProfile(p), c), tolerance: c.skill.LayerAccuracy,
 	}}
 	if includeDiel {
 		_, hour := worldDayAndHour(c.now.Unix())

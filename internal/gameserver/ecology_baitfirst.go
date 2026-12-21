@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"math/rand"
+	"slices"
 	"time"
 
 	baitfirst "rf4server/internal/ecology/baitfirst"
@@ -23,12 +24,18 @@ type baitFirstEvidenceRow struct {
 
 type baitFirstPick struct {
 	Species    string
+	HookGUID   string
 	Factor     float64
 	Generation uint64
 	Empty      bool
 	// Tier 是命中鱼对当前饵的适口档（baitfirst.TierGood/Mid/Bad）。
 	// 咬钩等待按这条鱼的档位走作者三档区间，而不是整杆取一个最好饵分。
 	Tier int
+}
+
+type baitFirstHookCandidate struct {
+	baitfirst.Candidate
+	hooks []string // 同档同权重的钩位，命中这条鱼后任选其一。
 }
 
 func (s *Server) baitFirstEnabled() bool {
@@ -195,10 +202,11 @@ func (s *Server) baitFirstPointWeights(ctx context.Context, c fishRollContext, s
 // 三档检查点单档抽鱼复用，保证两处口径完全一致。
 // 返回值 denomBase 是本格在场鱼基础权重和，
 // 分子是会吃饵候选的 Weight×Chance。
-func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) ([]baitfirst.Candidate, []float64, map[string]baitfirst.Candidate, float64, bool) {
-	if s.DB == nil || statLoc == "" || len(c.baits) == 0 {
+func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext, statLoc string, bonus fishingSkillBonus) ([]baitfirst.Candidate, []float64, map[string]baitFirstHookCandidate, float64, bool) {
+	if s.DB == nil || statLoc == "" || len(c.baits) == 0 && c.baitFirstHooks == nil {
 		return nil, nil, nil, 0, false
 	}
+	c = rollContext([]fishRollContext{c})
 	c.baitFirst = true
 	c.skill = bonus
 	s.prepareFishRollRuntime(ctx, &c, statLoc)
@@ -212,18 +220,57 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	keys, wts = s.applyFishWeightOverrides(ctx, statLoc, keys, wts, strict, distributionEnabled)
 	keys, wts, denomBase := s.baitFirstPointWeights(ctx, c, statLoc, keys, wts)
 	if len(keys) == 0 {
-		return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+		return nil, nil, nil, 0, true
 	}
-	if gate := s.biteGateConfig(); gate.enabled {
+	gate := s.biteGateConfig()
+	byKey := make(map[string]baitFirstHookCandidate, len(keys))
+	add := func(cc fishRollContext, hook string) {
+		for _, cand := range s.baitFirstHookCandidates(ctx, cc, statLoc, keys, slices.Clone(wts), gate, distributionEnabled) {
+			best, ok := byKey[cand.FishKey]
+			switch {
+			case !ok || cand.Tier < best.Tier || cand.Tier == best.Tier && cand.Weight > best.Weight:
+				byKey[cand.FishKey] = baitFirstHookCandidate{Candidate: cand, hooks: []string{hook}}
+			case cand.Tier == best.Tier && cand.Weight == best.Weight:
+				best.hooks = append(best.hooks, hook)
+				byKey[cand.FishKey] = best
+			}
+		}
+	}
+	if c.baitFirstHooks == nil {
+		add(c, "") // 无装配上下文的查询及旧单钩回退。
+	} else {
+		for _, group := range c.baitFirstHooks {
+			cc := c
+			cc.baits = s.rollBaitsForGroup(ctx, c, group, c.rigType)
+			if len(cc.baits) == 0 || !s.applyBaitedHookSpec(ctx, group, &cc.hook) {
+				continue
+			}
+			s.prepareFishRollRuntime(ctx, &cc, statLoc)
+			add(cc, group.hookGUID)
+		}
+	}
+	// 同一格的同一鱼种只抽一次。档位和权重取自同一钩位，鱼群分母保持不变。
+	cands := make([]baitfirst.Candidate, 0, len(byKey))
+	for _, key := range keys {
+		if cand, ok := byKey[key]; ok {
+			cands = append(cands, cand.Candidate)
+		}
+	}
+	return cands, baitfirst.NormalizeWeights(cands), byKey, denomBase, true
+}
+
+func (s *Server) baitFirstHookCandidates(ctx context.Context, c fishRollContext, statLoc string, keys []string, wts []float64, gate biteGateConfig, distributionEnabled bool) []baitfirst.Candidate {
+	c.baitScores = make(map[string]baitScores, len(keys))
+	if gate.enabled {
 		keys, wts = s.applyBiteGates(ctx, keys, wts, c, gate, statLoc)
 		if len(keys) == 0 {
-			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+			return nil
 		}
 	}
 	if zk, zw, hit := s.applyFishZoneRoster(ctx, statLoc, keys, wts, c); hit {
 		keys, wts = zk, zw
 		if len(keys) == 0 {
-			return nil, nil, map[string]baitfirst.Candidate{}, 0, true
+			return nil
 		}
 	}
 	// ── 生态化权重链（分子 = 当前实际权重）─────────────────────────────
@@ -233,7 +280,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	// 2 窝料轻微零和聚团；
 	// 3 钓点/分布/环境/钓组软因子各作用一次；
 	// 4 昼夜活跃度随分子真实权重乘一次，与分母同源；
-	// 5 食性准入 + 好/中/差适口档（只决定检查点时机，无额外权重倍率）。
+	// 5 食性准入、天然食物软匹配和好/中/差适口档（决定检查点时机）。
 	s.applyFishHotspot(ctx, statLoc, keys, wts, c)
 	applyFishSpotBias(keys, wts, c.runtime.spotPref, c.runtime.spotData)
 	s.applyGroundbaitWeight(ctx, &c, keys, wts)
@@ -246,12 +293,8 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		wts[i] *= s.fishBiteEnvironmentWeightEx(ctx, key, c, false)
 	}
 
-	// 会吃这款饵的鱼才进候选分子。
-	allowKeys, _ := s.filterFishBaitSet(statLoc, c.baits, keys, append([]float64(nil), wts...), c.now, c)
-	allowed := make(map[string]bool, len(allowKeys))
-	for _, key := range allowKeys {
-		allowed[key] = true
-	}
+	// 准入、适口档和生态加成共用本钩上实际放行的饵。
+	s.filterFishBaitSet(statLoc, c.baits, keys, wts, c.now, c)
 	c.lureBait = false
 	for _, id := range c.baits {
 		b, ok := s.cachedBaitDefinition(ctx, c, id)
@@ -261,25 +304,22 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 		}
 	}
 	cands := make([]baitfirst.Candidate, 0, len(keys))
-	byKey := map[string]baitfirst.Candidate{}
 	for i, key := range keys {
-		if wts[i] <= 0 || !allowed[key] {
+		ids := c.baitScores[key].allowedIDs()
+		if wts[i] <= 0 || len(ids) == 0 {
 			continue
 		}
-		tier := s.baitFirstTierForBaits(key, c.baits, c)
+		tier := s.baitFirstTierForBaits(key, ids, c)
 		// 开口率取鱼种基础活跃度与 Happy Hour；昼夜已随真实权重生效。
 		chance := baitFirstChance(s.baitFirstBaseActivity(ctx, c, key), c.happyBite)
-		cand := baitfirst.Candidate{FishKey: key, Weight: wts[i], Chance: chance, Tier: tier}
-		byKey[key] = cand
-		cands = append(cands, cand)
+		weight := wts[i] * s.naturalHookWeight(ctx, c, key, ids)
+		cands = append(cands, baitfirst.Candidate{FishKey: key, Weight: weight, Chance: chance, Tier: tier})
 	}
-	// 份额只作分子，分母用 denomBase。
-	shares := baitfirst.NormalizeWeights(cands)
-	return cands, shares, byKey, denomBase, true
+	return cands
 }
 
 // baitFirstPickFromPick 把模块抽鱼结果转成服务端预抽记录。
-func baitFirstPickFromPick(p baitfirst.Pick, byKey map[string]baitfirst.Candidate) baitFirstPick {
+func baitFirstPickFromPick(p baitfirst.Pick, byKey map[string]baitFirstHookCandidate) baitFirstPick {
 	pick := baitFirstPick{Factor: 1}
 	if !p.Good {
 		pick.Empty = true
@@ -288,6 +328,9 @@ func baitFirstPickFromPick(p baitfirst.Pick, byKey map[string]baitfirst.Candidat
 	pick.Species = p.FishKey
 	if cand, ok := byKey[p.FishKey]; ok {
 		pick.Tier = cand.Tier
+		if len(cand.hooks) > 0 {
+			pick.HookGUID = cand.hooks[rand.Intn(len(cand.hooks))]
+		}
 	}
 	return pick
 }
@@ -357,6 +400,7 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 		return false, true
 	}
 	st.BaitFirstSpecies = pick.Species
+	st.BaitFirstHookGUID = pick.HookGUID
 	st.BaitFirstFactor = pick.Factor
 	st.BaitFirstEmpty = false
 	st.BaitFirstLureReroll = false
@@ -494,13 +538,18 @@ func (s *Server) baitFirstContext(st *FishState, loc string, now time.Time, weat
 		x, z, hasPos = st.PosX, st.PosZ, st.HasPos
 	}
 	baits := []string{st.Bait}
+	var groups []baitedHookSet
 	if s.DB != nil && st.GearGuid != "" {
 		dbCtx, cancelDB := newDBContext()
-		all := s.currentBaits(dbCtx, st.GearGuid)
-		cancelDB()
-		if len(all) > 0 {
+		comps := s.storedRigComponents(dbCtx, st.GearGuid)
+		groups = s.baitedHookSetsForRig(dbCtx, st.GearGuid, comps, st.RigType)
+		if len(groups) == 0 && (hookPositionsIn(st.RigType, comps) > 1 || s.missingLureHooks(dbCtx, comps)) {
+			groups = []baitedHookSet{} // 有装配但没可用钩位，不能回退到整竿挂饵。
+		}
+		if all := s.currentBaitsForRig(dbCtx, comps, st.RigType); len(all) > 0 {
 			baits = all
 		}
+		cancelDB()
 	}
 	boatOn, boatKnown := st.onBoatLocked(now.Unix())
 	marineLayer, marineLayerKnown := s.marineContextLayer(st)
@@ -511,6 +560,6 @@ func (s *Server) baitFirstContext(st *FishState, loc string, now time.Time, weat
 		depthCM:   st.effectiveBaitDepthCMLocked(now),
 		lureLayer: st.LureLayer, lureAction: st.LureAction, lureMask: st.LureMotionMask,
 		lureAtSurface: st.surfaceBiteLocked(now),
-		lureSpeed:     st.ReelSetting, baits: baits,
+		lureSpeed:     st.ReelSetting, baits: baits, baitFirstHooks: groups,
 	}
 }

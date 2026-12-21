@@ -540,6 +540,19 @@ type baitScores struct {
 	eligible []string
 }
 
+func (b baitScores) allowedIDs() []string {
+	if b.eligible == nil {
+		return b.ids
+	}
+	var ids []string
+	for _, id := range b.ids {
+		if slices.Contains(b.eligible, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 func (c fishRollContext) recordBaitScore(species, id string, score float64) {
 	if c.baitScores == nil || score <= 0 {
 		return
@@ -607,6 +620,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 	medium := s.tunableF("bait_share_medium", 1)
 	tail := s.tunableF("bait_share_tail", 0.2)
 	grading := strong > 0 && medium > 0 && tail > 0
+	naturalFoodOn := !c.baitFirst && c.forcedSpecies == "" && s.tunableF("fish_ecology_enabled", 0) == 1
 	for i, key := range keys {
 		if weights[i] <= 0 {
 			continue
@@ -617,7 +631,7 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			if !ok || !ruleConditionAllows(r, c) {
 				continue
 			}
-			if best, ok := strictBaitScore(r, baits, c, loc, key, period); ok {
+			if best, ok := strictBaitScore(r, baits, c, loc, key, period, naturalFoodOn); ok {
 				outKeys = append(outKeys, key)
 				outWeights = append(outWeights, weights[i]*best)
 			}
@@ -767,6 +781,9 @@ func (s *Server) filterFishBaitSet(loc string, ids []string, keys []string, weig
 			}
 			if activeGroup != nil {
 				score *= rotationScoreMultiplier(activeGroup, b)
+			}
+			if naturalFoodOn {
+				score *= speciesNaturalHistory[key].foodAffinity(naturalHookFood(b))
 			}
 			c.recordBaitScore(key, b.id, score)
 			best = math.Max(best, score)

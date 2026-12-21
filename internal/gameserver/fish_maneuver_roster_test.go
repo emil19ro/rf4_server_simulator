@@ -89,6 +89,10 @@ func TestFishManeuversAllSpecies(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s 未配置独立动作", key)
 		}
+		h, ok := speciesNaturalHistory[key]
+		if !ok {
+			t.Fatalf("%s 缺少鱼种资料", key)
+		}
 		fish := &RolledFish{FishGUID: newFishGUID(), Species: key, Grade: 2, WeightG: 1000, LengthM: 0.4, Force: 10}
 		body := proto.Args524(proto.Guid("11111111111111111111111111111111"), s.buildFish27(fish, "", "", 5))
 		raw, err := proto.EncodeValue(body, s.Table())
@@ -179,16 +183,25 @@ func TestFishManeuversAllSpecies(t *testing.T) {
 			t.Errorf("%s 与 %s 共用常规水下动作", key, other)
 		}
 		profiles[name] = key
-		if int(opening) != plan.opening || (opening != 0 && !seen[opening]) {
-			t.Fatalf("%s 开场 %d 与配置不符或缺少可重复动作", key, opening)
+		uniqueOpening := map[string]uint32{"sprint": 304, "cruise": 304, "ambush": 304, "dive": 302, "roll": 305, "pulse": 304}
+		wantOpening := uint32(plan.opening)
+		if h.confidence == 1 {
+			wantOpening = uniqueOpening[h.escape]
 		}
-		if math.Abs(swim-plan.swim/100) > 1e-6 {
-			t.Fatalf("%s 游动与回游的总权重 %g，期望 %g", key, swim, plan.swim/100)
+		if h.escape == "passive" {
+			wantOpening = 0
+		}
+		if opening != wantOpening || (opening != 0 && !seen[opening]) {
+			t.Fatalf("%s 开场 %d，期望 %d，常规动作 %v", key, opening, wantOpening, seen)
+		}
+		// 旧池没有该动作时，最多给新的常规动作转 1 点游动权重。
+		if math.Abs(swim-plan.swim/100) > .010001 {
+			t.Fatalf("%s 游动与回游的总权重 %g，原池 %g", key, swim, plan.swim/100)
 		}
 		if !seen[301] || !seen[302] || math.Abs(weight-1) > 1e-6 {
 			t.Fatalf("%s 水下动作不完整或权重和异常 %f", key, weight)
 		}
-		if short/weight > .70 {
+		if h.escape != "passive" && short/weight > .70 {
 			shortOnly = append(shortOnly, key)
 		}
 		switch key {
@@ -210,6 +223,9 @@ func TestFishManeuversAllSpecies(t *testing.T) {
 				passive = append(passive, key)
 			}
 		}
+	}
+	if got := len(speciesNaturalHistory); got != len(samples) {
+		t.Fatalf("习性表 %d 项，发布库 %d 项", got, len(samples))
 	}
 	t.Logf("渔获=%d 独立水下动作组合=%d 各动作覆盖=%v 横切和翻滚权重不足12%%=%d 单秒短潜超过70%%=%d", len(samples), len(profiles), stages, len(passive), len(shortOnly))
 	if len(passive) > 0 || len(shortOnly) > 0 {

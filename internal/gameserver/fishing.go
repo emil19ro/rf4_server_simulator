@@ -172,6 +172,7 @@ type FishState struct {
 	// 生态发鱼：排 timer 时预抽的鱼种、空轮标记与三档/路亚检查点。
 	// 仅进程内；generation 与本次抛竿一致才生效。
 	BaitFirstSpecies     string
+	BaitFirstHookGUID    string
 	BaitFirstFactor      float64
 	BaitFirstGeneration  uint64
 	BaitFirstEmpty       bool
@@ -438,8 +439,9 @@ type RolledFish struct {
 	Drift bool
 	// QualBait 是咬钩瞬间的饵属性快照。天然饵会在 14/11 被 consumeHookedBait
 	// 删除，14/4 再按 BaitGUIDs 反查只会得到空值，因此必须在咬钩时快照。
-	QualBait    qualificationBait
-	SurfaceBite bool // 咬口时的实测表层状态，实际饵型按各钩 QualBait 判断
+	QualBait       qualificationBait
+	SurfaceBite    bool    // 咬口时的实测表层状态，实际饵型按各钩 QualBait 判断
+	FightBiteLayer float64 // 咬钩水层，0=未知，.01=水面，1=水底。
 	// CastM / IsNight 同样是咬钩快照：抛投距离取本杆实际落点，夜间按咬钩
 	// 时刻判定，避免搏鱼跨过 06:00/19:00 后改用结算时间。
 	CastM    float64
@@ -1499,6 +1501,9 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 		groups = s.baitedHookSetsForRig(ctx, gearGUID, comps, c.rigType)
 	}
 	if len(groups) == 0 {
+		if c.forcedHook != "" {
+			return nil // 预抽后已无此钩，交给本次咬口的常规重判。
+		}
 		// 拆掉最后一枚自带钩后，单钩回退也不能给无钩拟饵派鱼。
 		if s.missingLureHooks(ctx, comps) {
 			return nil
@@ -1531,6 +1536,9 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 	spec := s.loadGearSpecForRig(ctx, s.rigGearIDs(ctx, uid, gearGUID), gearGUID)
 	rand.Shuffle(len(groups), func(i, j int) { groups[i], groups[j] = groups[j], groups[i] })
 	for _, group := range groups {
+		if c.forcedHook != "" && !strings.EqualFold(group.hookGUID, c.forcedHook) {
+			continue
+		}
 		selected := spec
 		if !s.applyBaitedHookSpec(ctx, group, &selected) {
 			continue
@@ -1927,6 +1935,9 @@ func (r *dbFishRoll) applyEnvironment(cctx context.Context) bool {
 	}
 	for i, key := range keys {
 		wts[i] *= r.s.fishBiteEnvironmentWeight(cctx, key, r.c)
+		if !r.strict && r.c.forcedSpecies == "" {
+			wts[i] *= r.s.naturalHookWeight(cctx, r.c, key, nil)
+		}
 	}
 	applyFishSpotBias(keys, wts, r.c.runtime.spotPref, r.c.runtime.spotData)
 	// 窝料吸引：把落点格子里那锅料的食性亲和乘到候选权重上。
@@ -3466,6 +3477,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 	stamina := s.fishStaminaForProfile(f, profile)
 	initialStamina := s.fishF6For(f)
 	pull := s.fishFightPullFor(f)
+	_, fightRows := s.fightRowsForFish(f, profile)
 
 	var named *string
 	name := f.Name
@@ -3519,7 +3531,7 @@ func (s *Server) buildFish27(f *RolledFish, hookGUID, gearGuid string, rigType i
 		18: proto.F32(float32(f18v)),
 		19: proto.F32(float32(f19v)),
 		20: proto.F32(float32(f20v)),
-		21: s.buildFightCurvesForFish(f, pull),
+		21: s.buildFightCurvesWithProfile(fightRows, pull, profile),
 		22: proto.Str(f22),
 		23: proto.Guid(hook),
 		24: proto.Null(),
@@ -3608,12 +3620,12 @@ func (s *Session) Push14_14(f *RolledFish, hookGUID, gearGuid string, rigType in
 	force := s.Srv.fishFightPullFor(f)
 	// 诊断：小鱼出现大鱼力度条时，靠这几个量区分是 f8 异常、曲线缩放异常，
 	// 还是客户端曲线兜底行（模型族/体长）导致的。只读，不参与结算。
-	curvePool, curveBase, curveScale, curveMax := s.Srv.fightCurveDebugFor(f.Species, force)
+	curvePool, curveBase, curveScale, curveMax := s.Srv.fightCurveDebugFor(f, force, profile)
 	modelVariant := s.Srv.fishModelVariantFor(f)
 	s.log.Info("14/14 发鱼",
 		"rod", shortGUID(gearGuid), "fish", shortGUID(f.FishGUID), "hook", shortGUID(hookGUID),
 		"鱼种", f.Species, "重量_g", f.WeightG, "体力池", stamina,
-		"初始体力", initialStamina, "拉力", force, "体型比例", profile.SizeRatio,
+		"初始体力", initialStamina, "拉力", force, "动作体型比例", profile.MotionSizeRatio,
 		"拉力K0", s.Srv.fishPullK0For(f.Species), "耐力倍率", profile.StaminaScale,
 		"曲线池", curvePool, "池基准F8", curveBase, "曲线缩放", curveScale,
 		"曲线最大F8", curveMax, "模型族", modelVariant, "体长_m", f.LengthM, "Force覆盖", f.Force)
@@ -3819,6 +3831,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		pick := s.selectBaitFirstFish(dbCtx, rollCtx, statLoc, bonus)
 		cancelDB()
 		st.BaitFirstSpecies = pick.Species
+		st.BaitFirstHookGUID = pick.HookGUID
 		st.BaitFirstFactor = pick.Factor
 		st.BaitFirstGeneration = st.castGeneration
 		st.BaitFirstEmpty = pick.Empty
@@ -3831,6 +3844,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		}
 	} else {
 		st.BaitFirstSpecies = ""
+		st.BaitFirstHookGUID = ""
 		st.BaitFirstFactor = 1
 		st.BaitFirstEmpty = false
 		st.BaitFirstRerollStage = 0
@@ -4104,6 +4118,7 @@ func (s *Server) prepareArmedBiteLocked(uid int64, sess *Session, st *FishState,
 	f.QualBait = s.qualificationMountedBait(dbCtx, f)
 	cancelDB()
 	f.SurfaceBite = st.surfaceBiteLocked(now)
+	f.FightBiteLayer = s.fightBiteLayerLocked(st, f, now)
 	st.Pending = f
 	st.PendingRepush = 0
 	return f
@@ -4135,6 +4150,7 @@ func (s *Server) rollBiteCheckpointLocked(sess *Session, st *FishState, now time
 		return false
 	}
 	st.BaitFirstSpecies = pick.Species
+	st.BaitFirstHookGUID = pick.HookGUID
 	st.BaitFirstFactor = pick.Factor
 	st.BaitFirstEmpty = false
 	st.BaitFirstRerollStage = 0
@@ -4185,6 +4201,7 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 	rollCtx := buildRollCtx(false)
 	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstSpecies != "" {
 		rollCtx.forcedSpecies = st.BaitFirstSpecies
+		rollCtx.forcedHook = st.BaitFirstHookGUID
 	}
 	// 每次重掷仍有独立的查询时限，使用当次的 rollCtx。
 	roll := func() *RolledFish {
@@ -4207,7 +4224,9 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 		if rollCtx.forcedSpecies != "" {
 			// 预抽鱼可能因当前钩位饵或重量上限无法落地；清掉锁定后按正常链重试一轮。
 			st.BaitFirstSpecies = ""
+			st.BaitFirstHookGUID = ""
 			rollCtx.forcedSpecies = ""
+			rollCtx.forcedHook = ""
 			f = roll()
 		}
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
@@ -4266,6 +4285,7 @@ func (s *Server) prepareBiteHitLocked(uid int64, sess *Session, st *FishState, f
 	f.QualBait = s.qualificationMountedBait(dbCtx, f)
 	cancelDB()
 	f.SurfaceBite = st.surfaceBiteLocked(now)
+	f.FightBiteLayer = s.fightBiteLayerLocked(st, f, now)
 	// 多钩钓组：主鱼定下来后，其余已挂饵的钩位各自掷骰。
 	// 闸门在 rollExtraFishForRig 内部完成，返回的鱼已经绑定各自钩位。
 	cfg := s.multiHookConfig()
