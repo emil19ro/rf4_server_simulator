@@ -86,7 +86,7 @@ func TestFishQueryGradeRatioMatchesSampling(t *testing.T) {
 		if !ok {
 			t.Fatal("unexpected fallback")
 		}
-		for _, minimum := range []int64{1, 100, 1000, 2000} {
+		for _, minimum := range []int64{1, 100, 500, 1000, 2000} {
 			rand.Seed(17)
 			const n = 12000
 			var matched int

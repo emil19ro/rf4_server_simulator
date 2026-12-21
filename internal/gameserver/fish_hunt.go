@@ -86,11 +86,15 @@ func (s *Server) gradeRatioGradeWeights(lines cachedGradeLines, modeMult, scale,
 	if !handled {
 		return [4]float64{}, false
 	}
+	return model.gradeWeights(), true
+}
+
+func (model fishGradeRatioModel) gradeWeights() [4]float64 {
 	var weights [4]float64
 	for i, band := range model.bands {
 		weights[band.grade-1] = model.weights[i]
 	}
-	return weights, true
+	return weights
 }
 
 type fishHuntState struct {
@@ -645,11 +649,11 @@ func (s *Server) hookSpawnCompatibilityByGrade(ctx context.Context, c fishRollCo
 	}
 	lines := s.cachedSettleStatics(ctx, c, key)
 	for grade := int64(1); grade <= 3; grade++ {
-		_, _, mode, ok := huntBandBounds(float64(lines[0]), float64(lines[1]), float64(lines[2]), grade)
+		lo, hi, mode, ok := huntBandBounds(float64(lines[0]), float64(lines[1]), float64(lines[2]), grade)
 		if !ok {
 			continue
 		}
-		weight := int64(math.Round(mode * scale * mult))
+		weight := int64(math.Round(clampFloat(mode*scale*mult, lo, hi)))
 		compat[grade-1] = hookSpawnCompatibility(weight, c.hook)
 	}
 	return compat
@@ -845,10 +849,6 @@ func chooseHuntGrade(w1, w2, w3, w4 float64, forceTrophy bool) int64 {
 	}
 }
 
-func triangularLog(lo, hi, mode float64) float64 {
-	return sampleLogTriangular(lo, hi, mode, rand.Float64)
-}
-
 func huntBandBounds(q, t, b float64, grade int64) (lo, hi, mode float64, ok bool) {
 	if q <= 0 || t <= q || b <= t {
 		return 0, 0, 0, false
@@ -870,26 +870,26 @@ func huntBandBounds(q, t, b float64, grade int64) (lo, hi, mode float64, ok bool
 
 func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, modeMult, scale, capG float64, c fishRollContext) int64 {
 	lines := s.cachedSettleStatics(ctx, c, key)
-	lo, hi, mode, ok := huntBandBounds(float64(lines[0]), float64(lines[1]), float64(lines[2]), grade)
-	if !ok {
+	return sampleHuntBandGrams(lines[0], lines[1], lines[2], grade, modeMult, scale, capG, rand.Float64)
+}
+
+func sampleHuntBandGrams(q, t, b, grade int64, modeMult, scale, capG float64, next func() float64) int64 {
+	lo, hi, mode, ok := huntBandBounds(float64(q), float64(t), float64(b), grade)
+	if !ok || !(scale > 0 && scale < math.MaxInt64) {
 		return 0
 	}
-	// 全局缩放超出蓝冠硬上限时，整个区间等比缩回，余下倍率只抬高峰值。
-	if maxScale := fishHuntBlueMaxFactor * float64(lines[2]) / hi; scale > maxScale {
-		mode *= scale / maxScale
-		scale = maxScale
-	}
 	if capG > 0 {
-		hi = math.Min(hi, math.Floor(capG)/scale)
+		hi = math.Min(hi, math.Floor(capG))
 	}
-	if !hasWeightSpread(lo, hi, scale) {
+	if !hasWeightSpread(lo, hi) {
 		return 0
 	}
 	// 饵效移动分布峰值，抽完再乘会把所有超限样本堆到同一克重。
 	// 对数三角采样器把端点视为无效峰值，因此最高取上界内侧。
 	mode *= clampFloat(modeMult, 1, 2)
 	mode = math.Min(mode, math.Nextafter(hi, lo))
-	return max(1, int64(math.Round(triangularLog(lo, hi, mode)*scale)))
+	w := sampleLogTriangular(lo, hi, mode, func() float64 { return weightQuantile(next(), scale) })
+	return int64(math.Round(w))
 }
 
 func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, scale, capG float64, c fishRollContext,
@@ -910,24 +910,19 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 		applyHookSpawnMatch(&w1, &w2, &w3, &w4, compat, strength)
 		hookMatched = true
 	}
+	lines := s.cachedSettleStatics(ctx, c, key)
 	if capG > 0 {
-		lines := s.cachedSettleStatics(ctx, c, key)
-		if capG/math.Max(scale, .0001) < float64(lines[2]) {
+		if capG < float64(lines[2]) {
 			w4 = 0
 		}
-		if capG/math.Max(scale, .0001) < float64(lines[1]) {
+		if capG < float64(lines[1]) {
 			w3, w4 = 0, 0
 		}
 	}
 	grade := chooseHuntGrade(w1, w2, w3, w4, force)
 	weight := int64(0)
-	selectedGrade := grade
-	for _, candidate := range []int64{grade, 3, 2, 1} {
-		if candidate > grade {
-			continue
-		}
+	for candidate := grade; candidate >= 1; candidate-- {
 		if weight = s.sampleHuntBand(ctx, key, candidate, modeMult, scale, capG, c); weight > 0 {
-			selectedGrade = candidate
 			break
 		}
 	}
@@ -938,9 +933,7 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 			fallbackMult = math.Min(modeMult, 2)
 		}
 		weight = s.sampleWeightDB(ctx, key, fallbackMult, scale, capG, c)
-		selectedGrade = s.rollGradeForRoll(ctx, key, weight, c)
 	}
-	lines := s.cachedSettleStatics(ctx, c, key)
 	if weight > 0 && lines[2] > 0 {
 		if maxBlue := int64(math.Round(float64(lines[2]) * fishHuntBlueMaxFactor)); weight > maxBlue {
 			weight = maxBlue
@@ -949,7 +942,10 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 	if capG > 0 && weight > int64(capG) {
 		weight = int64(capG)
 	}
-	return weight, selectedGrade, readiness, hookMatched
+	if weight <= 0 {
+		return 0, 0, readiness, hookMatched
+	}
+	return weight, gradeFromLines(&lines[0], &lines[1], &lines[2], weight), readiness, hookMatched
 }
 
 func (s *Server) recordHuntBite(ctx context.Context, h *fishHuntState) {

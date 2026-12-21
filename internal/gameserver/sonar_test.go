@@ -300,6 +300,7 @@ func TestSonarSchoolWeightsUseFishGradeLines(t *testing.T) {
 	q, trophy, blue := int64(500), int64(5000), int64(12000)
 	school := sonarSchool{
 		fishKey:      "test_fish",
+		scale:        1,
 		gradeWeights: [4]float64{10, 64, 20, 6},
 		lines:        cachedGradeLines{val: &q, trophy: &trophy, blue: &blue},
 	}
@@ -318,6 +319,61 @@ func TestSonarSchoolWeightsUseFishGradeLines(t *testing.T) {
 	}
 	if small == 0 || medium == 0 || large == 0 {
 		t.Fatalf("真实档位线没有混出三种图标: small=%d medium=%d large=%d", small, medium, large)
+	}
+}
+
+func TestSonarNarrowBandsMatchRoll(t *testing.T) {
+	s, db := seedLureLengthFixture(t)
+	grids, err := loadSonarGrids()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec(`INSERT INTO item_def(numeric_id,item_id,category,attrs_json)
+		VALUES(999944,'ll_lure_10',17,'{"mbemakijdeh":6,"hkgndoipdlc":1092616192}')`); err != nil {
+		t.Fatal(err)
+	}
+	setGradeRatioTunables(t, s, db, map[string]string{"fish_weight_scale": "1.5"})
+	c := fishRollContext{loc: "loc12_215", rigType: 5, baits: []string{"ll_lure_10"}, cache: newFishingRollCache()}
+	c.cache.settleStatics[lureLengthFishKey] = [6]int64{15, 24, 28}
+	c.cache.speciesMinG[lureLengthFishKey] = 12
+	c.cache.speciesMinGLoaded[lureLengthFishKey] = true
+	schools := s.rosterSonarSchools(t.Context(), c.loc, grids[c.loc], nil, c, rand.New(rand.NewSource(41)))
+	if len(schools) != 1 || schools[0].gradeWeights != [4]float64{0, 87.5, 9, .5} {
+		t.Fatalf("自然下限和拟饵应共同排除单克重档: %+v", schools)
+	}
+	s.prepareFishRollRuntime(t.Context(), &c, "lure-len-rules")
+	lines := s.ratioLinesForRoll(t.Context(), lureLengthFishKey, c)
+	model, ok := s.gradeRatioModel(lines, 1, 1.5, 0)
+	if !ok || lines.lureSizeCM != 10 || model.total <= 0 {
+		t.Fatal("未建立 10cm 拟饵的判鱼模型")
+	}
+	rng, roll := rand.New(rand.NewSource(7)), rand.New(rand.NewSource(7))
+	for range 1000 {
+		got := int64(math.Round(sampleSonarSchoolWeightKg(rng, schools[0], nil) * 1000))
+		if want := model.sample(roll.Float64); got != want || got < 15 {
+			t.Fatalf("比例声呐 %dg 与判鱼 %dg 不一致", got, want)
+		}
+	}
+	for grade := int64(1); grade <= 4; grade++ {
+		for range 500 {
+			w := sonarSampleGradeGrams(rng, lines, grade, 2)
+			if w <= 0 || gradeRatioGradeOf(w, 15, 24, 28) != grade {
+				t.Fatalf("鱼猎声呐第 %d 档越界: %dg", grade, w)
+			}
+		}
+	}
+	// 只开已被拟饵排除的未达标档，不能回退到随机鱼群。
+	setGradeRatioTunables(t, s, db, map[string]string{
+		"grade_pct_below": "100", "grade_pct_qualified": "0", "grade_pct_trophy": "0", "grade_pct_super": "0",
+	})
+	obj, err := s.sonarResponse(t.Context(), c.loc, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cell := range obj.Field(1).Val.Items {
+		if cell != nil && cell.Kind != proto.KindNull {
+			t.Fatal("唯一启用的档位不可达时仍有声呐回波")
+		}
 	}
 }
 

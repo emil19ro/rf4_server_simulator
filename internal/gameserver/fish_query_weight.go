@@ -162,7 +162,7 @@ func (s *Server) weightLawDB(ctx context.Context, key string, modeMult, scale, c
 	}}
 }
 
-// survival uses the same usable bands and post-scale rounding/cap as sampling.
+// survival 与抽样共用结算克数区间，按档内分位数分布计算取整后的达标概率。
 func (m fishGradeRatioModel) survival(minimumG int64) float64 {
 	if m.total <= 0 || !finiteSonarNumber(m.total) {
 		return 0
@@ -171,14 +171,14 @@ func (m fishGradeRatioModel) survival(minimumG int64) float64 {
 		return 0
 	}
 	var mass float64
-	threshold := (float64(minimumG) - .5) / m.scale
+	threshold := float64(minimumG) - .5
 	for i, b := range m.bands {
 		a, z := b.lo, b.hi
 		q := 0.0
 		if threshold <= a {
 			q = 1
 		} else if threshold < z {
-			q = math.Log(z/threshold) / math.Log(z/a)
+			q = 1 - math.Pow(math.Log(threshold/a)/math.Log(z/a), m.scale)
 		}
 		mass += m.weights[i] * q
 	}

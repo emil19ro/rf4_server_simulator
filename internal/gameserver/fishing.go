@@ -2192,7 +2192,7 @@ func (s *Server) baitWeightModeForRoll(species string, baits []string, c fishRol
 // 过大会把绝大多数体重压到平均值附近；1.6 能让小、中、大个体分布更明显。
 const weightSkewK = 1.6
 
-// 判鱼和查鱼共用结算档位线、自然最小体重和拟饵长度。
+// 判鱼、查鱼和声呐共用结算档位线、自然最小体重和拟饵长度。
 func (s *Server) ratioLinesForRoll(ctx context.Context, key string, c fishRollContext) cachedGradeLines {
 	lines := s.cachedSettleStatics(ctx, c, key)
 	l := cachedGradeLines{val: &lines[0], trophy: &lines[1], blue: &lines[2], lureSizeCM: lureLengthCM(c)}
@@ -2253,8 +2253,17 @@ type gradeRatioBand struct {
 
 // 大拟饵抬高下界或装备压低上界后，区间内至少要能容纳两个不同的整克重量。
 // 例如 [33.5, 34.5) 虽然宽 1g，四舍五入后却全是 34g。
-func hasWeightSpread(lo, hi, scale float64) bool {
-	return math.Ceil(lo*scale) < math.Floor(hi*scale)
+func hasWeightSpread(lo, hi float64) bool {
+	return hi > lo && math.Round(lo) < math.Round(math.Nextafter(hi, lo))
+}
+
+// 档位线和装备上限都是结算克数。倍率只改变档内分位数，避免乘完体重后跨档或截顶。
+// U^(1/scale) 的分布函数为 x^scale，查鱼用同一公式反算留存概率。
+func weightQuantile(u, scale float64) float64 {
+	if scale == 1 {
+		return u
+	}
+	return math.Pow(u, 1/scale)
 }
 
 // Shared deterministic bands for grade-ratio sampling and read-only inspection.
@@ -2318,7 +2327,7 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		return fishGradeRatioModel{}, false
 	}
 	// 缩放参数不可表示（NaN/Inf/<=0）时按"不可钓"处理，避免溢出成 MinInt64。
-	if math.IsNaN(scale) || math.IsInf(scale, 0) || scale <= 0 {
+	if !(scale > 0 && scale < math.MaxInt64) {
 		return fishGradeRatioModel{}, true
 	}
 	var vf, trof, supf float64
@@ -2384,7 +2393,7 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		if ref <= 0 {
 			ref = supf
 		}
-		if capG < 1 || ref > 0 && capG/scale < ref*0.072 {
+		if capG < 1 || ref > 0 && capG < ref*0.072 {
 			return fishGradeRatioModel{}, true
 		}
 	}
@@ -2411,9 +2420,9 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 			b.hi -= .5
 		}
 		if capG > 0 {
-			b.hi = math.Min(b.hi, capG/scale)
+			b.hi = math.Min(b.hi, capG)
 		}
-		if !hasWeightSpread(b.lo, b.hi, scale) || w[b.grade] <= 0 {
+		if !hasWeightSpread(b.lo, b.hi) || w[b.grade] <= 0 {
 			continue
 		}
 		usable = append(usable, b)
@@ -2432,8 +2441,12 @@ func (s *Server) sampleWeightByGradeRatio(l cachedGradeLines, modeMult, scale, c
 	if !handled || model.total <= 0 {
 		return 0, handled
 	}
+	return model.sample(rand.Float64), true
+}
+
+func (model fishGradeRatioModel) sample(next func() float64) int64 {
 	usable, wts, total := model.bands, model.weights, model.total
-	r := rand.Float64() * total
+	r := next() * total
 	idx := len(usable) - 1
 	for i, ww := range wts {
 		if r < ww {
@@ -2443,12 +2456,14 @@ func (s *Server) sampleWeightByGradeRatio(l cachedGradeLines, modeMult, scale, c
 		r -= ww
 	}
 	b := usable[idx]
-	base := math.Exp(math.Log(b.lo) + rand.Float64()*(math.Log(b.hi)-math.Log(b.lo)))
-	val := math.Max(1, math.Round(base*scale))
+	u := weightQuantile(next(), model.scale)
+	base := math.Exp(math.Log(b.lo) + u*(math.Log(b.hi)-math.Log(b.lo)))
+	// exp(log(hi)) 可能舍入到开区间端点，不能因此进到下一档。
+	val := math.Round(math.Min(base, math.Nextafter(b.hi, b.lo)))
 	if math.IsNaN(val) || math.IsInf(val, 0) || val >= float64(math.MaxInt64) {
-		return 0, true
+		return 0
 	}
-	return int64(val), true
+	return int64(val)
 }
 
 func (s *Server) rollGradeForRoll(ctx context.Context, key string, weightG int64, c fishRollContext) int64 {

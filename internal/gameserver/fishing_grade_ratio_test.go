@@ -48,17 +48,57 @@ func TestGradeRatioRoundedBands(t *testing.T) {
 			s.tunCache[k] = 0
 		}
 		s.tunCache[key] = 100
-		for range 1000 {
-			w, ok := s.sampleWeightByGradeRatio(lines, 2, 1, 0)
-			if !ok || w <= 0 || gradeRatioGradeOf(w, 15, 24, 28) != int64(i+1) {
-				t.Errorf("只开第 %d 档却抽到 %dg", i+1, w)
-				break
+		for _, scale := range []float64{.5, 1, 1.25, 1.5, 2} {
+			for range 500 {
+				w, ok := s.sampleWeightByGradeRatio(lines, 2, scale, 31.9)
+				if !ok || w <= 0 || w > 31 || gradeRatioGradeOf(w, 15, 24, 28) != int64(i+1) {
+					t.Fatalf("只开第 %d 档 scale=%g 却抽到 %dg", i+1, scale, w)
+				}
 			}
 		}
 	}
 	// 上限不足蓝冠线时，不能靠取整放出蓝冠或改走旧体重模型。
+	s = huntWeightsTestServer(map[string]float64{
+		"grade_ratio_enabled": 1, "grade_pct_below": 0, "grade_pct_qualified": 0,
+		"grade_pct_trophy": 0, "grade_pct_super": 100,
+	})
 	if w, ok := s.sampleWeightByGradeRatio(lines, 1, 1, 27.99); !ok || w != 0 {
 		t.Errorf("蓝冠不可达时应无鱼，实得 (%d, %v)", w, ok)
+	}
+	s = huntWeightsTestServer(map[string]float64{"grade_ratio_enabled": 1})
+	seen := [4]bool{}
+	for range 1000 {
+		w, ok := s.sampleWeightByGradeRatio(lines, 1, 2, 27.99)
+		if !ok || w <= 0 || w >= 28 {
+			t.Fatalf("默认比例下限重 27.99g 应只出前三档，实得 %dg", w)
+		}
+		seen[gradeRatioGradeOf(w, 15, 24, 28)-1] = true
+	}
+	if seen != [4]bool{true, true, true, false} {
+		t.Errorf("可达档不全: %v", seen)
+	}
+	if weights, _ := s.gradeRatioGradeWeights(lines, 1, 1, 24); weights != [4]float64{3, 87.5, 0, 0} {
+		t.Errorf("限重正好等于奖杯线，奖杯档仅剩 24g，应排除: %v", weights)
+	}
+}
+
+func TestGradeRatioScaleShiftsWeightWithinBand(t *testing.T) {
+	s := huntWeightsTestServer(map[string]float64{
+		"grade_ratio_enabled": 1, "grade_pct_below": 0, "grade_pct_qualified": 100,
+		"grade_pct_trophy": 0, "grade_pct_super": 0,
+	})
+	lines := cachedGradeLines{val: ptrI64(100), trophy: ptrI64(1000), blue: ptrI64(2000)}
+	var previous int64
+	for _, scale := range []float64{.5, 1, 1.25, 1.5, 2} {
+		model, ok := s.gradeRatioModel(lines, 1, scale, 0)
+		if !ok || model.total <= 0 {
+			t.Fatalf("scale=%g 合格档不可用", scale)
+		}
+		w := model.sample(func() float64 { return .5 })
+		if w <= previous || w < 100 || w >= 1000 || model.survival(1000) != 0 {
+			t.Fatalf("scale=%g 中位数未在合格档内递增: %dg -> %dg", scale, previous, w)
+		}
+		previous = w
 	}
 }
 
@@ -76,7 +116,7 @@ func TestGradeRatioSingleGramQualifiedBand(t *testing.T) {
 }
 
 func TestGradeRatioLureAvoidsSingleGramFloor(t *testing.T) {
-	if hasWeightSpread(33.5, 34.5, 1) || !hasWeightSpread(33, 34.5, 1) {
+	if hasWeightSpread(33.5, 34.5) || !hasWeightSpread(33, 34.5) || !hasWeightSpread(33.6, 34.6) {
 		t.Fatal("半克端点取整后只剩一个克重时应排除该档")
 	}
 	s := huntWeightsTestServer(map[string]float64{"grade_ratio_enabled": 1})
