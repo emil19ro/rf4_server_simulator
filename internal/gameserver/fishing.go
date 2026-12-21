@@ -2,6 +2,7 @@ package gameserver
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"math"
 	"math/rand"
@@ -57,6 +58,7 @@ type FishState struct {
 	// 3/10 只差请求体尾字节，已用实机样本对位（0x0e 上船、0x0f 下船）。
 	BoatBoardAt    int64
 	BoatOffAt      int64
+	CastID         string // 本杆入水扣料与投放的幂等标识，补排和重启时保留
 	CastTs         time.Time
 	FallTs         time.Time
 	FallSeen       bool
@@ -3692,15 +3694,6 @@ func (s *Server) scheduleBiteState(sess *Session, st *FishState, preserveHooked,
 	return s.scheduleBiteStateWithHook(sess, st, preserveHooked, resetCast, nil)
 }
 
-// 入水扣料用竿 GUID 和 UnixNano 标识一杆。系统时钟连续读到同一刻时，
-// 新抛投仍须使用新回执，不能重放上一杆的 PVA 或窝料消耗。
-func nextCastTime(previous, now time.Time) time.Time {
-	if !previous.IsZero() && now.UnixNano() <= previous.UnixNano() {
-		return previous.Add(time.Nanosecond)
-	}
-	return now
-}
-
 func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserveHooked, resetCast bool, beforeRoll func()) bool {
 	if sess == nil || st == nil {
 		return false
@@ -3776,7 +3769,8 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	// wear-fight-time/spec.md），这里只是把上一竿的残余受力账结清。
 	pendingWear, hasPendingWear := rollFightWearLedgerLocked(st, st.GearGuid)
 	if resetCast || st.CastTs.IsZero() {
-		st.CastTs = nextCastTime(st.CastTs, now)
+		st.CastTs = now
+		st.CastID = cryptorand.Text()
 	}
 	if resetCast {
 		// 新的一杆：还没确认在水中，等 14/7 的 0x400。上一杆是否抛了 PVA 棒
