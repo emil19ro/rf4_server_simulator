@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
@@ -119,16 +120,16 @@ func TestQualificationTotalCup(t *testing.T) {
 }
 
 // 含缺口任务的活动分支：缺口任务不下发，按非缺口任务全完成即可发杯。
-// 分支 19（IX 九周年）有 19101/19103/19202/19301/19603 五条缺口。
+// 分支 13 仍有累计重量及水域名单缺口。
 func TestQualificationCupSkipsGapTasks(t *testing.T) {
 	srv, db := newStaticRigTestServer(t)
 	defer db.Close()
 	uid := int64(1000001)
 	c := context.Background()
 
-	ids := qualificationBranchRuleIDs(19, func(id int64) bool { return eventGapRuleIDs[id] })
-	if len(ids) == 0 {
-		t.Fatal("分支 19 应有非缺口任务")
+	ids := qualificationBranchRuleIDs(13, func(id int64) bool { return eventGapRuleIDs[id] })
+	if len(ids) == 0 || len(ids) == len(qualificationBranchRuleIDs(13, nil)) {
+		t.Fatal("分支 13 应同时有缺口与非缺口任务")
 	}
 	completeQualificationTasks(t, db, uid, ids)
 	// 活动关闭时即使历史进度已满，也不能发杯；重新开启后按原幂等键补发。
@@ -138,9 +139,10 @@ func TestQualificationCupSkipsGapTasks(t *testing.T) {
 		t.Fatal("inactive event must not grant a cup")
 	}
 	setMultiHookTunableForTest(t, srv, eventNewYearKey, 1)
+	setMultiHookTunableForTest(t, srv, eventEndKey, float64(time.Now().Unix()+3600))
 	cups := srv.ensureQualificationCups(c, uid)
-	if len(cups) != 1 || cups[0].ItemID != "reward_bday26" {
-		t.Fatalf("应发 reward_bday26，实得 %v", cups)
+	if len(cups) != 1 || cups[0].ItemID != "ny_2025_cup" {
+		t.Fatalf("应发 ny_2025_cup，实得 %v", cups)
 	}
 }
 

@@ -211,7 +211,11 @@ func qualificationRule(ruleID uint64) *proto.Value {
 		if ruleID < 9000 {
 			panic("missing permanent qualification wire rule")
 		}
-		return qualificationEventRule(ruleID)
+		if c, found := anniversaryConditions[int64(ruleID)]; found {
+			rule = c.wire(int64(ruleID))
+		} else {
+			return qualificationEventRule(ruleID)
+		}
 	}
 	fields := map[int]*proto.Value{
 		0:  proto.U32(uint32(ruleID)),

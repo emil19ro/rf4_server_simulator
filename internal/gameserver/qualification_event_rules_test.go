@@ -90,8 +90,7 @@ func TestEventGapRulesNeverCount(t *testing.T) {
 	gaps := []int64{
 		12401, 12403, 12603, 13502, 13602, 13603, 14703, 15603,
 		16002, 16103, 16401, 17202, 17302, 17501, 17502, 17602, 17603,
-		18302, 18703, 19101, 19103, 19202, 19301, 19603,
-		20002, 20101, 20102, 20104, 20203, 20401,
+		18302, 18703,
 	}
 	byID := make(map[int64]qualificationRuleDef)
 	for _, r := range eventQualificationRules {
@@ -319,10 +318,10 @@ func TestEventRodentLureSpecies(t *testing.T) {
 	}
 }
 
-// 缺口任务不下发到面板：30 条缺口被跳过，全分支实际下发 243 条可完成任务。
+// 缺口任务不下发到面板：19 条缺口被跳过，其余 254 条规则共用 253 个任务位。
 func TestEventGapTasksNotEmitted(t *testing.T) {
-	if len(eventGapRuleIDs) != 30 {
-		t.Fatalf("缺口任务应为 30 条，实得 %d", len(eventGapRuleIDs))
+	if len(eventGapRuleIDs) != 19 {
+		t.Fatalf("缺口任务应为 19 条，实得 %d", len(eventGapRuleIDs))
 	}
 	byID := make(map[int64]bool)
 	for _, r := range eventQualificationRules {
@@ -334,6 +333,7 @@ func TestEventGapTasksNotEmitted(t *testing.T) {
 		}
 	}
 	emitted := 0
+	seen := make(map[int64]bool)
 	rodentTasks := 0
 	for branch, counts := range eventTaskCounts {
 		for si, count := range counts {
@@ -343,15 +343,17 @@ func TestEventGapTasksNotEmitted(t *testing.T) {
 				t.Fatalf("分支 %d 阶段 %d 下发数与辅助函数不符", branch, stage)
 			}
 			for _, task := range list.Items {
-				rule := task.Fields[1].Val.Items[0]
-				id := int64(*rule.Fields[0].Num)
-				if eventGapRuleIDs[id] {
-					t.Fatalf("缺口任务 %d 不应下发到面板", id)
-				}
-				if id == 14901 || id == 18901 {
-					rodentTasks++
-					if got := *rule.Fields[3].Num; got != 7 {
-						t.Fatalf("任务 %d 应要求 7 种鱼，实得 %d", id, got)
+				for _, rule := range task.Fields[1].Val.Items {
+					id := int64(*rule.Fields[0].Num)
+					if eventGapRuleIDs[id] || !byID[id] || seen[id] {
+						t.Fatalf("活动面板下发缺口、未注册或重复规则 %d", id)
+					}
+					seen[id] = true
+					if id == 14901 || id == 18901 {
+						rodentTasks++
+						if got := *rule.Fields[3].Num; got != 7 {
+							t.Fatalf("任务 %d 应要求 7 种鱼，实得 %d", id, got)
+						}
 					}
 				}
 			}
@@ -361,8 +363,8 @@ func TestEventGapTasksNotEmitted(t *testing.T) {
 	if rodentTasks != 2 {
 		t.Fatalf("应下发两条假啮齿动物拟饵任务，实得 %d", rodentTasks)
 	}
-	if emitted != 243 {
-		t.Fatalf("实际下发应为 243 条可完成任务，实得 %d", emitted)
+	if emitted != 253 || len(seen) != 254 {
+		t.Fatalf("实际下发应为 253 项任务、254 条规则，实得 %d/%d", emitted, len(seen))
 	}
 }
 
@@ -478,10 +480,11 @@ func TestEventNodesUseRealTargets(t *testing.T) {
 		stages := node.Fields[3].Val
 		for _, stage := range stages.Items {
 			for _, task := range stage.Fields[1].Val.Items {
-				rule := task.Fields[1].Val.Items[0]
-				id := *rule.Fields[0].Num
-				if got := *rule.Fields[3].Num; got != uint64(qualificationTarget(id)) || got == 0 {
-					t.Fatalf("活动任务 %d 分母应为 %d，实得 %d", id, qualificationTarget(id), got)
+				for _, rule := range task.Fields[1].Val.Items {
+					id := *rule.Fields[0].Num
+					if got := *rule.Fields[3].Num; got != uint64(qualificationTarget(id)) || got == 0 {
+						t.Fatalf("活动任务 %d 分母应为 %d，实得 %d", id, qualificationTarget(id), got)
+					}
 				}
 			}
 		}

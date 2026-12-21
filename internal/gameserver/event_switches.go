@@ -218,18 +218,23 @@ func eventTaskList(branch, stage, count uint64) *proto.Value {
 		if !eventTaskEmittable(branch, stage, task) {
 			continue
 		}
+		id := qualificationRuleID(branch, stage, task)
+		rules := []*proto.Value{qualificationRule(id)}
+		if id == 20101 {
+			rules = append(rules, qualificationRule(20102))
+		}
 		tasks = append(tasks, proto.Obj("gjbbiokohda", 5019,
 			proto.Field{Op: "BYTE", Num: ptrU64(0)},
-			proto.Field{Op: "VAL", Val: proto.Args(proto.S("204"),
-				qualificationRule(qualificationRuleID(branch, stage, task)))},
+			proto.Field{Op: "VAL", Val: proto.Args(proto.S("204"), rules...)},
 		))
 	}
 	return proto.Args(proto.S("216"), tasks...)
 }
 
-// eventTaskEmittable 报告某任务是否下发到面板：缺口任务不下发。
+// eventTaskEmittable 报告某任务是否下发到面板：缺口任务及已并入同一 5019 的备选规则不单独下发。
 func eventTaskEmittable(branch, stage, task uint64) bool {
-	return !eventGapRuleIDs[int64(qualificationRuleID(branch, stage, task))]
+	id := qualificationRuleID(branch, stage, task)
+	return id != 20102 && !eventGapRuleIDs[int64(id)]
 }
 
 // eventEmittableCount 返回某阶段过滤缺口后实际下发的任务数（测试与节点构造共用）。

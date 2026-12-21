@@ -33,7 +33,12 @@ func TestPermanentQualificationWireRulesComplete(t *testing.T) {
 }
 
 func TestPermanentQualificationWireRulesRoundTrip(t *testing.T) {
-	for id, want := range qualificationRuleWireByID {
+	checkQualificationWireRules(t, qualificationRuleWireByID)
+}
+
+func checkQualificationWireRules(t *testing.T, rules map[uint64]qualificationRuleWire) {
+	t.Helper()
+	for id, want := range rules {
 		body, err := proto.EncodeValue(qualificationRule(id), wiregen.Table())
 		if err != nil {
 			t.Fatalf("规则 %d 编码失败: %v", id, err)

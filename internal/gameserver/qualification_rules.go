@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -39,6 +40,8 @@ type qualificationEvent struct {
 	WeightG        int64         // 体重（克）
 	LengthM        float64       // 体长（米）
 	RigType        int64         // 本杆钓组类型（rigmeta.go:rigTypeNames）
+	ReelType       int64         // 轮型（1=纺车轮）
+	ReelSize       int64         // 轮尺寸枚举（1/2/3=1000/2000/3000）
 	RodType        int64         // 竿型（celffbjpmma）
 	RodPower       string        // 竿硬度档（UL/L/ML/…）
 	Bait           string        // 钩上饵/拟饵 item_id
@@ -588,7 +591,7 @@ func evaluateQualificationsTx(ctx context.Context, tx *sql.Tx, uid int64, ev qua
 			continue // 竿型不符（事件未带竿型时不拦）
 		}
 		st := states[r.ID]
-		if st.CompletedTS > 0 {
+		if qualificationTaskCompleted(states, r.ID) {
 			continue // 已达标封顶，不再计数
 		}
 		if r.AlternateCounted != nil {
@@ -677,6 +680,13 @@ func (s *Server) qualificationEventForCatch(ctx context.Context, f *RolledFish, 
 	ev.MainLine, ev.LeaderMat = mainLine, leaderMat
 	ev.CastM = f.CastM
 	ev.LineStrengthKG = lineStrength
+	// 19603 限定的是轮型和轮尺寸，读取原竿挂载轮的定义，不用替换线杯或派生索引。
+	if c := anniversaryConditions[19603]; bottomRigTypes[rigType] && f.WeightG >= c.minG && slices.Contains(c.waters, f.LocLevel) {
+		if reel := s.qualificationRodPartDef(ctx, f.GearGUID, csReel); reel != nil && reel.Category == catReel {
+			ev.ReelType = itemDefInt(reel, castAttrReelType)
+			ev.ReelSize = itemDefInt(reel, castAttrSpoolSize)
+		}
+	}
 	return ev
 }
 
@@ -805,26 +815,25 @@ func (s *Server) qualificationRod(ctx context.Context, rodGUID string) (int64, s
 	return rodDefRodType(def), rodPowerClass(def.ItemID), testMax
 }
 
-// qualificationMainLineDef 从竿的专用主线字段读取定义；主线不属于 f5 组件。
-// 不读 rig_component 派生索引，避免拆线后用残留索引继续累计资格。
-func (s *Server) qualificationMainLineDef(ctx context.Context, rodGUID string) *store.ItemDef {
-	row, err := s.DB.GetItemByGUID(ctx, rodGUID)
-	if err != nil || row == nil {
+// qualificationRodPartDef 从原竿的主线或渔轮专用字段读取定义。两者均不属于 f5 组件。
+// 不读 rig_component 派生索引，避免拆下后用残留索引继续累计资格。
+func (s *Server) qualificationRodPartDef(ctx context.Context, rodGUID, csName string) *store.ItemDef {
+	if s.DB == nil || rodGUID == "" {
 		return nil
 	}
-	fields, err := FieldsFromJSON(row.FieldsJSON)
-	if err != nil {
+	rod, err := s.DB.GetItemByGUID(ctx, rodGUID)
+	if err != nil || rod == nil {
 		return nil
 	}
-	idx := fieldIdxByCS(row.WireClass, csLine)
-	if idx < 0 || idx >= len(fields) || !validRigGUID(fields[idx].GuidHex()) {
+	guid, err := s.storedRigItemGUID(ctx, rod, csName)
+	if err != nil || !validRigGUID(guid) {
 		return nil
 	}
-	line, err := s.DB.GetItemByGUID(ctx, fields[idx].GuidHex())
-	if err != nil || line == nil {
+	part, err := s.DB.GetItemByGUID(ctx, guid)
+	if err != nil || part == nil || part.UID != rod.UID {
 		return nil
 	}
-	def, _ := s.DB.GetItemDef(ctx, line.NumericID)
+	def, _ := s.DB.GetItemDef(ctx, part.NumericID)
 	return def
 }
 
@@ -849,7 +858,7 @@ func (s *Server) qualificationLineMaterials(ctx context.Context, rodGUID string)
 		}
 		return 0
 	}
-	return itemDefInt(s.qualificationMainLineDef(ctx, rodGUID), "fopbhlmkcpe"), materialOf(15, "ocmbfkebgpp")
+	return itemDefInt(s.qualificationRodPartDef(ctx, rodGUID, csLine), "fopbhlmkcpe"), materialOf(15, "ocmbfkebgpp")
 }
 
 // lineAttrMaxLoadKG 是线/前导线定义的最大负载字段（F32 位型，公斤）。
@@ -862,7 +871,7 @@ func (s *Server) qualificationLineStrength(ctx context.Context, rodGUID string) 
 		return 0
 	}
 	comps := s.storedRigComponents(ctx, rodGUID)
-	min := itemDefF32(s.qualificationMainLineDef(ctx, rodGUID), lineAttrMaxLoadKG)
+	min := itemDefF32(s.qualificationRodPartDef(ctx, rodGUID, csLine), lineAttrMaxLoadKG)
 	if min < 0 {
 		min = 0
 	}

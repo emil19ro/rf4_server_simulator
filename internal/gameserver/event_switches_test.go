@@ -155,17 +155,8 @@ func TestEnvironmentAnniversaryNodesFollowSwitch(t *testing.T) {
 				}
 				task := tasks.Items[emitIdx]
 				rules := task.Fields[1].Val
-				if rules == nil || len(rules.Items) != 1 {
-					t.Fatalf("活动任务必须带 1 条规则")
-				}
-				rule := rules.Items[0]
 				wantID := qualificationRuleID(want.branch, uint64(si+1), taskNo)
-				if got := *rule.Fields[0].Num; got != wantID {
-					t.Fatalf("活动规则类型应为 %d，实得 %d", wantID, got)
-				}
-				if got := *rule.Fields[3].Num; got == 0 {
-					t.Fatalf("活动规则 %d 进度分母必须 > 0", wantID)
-				}
+				checkEventTaskRules(t, rules, wantID)
 				emitIdx++
 			}
 			total += len(tasks.Items)
@@ -247,17 +238,8 @@ func TestEnvironmentNewYearNodesFollowSwitch(t *testing.T) {
 				}
 				task := tasks.Items[emitIdx]
 				rules := task.Fields[1].Val
-				if rules == nil || len(rules.Items) != 1 {
-					t.Fatalf("新年任务必须带 1 条规则")
-				}
-				rule := rules.Items[0]
 				wantID := qualificationRuleID(w.branch, uint64(si+1), taskNo)
-				if got := *rule.Fields[0].Num; got != wantID {
-					t.Fatalf("新年规则类型应为 %d，实得 %d", wantID, got)
-				}
-				if got := *rule.Fields[3].Num; got == 0 {
-					t.Fatalf("新年规则 %d 进度分母必须 > 0", wantID)
-				}
+				checkEventTaskRules(t, rules, wantID)
 				emitIdx++
 			}
 			total += len(tasks.Items)
@@ -419,5 +401,25 @@ func TestEventFactoryDefaults(t *testing.T) {
 	}
 	if got := len(srv.eventBranches()); got != 12 {
 		t.Fatalf("出厂默认应挂 12 个分支，实得 %d", got)
+	}
+}
+
+func checkEventTaskRules(t *testing.T, rules *proto.Value, wantID uint64) {
+	t.Helper()
+	ids := []uint64{wantID}
+	if wantID == 20101 {
+		ids = append(ids, 20102)
+	}
+	if rules == nil || len(rules.Items) != len(ids) {
+		t.Fatalf("活动任务 %d 应带 %d 条规则", wantID, len(ids))
+	}
+	for i, id := range ids {
+		rule := rules.Items[i]
+		if got := *rule.Fields[0].Num; got != id {
+			t.Fatalf("活动规则应为 %d，实得 %d", id, got)
+		}
+		if got := *rule.Fields[3].Num; got == 0 {
+			t.Fatalf("活动规则 %d 进度分母必须 > 0", id)
+		}
 	}
 }
