@@ -22,13 +22,13 @@ Status: done
 - 不新增登录 XML 字段，不改表结构。地区仍只返回客户端已知常量。
 - `PT` 不是当前登录器接受的游戏地区，因此不把葡萄牙语映射到 `PT`。
 - 显式 `game_region` 仍然优先。强制 `CN` 时，客户端语言菜单继续由 `CN` 决定。
-- 回滚代码即可；已保存的 `pt-BR/EN` 偏好在旧版本会被当成未知值忽略。
+- 回滚代码即可；已保存的 `pt-BR/EN` 偏好在旧版本仍会因 `EN` 是有效地区而解析为 `en-GB/EN`，登录继续返回 `EN`，不会自动回到 `CN`。
 
 ## Testing Decisions
 
 - 单元：`clientLocale` 对 `pt-BR` 返回 `pt-BR`/`EN`。
 - 行为：真实临时 SQLite 与 `/api/join-session`、`/login.php`、`/login_token.php`。选择 `pt-BR` 后登录和续登返回 `EN`；另一账号不受影响。
-- 回滚后，`pt-BR` 重新得到 HTTP 400，旧客户端提示回退到 `CN`。
+- 回滚后，旧网关会重新拒绝新登录器提交的 `game_locale=pt` / `pt-BR`（HTTP 400）；已保存的 `pt-BR/EN` 偏好仍解析为 `EN`。没有账号偏好、只上报 `pt-BR` / `PT` 的旧客户端则回退到 `CN`。
 
 ## Out of Scope
 
