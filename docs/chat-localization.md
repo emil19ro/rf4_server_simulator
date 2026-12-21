@@ -11,15 +11,16 @@ Server notifications and the gear assistant support Chinese, Russian, English, a
 | `launcher.game_region` | Client `-region` and its own localized templates | `RF4_GAME_CLIENT_REGION` |
 
 These settings control server chat and the control center's launch defaults.
-With an updated RF4 Hub login tool and gateway, choose a language in the join
-window and start the game once. The gateway remembers the game region per
+With an updated RF4 Hub login tool and gateway, choose a language and start
+the game once. Hub 1.0 does not show the join window; it submits the Hub interface language. The gateway remembers the game region per
 account, including on reconnect. This does not change the language of server
 notifications or install additional language resources in the client.
 
 The official 4.0.25034 client already has a Portuguese (Brazil) interface.
-Choose **Português (Brasil)** in the game settings. To keep region `CN` and
-still send server chat in Portuguese, set `gateway.language: pt` and restart
-the server processes.
+Region `CN` does not list that language; region `EN` does. Choose Portuguese
+and start the game once, then choose **Português (Brasil)**
+in the game settings. To keep the world region `CN` and still send server chat
+in Portuguese, set `gateway.language: pt` and restart the server processes.
 
 Use `CN` for both region settings for Chinese, `RU` for Russian, or `EN` for English.
 Matching regions avoid mixed languages. Restart the server processes after

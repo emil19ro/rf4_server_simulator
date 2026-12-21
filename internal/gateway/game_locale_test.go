@@ -18,7 +18,7 @@ func TestClientGameLocale(t *testing.T) {
 		{"ru_RU", "", "ru-RU", "RU"}, {"en", "", "en", "EN"}, {"EN-us", "", "en-US", "US"},
 		{"zh-TW", "cn", "zh-TW", "CN"}, {"zh", "", "zh-CN", "CN"}, {"ja-JP", "", "ja-JP", "JP"},
 		{"ko", "", "ko-KR", "KR"}, {"en-US", "EN", "en-US", "EN"}, {"fr", " CN ", "fr-FR", "CN"},
-		{"pt-BR", "PT", "", ""}, {"", "<region>", "", ""}, {"", "GL", "en", "GL"},
+		{"pt-BR", "", "pt-BR", "EN"}, {"pt", "", "pt-BR", "EN"}, {"pt-BR", "EN", "pt-BR", "EN"}, {"pt-BR", "PT", "pt-BR", "EN"}, {"", "<region>", "", ""}, {"", "GL", "en", "GL"},
 	} {
 		if got := clientLocale(tc.tag, tc.region); got != (gameLocale{tc.wantTag, tc.wantRegion}) {
 			t.Errorf("clientLocale(%q,%q)=%+v", tc.tag, tc.region, got)
@@ -125,7 +125,14 @@ func TestAccountGameLocaleLaunchAndReconnect(t *testing.T) {
 	if p := launch(b, "anglerB", "en", 200); p.Region != "EN" {
 		t.Fatal(p)
 	}
-	launch(a, "anglerA", "pt-BR", 400)
+	if p := launch(a, "anglerA", "pt-BR", 200); p.Region != "EN" || p.Locale != "pt-BR" {
+		t.Fatal(p)
+	}
+	game("/login.php", "anglerA", "EN")
+	if p := launch(a, "anglerA", "ru", 200); p.Region != "RU" {
+		t.Fatal(p)
+	}
+	launch(a, "anglerA", "xx-YY", 400)
 	launch(a, "anglerB", "fr", 401)
 	if p := launch(a, "anglerA", "", 200); p.Locale != "ru-RU" {
 		t.Fatal(p)
@@ -216,7 +223,7 @@ func TestGameLocaleFollowsAccountLifecycle(t *testing.T) {
 func TestLegacyGameLocaleHints(t *testing.T) {
 	srv, _ := startJoinTestGateway(t)
 	for _, tc := range []struct{ locale, region, want string }{
-		{"ru-RU", "RU", "RU"}, {"en-US", "EN", "EN"}, {"fr-FR", "", "FR"}, {"pt-BR", "PT", "CN"}, {"", "", "CN"},
+		{"ru-RU", "RU", "RU"}, {"en-US", "EN", "EN"}, {"fr-FR", "", "FR"}, {"pt-BR", "PT", "EN"}, {"", "", "CN"},
 	} {
 		uid, raw := postLoginXML(t, srv.Addr(), "/login.php", url.Values{"locale": {tc.locale}, "region": {tc.region}}, nil)
 		if uid <= 0 || !strings.Contains(raw, "<region>"+tc.want+"</region>") {

@@ -33,6 +33,10 @@ func clientLocale(locale, region string) gameLocale {
 		p = gameLocale{"zh-CN", "CN"}
 	case "en":
 		p = gameLocale{"en", "EN"}
+	case "pt", "pt-br", "pt-pt":
+		// 4.0.25034 在 CN 不列出 Português (Brasil)；EN 会列出。
+		// 登录器目前也不接受地区 PT，因此葡萄牙语账号偏好落到 EN。
+		p = gameLocale{"pt-BR", "EN"}
 	default:
 		for code, canonical := range regionLocales {
 			if code == "GL" {
