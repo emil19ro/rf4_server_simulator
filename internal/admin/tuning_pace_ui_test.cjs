@@ -32,10 +32,12 @@ test('tuning hides pace rows while bite pace disabled',async()=>{
   await page.goto('http://127.0.0.1:19216/#tuning/bite');
   await page.getByRole('heading',{name:'游戏参数',exact:true}).waitFor();
   await page.getByText('每次抛竿有鱼的概率',{exact:true}).waitFor();
-  assert.equal(await page.locator('#f_pace_good_max').count(),0,'开关关闭时不应渲染 pace 参数行');
-  assert.equal(await page.locator('#f_pace_good_min').count(),0);
+  assert.equal(await page.locator('[id^="f_pace_"]').count(),0,'开关关闭时不应渲染 pace 参数行');
   await page.getByText('开启后这里才会出现好饵').waitFor();
-  assert.equal(await page.getByText('3 项，一般不用改').count(),2,'进阶折叠区应保留两组各 3 项');
+  const bite=page.locator('#pg-bite .advanced');
+  assert.equal(await bite.getByText('4 项，一般不用改').count(),1);
+  assert.equal(await bite.locator('[id^="f_marine_layer_bite_min_layer_"]').count(),1,'关闭饵效控速不应隐藏海钓水层阈值');
+  assert.equal(await page.locator('#pg-fish .advanced').getByText('3 项，一般不用改').count(),1);
   assert.deepEqual(errors,[]);
   await context.close();
  }finally{await browser.close()}
