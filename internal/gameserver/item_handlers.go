@@ -100,6 +100,8 @@ func hItemSetFlag(ctx *Ctx) ([]byte, bool) {
 			pushGuids = append(pushGuids, row.GUID)
 			continue
 		}
+		// 客户端按 GUID 比较版本，同版本的 4/22 会被当作旧配置跳过。
+		bumpCreatedTicks(fields, row.WireClass)
 		fj, jerr := FieldsToJSON(fields)
 		if jerr != nil {
 			ctx.Log.Warn("4/9 标记位序列化失败", "guid", shortGUID(row.GUID), "err", jerr)
