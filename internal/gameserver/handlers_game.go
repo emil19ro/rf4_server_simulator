@@ -2270,7 +2270,21 @@ func buildKeepnet25(e *store.KeepnetEntry, levelKey string, rarity int64, modelK
 	}
 	created := uint64(netTicksNow()) // f22 是版本戳，每次序列化必须严格变大
 	updated := uint64(filetimeFromUnixFloat(e.TS))
-	displayXP := uint32(float64(e.WeightG) * map[bool]float64{true: 1.3, false: 0.85}[grade == 1])
+	// f14(hpankiigdbj) = XP：客户端上鱼结算弹窗读它显示"获得经验"。
+	// 必须与 obj310.f0（14/4 真实入账经验）同口径：优先用 e.XP（buildPending25 在
+	// 14/4 结算后传入的 f.XP，已含 xp_gain）；没有结算上下文时（鱼护/礼包展示）
+	// 才回退重量×系数的估算值。旧版只用估算式，xp_gain=3 时显示偏小 3 倍。
+	shownXP := e.XP
+	if shownXP <= 0 {
+		shownXP, _ = catchValue(e.Species, int64(grade), e.WeightG)
+	}
+	if shownXP < 0 {
+		shownXP = 0
+	}
+	if shownXP > 0xffff {
+		shownXP = 0xffff // f14 是 U16（Int16@120），防溢出回绕
+	}
+	displayXP := uint32(shownXP)
 
 	return wiregen.MustMakeObj("ecknbkpeeji", map[int]*proto.Value{
 		0: proto.Str(species),

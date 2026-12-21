@@ -167,6 +167,8 @@ type KeepnetEntry struct {
 	KeepBait  string  `json:"keep_bait"`
 	KeepLevel string  `json:"keep_level"`
 	TS        float64 `json:"ts"`
+	// XP 是 14/4 结算后的真实经验（含 xp_gain），仅供鱼卡 f14 显示；不入库。
+	XP int64 `json:"-"`
 	// ModelVariant 这尾鱼在客户端用的 FishFamily 族名（a_salmon_f2 等）；
 	// 空=用鱼种默认族。不入库：每次序列化按（鱼种、体重、体长、GUID）重算，
 	// 同一尾鱼在任何界面都得到同一个族名。

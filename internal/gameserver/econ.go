@@ -56,6 +56,21 @@ func catchValue(species string, grade, weightG int64) (xp, silver int64) {
 	return
 }
 
+// releaseXPForCard 计算 813.f7（iageilabecd）在结算弹窗「放生」按钮旁显示的
+// "+xx XP"：与放生实际入账同口径 = 结算经验 × release_xp_ratio。
+// 结算经验已含 xp_gain/会员/加成；这里只再乘放生比例，避免气泡数字和实际到手不一致。
+func releaseXPForCard(s *Server, settledXP int64) int64 {
+	if settledXP <= 0 {
+		return 0
+	}
+	ratio := s.tunableF("release_xp_ratio", 0.5)
+	xp := int64(math.Round(float64(settledXP) * ratio))
+	if xp < 0 {
+		return 0
+	}
+	return xp
+}
+
 // buildSingleSkill312 单大类 312（801.f6 用）。
 func (s *Server) buildSingleSkill312(ctx context.Context, uid, catID int64) *proto.Value {
 	effects, _ := s.effectiveFishingSkills(ctx, uid)
@@ -76,6 +91,7 @@ func (s *Server) buildPending25(f *RolledFish, st *FishState, levelKey string) *
 		Cat:      f.Grade,
 		KeepBait: catchBaitItem(f, st.Bait),
 		TS:       float64(time.Now().UnixNano()) / 1e9,
+		XP:       f.XP, // 14/4 已结算的真实经验（含 xp_gain），供鱼卡 f14 显示
 	}
 	return buildKeepnet25(e, levelKey, s.rarityOf25(f.Species), s.fishModelVariantFor(f))
 }

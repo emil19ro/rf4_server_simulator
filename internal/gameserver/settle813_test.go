@@ -95,23 +95,19 @@ func TestSilverRateForAndSettle813SilverField(t *testing.T) {
 		t.Fatalf("catchValue 银价=%d, want 1（round(0.0563*250/28)）", silver)
 	}
 
+	// 813.f7 现在是「放生按钮旁的可得经验预览」= 结算经验 × release_xp_ratio，
+	// 不再是银币分。这里锁定：无结算经验时为 0，有经验时按预览口径。
 	srv, _ := newDetachTestServer(t)
 	ctx := context.Background()
-	for _, tc := range []struct {
-		name    string
-		species string
-		grade   int64
-		weightG int64
-		want    uint64
-	}{
-		{"table_rate", "crucian", 2, 250, 14},                  // round(0.0563*250)=14
-		{"default_rate_grade2", "unknown_species", 2, 250, 25}, // round(0.1*250)=25
-		{"no_rate_grade1", "unknown_species", 1, 250, 0},
-	} {
-		f := &RolledFish{FishGUID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Species: tc.species, Grade: tc.grade, WeightG: tc.weightG}
-		obj := srv.buildSettle813(ctx, 1000001, f, &settleXpResult{})
-		if got := u64Of(obj.Field(7).Num); got != tc.want {
-			t.Fatalf("%s 813.f7=%d, want %d", tc.name, got, tc.want)
-		}
+	f := &RolledFish{FishGUID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Species: "crucian", Grade: 2, WeightG: 250}
+	// totalXP=0：预览应为 0，而不是银币分 14。
+	obj0 := srv.buildSettle813(ctx, 1000001, f, &settleXpResult{})
+	if got := u64Of(obj0.Field(7).Num); got != 0 {
+		t.Fatalf("无结算经验时 813.f7=%d, want 0（不是银币分）", got)
+	}
+	// totalXP>0：预览来自结算经验，与银币分 14 无关。
+	obj1 := srv.buildSettle813(ctx, 1000001, f, &settleXpResult{totalXP: 1000, baseXP: 1000})
+	if got := u64Of(obj1.Field(7).Num); got <= 14 {
+		t.Fatalf("有结算经验时 813.f7=%d, want 放生经验预览(>14)", got)
 	}
 }
