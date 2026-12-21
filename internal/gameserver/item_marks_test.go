@@ -55,11 +55,7 @@ func TestItemMarksFavoriteVersion(t *testing.T) {
 				}
 				pushed := singleItem(add.Body)
 				version := treeCreatedVersion(t, pushed)
-				if i > 0 && op == ops[i-1] {
-					if version != prev {
-						t.Fatalf("重复设置收藏 op=%d 不应改变版本：%d → %d", op, prev, version)
-					}
-				} else if version <= prev {
+				if version <= prev {
 					t.Fatalf("收藏 op=%d 后 4/22 仍是旧版本：%d → %d", op, prev, version)
 				}
 				snapshot := snapshotTreeAt(t, resp.Body, 0, item.GUID)
