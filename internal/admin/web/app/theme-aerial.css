@@ -3512,9 +3512,8 @@ main{min-height:100vh!important}
    ⑤ 深色右栏「这一页的分组」整行底色发白 → 统一成半透明。
    ========================================================================== */
 
-/* .acct-rowbtn / .acct-profile-link 是账号列表的行内图标按钮与档案链接，自带透明底与悬停样式，
-   不能被下面这条「深色下所有非主按钮 = 半透明描边块」的规则套上一层边框。 */
-:root[data-theme=dark] #work button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link),
+/* 账号行内按钮、档案链接和四档比例滑块的拖动区需保持透明，避免通用按钮样式加上底色和边框。 */
+:root[data-theme=dark] #work button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link, .grade-ratio-handle),
 :root[data-theme=dark] .work>aside button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link),
 :root[data-theme=dark] dialog button:not(.primary):not(.ok):not(.acct-rowbtn):not(.acct-profile-link){
   background:rgba(233,240,232,.075)!important;color:#e8efe9!important;
