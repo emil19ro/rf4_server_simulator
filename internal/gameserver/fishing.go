@@ -2259,20 +2259,24 @@ func hasWeightSpread(lo, hi float64) bool {
 	return hi > lo && math.Round(lo) < math.Round(math.Nextafter(hi, lo))
 }
 
-// 档位线和装备上限都是结算克数。倍率只改变档内分位数，避免乘完体重后跨档或截顶。
-// U^(1/scale) 的分布函数为 x^scale，查鱼用同一公式反算留存概率。
-func weightQuantile(u, scale float64) float64 {
-	if scale == 1 {
-		return u
+// scaledWeightBand 保留基础档的可用性，再把整个区间换算为最终克数。
+// 上限只裁剪抽样区间，不能把超重样本全部压到同一个重量。
+func scaledWeightBand(lo, hi, scale, capG float64) (float64, float64, bool) {
+	if !hasWeightSpread(lo, hi) {
+		return 0, 0, false
 	}
-	return math.Pow(u, 1/scale)
+	lo, hi = math.Max(1, lo*scale), hi*scale
+	if capG > 0 {
+		hi = math.Min(hi, math.Floor(capG))
+	}
+	return lo, hi, hi <= math.MaxInt64 && hasWeightSpread(lo, hi)
 }
 
-// Shared deterministic bands for grade-ratio sampling and read-only inspection.
+// 抽样和查鱼共用已缩放、已限重的区间。grade 是抽取的基础档，结算按最终克重判档。
 type fishGradeRatioModel struct {
-	bands              []gradeRatioBand
-	weights            []float64
-	total, scale, capG float64
+	bands   []gradeRatioBand
+	weights []float64
+	total   float64
 }
 
 // belowGradeFloorFromVal 由达标线推「未达标」档兜底下界：达标线的 15%，
@@ -2395,7 +2399,7 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		if ref <= 0 {
 			ref = supf
 		}
-		if capG < 1 || ref > 0 && capG < ref*0.072 {
+		if capG < 1 || ref > 0 && capG/scale < ref*0.072 {
 			return fishGradeRatioModel{}, true
 		}
 	}
@@ -2410,21 +2414,20 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		w[1] += w[2]
 		w[2] = 0
 	}
-	// 档位比例是后台配置的绝对占比，饵效倍率不得改写。
+	// 饵效倍率不得改写基础档位权重。全局体重倍率可使最终克重升档或降档。
 	_ = modeMult
 
 	usable := make([]gradeRatioBand, 0, len(bands))
 	wts := make([]float64, 0, len(bands))
 	total := 0.0
 	for _, b := range bands {
-		// 上界是下一档的起点，给整克四舍五入留出半克。
+		// 基础档给四舍五入留出半克，再整体缩放，保持相同分位的体重成比例。
 		if b.grade < 4 {
 			b.hi -= .5
 		}
-		if capG > 0 {
-			b.hi = math.Min(b.hi, capG)
-		}
-		if !hasWeightSpread(b.lo, b.hi) || w[b.grade] <= 0 {
+		var ok bool
+		b.lo, b.hi, ok = scaledWeightBand(b.lo, b.hi, scale, capG)
+		if !ok || w[b.grade] <= 0 {
 			continue
 		}
 		usable = append(usable, b)
@@ -2435,7 +2438,7 @@ func (s *Server) gradeRatioModel(l cachedGradeLines, modeMult, scale, capG float
 		// 已启用的档位均不可达，不能回退自然体重模型发出禁用档。
 		return fishGradeRatioModel{}, true
 	}
-	return fishGradeRatioModel{bands: usable, weights: wts, total: total, scale: scale, capG: capG}, true
+	return fishGradeRatioModel{bands: usable, weights: wts, total: total}, true
 }
 
 func (s *Server) sampleWeightByGradeRatio(l cachedGradeLines, modeMult, scale, capG float64) (int64, bool) {
@@ -2458,10 +2461,9 @@ func (model fishGradeRatioModel) sample(next func() float64) int64 {
 		r -= ww
 	}
 	b := usable[idx]
-	u := weightQuantile(next(), model.scale)
-	base := math.Exp(math.Log(b.lo) + u*(math.Log(b.hi)-math.Log(b.lo)))
-	// exp(log(hi)) 可能舍入到开区间端点，不能因此进到下一档。
-	val := math.Round(math.Min(base, math.Nextafter(b.hi, b.lo)))
+	base := math.Exp(math.Log(b.lo) + next()*(math.Log(b.hi)-math.Log(b.lo)))
+	// exp(log(x)) 在半克端点附近可能舍入到区间外。
+	val := math.Round(clampFloat(base, b.lo, math.Nextafter(b.hi, b.lo)))
 	if math.IsNaN(val) || math.IsInf(val, 0) || val >= float64(math.MaxInt64) {
 		return 0
 	}

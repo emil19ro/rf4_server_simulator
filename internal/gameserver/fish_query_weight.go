@@ -162,12 +162,9 @@ func (s *Server) weightLawDB(ctx context.Context, key string, modeMult, scale, c
 	}}
 }
 
-// survival 与抽样共用结算克数区间，按档内分位数分布计算取整后的达标概率。
+// survival 在已缩放、限重的对数均匀区间上计算取整后的达标概率。
 func (m fishGradeRatioModel) survival(minimumG int64) float64 {
 	if m.total <= 0 || !finiteSonarNumber(m.total) {
-		return 0
-	}
-	if m.capG > 0 && m.capG < float64(minimumG) {
 		return 0
 	}
 	var mass float64
@@ -178,7 +175,7 @@ func (m fishGradeRatioModel) survival(minimumG int64) float64 {
 		if threshold <= a {
 			q = 1
 		} else if threshold < z {
-			q = 1 - math.Pow(math.Log(threshold/a)/math.Log(z/a), m.scale)
+			q = math.Log(z/threshold) / math.Log(z/a)
 		}
 		mass += m.weights[i] * q
 	}

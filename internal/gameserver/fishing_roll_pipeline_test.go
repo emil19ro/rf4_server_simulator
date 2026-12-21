@@ -105,6 +105,43 @@ func TestRollPipelineDB(t *testing.T) {
 	}
 }
 
+func TestRollPipelineWeightScale(t *testing.T) {
+	for _, mode := range []string{"grade_ratio_enabled", tunableTwoStageHuntEnabled, "fish_hunt_enabled", "natural"} {
+		t.Run(mode, func(t *testing.T) {
+			s, c := rollPipelineFixture(t)
+			c.uid, c.forcedSpecies = 731, "c.roach"
+			c.cache.settleStatics[c.forcedSpecies] = [6]int64{100, 1000, 2000}
+			settings := map[string]string{
+				"grade_ratio_enabled": "0", tunableTwoStageHuntEnabled: "0", "fish_hunt_enabled": "0",
+				"grade_pct_below": "0", "grade_pct_qualified": "100", "grade_pct_trophy": "0", "grade_pct_super": "0",
+				"two_stage_daily_below": "0", "two_stage_daily_qualified": "100", "two_stage_daily_trophy": "0", "two_stage_daily_super": "0",
+			}
+			if mode != "natural" {
+				settings[mode] = "1"
+			}
+			setGradeRatioTunables(t, s, s.DB, settings)
+			wantHunt := mode == tunableTwoStageHuntEnabled || mode == "fish_hunt_enabled"
+			roll := func(scale string) *RolledFish {
+				t.Helper()
+				setBaitRuleTunable(t, s, "fish_weight_scale", scale)
+				// 同一随机序列在四种路径下都能升档，且未触及鱼猎蓝冠上限。
+				rand.Seed(1001)
+				f := s.rollFishWithRules(rollGoldenLoc, "rule_neutral", 0, neutralFishingSkillBonus(), c)
+				if f == nil || f.Species != c.forcedSpecies || f.HuntStageKnown != wantHunt ||
+					f.Grade != gradeRatioGradeOf(f.WeightG, 100, 1000, 2000) {
+					t.Fatalf("scale=%s 发鱼模式或最终判档不符: %+v", scale, f)
+				}
+				return f
+			}
+			base, doubled := roll("1"), roll("2")
+			// 两次分别按整克取整，2 倍的差值至多 1g。
+			if delta := doubled.WeightG - 2*base.WeightG; delta < -1 || delta > 1 || doubled.Grade <= base.Grade {
+				t.Fatalf("2 倍体重应升档: %dg 档%d -> %dg 档%d", base.WeightG, base.Grade, doubled.WeightG, doubled.Grade)
+			}
+		})
+	}
+}
+
 func TestRollPipelinePool(t *testing.T) {
 	for _, tt := range []struct {
 		name      string

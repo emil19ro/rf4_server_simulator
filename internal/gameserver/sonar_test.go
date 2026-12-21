@@ -350,16 +350,24 @@ func TestSonarNarrowBandsMatchRoll(t *testing.T) {
 	rng, roll := rand.New(rand.NewSource(7)), rand.New(rand.NewSource(7))
 	for range 1000 {
 		got := int64(math.Round(sampleSonarSchoolWeightKg(rng, schools[0], nil) * 1000))
-		if want := model.sample(roll.Float64); got != want || got < 15 {
+		if want := model.sample(roll.Float64); got != want || got < 23 || got > 48 {
 			t.Fatalf("比例声呐 %dg 与判鱼 %dg 不一致", got, want)
 		}
 	}
 	for grade := int64(1); grade <= 4; grade++ {
 		for range 500 {
-			w := sonarSampleGradeGrams(rng, lines, grade, 2)
+			w := sonarSampleGradeGrams(rng, lines, grade, 1)
 			if w <= 0 || gradeRatioGradeOf(w, 15, 24, 28) != grade {
 				t.Fatalf("鱼猎声呐第 %d 档越界: %dg", grade, w)
 			}
+		}
+	}
+	// 2 倍时奖杯和蓝冠的起点均超过硬上限，回落到合格档，最终仍判蓝冠。
+	hunt := sonarSchool{fishKey: lureLengthFishKey, lines: lines, gradeWeights: [4]float64{0, 0, 0, 1}, scale: 2}
+	for range 500 {
+		g := math.Round(sampleSonarSchoolWeightKg(rng, hunt, nil) * 1000)
+		if g < 31 || g > 45 {
+			t.Fatalf("2 倍鱼猎声呐未按限重回落: %gg", g)
 		}
 	}
 	// 只开已被拟饵排除的未达标档，不能回退到随机鱼群。

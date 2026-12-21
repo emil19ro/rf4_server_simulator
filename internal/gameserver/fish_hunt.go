@@ -653,7 +653,9 @@ func (s *Server) hookSpawnCompatibilityByGrade(ctx context.Context, c fishRollCo
 		if !ok {
 			continue
 		}
-		weight := int64(math.Round(clampFloat(mode*scale*mult, lo, hi)))
+		// 先在基础档内应用饵效，再按全局倍率换算钩型实际承受的重量。
+		scaled := clampFloat(mode*mult, lo, hi) * scale
+		weight := int64(math.Round(math.Min(scaled, huntWeightLimit(lines[2], 0))))
 		compat[grade-1] = hookSpawnCompatibility(weight, c.hook)
 	}
 	return compat
@@ -873,23 +875,31 @@ func (s *Server) sampleHuntBand(ctx context.Context, key string, grade int64, mo
 	return sampleHuntBandGrams(lines[0], lines[1], lines[2], grade, modeMult, scale, capG, rand.Float64)
 }
 
+func huntWeightLimit(blue int64, capG float64) float64 {
+	if blue > 0 {
+		maxBlue := math.Round(float64(blue) * fishHuntBlueMaxFactor)
+		if capG <= 0 || maxBlue < capG {
+			return maxBlue
+		}
+	}
+	return capG
+}
+
 func sampleHuntBandGrams(q, t, b, grade int64, modeMult, scale, capG float64, next func() float64) int64 {
 	lo, hi, mode, ok := huntBandBounds(float64(q), float64(t), float64(b), grade)
 	if !ok || !(scale > 0 && scale < math.MaxInt64) {
 		return 0
 	}
-	if capG > 0 {
-		hi = math.Min(hi, math.Floor(capG))
-	}
-	if !hasWeightSpread(lo, hi) {
+	lo, hi, ok = scaledWeightBand(lo, hi, scale, huntWeightLimit(b, capG))
+	if !ok {
 		return 0
 	}
 	// 饵效移动分布峰值，抽完再乘会把所有超限样本堆到同一克重。
 	// 对数三角采样器把端点视为无效峰值，因此最高取上界内侧。
-	mode *= clampFloat(modeMult, 1, 2)
+	mode *= clampFloat(modeMult, 1, 2) * scale
 	mode = math.Min(mode, math.Nextafter(hi, lo))
-	w := sampleLogTriangular(lo, hi, mode, func() float64 { return weightQuantile(next(), scale) })
-	return int64(math.Round(w))
+	w := sampleLogTriangular(lo, hi, mode, next)
+	return int64(math.Round(clampFloat(w, lo, math.Nextafter(hi, lo))))
 }
 
 func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, scale, capG float64, c fishRollContext,
@@ -912,10 +922,11 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 	}
 	lines := s.cachedSettleStatics(ctx, c, key)
 	if capG > 0 {
-		if capG < float64(lines[2]) {
+		baseCap := math.Floor(capG) / scale
+		if baseCap < float64(lines[2]) {
 			w4 = 0
 		}
-		if capG < float64(lines[1]) {
+		if baseCap < float64(lines[1]) {
 			w3, w4 = 0, 0
 		}
 	}
@@ -932,15 +943,7 @@ func (s *Server) sampleHuntWeight(ctx context.Context, key string, modeMult, sca
 		if modeMult > 1 {
 			fallbackMult = math.Min(modeMult, 2)
 		}
-		weight = s.sampleWeightDB(ctx, key, fallbackMult, scale, capG, c)
-	}
-	if weight > 0 && lines[2] > 0 {
-		if maxBlue := int64(math.Round(float64(lines[2]) * fishHuntBlueMaxFactor)); weight > maxBlue {
-			weight = maxBlue
-		}
-	}
-	if capG > 0 && weight > int64(capG) {
-		weight = int64(capG)
+		weight = s.sampleWeightDB(ctx, key, fallbackMult, scale, huntWeightLimit(lines[2], capG), c)
 	}
 	if weight <= 0 {
 		return 0, 0, readiness, hookMatched
