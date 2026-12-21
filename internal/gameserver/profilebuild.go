@@ -668,6 +668,9 @@ func (s *Session) Push4_22Items(extraGUIDs []string) {
 	if len(items) == 0 {
 		return
 	}
+	for _, item := range items {
+		s.showCastSupplies(item)
+	}
 	s.Push(4, 22, proto.Args(proto.S("61"), items...))
 }
 
@@ -732,6 +735,7 @@ func (s *Session) Push4_22FightSync(gear string, extraGUIDs []string) {
 	}
 	for _, item := range items {
 		markFightMounted(item, catOf)
+		s.showCastSupplies(item)
 	}
 	s.Push(4, 22, proto.Args(proto.S("61"), items...))
 }
@@ -946,6 +950,7 @@ func (s *Session) Push4_22ItemGUIDs(guids []string) {
 		}
 		tree, err := s.Srv.ItemToTree(pctx, row)
 		if err == nil && tree != nil {
+			s.showCastSupplies(tree)
 			trees = append(trees, tree)
 		}
 	}
@@ -961,6 +966,9 @@ func (s *Session) Push4_22Full() {
 	cancelPush()
 	if err != nil || len(items) == 0 {
 		return
+	}
+	for _, item := range items {
+		s.showCastSupplies(item)
 	}
 	s.Push(4, 22, proto.Args(proto.S("61"), items...))
 }

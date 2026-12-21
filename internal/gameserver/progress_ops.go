@@ -833,6 +833,7 @@ func (s *Server) reloadReelInBait(ctx *Ctx, cctx context.Context, uid int64, gea
 		if change, rerr := s.reloadBaitForCast(cctx, uid, gearGUID); rerr != nil {
 			ctx.Log.Warn("收竿后补饵失败", "rod", shortGUID(gearGUID), "err", rerr)
 		} else {
+			ctx.Sess.finishCastSupplies(cctx, gearGUID, &change)
 			if len(change.Updated) > 0 || len(change.Removed) > 0 {
 				sess := ctx.Sess
 				ctx.AfterResponse(func() { sess.pushBaitChange(change) })
