@@ -1,6 +1,6 @@
 # 修正放生经验显示口径
 
-Status: draft
+Status: done
 
 ## Problem Statement
 
