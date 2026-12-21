@@ -210,6 +210,8 @@ func (s *Server) Serve(ln net.Listener) error {
 	var handlers sync.WaitGroup
 	cleanupDone := make(chan struct{})
 	biteWatchdogDone := make(chan struct{})
+	competitionDone := make(chan struct{})
+	go s.runCompetitionSettlement(ctx.Done(), competitionDone)
 	go s.runDrinkUseReceiptCleanup(ctx.Done(), cleanupDone)
 	go s.runBiteWatchdog(ctx.Done(), biteWatchdogDone)
 	defer func() {
@@ -217,6 +219,7 @@ func (s *Server) Serve(ln net.Listener) error {
 		handlers.Wait()
 		<-cleanupDone
 		<-biteWatchdogDone
+		<-competitionDone
 	}()
 	for {
 		nc, err := ln.Accept()

@@ -265,7 +265,7 @@ func (s *Server) settleCatchOnceWithQualification(ctx context.Context, uid int64
 	// 14/6 放生保持 'catch'：钓到过就是钓到过，图鉴、307.f16 星号、3/17 面板与
 	// 321 统计因此都不再区分放生与入护。
 	if err := s.insertCatchLogSettleTx(ctx, tx, uid, f, locLevel, catchLoc, catchSpot, bait,
-		tackleCatForRig(rigType), xp, silver, now); err != nil {
+		rigType, xp, silver, now); err != nil {
 		return nil, err
 	}
 	// 稀有鱼 / 超级稀有鱼的鱼种数按「钓到过」记（catch_seen），同样在本事务内落库：
@@ -372,7 +372,7 @@ func catchBaitItem(f *RolledFish, fallback string) string {
 // 保持 'catch'。唯一索引 uq_catch_log_fish_identity(uid, source, catch_guid)
 // 保证重放不会重复记账；结算本身还有 catch-settlement 回执兜底。
 func (s *Server) insertCatchLogSettleTx(ctx context.Context, tx *sql.Tx, uid int64, f *RolledFish,
-	locLevel, loc string, spot int64, bait string, tackleCat, xp, silver int64, ts float64) error {
+	locLevel, loc string, spot int64, bait string, rigType, xp, silver int64, ts float64) error {
 	if tx == nil || f == nil || f.FishGUID == "" || f.Species == "" {
 		return nil
 	}
@@ -387,9 +387,24 @@ func (s *Server) insertCatchLogSettleTx(ctx context.Context, tx *sql.Tx, uid int
 			hookItem = ""
 		}
 	}
+	// 只读发鱼时绑定的竿，沿用实例目录解析，避免切换手持竿或扩展定义后串竿。
+	var rodType, rodPower int64
+	if f.GearGUID != "" {
+		row, err := s.DB.GetItemByGUIDTx(ctx, tx, f.GearGUID)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+		if row != nil && row.UID == uid {
+			def, err := s.rodDefinition(ctx, tx, row)
+			if err != nil && err != sql.ErrNoRows {
+				return err
+			}
+			rodType, rodPower = rodDefRodType(def), rodStiffness(def)
+		}
+	}
 	return store.InsertSettledCatchLogTx(ctx, tx, uid, store.CatchRecord{
 		TS: ts, Loc: loc, Spot: spot, FishKey: f.Species, NameZh: f.Name,
 		WeightG: f.WeightG, LengthM: f.LengthM, Bait: bait, Grade: f.Grade,
 		XP: xp, Silver: silver, LocLevel: locLevel, GUID: f.FishGUID,
-	}, tackleCat, hookItem)
+	}, tackleCatForRig(rigType), hookItem, rodType, rodPower, rigType)
 }

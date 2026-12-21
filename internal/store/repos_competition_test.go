@@ -55,13 +55,19 @@ func TestCompetitionLifecycleAndPermissions(t *testing.T) {
 	if _, joined, err := db.JoinCompetition(ctx, comp.ID, 2, 0); err != nil || !joined {
 		t.Fatalf("rejoin: joined=%v err=%v", joined, err)
 	}
+	if _, err := db.StartCompetition(ctx, comp.ID, 1); !errors.Is(err, ErrCompetitionState) {
+		t.Fatalf("未准备不应开赛: %v", err)
+	}
+	if ready, _, err := db.SetCompetitionReady(ctx, comp.ID, 2, true); err != nil || ready.State != CompetitionCreated {
+		t.Fatalf("全员准备: %+v %v", ready, err)
+	}
 	started, err := db.StartCompetition(ctx, comp.ID, 1)
 	if err != nil || started.State != CompetitionRunning || started.StartedTS <= 0 {
 		t.Fatalf("started=%+v err=%v", started, err)
 	}
 }
 
-func TestCompetitionLeaveTransfersOwnerAndResultsPersist(t *testing.T) {
+func TestCompetitionOwnerCancelsRoom(t *testing.T) {
 	db := openSocialTestDB(t)
 	ctx := context.Background()
 	comp := &Competition{
@@ -75,23 +81,13 @@ func TestCompetitionLeaveTransfersOwnerAndResultsPersist(t *testing.T) {
 		t.Fatal(err)
 	}
 	afterLeave, err := db.LeaveCompetition(ctx, comp.ID, 10)
-	if err != nil || afterLeave.Owner != 20 || len(afterLeave.Members) != 1 {
-		t.Fatalf("after leave=%+v err=%v", afterLeave, err)
+	if err != nil || afterLeave.State != CompetitionAborted || len(afterLeave.RemovedUIDs) != 2 {
+		t.Fatalf("房主取消未解散: %+v %v", afterLeave, err)
 	}
-	if _, err := db.StartCompetition(ctx, comp.ID, 20); err != nil {
-		t.Fatal(err)
+	if _, err := db.GetCompetition(ctx, comp.ID); !errors.Is(err, ErrCompetitionNotFound) {
+		t.Fatalf("仍有已取消的房间: %v", err)
 	}
-	if _, err := db.FinishCompetition(ctx, comp.ID); err != nil {
-		t.Fatal(err)
-	}
-	rows := []CompetitionResult{
-		{CompID: comp.ID, UID: 20, Rank: 1, Score: 900, WeightG: 900, Grade: 2, UpdatedTS: 100},
-	}
-	if err := db.SaveCompetitionResults(ctx, comp.ID, rows); err != nil {
-		t.Fatal(err)
-	}
-	saved, err := db.ListCompetitionResults(ctx, comp.ID)
-	if err != nil || len(saved) != 1 || saved[0].UID != 20 || saved[0].Rank != 1 {
-		t.Fatalf("saved=%+v err=%v", saved, err)
+	if current, err := db.CompetitionForUser(ctx, 20); err != nil || current != nil {
+		t.Fatalf("仍有报名: %+v %v", current, err)
 	}
 }

@@ -439,6 +439,10 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 			}
 		}
 	}
+	remaining, err := s.DB.CompetitionFeeRemaining(ctx, uid)
+	if err != nil {
+		s.log.Warn("比赛报名额度读取失败", "uid", uid, "err", err)
+	}
 	return wiregen.MakeObj("ghfbofgdflm", map[int]*proto.Value{
 		0:  proto.U32(uint32(p.UID)),
 		1:  proto.StrVal(p.Name),
@@ -459,8 +463,8 @@ func (s *Server) BuildProfile307W(ctx context.Context, uid int64, wNow int64) (*
 		15: proto.U32(profileFlags),
 		16: proto.U32(uint32(rareCatches)),
 		17: proto.StrVal(p.Email),
-		18: proto.U32(uint32(p.Role)),
-		19: proto.U64(uint64(p.Bank)),
+		18: proto.U32(uint32(socialRegionCode(p.Region))),
+		19: proto.U64(uint64(remaining)),
 		20: proto.ArrayOf(hexOf(houseItems)),
 		21: proto.Str(nil),
 		22: proto.ArrayOf(hexOf(placeItems)), // 已买断地点（f22 只承载买断，钓鱼游不进 f22）

@@ -408,6 +408,17 @@ var guardedColumnMigrations = map[string][]struct {
 		table: "fishing_state", column: "cast_id",
 		alter: "ALTER TABLE fishing_state ADD COLUMN cast_id TEXT NOT NULL DEFAULT '';",
 	}},
+	"migrations/00136_competition_accounting.sql": {
+		{table: "competition_member", column: "confirmed", alter: "ALTER TABLE competition_member ADD COLUMN confirmed INTEGER NOT NULL DEFAULT 0;"},
+		{table: "competition_member", column: "paid_fee", alter: "ALTER TABLE competition_member ADD COLUMN paid_fee INTEGER NOT NULL DEFAULT 0;"},
+		{table: "competition_member", column: "fee_currency", alter: "ALTER TABLE competition_member ADD COLUMN fee_currency INTEGER NOT NULL DEFAULT 0;"},
+		{table: "competition_member", column: "fee_day", alter: "ALTER TABLE competition_member ADD COLUMN fee_day TEXT NOT NULL DEFAULT '';"},
+		{table: "competition_result", column: "prize", alter: "ALTER TABLE competition_result ADD COLUMN prize INTEGER NOT NULL DEFAULT 0;"},
+		{table: "competition_result", column: "catches_json", alter: "ALTER TABLE competition_result ADD COLUMN catches_json TEXT NOT NULL DEFAULT '[]';"},
+		{table: "catch_log", column: "rod_type", alter: "ALTER TABLE catch_log ADD COLUMN rod_type INTEGER NOT NULL DEFAULT 0;"},
+		{table: "catch_log", column: "rod_power", alter: "ALTER TABLE catch_log ADD COLUMN rod_power INTEGER NOT NULL DEFAULT 0;"},
+		{table: "catch_log", column: "rig_type", alter: "ALTER TABLE catch_log ADD COLUMN rig_type INTEGER NOT NULL DEFAULT 0;"},
+	},
 	"migrations/00122_profile_ban_details.sql": {
 		{table: "profile", column: "ban_until", alter: "ALTER TABLE profile ADD COLUMN ban_until INTEGER NOT NULL DEFAULT 0;"},
 		{table: "profile", column: "ban_reason", alter: "ALTER TABLE profile ADD COLUMN ban_reason TEXT NOT NULL DEFAULT '';"},

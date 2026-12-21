@@ -137,7 +137,7 @@ func TestCatchLogSettlementInsertAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, xp := range []int64{13, 99} {
-		if err := srv.insertCatchLogSettleTx(ctx, tx, 42, f, "lake", "湖", 7, "worm", 11, xp, 5, 123.5); err != nil {
+		if err := srv.insertCatchLogSettleTx(ctx, tx, 42, f, "lake", "湖", 7, "worm", 52, xp, 5, 123.5); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -145,7 +145,7 @@ func TestCatchLogSettlementInsertAndConflict(t *testing.T) {
 	err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM catch_log WHERE uid=42 AND ts=123.5
 		AND loc='湖' AND spot=7 AND fish_key='perch' AND name_zh='鲈' AND weight_g=321 AND length_m=0.25
 		AND source='catch' AND bait='worm' AND grade=2 AND xp=13 AND silver=5 AND loc_level='lake'
-		AND catch_guid=? AND tackle_cat=11 AND hook='c_hook_20748'`, f.FishGUID).Scan(&n)
+		AND catch_guid=? AND tackle_cat=11 AND rig_type=52 AND hook='c_hook_20748'`, f.FishGUID).Scan(&n)
 	if err != nil || n != 1 {
 		t.Fatalf("结算冲突应保留首次写入，匹配行数=%d err=%v", n, err)
 	}

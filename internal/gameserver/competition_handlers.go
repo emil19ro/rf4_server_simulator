@@ -4,9 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"sort"
 	"strings"
 	"time"
 
@@ -60,17 +58,29 @@ func hCompetitionMessage(ctx *Ctx) ([]byte, bool) {
 	if db == nil || !ctx.Tree.IsKind(proto.KindArgs) || ctx.Tree.ArgCount() != 1 {
 		return nil, true
 	}
-	switch strings.TrimSpace(ctx.Tree.ArgItem(0).StrOr()) {
-	case "单人开赛", "/start":
-	default:
+	text := strings.TrimSpace(ctx.Tree.ArgItem(0).StrOr())
+	if text == "" {
 		return nil, true
 	}
 	dbCtx, cancel := newDBContext()
 	defer cancel()
-	id := currentCompetitionID(dbCtx, ctx)
-	if id == "" {
+	room, err := db.CompetitionForUser(dbCtx, ctx.Sess.Userid)
+	if err != nil || room == nil || room.State == store.CompetitionFinished {
 		return nil, true
 	}
+	if text != "单人开赛" && text != "/start" {
+		if !ctx.Sess.allowPublicChat(time.Now()) {
+			return nil, true
+		}
+		msg := buildChatEchoPush("", text, uint64(ctx.Sess.Userid), 0).ArgItem(0)
+		for _, m := range room.Members {
+			for _, sess := range ctx.Sess.Srv.sessionsForUID(m.UID) {
+				sess.Push(6, 15, proto.Args524(msg))
+			}
+		}
+		return nil, true
+	}
+	id := room.ID
 	c, err := db.StartSoloCompetition(dbCtx, id, ctx.Sess.Userid)
 	if err != nil {
 		ctx.Log.Info("6/11 单人开赛未成功", "comp", id, "err", err)
@@ -80,16 +90,21 @@ func hCompetitionMessage(ctx *Ctx) ([]byte, bool) {
 	return nil, true
 }
 
-func competitionMemberList(members []store.CompetitionMember) *proto.Value {
+func competitionMemberList(c *store.Competition) *proto.Value {
+	members := c.Members
 	items := make([]*proto.Value, 0, len(members))
 	for _, member := range members {
 		state := uint32(1)
 		if member.Ready {
 			state = 2
 		}
+		role := member.Team
+		if member.UID == c.Owner && role == 0 {
+			role = 1
+		}
 		items = append(items, wiregen.MustMakeObj("khkhngaihbk", map[int]*proto.Value{
 			0: proto.U32(uint32(member.UID)),
-			1: proto.U32(uint32(member.Team)),
+			1: proto.U32(uint32(role)),
 			2: proto.U32(state),
 		}))
 	}
@@ -110,48 +125,48 @@ func buildCompetitionObject(c *store.Competition) *proto.Value {
 	case 7200:
 		durationPreset = 4
 	}
+	rules := readCompetitionRules(c)
+	fish := make([]*proto.Value, 0, len(rules.FishKeys))
+	for _, key := range rules.FishKeys {
+		fish = append(fish, proto.StrVal(key))
+	}
+	var commission float32
+	if rules.Currency == 0 {
+		commission = 0.15
+	}
 	return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
 		0:  proto.StrVal(c.ID),
 		1:  proto.U32(uint32(c.Owner)),
 		2:  proto.StrVal(c.Name),
 		3:  proto.U32(uint32(c.State)),
 		4:  proto.U64(started),
+		5:  proto.U32(uint32(rules.Format)),
 		6:  proto.U32(durationPreset),
 		7:  proto.U32(uint32(c.MaxMembers)),
 		8:  proto.StrVal(c.MapKey),
-		9:  proto.U32(0),
-		10: proto.U64(0),
-		11: proto.U32(0),
+		9:  proto.U32(rules.Options[0]),
+		10: proto.U64(uint64(rules.EntryFee)),
+		11: proto.U32(uint32(rules.Currency)),
 		12: proto.U32(1),
-		13: proto.U32(1),
-		14: proto.U32(80),
-		15: proto.U32(0),
-		16: proto.U32(0),
-		17: proto.U32(0),
-		18: proto.U32(0),
-		19: proto.U32(0),
-		20: proto.U32(0),
-		21: proto.U32(uint32(competitionWinCond(c))),
-		22: proto.Null(),
-		23: competitionMemberList(c.Members),
-		24: proto.U64(0),
-		25: proto.F32(0),
-		26: proto.StrVal("CN"),
+		13: proto.U32(uint32(rules.MinLevel)),
+		14: proto.U32(uint32(rules.MaxLevel)),
+		15: proto.U32(rules.Options[1]),
+		16: proto.U32(uint32(rules.RigClass)),
+		17: proto.U32(rules.Options[2]),
+		18: proto.U32(uint32(rules.RigType)),
+		19: proto.U32(rules.Options[3]),
+		20: proto.U32(uint32(rules.RodType)),
+		21: proto.U32(uint32(rules.WinCond)),
+		22: proto.Args(proto.S("1"), fish...),
+		23: competitionMemberList(c),
+		24: proto.U64(uint64(store.CompetitionPrizePool(c))),
+		25: proto.F32(commission),
+		26: proto.StrVal(rules.Region),
 		27: proto.U32(0),
 		28: proto.U32(0),
-		29: proto.U32(0),
-		30: proto.U32(0),
+		29: proto.U32(rules.Options[4]),
+		30: proto.U32(uint32(rules.RodPower)),
 	})
-}
-
-func competitionWinCond(c *store.Competition) int64 {
-	var cond struct {
-		WinCond int64 `json:"win_cond"`
-	}
-	if json.Unmarshal([]byte(c.CondJSON), &cond) == nil && validCompetitionWinCond(cond.WinCond) {
-		return cond.WinCond
-	}
-	return 2
 }
 
 func validCompetitionWinCond(v int64) bool { return v >= 1 && v <= 11 }
@@ -173,6 +188,9 @@ func hCompetitionList(ctx *Ctx) ([]byte, bool) {
 	}
 	items := make([]*proto.Value, 0, len(rows))
 	for _, c := range rows {
+		if c.State == store.CompetitionFinished || c.State == store.CompetitionAborted {
+			continue
+		}
 		items = append(items, buildCompetitionObject(c))
 	}
 	return encodeCompetitionValue(ctx, proto.Args(proto.S("3"), items...))
@@ -196,56 +214,15 @@ func hCompetitionLoad(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-// 6/4、6/5 共用比赛对象。按位置取设置，避免把 f1 的编号当成人数上限。
-func competitionSettings(ctx *Ctx) (string, store.CompetitionPatch) {
-	var id string
-	var patch store.CompetitionPatch
-	var winCond int64
-	if obj := findObj(ctx.Tree, "idmlhhjaepi"); obj != nil && obj.FieldCount() > 21 {
-		id = obj.Fields[0].StrOr()
-		patch.Name = obj.Fields[2].Str
-		limit := int64(obj.Fields[7].U32())
-		patch.MaxMembers = &limit
-		patch.MapKey = obj.Fields[8].Str
-		winCond = int64(obj.Fields[21].Byte())
-	} else {
-		// 平铺请求只有 6/5 在名称之前带比赛 ID。
-		strs := deepStrings(ctx.Tree)
-		if ctx.Sub == 5 && len(strs) > 0 {
-			id, strs = strs[0], strs[1:]
-		}
-		if len(strs) > 0 {
-			patch.Name = &strs[0]
-		}
-		if len(strs) > 1 {
-			patch.MapKey = &strs[1]
-		}
-		if ints := deepInts(ctx.Tree); len(ints) > 0 {
-			if ints[0] >= 0 {
-				patch.MaxMembers = &ints[0]
-			}
-			for _, v := range ints[1:] {
-				if validCompetitionWinCond(v) {
-					winCond = v
-					break
-				}
-			}
-		}
-	}
-	if validCompetitionWinCond(winCond) {
-		cond, _ := json.Marshal(map[string]int64{"win_cond": winCond})
-		value := string(cond)
-		patch.CondJSON = &value
-	}
-	return id, patch
-}
-
 func newCompetitionID() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(raw[:]), nil
+	raw[6] = (raw[6] & 0x0f) | 0x40
+	raw[8] = (raw[8] & 0x3f) | 0x80
+	id := hex.EncodeToString(raw[:])
+	return id[:8] + "-" + id[8:12] + "-" + id[12:16] + "-" + id[16:20] + "-" + id[20:], nil
 }
 
 func createCompetition(ctx *Ctx, fallbackName string, settings store.CompetitionPatch) (*store.Competition, error) {
@@ -277,11 +254,18 @@ func createCompetition(ctx *Ctx, fallbackName string, settings store.Competition
 }
 
 func hCompetitionCreate(ctx *Ctx) ([]byte, bool) {
-	_, settings := competitionSettings(ctx)
+	_, settings, valid := competitionSettings(ctx)
+	if !valid {
+		return competitionNull(ctx)
+	}
 	c, err := createCompetition(ctx, "新竞赛", settings)
 	if err != nil {
 		ctx.Log.Error("6/4 创建竞赛失败", "err", err)
 		return competitionNull(ctx)
+	}
+	notifyCompetitionUpdate(ctx, c)
+	if readCompetitionRules(c).EntryFee > 0 {
+		notifyCompetitionBalance(ctx, ctx.Sess.Userid)
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -341,6 +325,10 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	// 不能改成「数 competition_member 行数」——退出竞赛、被踢、整场清理都会
 	// DELETE 该行，那样数出来的是「当前在报名中的场次」，生涯计数会往回掉。
 	if joined {
+		notifyCompetitionUpdate(ctx, c)
+		if readCompetitionRules(c).EntryFee > 0 {
+			notifyCompetitionBalance(ctx, ctx.Sess.Userid)
+		}
 		marker := careerCompetitionJoinMarker(ctx.Sess.Userid, compID)
 		if first, err := ctx.Sess.Srv.bumpCareerCounterOnce(
 			ctxDB, ctx.Sess.Userid, careerCounterCompetitions, marker,
@@ -353,24 +341,75 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-// 6/16 在应答后同步状态。最后一人退出时成员已清空，仍须通知发起会话。
-func notifyCompetitionUpdate(ctx *Ctx, c *store.Competition) {
-	push := func() {
-		body := proto.Args524(buildCompetitionObject(c))
-		ctx.Sess.Push(6, 16, body)
-		for _, member := range c.Members {
-			for _, sess := range ctx.Sess.Srv.sessionsForUID(member.UID) {
-				if sess != ctx.Sess {
-					sess.Push(6, 16, body)
-				}
-			}
-		}
-	}
+func afterCompetitionResponse(ctx *Ctx, push func()) {
 	if ctx.ExpectResponse {
 		ctx.AfterResponse(push)
 	} else {
 		push()
 	}
+}
+
+// 测试连接或正在断开的连接可能尚未登记在在线表中，同一会话只投递一次。
+func competitionSessions(ctx *Ctx, uid int64) []*Session {
+	sessions := ctx.Sess.Srv.sessionsForUID(uid)
+	if ctx.Sess.Userid == uid {
+		for _, s := range sessions {
+			if s == ctx.Sess {
+				return sessions
+			}
+		}
+		sessions = append(sessions, ctx.Sess)
+	}
+	return sessions
+}
+
+func notifyCompetitionBalance(ctx *Ctx, uid int64) {
+	afterCompetitionResponse(ctx, func() {
+		for _, sess := range competitionSessions(ctx, uid) {
+			sess.Push2_1()
+		}
+	})
+}
+
+func notifyCompetitionUpdate(ctx *Ctx, c *store.Competition) {
+	afterCompetitionResponse(ctx, func() {
+		body := proto.Args524(buildCompetitionObject(c))
+		for _, m := range c.Members {
+			for _, sess := range competitionSessions(ctx, m.UID) {
+				sess.Push(6, 16, body)
+			}
+		}
+		if c.State == store.CompetitionAborted {
+			// 切图清理只通知发起人。主动解散由退赛事务提供原报名名单。
+			ids := c.RemovedUIDs
+			if len(ids) == 0 {
+				ids = []int64{ctx.Sess.Userid}
+			}
+			for _, uid := range ids {
+				for _, sess := range competitionSessions(ctx, uid) {
+					sess.Push(6, 16, body)
+				}
+			}
+		}
+	})
+}
+
+// 6/17 按推送契约携带比赛和成果。确认成绩只通知本人，避免其他人再次弹窗。
+func notifyCompetitionDeparture(ctx *Ctx, c *store.Competition, standings []competitionStanding) {
+	if c.State != store.CompetitionFinished {
+		notifyCompetitionUpdate(ctx, c)
+	}
+	afterCompetitionResponse(ctx, func() {
+		body := proto.Args524(buildCompetitionObject(c), buildCompetitionResultsObject(c.State, standings))
+		for _, uid := range c.RemovedUIDs {
+			for _, sess := range competitionSessions(ctx, uid) {
+				sess.Push(6, 17, body)
+				if c.State != store.CompetitionFinished && readCompetitionRules(c).EntryFee > 0 {
+					sess.Push2_1()
+				}
+			}
+		}
+	})
 }
 
 // 只有明确的空参数才能使用当前比赛，解码失败或未知参数不能影响报名。
@@ -411,8 +450,15 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	}
 	if c, err := db.LeaveCompetition(dbCtx, compID, uid); err != nil {
 		ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", uid, "err", err)
-	} else if c != nil && c.State == store.CompetitionAborted {
-		notifyCompetitionUpdate(ctx, c)
+	} else if c != nil && len(c.RemovedUIDs) > 0 {
+		var standings []competitionStanding
+		if c.State == store.CompetitionFinished {
+			standings, err = ctx.Sess.Srv.buildCompetitionStandings(dbCtx, c)
+			if err != nil {
+				ctx.Log.Warn("6/8 读取成绩失败", "err", err)
+			}
+		}
+		notifyCompetitionDeparture(ctx, c, standings)
 	}
 	return competitionNull(ctx)
 }
@@ -428,6 +474,9 @@ func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
 	if ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 1 && ctx.Tree.Items[0].IsKind(proto.KindBool) {
 		compID, ready = currentCompetitionID(dbCtx, ctx), ctx.Tree.Items[0].Bool
 	}
+	if arg := ctx.Tree.ArgItem(0); ctx.Tree.ArgCount() == 1 && arg.IsKind(proto.KindU32) && arg.Num == 0x0e {
+		compID = currentCompetitionID(dbCtx, ctx)
+	}
 	if compID == "" {
 		return competitionNull(ctx)
 	}
@@ -442,19 +491,27 @@ func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
 
 func hCompetitionChangeTeam(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			ints := deepInts(ctx.Tree)
-			var team int64
-			if len(ints) > 0 {
-				team = ints[len(ints)-1]
-			}
-			dbCtx, cancelDB := newDBContext()
-			defer cancelDB()
-			if _, _, err := db.SetCompetitionTeam(dbCtx, compID, ctx.Sess.Userid, team); err != nil {
-				ctx.Log.Info("6/9 换队失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if db == nil || !ctx.Tree.IsKind(proto.KindArgs) {
+		return competitionNull(ctx)
+	}
+	dbCtx, cancel := newDBContext()
+	defer cancel()
+	var id string
+	switch ctx.Tree.ArgCount() {
+	case 1:
+		id = currentCompetitionID(dbCtx, ctx)
+	case 2:
+		id = ctx.Tree.ArgItem(0).StrOr()
+	}
+	team := ctx.Tree.ArgItem(ctx.Tree.ArgCount() - 1)
+	if id == "" || !team.IsKind(proto.KindU32) || team.Num > 2 {
+		return competitionNull(ctx)
+	}
+	c, changed, err := db.SetCompetitionTeam(dbCtx, id, ctx.Sess.Userid, int64(team.Num))
+	if err != nil {
+		ctx.Log.Info("6/9 换队失败", "comp", id, "err", err)
+	} else if changed {
+		notifyCompetitionUpdate(ctx, c)
 	}
 	return competitionNull(ctx)
 }
@@ -500,6 +557,9 @@ func hCompetitionKick(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Info("6/6 踢人失败", "comp", compID, "actor", ctx.Sess.Userid, "target", target, "err", err)
 		return competitionNull(ctx)
 	}
+	if len(c.RemovedUIDs) > 0 {
+		notifyCompetitionDeparture(ctx, c, nil)
+	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
@@ -508,12 +568,15 @@ func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
 	if db == nil {
 		return competitionNull(ctx)
 	}
-	compID, patch := competitionSettings(ctx)
+	compID, patch, valid := competitionSettings(ctx)
+	if !valid {
+		return competitionNull(ctx)
+	}
 	dbCtx, cancelDB := newDBContext()
 	defer cancelDB()
 	// 4.0.25034 的编辑面板会重新构造比赛设置，未携带原场次 ID。
 	// 仅完整的比赛对象可回落到当前报名，显式过期 ID 不能改动新场次。
-	if obj := findObj(ctx.Tree, "idmlhhjaepi"); compID == "" && obj != nil && obj.FieldCount() > 21 {
+	if compID == "" && findObj(ctx.Tree, "idmlhhjaepi") != nil {
 		compID = currentCompetitionID(dbCtx, ctx)
 	}
 	if compID == "" {
@@ -523,6 +586,10 @@ func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
 	if err != nil {
 		ctx.Log.Info("6/5 修改竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 		return competitionNull(ctx)
+	}
+	notifyCompetitionUpdate(ctx, c)
+	if c.FeeChanged {
+		notifyCompetitionBalance(ctx, ctx.Sess.Userid)
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
@@ -539,247 +606,4 @@ func hCompetitionTestJoin(ctx *Ctx) ([]byte, bool) {
 		return competitionNull(ctx)
 	}
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
-}
-
-type competitionCatch struct {
-	FishKey string
-	WeightG int64
-	Grade   int64
-	TS      float64
-}
-
-type competitionStanding struct {
-	UID        int64
-	Score      int64
-	BestWeight int64
-	BestGrade  int64
-}
-
-func competitionScore(cond int64, catches []competitionCatch) int64 {
-	if len(catches) == 0 {
-		return 0
-	}
-	type group struct {
-		key   string
-		total int64
-		count int64
-		min   int64
-	}
-	groupsByKey := make(map[string]*group)
-	minAny := catches[0].WeightG
-	var maxWeight int64
-	for _, c := range catches {
-		if c.WeightG > maxWeight {
-			maxWeight = c.WeightG
-		}
-		if c.WeightG < minAny {
-			minAny = c.WeightG
-		}
-		g := groupsByKey[c.FishKey]
-		if g == nil {
-			g = &group{key: c.FishKey, min: c.WeightG}
-			groupsByKey[c.FishKey] = g
-		}
-		g.total += c.WeightG
-		g.count++
-		if c.WeightG < g.min {
-			g.min = c.WeightG
-		}
-	}
-	groups := make([]*group, 0, len(groupsByKey))
-	for _, g := range groupsByKey {
-		groups = append(groups, g)
-	}
-	sort.Slice(groups, func(i, j int) bool {
-		if groups[i].total != groups[j].total {
-			return groups[i].total > groups[j].total
-		}
-		return groups[i].key < groups[j].key
-	})
-	sumTop := func(n int) int64 {
-		var total int64
-		for i := 0; i < len(groups) && i < n; i++ {
-			total += groups[i].total
-		}
-		return total
-	}
-	switch cond {
-	case 1, 7:
-		return sumTop(1)
-	case 2:
-		return maxWeight
-	case 3:
-		return sumTop(3)
-	case 4:
-		var best int64
-		for _, g := range groups {
-			if g.count > best {
-				best = g.count
-			}
-		}
-		return best
-	case 5:
-		return int64(len(catches))
-	case 6:
-		return int64(len(groups))
-	case 8:
-		var total int64
-		for _, c := range catches {
-			total += c.WeightG
-		}
-		return total
-	case 9:
-		return sumTop(2)
-	case 10:
-		var dominant *group
-		for _, g := range groups {
-			if dominant == nil || g.count > dominant.count ||
-				(g.count == dominant.count && g.key < dominant.key) {
-				dominant = g
-			}
-		}
-		if dominant != nil {
-			return dominant.min
-		}
-	case 11:
-		return minAny
-	}
-	return maxWeight
-}
-
-func rankCompetition(cond int64, standings []competitionStanding) {
-	ascending := cond == 10 || cond == 11
-	sort.SliceStable(standings, func(i, j int) bool {
-		a, b := standings[i], standings[j]
-		if a.Score == 0 && b.Score != 0 {
-			return false
-		}
-		if b.Score == 0 && a.Score != 0 {
-			return true
-		}
-		if a.Score != b.Score {
-			if ascending {
-				return a.Score < b.Score
-			}
-			return a.Score > b.Score
-		}
-		return a.UID < b.UID
-	})
-}
-
-func (s *Server) buildCompetitionStandings(ctx context.Context, c *store.Competition) ([]competitionStanding, error) {
-	cond := competitionWinCond(c)
-	since := c.StartedTS
-	if since <= 0 {
-		since = c.CreatedTS
-	}
-	until := c.FinishedTS
-	if until <= 0 {
-		until = float64(time.Now().UnixNano()) / 1e9
-	}
-	out := make([]competitionStanding, 0, len(c.Members))
-	for _, member := range c.Members {
-		rows, err := s.DB.PlayerCatchRecords(ctx, member.UID)
-		if err != nil {
-			return nil, err
-		}
-		catches := make([]competitionCatch, 0)
-		st := competitionStanding{UID: member.UID, BestGrade: 1}
-		for _, r := range rows {
-			if r.TS < since || r.TS > until {
-				continue
-			}
-			catches = append(catches, competitionCatch{
-				FishKey: r.FishKey, WeightG: r.WeightG, Grade: r.Grade, TS: r.TS,
-			})
-			if r.WeightG > st.BestWeight {
-				st.BestWeight = r.WeightG
-				st.BestGrade = r.Grade
-			}
-		}
-		st.Score = competitionScore(cond, catches)
-		out = append(out, st)
-	}
-	rankCompetition(cond, out)
-	return out, nil
-}
-
-func buildCompetitionResultsObject(state int64, standings []competitionStanding, selfUID int64) *proto.Value {
-	entries := make([]*proto.Value, 0, len(standings))
-	for i, st := range standings {
-		self, trophy := uint32(0), uint32(0)
-		if st.UID == selfUID {
-			self = 1
-		}
-		if st.BestGrade >= 3 && st.BestWeight > 0 {
-			trophy = 1
-		}
-		entries = append(entries, wiregen.MustMakeObj("dfilcinmdha", map[int]*proto.Value{
-			0: proto.U32(uint32(i + 1)),
-			1: proto.U32(self),
-			2: proto.U64(uint64(st.BestWeight)),
-			3: proto.U32(trophy),
-			5: proto.U32(uint32(st.UID)),
-		}))
-	}
-	emptyBlock := wiregen.MustMakeObj("fnjglfejkeg", map[int]*proto.Value{
-		0: proto.Args(nil),
-		1: proto.U32(0),
-	})
-	return wiregen.MustMakeObj("kabpkpdlcbc", map[int]*proto.Value{
-		0: proto.Args(nil, entries...),
-		1: proto.U32(uint32(state)),
-		2: emptyBlock,
-		3: proto.Null(),
-	})
-}
-
-func hCompetitionResults(ctx *Ctx) ([]byte, bool) {
-	db := competitionDB(ctx)
-	if db == nil {
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(0, nil, ctx.Sess.Userid))
-	}
-	ctxDB, cancel := newDBContext()
-	defer cancel()
-	c, err := db.CompetitionForUser(ctxDB, ctx.Sess.Userid)
-	if err != nil || c == nil {
-		if err != nil {
-			ctx.Log.Error("6/3 当前竞赛查询失败", "err", err)
-		}
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(0, nil, ctx.Sess.Userid))
-	}
-	if c.State == store.CompetitionRunning {
-		now := float64(time.Now().UnixNano()) / 1e9
-		if finished, changed, err := db.FinishCompetitionIfDue(ctxDB, c.ID, now); err == nil && changed {
-			c = finished
-		}
-	}
-	standings, err := ctx.Sess.Srv.buildCompetitionStandings(ctxDB, c)
-	if err != nil {
-		ctx.Log.Error("6/3 竞赛计分失败", "comp", c.ID, "err", err)
-		return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, nil, ctx.Sess.Userid))
-	}
-	if c.State == store.CompetitionFinished && len(standings) > 0 {
-		now := float64(time.Now().UnixNano()) / 1e9
-		rows := make([]store.CompetitionResult, 0, len(standings))
-		for i, st := range standings {
-			rows = append(rows, store.CompetitionResult{
-				CompID: c.ID, UID: st.UID, Rank: int64(i + 1), Score: st.Score,
-				WeightG: st.BestWeight, Grade: st.BestGrade, UpdatedTS: now,
-			})
-		}
-		// 标记、结果行与冠军计数必须原子提交：结果写入失败时标记会一起回滚，
-		// 后续 6/3 重试仍能补齐结果并只累计一次冠军。若标记/计数相关表不可用，
-		// 降级为只保存结果，避免为了统计卡永久丢掉比赛成绩。
-		if _, err := db.SaveCompetitionResultsOnce(
-			ctxDB, c.ID, rows, careerCounterResultsDonePrefix+c.ID, careerCounterWins,
-		); err != nil {
-			ctx.Log.Warn("6/3 竞赛原子结算失败，降级保存结果并跳过冠军计数",
-				"comp", c.ID, "err", err)
-			if saveErr := db.SaveCompetitionResults(ctxDB, c.ID, rows); saveErr != nil {
-				ctx.Log.Error("6/3 竞赛结果降级落库失败", "comp", c.ID, "err", saveErr)
-			}
-		}
-	}
-	return encodeCompetitionValue(ctx, buildCompetitionResultsObject(c.State, standings, ctx.Sess.Userid))
 }

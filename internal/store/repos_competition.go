@@ -27,6 +27,7 @@ var (
 )
 
 type Competition struct {
+	FeeChanged  bool // 仅本次编辑实际修改过收费，用于刷新档案。
 	ID          string
 	Name        string
 	State       int64
@@ -39,6 +40,7 @@ type Competition struct {
 	StartedTS   float64
 	FinishedTS  float64
 	Members     []CompetitionMember
+	RemovedUIDs []int64 // 仅本次离场或确认的玩家，用于提交后定向通知。
 }
 
 type CompetitionMember struct {
@@ -48,13 +50,15 @@ type CompetitionMember struct {
 }
 
 type CompetitionResult struct {
-	CompID    string
-	UID       int64
-	Rank      int64
-	Score     int64
-	WeightG   int64
-	Grade     int64
-	UpdatedTS float64
+	CompID      string
+	UID         int64
+	Rank        int64
+	Score       int64
+	WeightG     int64
+	Grade       int64
+	UpdatedTS   float64
+	Prize       int64
+	CatchesJSON string
 }
 
 type CompetitionPatch struct {
@@ -172,7 +176,7 @@ func scanCompetitionMembers(rows *sql.Rows) ([]CompetitionMember, error) {
 	return out, rows.Err()
 }
 
-const currentCompetitionIDSQL = `SELECT comp_id FROM competition_member WHERE uid=? ORDER BY rowid LIMIT 1`
+const currentCompetitionIDSQL = `SELECT comp_id FROM competition_member WHERE uid=? AND confirmed=0 ORDER BY rowid LIMIT 1`
 
 func (d *DB) CompetitionForUser(ctx context.Context, uid int64) (*Competition, error) {
 	var compID string
@@ -191,7 +195,7 @@ func (d *DB) CreateCompetition(ctx context.Context, c *Competition, autoJoin boo
 	if c == nil || c.ID == "" {
 		return fmt.Errorf("create competition: empty id")
 	}
-	if c.State == CompetitionAborted || c.State == 0 {
+	if c.State == CompetitionAborted {
 		c.State = CompetitionCreated
 	}
 	if c.CreatedTS <= 0 {
@@ -214,9 +218,15 @@ func (d *DB) CreateCompetition(ctx context.Context, c *Competition, autoJoin boo
 		return err
 	}
 	if autoJoin {
+		if err := checkCompetitionSlot(ctx, tx, c.Owner); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,0,0)`,
+			INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,0,1)`,
 			c.ID, c.Owner); err != nil {
+			return err
+		}
+		if err := chargeCompetitionTx(ctx, tx, c, c.Owner); err != nil {
 			return err
 		}
 		if c.State == CompetitionCreated {
@@ -232,12 +242,16 @@ func (d *DB) CreateCompetition(ctx context.Context, c *Competition, autoJoin boo
 	}
 	c.Members = nil
 	if autoJoin {
-		c.Members = []CompetitionMember{{UID: c.Owner}}
+		c.Members = []CompetitionMember{{UID: c.Owner, Ready: true}}
 	}
 	return nil
 }
 
 func getCompetitionCoreTx(ctx context.Context, tx *sql.Tx, compID string) (*Competition, error) {
+	// 所有调用方都将修改比赛。先取得写锁，再检查当前状态与报名关系。
+	if _, err := tx.ExecContext(ctx, "UPDATE competition SET state=state WHERE id=?", compID); err != nil {
+		return nil, err
+	}
 	row := tx.QueryRowContext(ctx, `SELECT `+competitionCols+` FROM competition WHERE id=?`, compID)
 	c := &Competition{}
 	if err := scanCompetition(row, c); err != nil {
@@ -247,6 +261,43 @@ func getCompetitionCoreTx(ctx context.Context, tx *sql.Tx, compID string) (*Comp
 		return nil, err
 	}
 	return c, nil
+}
+
+func checkCompetitionSlot(ctx context.Context, tx *sql.Tx, uid int64) error {
+	var id string
+	err := tx.QueryRowContext(ctx, currentCompetitionIDSQL, uid).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return ErrCompetitionState
+}
+
+func refreshCompetitionReadyTx(ctx context.Context, tx *sql.Tx, id string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE competition SET state=(
+		SELECT CASE WHEN COUNT(*)>1 AND MIN(ready)=1 THEN ? ELSE ? END
+		FROM competition_member WHERE comp_id=?) WHERE id=? AND state IN (?,?)`,
+		CompetitionCreated, CompetitionRegistration, id, id, CompetitionRegistration, CompetitionCreated)
+	return err
+}
+
+func competitionUIDsTx(ctx context.Context, tx *sql.Tx, id string) ([]int64, error) {
+	rows, err := tx.QueryContext(ctx, "SELECT uid FROM competition_member WHERE comp_id=? ORDER BY uid", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var uid int64
+		if err := rows.Scan(&uid); err != nil {
+			return nil, err
+		}
+		ids = append(ids, uid)
+	}
+	return ids, rows.Err()
 }
 
 // JoinCompetition 幂等加入；满员、已开始或不存在分别返回明确错误。
@@ -260,10 +311,13 @@ func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64
 	if err != nil {
 		return nil, false, err
 	}
-	var ready int64
-	err = tx.QueryRowContext(ctx, `SELECT ready FROM competition_member WHERE comp_id=? AND uid=?`,
-		compID, uid).Scan(&ready)
+	var confirmed bool
+	err = tx.QueryRowContext(ctx, `SELECT confirmed FROM competition_member WHERE comp_id=? AND uid=?`,
+		compID, uid).Scan(&confirmed)
 	if err == nil {
+		if confirmed {
+			return nil, false, ErrCompetitionState
+		}
 		if err := tx.Commit(); err != nil {
 			return nil, false, err
 		}
@@ -283,9 +337,25 @@ func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64
 	if c.MaxMembers > 0 && count >= c.MaxMembers {
 		return nil, false, ErrCompetitionFull
 	}
+	if err := checkCompetitionSlot(ctx, tx, uid); err != nil {
+		return nil, false, err
+	}
+	r, err := termsFor(c)
+	if err != nil {
+		return nil, false, err
+	}
+	if _, err := competitionPool(r, count+1); err != nil {
+		return nil, false, err
+	}
+	if team < 0 || team > 2 {
+		return nil, false, ErrCompetitionState
+	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO competition_member(comp_id,uid,team,ready) VALUES(?,?,?,0)`,
 		compID, uid, team); err != nil {
+		return nil, false, err
+	}
+	if err := chargeCompetitionTx(ctx, tx, c, uid); err != nil {
 		return nil, false, err
 	}
 	if c.State == CompetitionCreated {
@@ -301,7 +371,7 @@ func (d *DB) JoinCompetition(ctx context.Context, compID string, uid, team int64
 	return out, true, err
 }
 
-// SetCompetitionReady 幂等更新准备标记，不把准备标记误写成竞赛状态。
+// SetCompetitionReady 在同一事务内同步成员准备标记与整场待开始状态。
 func (d *DB) SetCompetitionReady(ctx context.Context, compID string, uid int64, ready bool) (*Competition, bool, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
@@ -336,6 +406,9 @@ func (d *DB) SetCompetitionReady(ctx context.Context, compID string, uid int64, 
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE competition_member SET ready=? WHERE comp_id=? AND uid=?`,
 		newReady, compID, uid); err != nil {
+		return nil, false, err
+	}
+	if err := refreshCompetitionReadyTx(ctx, tx, compID); err != nil {
 		return nil, false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -428,6 +501,9 @@ func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*
 		return nil, err
 	}
 	for _, id := range ids {
+		if err := refundCompetitionTx(ctx, tx, id, uid); err != nil {
+			return nil, err
+		}
 		if err := deleteCompetitionTx(ctx, tx, id); err != nil {
 			return nil, err
 		}
@@ -435,65 +511,70 @@ func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*
 	return current, nil
 }
 
-// LeaveCompetition 允许报名阶段退出；队长退出时事务内确定性地转移给最小 uid 成员。
-// 最后一人离开时删除比赛，返回已中止的快照供客户端清理准备面板。
+// LeaveCompetition 报名期间房主取消整场，其他玩家只退自己。确认成绩保留排名和成员。
 func (d *DB) LeaveCompetition(ctx context.Context, compID string, uid int64) (*Competition, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = tx.Rollback() }()
+	defer tx.Rollback()
 	c, err := getCompetitionCoreTx(ctx, tx, compID)
 	if err != nil {
 		return nil, err
 	}
-	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
+	var confirmed bool
+	err = tx.QueryRowContext(ctx, "SELECT confirmed FROM competition_member WHERE comp_id=? AND uid=?", compID, uid).Scan(&confirmed)
+	if err == sql.ErrNoRows || confirmed {
+		return nil, ErrCompetitionNotMember
+	}
+	if err != nil {
+		return nil, err
+	}
+	ids := []int64{uid}
+	switch c.State {
+	case CompetitionFinished:
+		if _, err := tx.ExecContext(ctx, "UPDATE competition_member SET confirmed=1 WHERE comp_id=? AND uid=?", compID, uid); err != nil {
+			return nil, err
+		}
+	case CompetitionRegistration, CompetitionCreated:
+		if c.Owner == uid {
+			ids, err = competitionUIDsTx(ctx, tx, compID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		for _, member := range ids {
+			if err := refundCompetitionTx(ctx, tx, compID, member); err != nil {
+				return nil, err
+			}
+		}
+		if c.Owner == uid {
+			if err := deleteCompetitionTx(ctx, tx, compID); err != nil {
+				return nil, err
+			}
+			c.State = CompetitionAborted
+		} else {
+			if _, err := tx.ExecContext(ctx, "DELETE FROM competition_member WHERE comp_id=? AND uid=?", compID, uid); err != nil {
+				return nil, err
+			}
+			if err := refreshCompetitionReadyTx(ctx, tx, compID); err != nil {
+				return nil, err
+			}
+		}
+	default:
 		return nil, ErrCompetitionState
-	}
-	var exists int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM competition_member WHERE comp_id=? AND uid=?`,
-		compID, uid).Scan(&exists); err != nil {
-		return nil, err
-	}
-	if exists == 0 {
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		return d.GetCompetition(ctx, compID)
-	}
-	var count int64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM competition_member WHERE comp_id=?`, compID).Scan(&count); err != nil {
-		return nil, err
-	}
-	if count <= 1 {
-		if err := deleteCompetitionTx(ctx, tx, compID); err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(); err != nil {
-			return nil, err
-		}
-		c.State = CompetitionAborted
-		return c, nil
-	}
-	if c.Owner == uid {
-		var next int64
-		if err := tx.QueryRowContext(ctx, `
-			SELECT uid FROM competition_member WHERE comp_id=? AND uid<>? ORDER BY uid LIMIT 1`,
-			compID, uid).Scan(&next); err != nil {
-			return nil, err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE competition SET owner=? WHERE id=?`, next, compID); err != nil {
-			return nil, err
-		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=? AND uid=?`,
-		compID, uid); err != nil {
-		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return d.GetCompetition(ctx, compID)
+	if c.State != CompetitionAborted {
+		c, err = d.GetCompetition(ctx, compID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	c.RemovedUIDs = ids
+	return c, nil
 }
 
 // UpdateCompetition 只允许队长在报名阶段修改。
@@ -513,7 +594,40 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, ErrCompetitionState
 	}
+	before, err := termsFor(c)
+	if err != nil {
+		return nil, err
+	}
 	c.ApplyPatch(patch)
+	after, err := termsFor(c)
+	if err != nil {
+		return nil, err
+	}
+	ids, err := competitionUIDsTx(ctx, tx, compID)
+	if err != nil {
+		return nil, err
+	}
+	if c.MaxMembers > 0 && int64(len(ids)) > c.MaxMembers {
+		return nil, ErrCompetitionFull
+	}
+	for _, uid := range ids {
+		if err := checkCompetitionEligibility(ctx, tx, uid, after); err != nil {
+			return nil, err
+		}
+	}
+	feeChanged := before.Fee != after.Fee || before.Currency != after.Currency
+	if feeChanged {
+		// 有其他人报名后，不能代替他们同意一笔新扣费。
+		if len(ids) != 1 || ids[0] != actor {
+			return nil, ErrCompetitionFee
+		}
+		if err := refundCompetitionTx(ctx, tx, compID, actor); err != nil {
+			return nil, err
+		}
+		if err := chargeCompetitionTx(ctx, tx, c, actor); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE competition SET name=?, map_key=?, max_members=?, cond_json=?, duration_sec=?
 		WHERE id=?`, c.Name, c.MapKey, c.MaxMembers, c.CondJSON, c.DurationSec, compID); err != nil {
@@ -522,7 +636,11 @@ func (d *DB) UpdateCompetition(ctx context.Context, compID string, actor int64, 
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return d.GetCompetition(ctx, compID)
+	out, err := d.GetCompetition(ctx, compID)
+	if err == nil {
+		out.FeeChanged = feeChanged
+	}
+	return out, err
 }
 
 // KickCompetitionMember 只允许队长踢人；目标不存在时幂等成功。
@@ -545,14 +663,30 @@ func (d *DB) KickCompetitionMember(ctx context.Context, compID string, actor, ta
 	if c.State != CompetitionCreated && c.State != CompetitionRegistration {
 		return nil, ErrCompetitionState
 	}
+	if err := refundCompetitionTx(ctx, tx, compID, target); err != nil {
+		if err != sql.ErrNoRows {
+			return nil, err
+		}
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return d.GetCompetition(ctx, compID)
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_member WHERE comp_id=? AND uid=?`,
 		compID, target); err != nil {
+		return nil, err
+	}
+	if err := refreshCompetitionReadyTx(ctx, tx, compID); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return d.GetCompetition(ctx, compID)
+	out, err := d.GetCompetition(ctx, compID)
+	if err == nil {
+		out.RemovedUIDs = []int64{target}
+	}
+	return out, err
 }
 
 // StartCompetition 只允许队长开始，并从报名态原子切到进行态。
@@ -580,17 +714,15 @@ func (d *DB) startCompetition(ctx context.Context, compID string, actor int64, s
 	if c.State != CompetitionRegistration && c.State != CompetitionCreated {
 		return nil, ErrCompetitionState
 	}
-	if solo {
-		var onlyOwner bool
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)=1 AND COUNT(CASE WHEN uid=? THEN 1 END)=1
-			FROM competition_member WHERE comp_id=?`, actor, compID).Scan(&onlyOwner); err != nil {
-			return nil, err
-		}
-		if !onlyOwner {
-			return nil, ErrCompetitionState
-		}
+	var members, owners, unready int64
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*),COUNT(CASE WHEN uid=? THEN 1 END),
+		COUNT(CASE WHEN ready=0 THEN 1 END) FROM competition_member WHERE comp_id=?`, actor, compID).Scan(&members, &owners, &unready); err != nil {
+		return nil, err
 	}
-	now := float64(time.Now().Unix())
+	if owners != 1 || (solo && members != 1) || (members > 1 && unready > 0) {
+		return nil, ErrCompetitionState
+	}
+	now := float64(time.Now().UnixNano()) / 1e9
 	if _, err := tx.ExecContext(ctx, `UPDATE competition SET state=?, started_ts=? WHERE id=?`,
 		CompetitionRunning, now, compID); err != nil {
 		return nil, err
@@ -601,110 +733,105 @@ func (d *DB) startCompetition(ctx context.Context, compID string, actor int64, s
 	return d.GetCompetition(ctx, compID)
 }
 
-// FinishCompetition 是内部结算入口，不暴露给非队长客户端。
-func (d *DB) FinishCompetition(ctx context.Context, compID string) (*Competition, error) {
-	now := float64(time.Now().Unix())
-	res, err := d.SQL.ExecContext(ctx, `
-		UPDATE competition SET state=?, finished_ts=?
-		WHERE id=? AND state=?`, CompetitionFinished, now, compID, CompetitionRunning)
-	if err != nil {
-		return nil, err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return nil, err
-	}
-	if n == 0 {
-		c, err := d.GetCompetition(ctx, compID)
-		if err != nil {
-			return nil, err
-		}
-		if c.State != CompetitionFinished {
-			return nil, ErrCompetitionState
-		}
-		return c, nil
-	}
-	return d.GetCompetition(ctx, compID)
-}
-
-// FinishCompetitionIfDue 在读取结果时结算已到期的进行中竞赛。
-func (d *DB) FinishCompetitionIfDue(ctx context.Context, compID string, now float64) (*Competition, bool, error) {
-	c, err := d.GetCompetition(ctx, compID)
-	if err != nil {
-		return nil, false, err
-	}
-	if c.State != CompetitionRunning || c.StartedTS <= 0 || c.DurationSec <= 0 ||
-		now < c.StartedTS+float64(c.DurationSec) {
-		return c, false, nil
-	}
-	c, err = d.FinishCompetition(ctx, compID)
-	return c, err == nil, err
-}
-
-func (d *DB) SaveCompetitionResults(ctx context.Context, compID string, rows []CompetitionResult) error {
-	return d.withTx(ctx, func(tx *sql.Tx) error {
-		return saveCompetitionResultsTx(ctx, tx, compID, rows)
-	})
-}
-
-// SaveCompetitionResultsOnce 原子地保存一场竞赛结果，并只在首次结算时累加
-// winnerCounterKey 对应的冠军计数器。markerKey 已存在时仍会刷新结果行，但不会
-// 再次累计冠军；结果写入失败时标记与计数一起回滚，后续读取可以安全重试。
-func (d *DB) SaveCompetitionResultsOnce(
-	ctx context.Context,
-	compID string,
-	rows []CompetitionResult,
-	markerKey, winnerCounterKey string,
-) (bool, error) {
+// SettleCompetition 在写锁内确定参赛者、截止时间和有效渔获，定时任务与 6/3 竞争时仅首次提交发奖。
+func (d *DB) SettleCompetition(ctx context.Context, id string, now float64, marker, wins string,
+	score func(*Competition, map[int64][]CompetitionCatch) ([]CompetitionResult, error)) (bool, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
-	defer func() { _ = tx.Rollback() }()
-
-	first := false
-	if markerKey != "" {
-		res, err := KVInsertMarkerTx(ctx, tx, markerKey)
+	defer tx.Rollback()
+	c, err := getCompetitionCoreTx(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	end := c.StartedTS + float64(c.DurationSec)
+	if c.State != CompetitionRunning || c.StartedTS <= 0 || c.DurationSec <= 0 || now < end {
+		return false, nil
+	}
+	ids, err := competitionUIDsTx(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	if len(ids) == 0 {
+		return false, ErrCompetitionState
+	}
+	for _, uid := range ids {
+		c.Members = append(c.Members, CompetitionMember{UID: uid})
+	}
+	catches, err := competitionCatches(ctx, tx, c, end)
+	if err != nil {
+		return false, err
+	}
+	results, err := score(c, catches)
+	if err != nil {
+		return false, err
+	}
+	if len(results) != len(ids) {
+		return false, ErrCompetitionState
+	}
+	allowed := make(map[int64]bool, len(ids))
+	for _, uid := range ids {
+		allowed[uid] = true
+	}
+	for i := range results {
+		r := &results[i]
+		if !allowed[r.UID] || r.Rank != int64(i+1) || r.Score < 0 {
+			return false, ErrCompetitionState
+		}
+		delete(allowed, r.UID)
+		r.Prize = 0
+		r.UpdatedTS = now
+	}
+	res, err := KVInsertMarkerTx(ctx, tx, marker)
+	if err != nil {
+		return false, err
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		return false, ErrCompetitionState
+	}
+	if results[0].Score > 0 {
+		r, err := termsFor(c)
 		if err != nil {
 			return false, err
 		}
-		n, err := res.RowsAffected()
+		var paid int64
+		err = tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM competition_member WHERE comp_id=? AND paid_fee=? AND fee_currency=?`, id, r.Fee, r.Currency).Scan(&paid)
 		if err != nil {
 			return false, err
 		}
-		first = n > 0
-	}
-	if err := saveCompetitionResultsTx(ctx, tx, compID, rows); err != nil {
-		return false, err
-	}
-	if first && winnerCounterKey != "" {
-		for _, r := range rows {
-			if r.Rank != 1 {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, `
-				INSERT INTO player_counters(uid,key,value) VALUES(?,?,1)
-				ON CONFLICT(uid,key) DO UPDATE SET value=value+1`,
-				r.UID, winnerCounterKey); err != nil {
-				return false, err
-			}
+		if r.Fee > 0 && paid != int64(len(ids)) {
+			return false, ErrCompetitionFee
+		}
+		pool, err := competitionPool(r, int64(len(ids)))
+		if err != nil {
+			return false, err
+		}
+		winner := &results[0]
+		winner.Prize = pool
+		if err := competitionBalanceTx(ctx, tx, winner.UID, id, "competition_prize", r.Currency, pool); err != nil {
+			return false, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO player_counters(uid,key,value) VALUES(?,?,1)
+			ON CONFLICT(uid,key) DO UPDATE SET value=value+1`, winner.UID, wins); err != nil {
+			return false, err
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if err := saveCompetitionResultsTx(ctx, tx, id, results); err != nil {
 		return false, err
 	}
-	return first, nil
+	if _, err := tx.ExecContext(ctx, "UPDATE competition SET state=?,finished_ts=? WHERE id=?", CompetitionFinished, end, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
 }
 
 func saveCompetitionResultsTx(ctx context.Context, tx *sql.Tx, compID string, rows []CompetitionResult) error {
-	if _, err := tx.ExecContext(ctx, `DELETE FROM competition_result WHERE comp_id=?`, compID); err != nil {
-		return err
-	}
 	for _, r := range rows {
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO competition_result(comp_id,uid,rank,score,weight_g,grade,updated_ts)
-			VALUES(?,?,?,?,?,?,?)`,
-			compID, r.UID, r.Rank, r.Score, r.WeightG, r.Grade, r.UpdatedTS); err != nil {
+			INSERT INTO competition_result(comp_id,uid,rank,score,weight_g,grade,updated_ts,prize,catches_json)
+			VALUES(?,?,?,?,?,?,?,?,?)`,
+			compID, r.UID, r.Rank, r.Score, r.WeightG, r.Grade, r.UpdatedTS, r.Prize, r.CatchesJSON); err != nil {
 			return err
 		}
 	}
@@ -713,7 +840,7 @@ func saveCompetitionResultsTx(ctx context.Context, tx *sql.Tx, compID string, ro
 
 func (d *DB) ListCompetitionResults(ctx context.Context, compID string) ([]CompetitionResult, error) {
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT comp_id, uid, rank, score, weight_g, grade, updated_ts
+		SELECT comp_id, uid, rank, score, weight_g, grade, updated_ts,prize,catches_json
 		FROM competition_result WHERE comp_id=? ORDER BY rank, uid`, compID)
 	if err != nil {
 		return nil, err
@@ -723,7 +850,7 @@ func (d *DB) ListCompetitionResults(ctx context.Context, compID string) ([]Compe
 	for rows.Next() {
 		var r CompetitionResult
 		if err := rows.Scan(&r.CompID, &r.UID, &r.Rank, &r.Score, &r.WeightG,
-			&r.Grade, &r.UpdatedTS); err != nil {
+			&r.Grade, &r.UpdatedTS, &r.Prize, &r.CatchesJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

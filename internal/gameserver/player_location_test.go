@@ -164,18 +164,20 @@ func TestTravelPreservesOtherCompetitions(t *testing.T) {
 	seedTravelTestPlayer(t, db, uid, 10000)
 	srv := newLocationTestServer(t, db)
 	ctx := t.Context()
-	for _, c := range []*store.Competition{
-		{ID: "shared", Owner: uid},
-		{ID: "running", Owner: uid, State: store.CompetitionRunning},
-		{ID: "finished", Owner: uid, State: store.CompetitionFinished},
-		{ID: "other", Owner: other},
-		{ID: "waiting", Owner: uid},
-	} {
-		if err := db.CreateCompetition(ctx, c, true); err != nil {
+	// 直接构造旧库允许的一人多场报名，检验升级后的切图清理。
+	for id, state := range map[string]int64{"shared": 1, "running": 2, "finished": 3, "other": 1, "waiting": 1} {
+		owner := uid
+		if id == "other" {
+			owner = other
+		}
+		if _, err := db.SQL.ExecContext(ctx, "INSERT INTO competition(id,owner,state) VALUES(?,?,?)", id, owner, state); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.ExecContext(ctx, "INSERT INTO competition_member(comp_id,uid) VALUES(?,?)", id, owner); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, _, err := db.JoinCompetition(ctx, "shared", other, 0); err != nil {
+	if _, err := db.SQL.ExecContext(ctx, "INSERT INTO competition_member(comp_id,uid) VALUES('shared',?)", other); err != nil {
 		t.Fatal(err)
 	}
 	if body, ok := hTravel(travelTestCtx(srv, uid, "level_002_kirzah_river")); !ok || len(body) == 0 {

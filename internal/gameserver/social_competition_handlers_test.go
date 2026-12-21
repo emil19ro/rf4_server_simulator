@@ -401,7 +401,15 @@ func TestCompetitionPanelNotifications(t *testing.T) {
 	if c.Class != "idmlhhjaepi" || c.Fields[7].U32() != 4 || c.Fields[23].Val.ArgCount() != 1 {
 		t.Fatal("创建后未收到正确的名额与报名记录")
 	}
-	if err := db.CreateCompetition(t.Context(), &store.Competition{ID: "stale", Owner: uid}, true); err != nil {
+	createdPush := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
+	if createdPush.Fields[0].StrOr() != c.Fields[0].StrOr() || createdPush.Fields[23].Val.Items[0].Fields[2].Byte() != 2 {
+		t.Fatal("创建比赛后应同步组织者已准备的状态")
+	}
+	// 用旧版库中允许的重复报名构造历史存档。
+	if _, err := db.SQL.Exec("INSERT INTO competition(id,owner,state) VALUES('stale',?,1)", uid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.SQL.Exec("INSERT INTO competition_member(comp_id,uid) VALUES('stale',?)", uid); err != nil {
 		t.Fatal(err)
 	}
 	request(1, 14, 3, river)
@@ -419,6 +427,10 @@ func TestCompetitionPanelNotifications(t *testing.T) {
 		t.Fatal("离开比赛应返回 null")
 	}
 	assertAbort(next.Fields[0].StrOr())
+	left := nextMailTestPush(t, h, 6, 17)
+	if left.ArgCodeStr() != "524" || left.ArgCount() != 2 || left.ArgItem(0).Class != "idmlhhjaepi" || left.ArgItem(1).Class != "kabpkpdlcbc" {
+		t.Fatalf("离场通知必须携带场次和成绩对象: %+v", left)
+	}
 	request(6, 8, 7)
 	assertNoMailTestPush(t, h)
 
@@ -426,11 +438,11 @@ func TestCompetitionPanelNotifications(t *testing.T) {
 	if c.Fields[1].U32() != uid {
 		t.Fatal("组织者应为创建玩家")
 	}
-	for i, ready := range []bool{true, false, true} {
+	for i, ready := range []bool{false, true} {
 		request(6, 10, uint32(9+i), proto.Bool(ready))
 		update := singleListItem(t, nextMailTestPush(t, h, 6, 16), "524")
 		m := singleListItem(t, update.Fields[23].Val, "5")
-		if m.Fields[0].U32() != uid || m.Fields[2].Byte() != []byte{2, 1, 2}[i] {
+		if m.Fields[0].U32() != uid || m.Fields[2].Byte() != []byte{1, 2}[i] {
 			t.Fatalf("准备状态不符: %+v", m)
 		}
 	}
@@ -506,14 +518,15 @@ func TestCompetitionLeaveWithoutIDRespectsMembersAndState(t *testing.T) {
 
 	env.sess.Userid = 1
 	env.invoke(t, 6, 8, nil)
-	c, err := env.db.GetCompetition(t.Context(), id)
-	if err != nil || c.Owner != 2 || len(c.Members) != 1 || c.Members[0].UID != 2 {
-		t.Fatalf("创建者退出后应保留其余成员并转移队长: %+v err=%v", c, err)
+	if c, err := env.db.CompetitionForUser(t.Context(), 2); err != nil || c != nil {
+		t.Fatalf("组织者取消应解散整场比赛: %+v err=%v", c, err)
 	}
 	env.sess.Userid = 2
+	id = env.invoke(t, 6, 13, nil).Fields[0].StrOr()
+	target = proto.Args524(proto.StrVal(id))
 	env.invoke(t, 6, 12, target)
 	env.invoke(t, 6, 8, proto.Args524())
-	c, err = env.db.CompetitionForUser(t.Context(), 2)
+	c, err := env.db.CompetitionForUser(t.Context(), 2)
 	if err != nil || c == nil || c.ID != id || c.State != store.CompetitionRunning {
 		t.Fatalf("无参退出不应移除进行中的比赛: %+v err=%v", c, err)
 	}
@@ -552,7 +565,7 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 	env.invoke(t, 6, 12, proto.Args524(proto.StrVal(compID)))
 	env.invoke(t, 6, 12, proto.Args524())
 	c, _ = env.db.GetCompetition(ctx, compID)
-	if c.State != store.CompetitionRegistration {
+	if c.State != store.CompetitionCreated {
 		t.Fatalf("non-owner changed state to %d", c.State)
 	}
 
@@ -573,7 +586,7 @@ func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 		t.Fatalf("6/3 result shape=%+v", v)
 	}
 	first := v.Fields[0].Val.Items[0]
-	if *first.Fields[5].Num != 2 || *first.Fields[2].Num != 900 {
-		t.Fatalf("6/3 ranking first=%+v", first)
+	if first.Fields[5].U32() != 2 || first.Fields[2].U64() != 0 || first.Fields[4].Val.Fields[1].U32() != 900 || first.Fields[1].U32() != 0 {
+		t.Fatalf("6/3 首名 uid=%d 计分=%d 奖金=%d 冠军标记=%d", first.Fields[5].U32(), first.Fields[4].Val.Fields[1].U32(), first.Fields[2].U64(), first.Fields[1].U32())
 	}
 }

@@ -44,7 +44,7 @@ func insertRestoredCatchLogTx(ctx context.Context, tx *sql.Tx, uid int64, level,
 		now, loc, r.FishKey, r.NameZh, r.WeightG, r.LengthM, restoredRecordSource, r.Grade, level, uid, guid)
 }
 
-// 入护补插与结算的 source 都是 SQL 字面量，仅结算在末尾追加 hook。
+// 入护补插与结算的 source 都是 SQL 字面量，结算额外保存钩子、竿和钓组快照。
 func catchLogFishArgs(uid int64, r CatchRecord, tackleCat int64) []any {
 	return []any{r.TS, r.Loc, r.Spot, r.FishKey, r.NameZh, r.WeightG, r.LengthM,
 		r.Bait, r.Grade, r.XP, r.Silver, r.LocLevel, uid, r.GUID, tackleCat}
@@ -63,10 +63,44 @@ func insertKeptCatchLogTx(ctx context.Context, tx *sql.Tx, e *KeepnetEntry, xp, 
 }
 
 // InsertSettledCatchLogTx 在结算事务中写入 source='catch'，重放时保留首条记录。
-func InsertSettledCatchLogTx(ctx context.Context, tx *sql.Tx, uid int64, r CatchRecord, tackleCat int64, hook string) error {
-	args := append(catchLogFishArgs(uid, r, tackleCat), hook)
+func InsertSettledCatchLogTx(ctx context.Context, tx *sql.Tx, uid int64, r CatchRecord, tackleCat int64, hook string, rodType, rodPower, rigType int64) error {
+	args := append(catchLogFishArgs(uid, r, tackleCat), hook, rodType, rodPower, rigType)
 	return execCatchLog(ctx, tx, `INSERT INTO catch_log(
-		ts,loc,spot,fish_key,name_zh,weight_g,length_m,source,bait,grade,xp,silver,loc_level,uid,catch_guid,tackle_cat,hook)
-		VALUES(?,?,?,?,?,?,?,'catch',?,?,?,?,?,?,?,?,?)
+		ts,loc,spot,fish_key,name_zh,weight_g,length_m,source,bait,grade,xp,silver,loc_level,uid,catch_guid,tackle_cat,hook,rod_type,rod_power,rig_type)
+		VALUES(?,?,?,?,?,?,?,'catch',?,?,?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(uid,source,catch_guid) WHERE catch_guid IS NOT NULL DO NOTHING`, args...)
+}
+
+// CompetitionCatch 只保留计分与成果面板需要的钓获时快照。
+type CompetitionCatch struct {
+	FishKey                               string
+	WeightG, Grade                        int64
+	LocLevel                              string
+	TackleCat, RodType, RodPower, RigType int64
+}
+
+func (d *DB) CompetitionCatchRecords(ctx context.Context, c *Competition, until float64) (map[int64][]CompetitionCatch, error) {
+	return competitionCatches(ctx, d.SQL, c, until)
+}
+
+func competitionCatches(ctx context.Context, q dbtx, c *Competition, until float64) (map[int64][]CompetitionCatch, error) {
+	rows, err := q.QueryContext(ctx, `SELECT l.uid,l.fish_key,l.weight_g,COALESCE(l.grade,0),COALESCE(l.loc_level,''),
+		l.tackle_cat,l.rod_type,l.rod_power,l.rig_type FROM competition_member m
+		JOIN catch_log l ON l.uid=m.uid WHERE m.comp_id=? AND l.ts>=? AND l.ts<?
+		AND l.source IN ('catch','keep','release') AND l.weight_g>0 AND l.fish_key<>''
+		ORDER BY l.uid,l.ts,l.id`, c.ID, c.StartedTS, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[int64][]CompetitionCatch)
+	for rows.Next() {
+		var uid int64
+		var r CompetitionCatch
+		if err := rows.Scan(&uid, &r.FishKey, &r.WeightG, &r.Grade, &r.LocLevel, &r.TackleCat, &r.RodType, &r.RodPower, &r.RigType); err != nil {
+			return nil, err
+		}
+		out[uid] = append(out[uid], r)
+	}
+	return out, rows.Err()
 }
