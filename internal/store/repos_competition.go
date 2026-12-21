@@ -557,6 +557,14 @@ func (d *DB) KickCompetitionMember(ctx context.Context, compID string, actor, ta
 
 // StartCompetition 只允许队长开始，并从报名态原子切到进行态。
 func (d *DB) StartCompetition(ctx context.Context, compID string, actor int64) (*Competition, error) {
+	return d.startCompetition(ctx, compID, actor, false)
+}
+
+func (d *DB) StartSoloCompetition(ctx context.Context, compID string, actor int64) (*Competition, error) {
+	return d.startCompetition(ctx, compID, actor, true)
+}
+
+func (d *DB) startCompetition(ctx context.Context, compID string, actor int64, solo bool) (*Competition, error) {
 	tx, err := d.SQL.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -571,6 +579,16 @@ func (d *DB) StartCompetition(ctx context.Context, compID string, actor int64) (
 	}
 	if c.State != CompetitionRegistration && c.State != CompetitionCreated {
 		return nil, ErrCompetitionState
+	}
+	if solo {
+		var onlyOwner bool
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*)=1 AND COUNT(CASE WHEN uid=? THEN 1 END)=1
+			FROM competition_member WHERE comp_id=?`, actor, compID).Scan(&onlyOwner); err != nil {
+			return nil, err
+		}
+		if !onlyOwner {
+			return nil, ErrCompetitionState
+		}
 	}
 	now := float64(time.Now().Unix())
 	if _, err := tx.ExecContext(ctx, `UPDATE competition SET state=?, started_ts=? WHERE id=?`,

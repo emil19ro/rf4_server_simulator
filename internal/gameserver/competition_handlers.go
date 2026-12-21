@@ -7,7 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
-	"strconv"
+	"strings"
 	"time"
 
 	"rf4server/internal/proto"
@@ -28,7 +28,7 @@ func registerCompetitionHandlers(d *Dispatch) {
 	d.Register(6, 8, hCompetitionLeave)
 	d.Register(6, 9, hCompetitionChangeTeam)
 	d.Register(6, 10, hCompetitionReady)
-	d.Register(6, 11, hCompetitionNoReply)
+	d.Register(6, 11, hCompetitionMessage)
 	d.Register(6, 12, hCompetitionStart)
 	d.Register(6, 13, hCompetitionTestCreate)
 	d.Register(6, 14, hCompetitionTestJoin)
@@ -54,7 +54,29 @@ func competitionNull(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, proto.Null())
 }
 
-func hCompetitionNoReply(ctx *Ctx) ([]byte, bool) {
+// 客户端在只有组织者时禁用开赛按钮。聊天指令只允许组织者开启本人的单人赛。
+func hCompetitionMessage(ctx *Ctx) ([]byte, bool) {
+	db := competitionDB(ctx)
+	if db == nil || !ctx.Tree.IsKind(proto.KindArgs) || ctx.Tree.ArgCount() != 1 {
+		return nil, true
+	}
+	switch strings.TrimSpace(ctx.Tree.ArgItem(0).StrOr()) {
+	case "单人开赛", "/start":
+	default:
+		return nil, true
+	}
+	dbCtx, cancel := newDBContext()
+	defer cancel()
+	id := currentCompetitionID(dbCtx, ctx)
+	if id == "" {
+		return nil, true
+	}
+	c, err := db.StartSoloCompetition(dbCtx, id, ctx.Sess.Userid)
+	if err != nil {
+		ctx.Log.Info("6/11 单人开赛未成功", "comp", id, "err", err)
+	} else {
+		notifyCompetitionUpdate(ctx, c)
+	}
 	return nil, true
 }
 
@@ -75,10 +97,6 @@ func competitionMemberList(members []store.CompetitionMember) *proto.Value {
 }
 
 func buildCompetitionObject(c *store.Competition) *proto.Value {
-	var numericID uint64
-	if len(c.ID) >= 8 {
-		numericID, _ = strconv.ParseUint(c.ID[:8], 16, 32)
-	}
 	started := uint64(0)
 	if c.StartedTS > 0 {
 		started = unixToFiletime100ns(c.StartedTS)
@@ -94,7 +112,7 @@ func buildCompetitionObject(c *store.Competition) *proto.Value {
 	}
 	return wiregen.MustMakeObj("idmlhhjaepi", map[int]*proto.Value{
 		0:  proto.StrVal(c.ID),
-		1:  proto.U32(uint32(numericID)),
+		1:  proto.U32(uint32(c.Owner)),
 		2:  proto.StrVal(c.Name),
 		3:  proto.U32(uint32(c.State)),
 		4:  proto.U64(started),
@@ -335,16 +353,41 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 	return encodeCompetitionValue(ctx, buildCompetitionObject(c))
 }
 
-// 6/16 只通知已提交的中止结果，避免准备面板继续使用换图前的比赛。
-func notifyCompetitionAborted(ctx *Ctx, c *store.Competition) {
+// 6/16 在应答后同步状态。最后一人退出时成员已清空，仍须通知发起会话。
+func notifyCompetitionUpdate(ctx *Ctx, c *store.Competition) {
 	push := func() {
-		ctx.Sess.Push(6, 16, proto.Args524(buildCompetitionObject(c)))
+		body := proto.Args524(buildCompetitionObject(c))
+		ctx.Sess.Push(6, 16, body)
+		for _, member := range c.Members {
+			for _, sess := range ctx.Sess.Srv.sessionsForUID(member.UID) {
+				if sess != ctx.Sess {
+					sess.Push(6, 16, body)
+				}
+			}
+		}
 	}
 	if ctx.ExpectResponse {
 		ctx.AfterResponse(push)
 	} else {
 		push()
 	}
+}
+
+// 只有明确的空参数才能使用当前比赛，解码失败或未知参数不能影响报名。
+func competitionNoArgs(ctx *Ctx) bool {
+	return ctx.Tree == nil && len(ctx.Body) == 0 || ctx.Tree.IsKind(proto.KindNull) ||
+		ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 0
+}
+
+func currentCompetitionID(dbCtx context.Context, ctx *Ctx) string {
+	c, err := competitionDB(ctx).CompetitionForUser(dbCtx, ctx.Sess.Userid)
+	if err != nil {
+		ctx.Log.Error("当前竞赛查询失败", "uid", ctx.Sess.Userid, "err", err)
+	}
+	if c == nil {
+		return ""
+	}
+	return c.ID
 }
 
 func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
@@ -357,41 +400,42 @@ func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	uid := ctx.Sess.Userid
 	compID := firstCompetitionID(ctx)
 	if compID == "" {
-		// 无参退出与 6/2 加载同一场比赛，不能把解码失败或未知参数当成无参。
-		noArgs := ctx.Tree == nil && len(ctx.Body) == 0 || ctx.Tree.IsKind(proto.KindNull) ||
-			ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 0
-		if !noArgs {
+		if !competitionNoArgs(ctx) {
 			ctx.Log.Warn("6/8 未识别退赛参数", "decoded", ctx.DecodeOK, "args", ctx.Tree.ArgCount())
 			return competitionNull(ctx)
 		}
-		c, err := db.CompetitionForUser(dbCtx, uid)
-		if err != nil {
-			ctx.Log.Error("6/8 当前竞赛查询失败", "uid", uid, "err", err)
+		compID = currentCompetitionID(dbCtx, ctx)
+		if compID == "" {
 			return competitionNull(ctx)
 		}
-		if c == nil {
-			return competitionNull(ctx)
-		}
-		compID = c.ID
 	}
 	if c, err := db.LeaveCompetition(dbCtx, compID, uid); err != nil {
 		ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", uid, "err", err)
 	} else if c != nil && c.State == store.CompetitionAborted {
-		notifyCompetitionAborted(ctx, c)
+		notifyCompetitionUpdate(ctx, c)
 	}
 	return competitionNull(ctx)
 }
 
 func hCompetitionReady(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			dbCtx, cancelDB := newDBContext()
-			defer cancelDB()
-			if _, _, err := db.SetCompetitionReady(dbCtx, compID, ctx.Sess.Userid, true); err != nil {
-				ctx.Log.Info("6/10 设置准备失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if db == nil {
+		return competitionNull(ctx)
+	}
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	compID, ready := firstCompetitionID(ctx), true
+	if ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 1 && ctx.Tree.Items[0].IsKind(proto.KindBool) {
+		compID, ready = currentCompetitionID(dbCtx, ctx), ctx.Tree.Items[0].Bool
+	}
+	if compID == "" {
+		return competitionNull(ctx)
+	}
+	c, changed, err := db.SetCompetitionReady(dbCtx, compID, ctx.Sess.Userid, ready)
+	if err != nil {
+		ctx.Log.Info("6/10 设置准备失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
+	} else if changed {
+		notifyCompetitionUpdate(ctx, c)
 	}
 	return competitionNull(ctx)
 }
@@ -417,14 +461,23 @@ func hCompetitionChangeTeam(ctx *Ctx) ([]byte, bool) {
 
 func hCompetitionStart(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			dbCtx, cancelDB := newDBContext()
-			defer cancelDB()
-			if _, err := db.StartCompetition(dbCtx, compID, ctx.Sess.Userid); err != nil {
-				ctx.Log.Info("6/12 开始竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
-		}
+	if db == nil {
+		return competitionNull(ctx)
+	}
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	compID := firstCompetitionID(ctx)
+	if competitionNoArgs(ctx) {
+		compID = currentCompetitionID(dbCtx, ctx)
+	}
+	if compID == "" {
+		return competitionNull(ctx)
+	}
+	c, err := db.StartCompetition(dbCtx, compID, ctx.Sess.Userid)
+	if err != nil {
+		ctx.Log.Info("6/12 开始竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
+	} else {
+		notifyCompetitionUpdate(ctx, c)
 	}
 	return competitionNull(ctx)
 }
@@ -456,12 +509,17 @@ func hCompetitionChange(ctx *Ctx) ([]byte, bool) {
 		return competitionNull(ctx)
 	}
 	compID, patch := competitionSettings(ctx)
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	// 4.0.25034 的编辑面板会重新构造比赛设置，未携带原场次 ID。
+	// 仅完整的比赛对象可回落到当前报名，显式过期 ID 不能改动新场次。
+	if obj := findObj(ctx.Tree, "idmlhhjaepi"); compID == "" && obj != nil && obj.FieldCount() > 21 {
+		compID = currentCompetitionID(dbCtx, ctx)
+	}
 	if compID == "" {
 		return competitionNull(ctx)
 	}
-	dbCtx, cancelDB := newDBContext()
 	c, err := db.UpdateCompetition(dbCtx, compID, ctx.Sess.Userid, patch)
-	cancelDB()
 	if err != nil {
 		ctx.Log.Info("6/5 修改竞赛失败", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
 		return competitionNull(ctx)

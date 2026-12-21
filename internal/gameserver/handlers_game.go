@@ -634,7 +634,7 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 		return false, false
 	}
 	if aborted != nil {
-		notifyCompetitionAborted(ctx, aborted)
+		notifyCompetitionUpdate(ctx, aborted)
 	}
 	if charged {
 		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
