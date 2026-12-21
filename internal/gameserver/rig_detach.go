@@ -35,6 +35,39 @@ type rigEdit struct {
 
 func (e *rigEdit) release(guid string) { e.displaced = append(e.displaced, guid) }
 
+// 换钩、拆钩共用原钩位快照。只退回该钩的天然饵，不动独立拟饵、吸引成分和窝料。
+func (s *Server) releaseHookBaitsTx(ctx context.Context, tx *sql.Tx, e *rigEdit, rt int64, hook string) error {
+	hk, _, ok := rigCompKeyForGUID(e.comps, hook)
+	if !ok || rigCompCategory(hk) != catHook {
+		return nil
+	}
+	single := hookPositionsIn(rt, e.comps) == 1
+	if single {
+		// 单钩双饵的第二槽和旧格式补挂请求也属于同一枚钩。
+		if err := deleteRigSettingsTx(ctx, tx, e.parent.GUID, "key LIKE 'rebait:%'"); err != nil {
+			return err
+		}
+	} else if err := s.clearRebaitForHookTx(ctx, tx, e.parent.GUID, hook, e.comps); err != nil {
+		return err
+	}
+	for _, key := range rigCompKeysOfCategory(e.comps, catBait) {
+		bait := e.comps[key]
+		owner, err := naturalBaitHookTx(ctx, tx, e.parent.GUID, rt, e.comps, bait)
+		if err != nil {
+			return err
+		}
+		if owner != hook {
+			continue
+		}
+		if err := deleteRigSettingsTx(ctx, tx, e.parent.GUID, "key=?", "bait_hook:"+bait.GUID); err != nil {
+			return err
+		}
+		e.release(bait.GUID)
+		delete(e.comps, key)
+	}
+	return nil
+}
+
 func (s *Server) editRig(ctx context.Context, parentGUID string, change func(*sql.Tx, *rigEdit) error) ([]*rigReleased, error) {
 	tx, err := beginRigTx(ctx, s.DB)
 	if err != nil {
@@ -300,6 +333,11 @@ func (s *Server) detachRig(ctx context.Context, uid int64, parent string, req ri
 				}
 			}
 			e.release(c.GUID)
+			if e.field != nil && !req.all && branch < 0 && c.Slot == catHook {
+				if err := s.releaseHookBaitsTx(ctx, tx, e, rt, c.GUID); err != nil {
+					return err
+				}
+			}
 			if e.field == nil {
 				if err := expectOne(tx.ExecContext(ctx, "DELETE FROM rig_component WHERE rig_guid=? AND slot=? AND ordinal=? AND guid=?", parent, c.Slot, c.Ordinal, c.GUID)); err != nil {
 					return err

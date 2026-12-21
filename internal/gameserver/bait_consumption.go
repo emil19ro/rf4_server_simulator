@@ -1165,21 +1165,23 @@ func (s *Server) reloadBaitForCast(ctx context.Context, uid int64, rod string) (
 			if qty := baitQuantity(row); qty <= 0 || qty == 1 && s.baitHookCount(ctx, rod, row) == 2 {
 				continue
 			}
-			result := s.rigSetComponent(ctx, uid, rod, 27, guid, baitSlotBase(rigType)+mountOrdinal, rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true, KeepRebait: true})
+			result := s.rigSetComponent(ctx, uid, rod, 27, guid, baitSlotBase(rigType)+mountOrdinal, rigSetOpts{ParentType: familyRod, EnforceCategory: true, SplitStack: true, RebaitHook: request.HookGUID})
+			if result.Err == errHookTooLarge {
+				// 旧档可能已用超号钩吃过小饵，丢弃失效请求，避免每次抛竿都失败。
+				if _, err := s.DB.SQL.ExecContext(ctx, "DELETE FROM rod_setting WHERE guid=? AND key=?", rod, key); err != nil {
+					return out, err
+				}
+				break
+			}
 			if result.Err != nil {
 				return out, result.Err
 			}
 			if result.Rejected || result.MountedGUID == "" {
 				return out, fmt.Errorf("自动补饵失败")
 			}
-			if request.HookGUID != "" {
-				if err := s.DB.UpsertRodSetting(ctx, rod, "bait_hook:"+result.MountedGUID, request.HookGUID); err != nil {
+			if multi && !hasFixedMarineBaitSlots(rigType) {
+				if err := s.orderBaitsByHook(ctx, uid, rod); err != nil {
 					return out, err
-				}
-				if multi && !hasFixedMarineBaitSlots(rigType) {
-					if err := s.orderBaitsByHook(ctx, uid, rod); err != nil {
-						return out, err
-					}
 				}
 			}
 			if _, err := s.DB.SQL.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`, rod, key); err != nil {

@@ -1096,11 +1096,11 @@ func handitemLoadedGUIDFromRow(row *store.Item) string {
 
 // rigSetOpts 保存装配操作的选项。
 type rigSetOpts struct {
-	KeepRebait        bool // 自动补挂成功后由调用方删除原请求。
-	ParentType        int  // 命令族号（13/15/16/17），不是钓组种类
-	EnforceCategory   bool // 显式槽位 ≠ 物品品类时用 fits_slot 校验（17/3/单测路径）
-	SplitStack        bool // 计件物品挂载拆分（钓竿必须拆分；手持工具例外）
-	HanditemFullStack bool // 手持工具 13/x：创建装填子实例（缺省只装一发）
+	RebaitHook        string // 自动补挂的目标钩，成功后由调用方删除原请求。
+	ParentType        int    // 命令族号（13/15/16/17），不是钓组种类
+	EnforceCategory   bool   // 显式槽位 ≠ 物品品类时用 fits_slot 校验（17/3/单测路径）
+	SplitStack        bool   // 计件物品挂载拆分（钓竿必须拆分；手持工具例外）
+	HanditemFullStack bool   // 手持工具 13/x：创建装填子实例（缺省只装一发）
 }
 
 // rigSetResult 保存装配结果和 800 快照素材。

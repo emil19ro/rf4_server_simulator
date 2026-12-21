@@ -23,7 +23,8 @@ import "testing"
 // 展开后的钩位命名空间，rigSetTarget 必须按该索引原样落库。
 func mountArmHook(t *testing.T, s *Server, rod string, extra int64) string {
 	t.Helper()
-	hook, err := s.CreateItem(t.Context(), 1000001, "mhook_20924", "backpack", 1)
+	// 钩号 25 同时覆盖多钩用例里的蚯蚓、贻贝和大块海饵。
+	hook, err := s.CreateItem(t.Context(), 1000001, "mhook_20923", "backpack", 1)
 	if err != nil {
 		t.Fatal(err)
 	}

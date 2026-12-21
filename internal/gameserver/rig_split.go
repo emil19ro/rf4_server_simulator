@@ -3,6 +3,7 @@ package gameserver
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -138,6 +139,11 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 	if err := s.saveStackMountTx(ctx, tx, current, def, fields, rt, comp, mounted, oldGUID, opts, res); err != nil {
 		return nil, err
 	}
+	if field != nil && (slot == catHook || slot == catBait) {
+		if err := checkMountedHookSizeTx(ctx, tx, current.GUID, field.Val, mounted.GUID); err != nil {
+			return nil, err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
@@ -147,6 +153,73 @@ func (s *Server) mountStack(ctx context.Context, uid int64, parentGUID, itemGUID
 		return &rigSetResult{MountedGUID: mounted.GUID}, fmt.Errorf("装配已提交，快照生成失败: %w", err)
 	}
 	return res, nil
+}
+
+// 装配事务内只读当前钩饵归属，不通过独立连接修复或写回映射。
+func naturalBaitHookTx(ctx context.Context, tx *sql.Tx, rod string, rt int64, comps map[int64]rigComp, bait rigComp) (string, error) {
+	if branch, fixed := fixedMarineBranchOrdinal(rt, catBait, bait.Extra); fixed {
+		return comps[rigCompKey(catHook, branch)].GUID, nil
+	}
+	hooks := rigCompKeysOfCategory(comps, catHook)
+	if len(hooks) == 0 {
+		return "", nil
+	}
+	if hookPositionsIn(rt, comps) == 1 {
+		return comps[hooks[0]].GUID, nil
+	}
+	if anchors, ok := hookAnchorsFromComps(comps, hooks); ok {
+		if hook, found := anchors.anchorOf(bait.Extra); found {
+			return hook, nil
+		}
+	}
+	var hook string
+	err := tx.QueryRowContext(ctx, "SELECT value FROM rod_setting WHERE guid=? AND key=?", rod, "bait_hook:"+bait.GUID).Scan(&hook)
+	if err != nil && err != sql.ErrNoRows {
+		return "", err
+	}
+	// 稀疏旧档不能按紧缩后的数组下标猜测归属。
+	if hook == "" && len(rigCompKeysOfCategory(comps, catBait)) == len(hooks) {
+		hook = comps[rigCompKey(catHook, bait.Ordinal)].GUID
+	}
+	return hook, nil
+}
+
+var errHookTooLarge = errors.New("鱼钩超过该鱼饵允许的最大钩号")
+
+// 按最终装配校验，覆盖先挂饵再装钩、直接挂饵和自动补挂。拒绝时整个装配回滚。
+func checkMountedHookSizeTx(ctx context.Context, tx *sql.Tx, rod string, rig *proto.Value, mounted string) error {
+	_, rt, _ := rigIdentity(rig)
+	comps := rigCompsOf(rig)
+	for _, key := range rigCompKeysOfCategory(comps, catBait) {
+		bait := comps[key]
+		hook, err := naturalBaitHookTx(ctx, tx, rod, rt, comps, bait)
+		if err != nil {
+			return err
+		}
+		if hook == "" || (hook != mounted && bait.GUID != mounted) {
+			continue
+		}
+		hookRow, err := getItemTx(ctx, tx, hook)
+		if err != nil {
+			return err
+		}
+		baitRow, err := getItemTx(ctx, tx, bait.GUID)
+		if err != nil {
+			return err
+		}
+		hookDef, err := store.LookupItemDefForItem(ctx, tx, hookRow)
+		if err != nil {
+			return err
+		}
+		baitDef, err := store.LookupItemDefForItem(ctx, tx, baitRow)
+		if err != nil {
+			return err
+		}
+		if limit := itemDefInt(baitDef, baitAttrFlavor); limit > 0 && itemDefInt(hookDef, gearAttrHookSize) > limit {
+			return errHookTooLarge
+		}
+	}
+	return nil
 }
 
 // 普通单件原样挂装。部分拆分才保留来源，整堆挂装避免客户端级联移除子件。
@@ -422,6 +495,12 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	}
 	depth := rigF5Depth(stored, name, rt)
 	comps := rigCompsOf(stored)
+	if comp.Category == catHook && oldGUID != "" && oldGUID != comp.GUID {
+		e.comps = comps
+		if err := s.releaseHookBaitsTx(ctx, tx, e, rt, oldGUID); err != nil {
+			return err
+		}
+	}
 	placeRigComponent(comps, rt, comp, e.release)
 	if comp.Category == catLure && marineHookSlotLure(rt, comp.Extra) {
 		// 弓角自带钩。只退回同支线 300–302 的拟饵/海饵，保留 325–327 的吸引成分。
@@ -472,7 +551,7 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 	if comp.Category != catBait && comp.Category != catLure {
 		return nil
 	}
-	if comp.Category == catBait && !opts.KeepRebait {
+	if comp.Category == catBait && opts.RebaitHook == "" {
 		if err := deleteRigSettingsTx(ctx, tx, parent.GUID, "key=?", fmt.Sprintf("rebait:%d", comp.Ordinal)); err != nil {
 			return err
 		}
@@ -483,7 +562,13 @@ func (s *Server) saveStackMountTx(ctx context.Context, tx *sql.Tx, parent *store
 		return err
 	}
 	ordinal := comp.Ordinal
-	var hook string
+	hook := opts.RebaitHook
+	if hook != "" {
+		// 补挂可能在读取请求后遇到换钩，不能回落到同槽的新钩。
+		if key, _, ok := rigCompKeyForGUID(comps, hook); !ok || rigCompCategory(key) != catHook {
+			return fmt.Errorf("补饵目标钩已拆下")
+		}
+	}
 	if comp.Category == catLure && hasFixedMarineBaitSlots(rt) {
 		hook, err = activeLureHook(ctx, tx, mounted)
 		if err != nil {

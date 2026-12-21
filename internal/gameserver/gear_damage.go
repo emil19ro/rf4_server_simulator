@@ -622,6 +622,9 @@ func clearRodBaitSettingsTx(ctx context.Context, tx *sql.Tx, rodGUID string) err
 // 的记录，以及按钩位序号记录（旧格式）的那一条。
 func (s *Server) clearRebaitForHookTx(ctx context.Context, tx *sql.Tx, rodGUID, hookGUID string, comps map[int64]rigComp) error {
 	keys := map[string]bool{}
+	if key, _, ok := rigCompKeyForGUID(comps, hookGUID); ok {
+		keys[fmt.Sprintf("rebait:%d", rigCompOrdinal(key))] = true
+	}
 	if hookGUID != "" {
 		rows, err := tx.QueryContext(ctx, `SELECT key,value FROM rod_setting WHERE guid=? AND key LIKE 'rebait:%'`, rodGUID)
 		if err != nil {
@@ -637,8 +640,13 @@ func (s *Server) clearRebaitForHookTx(ctx context.Context, tx *sql.Tx, rodGUID, 
 				continue
 			}
 			var req rebaitRequest
-			if json.Unmarshal([]byte(value), &req) == nil && req.HookGUID == hookGUID {
-				keys[key] = true
+			if json.Unmarshal([]byte(value), &req) == nil && req.HookGUID != "" {
+				// 卸钩后数组可能紧缩，显式绑定其他钩的记录优先于当前序号。
+				if req.HookGUID == hookGUID {
+					keys[key] = true
+				} else {
+					delete(keys, key)
+				}
 			}
 		}
 		err = rows.Err()
@@ -646,9 +654,6 @@ func (s *Server) clearRebaitForHookTx(ctx context.Context, tx *sql.Tx, rodGUID, 
 		if err != nil {
 			return err
 		}
-	}
-	if key, _, ok := rigCompKeyForGUID(comps, hookGUID); ok {
-		keys[fmt.Sprintf("rebait:%d", rigCompOrdinal(key))] = true
 	}
 	for key := range keys {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM rod_setting WHERE guid=? AND key=?`, rodGUID, key); err != nil {
