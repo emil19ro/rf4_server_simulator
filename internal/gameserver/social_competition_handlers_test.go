@@ -271,6 +271,79 @@ func mustHex(t *testing.T, h string) []byte {
 	return raw
 }
 
+func TestCompetitionLeaveWithoutID(t *testing.T) {
+	t.Parallel()
+	env := newDLineTestEnv(t, 1000001)
+	h := newReceiptTestSession(t, env.srv, 1, "competition-leave")
+	request := func(sub uint8, callID uint32, args ...*proto.Value) *proto.Value {
+		t.Helper()
+		body, err := proto.EncodeValue(proto.Args524(args...), env.srv.Table())
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.send(6, sub, callID, body, 0)
+		resp := waitReceiptResponse(t, h)
+		v, n, err := proto.DecodeValue(resp.Body, 0, env.srv.Table())
+		if err != nil || n != len(resp.Body) || resp.Marker != -2 || resp.CallID != callID {
+			t.Fatalf("6/%d 响应异常: marker=%d call=%d err=%v", sub, resp.Marker, resp.CallID, err)
+		}
+		return v
+	}
+	create := func(callID uint32) string {
+		t.Helper()
+		v := request(4, callID, proto.StrVal("Cup"), proto.StrVal("level_a"), proto.U32(4), proto.U32(2))
+		if v.Class != "idmlhhjaepi" || v.Fields[0].Str == nil || u32Of(v.Fields[3].Num) != uint32(store.CompetitionRegistration) {
+			t.Fatalf("6/4 未创建等待中的比赛: %+v", v)
+		}
+		return *v.Fields[0].Str
+	}
+
+	first := create(1)
+	if v := request(2, 2); v.Class != "idmlhhjaepi" || v.Fields[0].StrOr() != first {
+		t.Fatalf("退出前未加载到当前比赛: %+v", v)
+	}
+	if v := request(8, 3); v.Kind != proto.KindNull {
+		t.Fatalf("6/8 应答应为 null，实得 %s", v.Kind)
+	}
+	if v := request(2, 4); v.Kind != proto.KindNull {
+		t.Fatalf("退出后 6/2 仍加载到比赛: %s", v.Class)
+	}
+	if v := request(1, 5); v.ArgCodeStr() != "3" || v.ArgCount() != 0 {
+		t.Fatalf("最后一人退出后比赛列表应为空: %+v", v)
+	}
+
+	second := create(6)
+	request(8, 3)                      // 重放上一场的退出请求
+	request(8, 7, proto.StrVal(first)) // 显式指定已失效的 ID
+	request(8, 8, proto.U32(42))       // 未识别的参数
+	if v := request(2, 9); v.Class != "idmlhhjaepi" || v.Fields[0].StrOr() != second {
+		t.Fatalf("旧请求或未知参数误退了新比赛: %+v", v)
+	}
+}
+
+func TestCompetitionLeaveWithoutIDRespectsMembersAndState(t *testing.T) {
+	t.Parallel()
+	env := newDLineTestEnv(t, 1)
+	id := env.invoke(t, 6, 13, nil).Fields[0].StrOr()
+	target := proto.Args524(proto.StrVal(id))
+	env.sess.Userid = 2
+	env.invoke(t, 6, 7, target)
+
+	env.sess.Userid = 1
+	env.invoke(t, 6, 8, nil)
+	c, err := env.db.GetCompetition(t.Context(), id)
+	if err != nil || c.Owner != 2 || len(c.Members) != 1 || c.Members[0].UID != 2 {
+		t.Fatalf("创建者退出后应保留其余成员并转移队长: %+v err=%v", c, err)
+	}
+	env.sess.Userid = 2
+	env.invoke(t, 6, 12, target)
+	env.invoke(t, 6, 8, proto.Args524())
+	c, err = env.db.CompetitionForUser(t.Context(), 2)
+	if err != nil || c == nil || c.ID != id || c.State != store.CompetitionRunning {
+		t.Fatalf("无参退出不应移除进行中的比赛: %+v err=%v", c, err)
+	}
+}
+
 func TestCompetitionHandlerLifecycleAndResults(t *testing.T) {
 	t.Parallel()
 	env := newDLineTestEnv(t, 1)

@@ -300,14 +300,32 @@ func hCompetitionJoin(ctx *Ctx) ([]byte, bool) {
 
 func hCompetitionLeave(ctx *Ctx) ([]byte, bool) {
 	db := competitionDB(ctx)
-	if db != nil {
-		if compID := firstCompetitionID(ctx); compID != "" {
-			dbCtx, cancelDB := newDBContext()
-			defer cancelDB()
-			if _, err := db.LeaveCompetition(dbCtx, compID, ctx.Sess.Userid); err != nil {
-				ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", ctx.Sess.Userid, "err", err)
-			}
+	if db == nil {
+		return competitionNull(ctx)
+	}
+	dbCtx, cancelDB := newDBContext()
+	defer cancelDB()
+	uid := ctx.Sess.Userid
+	compID := firstCompetitionID(ctx)
+	if compID == "" {
+		// 无参退出与 6/2 加载同一场比赛，不能把解码失败或未知参数当成无参。
+		noArgs := ctx.Tree == nil && len(ctx.Body) == 0 || ctx.Tree.IsKind(proto.KindNull) ||
+			ctx.Tree.IsKind(proto.KindArgs) && ctx.Tree.ArgCount() == 0
+		if !noArgs {
+			return competitionNull(ctx)
 		}
+		c, err := db.CompetitionForUser(dbCtx, uid)
+		if err != nil {
+			ctx.Log.Error("6/8 当前竞赛查询失败", "uid", uid, "err", err)
+			return competitionNull(ctx)
+		}
+		if c == nil {
+			return competitionNull(ctx)
+		}
+		compID = c.ID
+	}
+	if _, err := db.LeaveCompetition(dbCtx, compID, uid); err != nil {
+		ctx.Log.Info("6/8 退出竞赛未成功", "comp", compID, "uid", uid, "err", err)
 	}
 	return competitionNull(ctx)
 }
