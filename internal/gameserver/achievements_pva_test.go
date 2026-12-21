@@ -8,6 +8,7 @@ package gameserver
 
 import (
 	"testing"
+	"time"
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
@@ -174,6 +175,22 @@ func TestAchievement210WithoutPVAStickNotUnlocked(t *testing.T) {
 				t.Errorf("%s 抛投上鱼不应解锁 210，实际 %+v", tc.name, got[210])
 			}
 		})
+	}
+}
+
+func TestNewCastsDoNotReuseBaitReceiptAtSameTime(t *testing.T) {
+	now := time.Unix(1700000000, 0)
+	cast := nextCastTime(time.Time{}, now)
+	for range 3 {
+		next := nextCastTime(cast, now)
+		if next.UnixNano() <= cast.UnixNano() {
+			t.Fatal("同一时刻的连续抛投复用了扣料回执")
+		}
+		cast = next
+	}
+	later := now.Add(time.Second)
+	if nextCastTime(cast, later) != later {
+		t.Fatal("时钟已推进时应使用实际抛投时间")
 	}
 }
 
