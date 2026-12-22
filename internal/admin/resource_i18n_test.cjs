@@ -26,3 +26,13 @@ test('locale resources cover explicit frontend keys and preserve message variabl
     }
   }
 });
+
+test('Portuguese fish distribution text avoids an obsolete fixed schedule', () => {
+  const description = catalog('pt')['admin.rules.region'];
+  const expected = [
+    'A frequência de cada espécie varia conforme a zona.',
+    'A atividade diurna e noturna pode variar dentro do mesmo período.',
+  ].join(' ');
+  assert.equal(description, expected);
+  assert.doesNotMatch(description, /\b\d+\s+horas?\s+de\s+jogo\b/i);
+});

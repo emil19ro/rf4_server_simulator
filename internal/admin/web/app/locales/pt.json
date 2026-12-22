@@ -1495,7 +1495,7 @@
  "admin.rules.percentage": "Compartilhar: {percent}%",
  "admin.rules.player": "Ele avança automaticamente com o progresso do jogador no groundbaiting e na coleta de peixes.",
  "admin.rules.preset_summary": "Predefinição atual: {preset}. As predefinições cobrem as primeiras seis regras; o happy hour e os ecos do sonar são independentes.",
- "admin.rules.region": "Cada espécie aparece apenas em zonas específicas do mapa e é redistribuída a cada 4 horas de jogo.",
+ "admin.rules.region": "A frequência de cada espécie varia conforme a zona. A atividade diurna e noturna pode variar dentro do mesmo período.",
  "admin.rules.rule": "Todas as oito regras, exceto happy hour e eco de sonar",
  "admin.rules.rule_2": "Todas as oito regras estão desativadas, exceto happy hour e eco de sonar",
  "admin.rules.rule_3": "Oito regras (cada uma independente)",
