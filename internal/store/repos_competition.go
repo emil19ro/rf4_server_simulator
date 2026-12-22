@@ -471,27 +471,29 @@ func deleteCompetitionTx(ctx context.Context, tx *sql.Tx, compID string) error {
 }
 
 // EndSoloWaitingCompetitionsTx 在切图事务已取得写锁后调用。旧档可能同时留有多场报名，
-// 全部清理符合条件的单人等待赛，但只返回 6/2 当前展示的那一场用于提交后通知。
-func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*Competition, error) {
+// 退款标记涵盖所有清理的场次，中止通知只返回 6/2 当前展示的比赛。
+func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*Competition, bool, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT `+competitionCols+`, m.comp_id=(`+currentCompetitionIDSQL+`)
+		SELECT `+competitionCols+`, m.comp_id=(`+currentCompetitionIDSQL+`), m.paid_fee>0
 		FROM competition_member m JOIN competition c ON c.id=m.comp_id
 		WHERE m.uid=? AND c.owner=m.uid AND c.state IN (?,?)
 		  AND NOT EXISTS (SELECT 1 FROM competition_member other
 		                  WHERE other.comp_id=m.comp_id AND other.uid<>m.uid)`,
 		uid, uid, CompetitionCreated, CompetitionRegistration)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer rows.Close()
 	var current *Competition
+	var refunded bool
 	var ids []string
 	for rows.Next() {
 		c := &Competition{}
-		var visible bool
-		if err := scanCompetition(rows, c, &visible); err != nil {
-			return nil, err
+		var visible, paid bool
+		if err := scanCompetition(rows, c, &visible, &paid); err != nil {
+			return nil, false, err
 		}
+		refunded = refunded || paid
 		if visible {
 			c.State = CompetitionAborted
 			current = c
@@ -499,17 +501,17 @@ func EndSoloWaitingCompetitionsTx(ctx context.Context, tx *sql.Tx, uid int64) (*
 		ids = append(ids, c.ID)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	for _, id := range ids {
 		if err := refundCompetitionTx(ctx, tx, id, uid); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if err := deleteCompetitionTx(ctx, tx, id); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	}
-	return current, nil
+	return current, refunded, nil
 }
 
 // LeaveCompetition 报名期间房主取消整场，其他玩家只退自己。确认成绩保留排名和成员。

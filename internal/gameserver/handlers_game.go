@@ -549,10 +549,10 @@ func hPlace(ctx *Ctx) ([]byte, bool) {
 // 位置写回」放进同一个数据库事务：任一步失败整体回滚，不会出现已扣旅费却
 // 仍在原地图的状态。charge=false 用于 1/13 空请求的登录恢复（不收费）。
 //
-// 返回 charged（本次是否实际扣款，决定是否需要 2/1 刷新档案）和 ok；ok=false
+// 返回 balanceChanged（实际扣旅费或退比赛报名费，需要刷新档案）和 ok；ok=false
 // 时已回业务错误，调用方必须中止切图。事务内先取得 profile 写锁再读当前地图，
 // 并发的重复切图因此串行执行，后一个请求能看到前一个已提交的位置而不重复扣款。
-func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charged, ok bool) {
+func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (balanceChanged, ok bool) {
 	srv := ctx.Sess.Srv
 	uid := ctx.Sess.Userid
 	cctx, cancel := ctx.Sess.newPushContext()
@@ -591,6 +591,7 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 	}
 	sameLevel := travelLevelKey(current) == level
 
+	var charged, refunded bool
 	if cost > 0 && !sameLevel {
 		free, err := hasFreeTravelAccessTx(cctx, tx, uid, level)
 		if err != nil {
@@ -621,7 +622,7 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 	// TAB 只关闭准备面板，可能没有 6/8。仅主动换到另一水域时结束单人等待赛。
 	var aborted *store.Competition
 	if charge && !sameLevel {
-		aborted, err = store.EndSoloWaitingCompetitionsTx(cctx, tx, uid)
+		aborted, refunded, err = store.EndSoloWaitingCompetitionsTx(cctx, tx, uid)
 		if err != nil {
 			ctx.Log.Warn("切图结束单人等待赛失败", "level", level, "err", err)
 			ctx.ReplyFailure("System.InvalidOperationException", "切图结算失败，请重试")
@@ -639,12 +640,12 @@ func settleTravel(ctx *Ctx, level, scene string, spot int64, charge bool) (charg
 	if charged {
 		ctx.Log.Info("切图扣银币", "level", level, "silver", -cost)
 	}
-	return charged, true
+	return charged || refunded, true
 }
 
 // hTravel 处理 1/14 切图，返回 [dob(205), 护网快照(800), 玩家档案(307), null]。
 // 先预构造响应体（构造失败不结算），再把扣款、流水和位置写回放进同一事务；
-// 提交成功后重新构造 307，使响应中的余额与实扣一致。
+// 提交成功后按需重新构造 307，使响应中的余额和比赛额度与存档一致。
 func hTravel(ctx *Ctx) ([]byte, bool) {
 	if !ctx.Sess.Srv.requireDB(ctx) {
 		return nil, false
@@ -673,18 +674,20 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 	if ints := treeIntsDeep(ctx.Tree); len(ints) > 0 {
 		spot = int64(ints[0])
 	}
-	charged, ok := settleTravel(ctx, key, scene, spot, true)
+	balanceChanged, ok := settleTravel(ctx, key, scene, spot, true)
 	if !ok {
 		return nil, true
 	}
-	if charged {
-		// 307 必须反映实扣后的余额；重新构造是只读的，不会再改状态。极端
-		// 情况下构造失败时仍返回预构造响应，且切图已成功，才用 2/1 刷新档案。
+	if balanceChanged {
+		// 免票切图也可能发生退款。重建失败时在旧响应之后补发最新档案。
 		if fresh, err := sess.Srv.buildTravelBodyAt(sess, key, nowUnix); err == nil {
 			body = fresh
+			// 当前响应已带最新 307，只给同账号的其他会话补发档案。
+			notifyOtherCompetitionBalances(ctx, sess.Userid)
 		} else {
-			ctx.Log.Warn("1/14 扣款后档案构造失败，改用 2/1 刷新", "level", key, "err", err)
-			sess.Push2_1()
+			ctx.Log.Warn("1/14 结算后档案构造失败，改用 2/1 刷新", "level", key, "err", err)
+			// 响应会保留预构造档案，所有在线会话都需要收到新余额。
+			notifyCompetitionBalance(ctx, sess.Userid)
 		}
 	}
 	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
@@ -763,13 +766,13 @@ func hEnterMap(ctx *Ctx) ([]byte, bool) {
 		ctx.Log.Warn("1/13 出生点定位构造失败", "level", level, "err", err)
 		return nil, false
 	}
-	charged, ok := settleTravel(ctx, level, scene, spot, charge)
+	balanceChanged, ok := settleTravel(ctx, level, scene, spot, charge)
 	if !ok {
 		return nil, true
 	}
-	if charged {
-		// 1/13 的 206 响应不含档案；切图事务提交成功后才推送 2/1 刷新余额。
-		sess.Push2_1()
+	if balanceChanged {
+		// 1/13 的 206 响应不含档案，在应答后推送 2/1 刷新余额和比赛额度。
+		notifyCompetitionBalance(ctx, uid)
 	}
 	srv.moveLocationMember(uid, oldLevel, level)
 	sess.SetState("chat.entered", level)

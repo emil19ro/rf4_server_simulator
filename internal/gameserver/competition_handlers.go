@@ -371,6 +371,17 @@ func notifyCompetitionBalance(ctx *Ctx, uid int64) {
 	})
 }
 
+// notifyOtherCompetitionBalances 切图响应已经带有最新档案时，只刷新其他在线会话。
+func notifyOtherCompetitionBalances(ctx *Ctx, uid int64) {
+	afterCompetitionResponse(ctx, func() {
+		for _, sess := range competitionSessions(ctx, uid) {
+			if sess != ctx.Sess {
+				sess.Push2_1()
+			}
+		}
+	})
+}
+
 func notifyCompetitionUpdate(ctx *Ctx, c *store.Competition) {
 	afterCompetitionResponse(ctx, func() {
 		body := proto.Args524(buildCompetitionObject(c))
