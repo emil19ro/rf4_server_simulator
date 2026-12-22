@@ -4,6 +4,7 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+	"time"
 
 	"rf4server/internal/store"
 )
@@ -166,10 +167,13 @@ func TestBaitWeightReadsLivePrimaryAndSecondaryBaits(t *testing.T) {
 				return result.MountedGUID
 			}
 			cache := newFishingRollCache()
+			// 固定测试时钟：12 小时分布周期会改变鱼饵权重抖动，使用真实墙钟
+			// 会让同一份代码在不同 CI 时段得到不同采样均值。
+			fixedNow := time.Date(2026, 12, 22, 6, 0, 0, 0, time.UTC)
 			mean := func() float64 {
 				return sampleBaitWeightMean(t, s, 400, 3200, cache, func() *RolledFish {
 					// 客户端仍报旧高档饵（红虫在新规则里已不归常见拟鲤，用规则内的红虫验证实时饵位），体重应读取当前实际饵位。
-					return s.rollFishForRig(t.Context(), testUID, rod.GUID, "level_900_rules", "bloodworm", neutralFishingSkillBonus(), fishRollContext{cache: cache})
+					return s.rollFishForRig(t.Context(), testUID, rod.GUID, "level_900_rules", "bloodworm", neutralFishingSkillBonus(), fishRollContext{cache: cache, now: fixedNow})
 				})
 			}
 			mount("worm_01", 350)
