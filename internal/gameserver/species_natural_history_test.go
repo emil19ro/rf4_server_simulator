@@ -259,6 +259,7 @@ func TestNaturalHistoryBaitFirstUsesMountedHook(t *testing.T) {
 	}
 	pick := baitFirstPickFromPick(baitfirst.Pick{FishKey: species, Good: true}, all)
 	c.forcedSpecies, c.forcedHook = pick.Species, pick.HookGUID
+	c.forcedBaitGUIDs = slices.Clone(pick.BaitGUIDs)
 	f := s.rollFishForRig(ctx, uid, rod, st.Loc, st.Bait, neutralFishingSkillBonus(), c)
 	if f == nil || f.Species != species || f.HookGUID != groups[2].hookGUID || f.BaitItem != "fish_pieces" {
 		t.Fatalf("预抽落地到了错误的钩或饵：%+v", f)
@@ -282,6 +283,95 @@ func TestNaturalHistoryBaitFirstUsesMountedHook(t *testing.T) {
 	}
 	if f := s.rollFishForRig(ctx, uid, rod, st.Loc, st.Bait, neutralFishingSkillBonus(), c); f != nil {
 		t.Fatal("预抽后钩损坏仍从该钩或其它饵派鱼")
+	}
+}
+
+func TestNaturalHistoryBaitFirstInvalidatesChangedMountedBait(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	const uid = int64(1000001)
+	setBaitRuleSwitch(t, s, "0")
+	setBiteGateSwitch(t, s, "0")
+	setBaitRuleTunable(t, s, "bait_first_roll_enabled", "1")
+	setBaitRuleTunable(t, s, "bait_exact_only", "1")
+	rod := baitTestRod(t, s)
+	hook := mountHookForBaitTest(t, s, rod, 0)
+	_, fishPiecesGUID := baitTestMount(t, s, rod, "fish_pieces", 4, 350)
+	st := &FishState{GearGuid: rod, RigType: 12, Loc: evLocOstrog, Bait: "fish_pieces", Bonus: neutralFishingSkillBonus()}
+	c := s.baitFirstContext(st, st.Loc, weatherTimeAt(12), fishingWeather{})
+	_, _, byFish, _, ok := s.baitFirstCandidateTable(t.Context(), c, "旧奥斯特罗格湖", st.Bonus)
+	if !ok {
+		t.Fatal("预抽无法读取鱼种候选")
+	}
+	pick := baitFirstPickFromPick(baitfirst.Pick{FishKey: "burbot", Good: true}, byFish)
+	if pick.Species != "burbot" || pick.HookGUID != hook || !slices.Equal(pick.BaitGUIDs, []string{fishPiecesGUID}) {
+		t.Fatalf("预抽未保存命中钩及其饵实例：%+v", pick)
+	}
+	_, cornGUID := baitTestMount(t, s, rod, "corn", 4, 350)
+	if cornGUID == fishPiecesGUID {
+		t.Fatal("替换饵应生成新的装配实例")
+	}
+	c.forcedSpecies, c.forcedHook = pick.Species, pick.HookGUID
+	c.forcedBaitGUIDs = slices.Clone(pick.BaitGUIDs)
+	if f := s.rollFishForRig(t.Context(), uid, rod, st.Loc, st.Bait, st.Bonus, c); f != nil {
+		t.Fatalf("钩位保留但饵实例已变更时不应发出旧预抽鱼：%s/%s", f.Species, f.BaitItem)
+	}
+}
+
+func TestNaturalHistoryForcedMixedBaitAttributionUsesAffinity(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	setBaitRuleSwitch(t, s, "0")
+	setBaitRuleTunable(t, s, "fish_ecology_enabled", "1")
+	setBaitRuleTunable(t, s, "bait_pref_scale", "0")
+	c := fishRollContext{
+		baits: []string{"corn", "worm_01"}, forcedSpecies: "g_carp",
+		baitScores: map[string]baitScores{"g_carp": {eligible: []string{"corn", "worm_01"}}},
+	}
+	r := &dbFishRoll{s: s, c: c, keys: []string{"g_carp"}, wts: []float64{1}}
+	if !r.applyBaitPreferences(t.Context(), "corn") {
+		t.Fatal("预抽鱼种无法完成落地评分")
+	}
+	scores := r.c.baitScores["g_carp"]
+	if !slices.Equal(scores.ids, []string{"corn", "worm_01"}) || len(scores.weights) != 2 ||
+		!slices.Equal(scores.eligible, []string{"corn", "worm_01"}) {
+		t.Fatalf("混挂归属分未保留两款硬门允许的饵：%+v", scores)
+	}
+	for i, id := range scores.ids {
+		bait, ok := s.cachedBaitDefinition(t.Context(), r.c, id)
+		if !ok {
+			t.Fatalf("缺少饵定义 %s", id)
+		}
+		want := speciesNaturalHistory["g_carp"].foodAffinity(naturalHookFood(bait))
+		if math.Abs(scores.weights[i]-want) > 1e-9 {
+			t.Errorf("%s 归属分=%g，期望自然食物亲和度 %g", id, scores.weights[i], want)
+		}
+	}
+	if scores.weights[0] <= scores.weights[1] {
+		t.Fatalf("草鱼对植物饵的归属应高于土蚕：%+v", scores)
+	}
+
+	// 多个同种饵占多个独立归属槽位，不能因为 ID 相同被折叠。
+	duplicate := fishRollContext{
+		baits: []string{"corn", "corn", "worm_01"},
+		baitScores: map[string]baitScores{"g_carp": {
+			ids: []string{"corn", "corn", "worm_01"}, weights: []float64{2, 2, 1},
+			eligible: []string{"corn", "worm_01"},
+		}},
+	}
+	s.applyNaturalBaitAttribution(t.Context(), &duplicate, "g_carp")
+	duplicateScores := duplicate.baitScores["g_carp"]
+	if !slices.Equal(duplicateScores.ids, []string{"corn", "corn", "worm_01"}) || len(duplicateScores.weights) != 3 {
+		t.Fatalf("同种饵的独立归属槽位被折叠：%+v", duplicateScores)
+	}
+	for i, id := range duplicateScores.ids {
+		bait, ok := s.cachedBaitDefinition(t.Context(), duplicate, id)
+		if !ok {
+			t.Fatalf("缺少饵定义 %s", id)
+		}
+		base := []float64{2, 2, 1}[i]
+		want := base * speciesNaturalHistory["g_carp"].foodAffinity(naturalHookFood(bait))
+		if math.Abs(duplicateScores.weights[i]-want) > 1e-9 {
+			t.Errorf("重复槽位 %d 的归属分=%g，期望 %g", i, duplicateScores.weights[i], want)
+		}
 	}
 }
 

@@ -185,6 +185,57 @@ func (s *Server) naturalHookWeight(ctx context.Context, c fishRollContext, key s
 	return best
 }
 
+// applyNaturalBaitAttribution keeps mixed-bait catch attribution consistent with
+// the natural-food affinity used to weight bait-first candidates. The affinity
+// changes only the bait recorded for this catch, since the fish species is
+// already locked by the bait-first roll.
+func (s *Server) applyNaturalBaitAttribution(ctx context.Context, c *fishRollContext, key string) {
+	if c == nil || s.tunableF("fish_ecology_enabled", 0) != 1 {
+		return
+	}
+	h := speciesNaturalHistory[key]
+	if h.confidence == 0 {
+		return
+	}
+	if c.baitScores == nil {
+		c.baitScores = make(map[string]baitScores)
+	}
+	scores := c.baitScores[key]
+	baseByBait := make(map[string]float64, len(scores.ids))
+	for i, id := range scores.ids {
+		if i < len(scores.weights) {
+			baseByBait[id] = scores.weights[i]
+		}
+	}
+	ids := scores.ids
+	if len(ids) == 0 {
+		ids = scores.eligible
+		if ids == nil {
+			ids = c.baits
+		}
+	}
+	weightedIDs := make([]string, 0, len(ids))
+	weightedScores := make([]float64, 0, len(ids))
+	for _, id := range ids {
+		if id == "" || scores.eligible != nil && !slices.Contains(scores.eligible, id) {
+			continue
+		}
+		b, ok := s.cachedBaitDefinition(ctx, *c, id)
+		if !ok {
+			continue
+		}
+		base := baseByBait[id]
+		if base <= 0 {
+			base = 1
+		}
+		weightedIDs = append(weightedIDs, id)
+		weightedScores = append(weightedScores, base*h.foodAffinity(naturalHookFood(b)))
+	}
+	if len(weightedIDs) > 0 {
+		c.baitScores[key] = baitScores{ids: weightedIDs, weights: weightedScores, eligible: scores.eligible}
+	}
+}
+
 // 用真实配方的原料占比微调已有的窝料加成。窝效底数、商品先验和
 // 掠食鱼冻结仍由原规则决定。食谱不会把空载体变成鱼饵。
 func naturalGroundbaitScale(p fishEcologyProfile, diet map[string]float64) float64 {

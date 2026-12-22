@@ -25,6 +25,7 @@ type baitFirstEvidenceRow struct {
 type baitFirstPick struct {
 	Species    string
 	HookGUID   string
+	BaitGUIDs  []string
 	Factor     float64
 	Generation uint64
 	Empty      bool
@@ -35,7 +36,8 @@ type baitFirstPick struct {
 
 type baitFirstHookCandidate struct {
 	baitfirst.Candidate
-	hooks []string // 同档同权重的钩位，命中这条鱼后任选其一。
+	hooks     []string // 同档同权重的钩位，命中这条鱼后任选其一。
+	baitGUIDs map[string][]string
 }
 
 func (s *Server) baitFirstEnabled() bool {
@@ -224,20 +226,25 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 	}
 	gate := s.biteGateConfig()
 	byKey := make(map[string]baitFirstHookCandidate, len(keys))
-	add := func(cc fishRollContext, hook string) {
+	add := func(cc fishRollContext, hook string, baitGUIDs []string) {
 		for _, cand := range s.baitFirstHookCandidates(ctx, cc, statLoc, keys, slices.Clone(wts), gate, distributionEnabled) {
 			best, ok := byKey[cand.FishKey]
 			switch {
 			case !ok || cand.Tier < best.Tier || cand.Tier == best.Tier && cand.Weight > best.Weight:
-				byKey[cand.FishKey] = baitFirstHookCandidate{Candidate: cand, hooks: []string{hook}}
+				byKey[cand.FishKey] = baitFirstHookCandidate{Candidate: cand,
+					hooks: []string{hook}, baitGUIDs: map[string][]string{hook: slices.Clone(baitGUIDs)}}
 			case cand.Tier == best.Tier && cand.Weight == best.Weight:
 				best.hooks = append(best.hooks, hook)
+				if best.baitGUIDs == nil {
+					best.baitGUIDs = make(map[string][]string, len(best.hooks))
+				}
+				best.baitGUIDs[hook] = slices.Clone(baitGUIDs)
 				byKey[cand.FishKey] = best
 			}
 		}
 	}
 	if c.baitFirstHooks == nil {
-		add(c, "") // 无装配上下文的查询及旧单钩回退。
+		add(c, "", nil) // 无装配上下文的查询及旧单钩回退。
 	} else {
 		for _, group := range c.baitFirstHooks {
 			cc := c
@@ -246,7 +253,7 @@ func (s *Server) baitFirstCandidateTable(ctx context.Context, c fishRollContext,
 				continue
 			}
 			s.prepareFishRollRuntime(ctx, &cc, statLoc)
-			add(cc, group.hookGUID)
+			add(cc, group.hookGUID, group.baitGUIDs)
 		}
 	}
 	// 同一格的同一鱼种只抽一次。档位和权重取自同一钩位，鱼群分母保持不变。
@@ -330,6 +337,7 @@ func baitFirstPickFromPick(p baitfirst.Pick, byKey map[string]baitFirstHookCandi
 		pick.Tier = cand.Tier
 		if len(cand.hooks) > 0 {
 			pick.HookGUID = cand.hooks[rand.Intn(len(cand.hooks))]
+			pick.BaitGUIDs = slices.Clone(cand.baitGUIDs[pick.HookGUID])
 		}
 	}
 	return pick
@@ -401,6 +409,7 @@ func (s *Server) rerollBaitFirstLureLocked(sess *Session, st *FishState, now tim
 	}
 	st.BaitFirstSpecies = pick.Species
 	st.BaitFirstHookGUID = pick.HookGUID
+	st.BaitFirstBaitGUIDs = slices.Clone(pick.BaitGUIDs)
 	st.BaitFirstFactor = pick.Factor
 	st.BaitFirstEmpty = false
 	st.BaitFirstLureReroll = false

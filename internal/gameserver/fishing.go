@@ -173,6 +173,7 @@ type FishState struct {
 	// 仅进程内；generation 与本次抛竿一致才生效。
 	BaitFirstSpecies     string
 	BaitFirstHookGUID    string
+	BaitFirstBaitGUIDs   []string
 	BaitFirstFactor      float64
 	BaitFirstGeneration  uint64
 	BaitFirstEmpty       bool
@@ -1500,6 +1501,18 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 	if comps != nil {
 		groups = s.baitedHookSetsForRig(ctx, gearGUID, comps, c.rigType)
 	}
+	if c.forcedHook != "" {
+		matchedSnapshot := false
+		for _, group := range groups {
+			if strings.EqualFold(group.hookGUID, c.forcedHook) && sameMountedBaitGUIDs(group.baitGUIDs, c.forcedBaitGUIDs) {
+				matchedSnapshot = true
+				break
+			}
+		}
+		if !matchedSnapshot {
+			return nil // 同一钩位已换饵，清掉旧预抽后由常规鱼口链重判。
+		}
+	}
 	if len(groups) == 0 {
 		if c.forcedHook != "" {
 			return nil // 预抽后已无此钩，交给本次咬口的常规重判。
@@ -1567,10 +1580,23 @@ func (s *Server) rollFishForRig(ctx context.Context, uid int64, gearGUID, loc, b
 	return nil
 }
 
+func sameMountedBaitGUIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	aa, bb := slices.Clone(a), slices.Clone(b)
+	slices.Sort(aa)
+	slices.Sort(bb)
+	return slices.Equal(aa, bb)
+}
+
 // rollFishForHook 在已选钩位上判鱼。三明治只抽一次渔获归属，扣饵仍用整组 GUID。
 func (s *Server) rollFishForHook(loc string, capKg float64, bonus fishingSkillBonus, c fishRollContext) *RolledFish {
 	if len(c.baits) == 0 {
 		return nil
+	}
+	if c.forcedSpecies != "" && c.baitScores == nil {
+		c.baitScores = make(map[string]baitScores)
 	}
 	if len(c.baits) > 1 && !slices.ContainsFunc(c.baits, func(id string) bool {
 		dbCtx, cancelDB := newDBContext()
@@ -1979,6 +2005,7 @@ func (r *dbFishRoll) applyBaitPreferences(cctx context.Context, bait string) boo
 		if !found {
 			return false
 		}
+		r.s.applyNaturalBaitAttribution(cctx, &r.c, r.c.forcedSpecies)
 	}
 	r.tiers = tiers
 	return true
@@ -3832,6 +3859,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 		cancelDB()
 		st.BaitFirstSpecies = pick.Species
 		st.BaitFirstHookGUID = pick.HookGUID
+		st.BaitFirstBaitGUIDs = slices.Clone(pick.BaitGUIDs)
 		st.BaitFirstFactor = pick.Factor
 		st.BaitFirstGeneration = st.castGeneration
 		st.BaitFirstEmpty = pick.Empty
@@ -3845,6 +3873,7 @@ func (s *Server) scheduleBiteStateWithHook(sess *Session, st *FishState, preserv
 	} else {
 		st.BaitFirstSpecies = ""
 		st.BaitFirstHookGUID = ""
+		st.BaitFirstBaitGUIDs = nil
 		st.BaitFirstFactor = 1
 		st.BaitFirstEmpty = false
 		st.BaitFirstRerollStage = 0
@@ -4151,6 +4180,7 @@ func (s *Server) rollBiteCheckpointLocked(sess *Session, st *FishState, now time
 	}
 	st.BaitFirstSpecies = pick.Species
 	st.BaitFirstHookGUID = pick.HookGUID
+	st.BaitFirstBaitGUIDs = slices.Clone(pick.BaitGUIDs)
 	st.BaitFirstFactor = pick.Factor
 	st.BaitFirstEmpty = false
 	st.BaitFirstRerollStage = 0
@@ -4202,6 +4232,7 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 	if s.baitFirstEnabled() && st.BaitFirstGeneration == st.castGeneration && st.BaitFirstSpecies != "" {
 		rollCtx.forcedSpecies = st.BaitFirstSpecies
 		rollCtx.forcedHook = st.BaitFirstHookGUID
+		rollCtx.forcedBaitGUIDs = slices.Clone(st.BaitFirstBaitGUIDs)
 	}
 	// 每次重掷仍有独立的查询时限，使用当次的 rollCtx。
 	roll := func() *RolledFish {
@@ -4225,8 +4256,10 @@ func (s *Server) rollBiteFishLocked(uid int64, st *FishState, lurePromised bool,
 			// 预抽鱼可能因当前钩位饵或重量上限无法落地；清掉锁定后按正常链重试一轮。
 			st.BaitFirstSpecies = ""
 			st.BaitFirstHookGUID = ""
+			st.BaitFirstBaitGUIDs = nil
 			rollCtx.forcedSpecies = ""
 			rollCtx.forcedHook = ""
+			rollCtx.forcedBaitGUIDs = nil
 			f = roll()
 		}
 		// 保底杂口（bite_gate_pity_rounds，0=关）：连续空杆后放宽环境类因素重掷一次，
