@@ -173,6 +173,28 @@ func TestNaturalHistoryLayersAndRealHookFood(t *testing.T) {
 	}
 }
 
+func TestNaturalLayerProfileAppliesAcrossEcologyConsumers(t *testing.T) {
+	s, _ := newStaticRigTestServer(t)
+	ctx := t.Context()
+	setBaitRuleTunable(t, s, "fish_ecology_enabled", "1")
+	setBaitRuleTunable(t, s, "bite_gate_enabled", "1")
+
+	// dace 内置 layer_min=.30，自然习性为表层；开启生态后浅层浮钓不应被旧水层硬门压到地板。
+	c := fishRollContext{rigType: 1, depthCM: 10, measuredWaterDepthM: 5, cache: newFishingRollCache()}
+	keys, wts := s.applyBiteGates(ctx, []string{"dace"}, []float64{1}, c, s.biteGateConfig(), "")
+	if len(keys) != 1 || len(wts) != 1 || wts[0] <= .5 {
+		t.Fatalf("生态开启后 dace 表层硬门权重 = %v/%v，期望保留", keys, wts)
+	}
+
+	// chimaera 内置 layer_pref=.596，自然习性为近底层；海图习性代理应随生态开启抬高伏击倾向。
+	on := s.marineTraits(ctx, "chimaera", fishRollContext{cache: newFishingRollCache()})
+	setBaitRuleTunable(t, s, "fish_ecology_enabled", "0")
+	off := s.marineTraits(ctx, "chimaera", fishRollContext{cache: newFishingRollCache()})
+	if on.ambush <= off.ambush {
+		t.Fatalf("生态开启后 chimaera 近底层伏击倾向 %g 未高于旧档案 %g", on.ambush, off.ambush)
+	}
+}
+
 func TestNaturalHistoryRealBaitsThroughCandidateTables(t *testing.T) {
 	s, _ := newStaticRigTestServer(t)
 	ctx := t.Context()

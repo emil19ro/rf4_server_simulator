@@ -311,6 +311,16 @@ func (s *Server) fishLayerWeight(ctx context.Context, key string, c fishRollCont
 	return s.fishLayerWeightProfile(naturalLayerProfile(p), c)
 }
 
+// effectiveFishEcology 在逐鱼种生态开启时用自然习性表校正内置档案的水层。
+// 关闭生态或管理员自定义档案时保持原值。
+func (s *Server) effectiveFishEcology(ctx context.Context, c fishRollContext, key string) fishEcologyProfile {
+	p := s.cachedFishEcology(ctx, c, key)
+	if s.tunableF("fish_ecology_enabled", 0) == 1 {
+		return naturalLayerProfile(p)
+	}
+	return p
+}
+
 // fishLayerWeightProfile 按当前钓法水层与鱼种区间计算软匹配权重：
 // 区间（±0.08 容差）内保留 pref 高斯峰（精确命中偏好层 ≈1.0）与 0.75 地板，
 // 区间外对称指数衰减（k=2），下限 0.02 保留杂口。旧版只罚"底钓打表层鱼"
@@ -346,7 +356,7 @@ func (s *Server) fishBiteEnvironmentWeightEx(ctx context.Context, key string, c 
 	if s.tunableF("fish_ecology_enabled", 0) != 1 {
 		return 1
 	}
-	p := s.cachedFishEcology(ctx, c, key)
+	p := s.effectiveFishEcology(ctx, c, key)
 	if !p.Enabled {
 		return 0
 	}
@@ -355,7 +365,7 @@ func (s *Server) fishBiteEnvironmentWeightEx(ctx context.Context, key string, c 
 		tolerance float64
 	}
 	factors := []weightedFactor{{
-		value: s.fishLayerWeightProfile(naturalLayerProfile(p), c), tolerance: c.skill.LayerAccuracy,
+		value: s.fishLayerWeightProfile(p, c), tolerance: c.skill.LayerAccuracy,
 	}}
 	if includeDiel {
 		_, hour := worldDayAndHour(c.now.Unix())
