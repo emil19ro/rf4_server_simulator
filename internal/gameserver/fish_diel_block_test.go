@@ -50,3 +50,24 @@ func TestFishDielBlockTableAndWeight(t *testing.T) {
 		t.Fatalf("active day weight = %g, want 1", got)
 	}
 }
+
+func TestStrictNocturnalFishAreCappedThroughoutDay(t *testing.T) {
+	profile := fishEcologyProfile{FishKey: "eel", DielCurve: "[1,1,1,1]"}
+	for _, hour := range []int64{5, 8, 9, 12, 15, 16, 19} {
+		if got := fishDielWeight(profile, hour); got > fishDielNocturnalDayCap+1e-9 {
+			t.Errorf("eel weight at %02d:00 = %g, want <= %g", hour, got, fishDielNocturnalDayCap)
+		}
+	}
+	for _, hour := range []int64{20, 21, 4} {
+		if got := fishDielWeight(profile, hour); got < 0.99 {
+			t.Errorf("eel weight at %02d:00 = %g, want night curve weight 1", hour, got)
+		}
+	}
+
+	profile = fishEcologyProfile{FishKey: "c.roach", DielCurve: "[1,1,1,1]"}
+	for _, hour := range []int64{5, 8, 9, 12, 15, 16, 19} {
+		if got := fishDielWeight(profile, hour); got < 0.99 {
+			t.Errorf("non-nocturnal control weight at %02d:00 = %g, want 1", hour, got)
+		}
+	}
+}

@@ -463,8 +463,8 @@ func fishDielWeight(profile fishEcologyProfile, hour int64) float64 {
 	if half := dielHalf(bit); half != "" && fishDielBlockedFor(profile.FishKey, half) {
 		weight = math.Min(weight, fishDielBlockedCap)
 	}
-	// 少数夜行鱼种在图鉴里没有条目，但白天基本不咬，单独兜住昼段。
-	if bit == 2 && strictNocturnalFish[profile.FishKey] {
+	// 少数夜行鱼种在图鉴里没有条目，但白天基本不咬，单独兜住整个白天。
+	if dielHalf(bit) == "day" && strictNocturnalFish[profile.FishKey] {
 		weight = math.Min(weight, fishDielNocturnalDayCap)
 	}
 	return weight
