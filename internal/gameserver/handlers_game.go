@@ -678,17 +678,18 @@ func hTravel(ctx *Ctx) ([]byte, bool) {
 	if !ok {
 		return nil, true
 	}
-	if balanceChanged {
-		// 免票切图也可能发生退款。重建失败时在旧响应之后补发最新档案。
-		if fresh, err := sess.Srv.buildTravelBodyAt(sess, key, nowUnix); err == nil {
-			body = fresh
+	// 即使本次请求没有扣款/退款，并发会话也可能已经改变了余额或位置；
+	// 预构造的 307 可能已经过期，结算成功后总是重建最新档案。
+	if fresh, err := sess.Srv.buildTravelBodyAt(sess, key, nowUnix); err == nil {
+		body = fresh
+		if balanceChanged {
 			// 当前响应已带最新 307，只给同账号的其他会话补发档案。
 			notifyOtherCompetitionBalances(ctx, sess.Userid)
-		} else {
-			ctx.Log.Warn("1/14 结算后档案构造失败，改用 2/1 刷新", "level", key, "err", err)
-			// 响应会保留预构造档案，所有在线会话都需要收到新余额。
-			notifyCompetitionBalance(ctx, sess.Userid)
 		}
+	} else {
+		ctx.Log.Warn("1/14 结算后档案构造失败，改用 2/1 刷新", "level", key, "err", err)
+		// 响应会保留预构造档案，所有在线会话都需要收到新余额。
+		notifyCompetitionBalance(ctx, sess.Userid)
 	}
 	sess.Srv.moveLocationMember(sess.Userid, oldLevel, key)
 	sess.SetState("chat.entered", key)

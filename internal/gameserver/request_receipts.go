@@ -333,6 +333,12 @@ func replayRequestSideEffects(ctx *Ctx) {
 	switch ctx.Key() {
 	case "20/4":
 		pushCafeLots(ctx)
+	case "1/13":
+		// 1/13 的 206 响应不含档案，首次执行依赖应答后推送 2/1；回执重放
+		// 不会再次执行 handler/AfterResponse，这里直接补推当前档案。
+		for _, sess := range competitionSessions(ctx, ctx.Sess.Userid) {
+			sess.Push2_1()
+		}
 	case "21/4":
 		// 回执保留付款时的原始字节。工单可能已完工或退款，只补推当前余额和装备。
 		if guid := ctx.Tree.ArgItem(1).Field(0).Hex; guid != "" {
