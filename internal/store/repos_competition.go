@@ -397,25 +397,26 @@ func (d *DB) SetCompetitionReady(ctx context.Context, compID string, uid int64, 
 	if ready {
 		newReady = 1
 	}
-	if old == newReady {
-		if err := tx.Commit(); err != nil {
+	memberChanged := old != newReady
+	if memberChanged {
+		if _, err := tx.ExecContext(ctx, `UPDATE competition_member SET ready=? WHERE comp_id=? AND uid=?`,
+			newReady, compID, uid); err != nil {
 			return nil, false, err
 		}
-		out, err := d.GetCompetition(ctx, compID)
-		return out, false, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE competition_member SET ready=? WHERE comp_id=? AND uid=?`,
-		newReady, compID, uid); err != nil {
-		return nil, false, err
 	}
 	if err := refreshCompetitionReadyTx(ctx, tx, compID); err != nil {
 		return nil, false, err
 	}
+	var newState int64
+	if err := tx.QueryRowContext(ctx, `SELECT state FROM competition WHERE id=?`, compID).Scan(&newState); err != nil {
+		return nil, false, err
+	}
+	changed := memberChanged || newState != c.State
 	if err := tx.Commit(); err != nil {
 		return nil, false, err
 	}
 	out, err := d.GetCompetition(ctx, compID)
-	return out, true, err
+	return out, changed, err
 }
 
 func (d *DB) SetCompetitionTeam(ctx context.Context, compID string, uid, team int64) (*Competition, bool, error) {
