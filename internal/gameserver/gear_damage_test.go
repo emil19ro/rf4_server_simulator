@@ -301,7 +301,7 @@ func TestBrokenRodPersistsZeroDurabilityAndCannotMount(t *testing.T) {
 	}
 }
 
-func TestWearAddsHistoryAndWearsRodBody(t *testing.T) {
+func TestCatchWearSkipsRodAndMainLine(t *testing.T) {
 	t.Parallel()
 	srv, db := newRigTestServer(t)
 	ctx := context.Background()
@@ -320,8 +320,8 @@ func TestWearAddsHistoryAndWearsRodBody(t *testing.T) {
 
 	freshRod, _ := db.GetItemByGUID(ctx, rod.GUID)
 	freshLine, _ := db.GetItemByGUID(ctx, line.GUID)
-	if freshRod.Durability >= 1 {
-		t.Fatalf("竿本体应产生磨损，耐久=%v", freshRod.Durability)
+	if freshRod.Durability != rod.Durability {
+		t.Fatalf("竿本体不应按尾磨损，耐久=%v", freshRod.Durability)
 	}
 	if freshLine.Durability != 1 {
 		t.Fatalf("主线不应按尾磨损，耐久=%v", freshLine.Durability)
@@ -336,8 +336,8 @@ func TestWearAddsHistoryAndWearsRodBody(t *testing.T) {
 			got[entry.ItemGUID] = true
 		}
 	}
-	if !got[rod.GUID] || got[line.GUID] {
-		t.Fatalf("磨损历史应只有竿、不应有主线: %+v", got)
+	if got[rod.GUID] || got[line.GUID] {
+		t.Fatalf("不应有竿和主线的按尾磨损历史: %+v", got)
 	}
 }
 

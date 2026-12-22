@@ -350,29 +350,20 @@ func (s *Server) reelBodyDurabilityInFields(ctx context.Context, reel *store.Ite
 	return clampUnit(math.Min(weighted, weakest+reelBodyWeakSpotTolerance)), true
 }
 
-// rodBodyDurabilityInFields 由竿侧可磨零件（竿坯/导环）的剩余寿命聚合出竿本体耐久。
-// 竿没有渔轮那种加权熔断矩阵：外面那格就是最弱可磨件的寿命，只降不升。
-// 缺件（老档没物化子件）返回 ok=false，调用方保持原耐久，避免把老档误判成损坏。
+// rodBodyDurabilityInFields 返回竿信息页应显示的本体寿命。
+// 有竿坯时以竿坯为准，导环是独立零件，不能把导环的较低寿命传染给竿本体。
+// 没有竿坯的老型号才回退到导环。缺件返回 ok=false。
 //
 // 这一聚合是钓组页与工坊/组件分析页口径一致的关键：受力磨损写在嵌套子件上，
 // 顶层 item.durability 列必须跟着下降，读顶层的页面才不会恒显示 0% 损耗。
 func (s *Server) rodBodyDurabilityInFields(ctx context.Context, fields []proto.Field) (float64, bool) {
-	found := false
-	weakest := 1.0
-	for _, category := range reelRodWearPartCategories {
-		part, _, _, ok := s.selectedReelPart(ctx, fields, category)
-		if !ok || part == nil {
-			continue
-		}
-		found = true
-		if life := reelChildDurability(part); life < weakest {
-			weakest = life
-		}
+	if blank, _, _, ok := s.selectedReelPart(ctx, fields, reelPartCatRodBlank); ok && blank != nil {
+		return clampUnit(reelChildDurability(blank)), true
 	}
-	if !found {
-		return 0, false
+	if guide, _, _, ok := s.selectedReelPart(ctx, fields, reelPartCatGuides); ok && guide != nil {
+		return clampUnit(reelChildDurability(guide)), true
 	}
-	return clampUnit(weakest), true
+	return 0, false
 }
 
 // recalcReelBodyDurability 换件或修理之后重算本体耐久，并允许上调（不走单调保护）。

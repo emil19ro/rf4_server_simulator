@@ -103,10 +103,15 @@ func TestCatchSettlementOnceAcrossCallsAndRestart(t *testing.T) {
 	srv, db := newDetachTestServer(t)
 	ctx := context.Background()
 	const uid = int64(1000001)
-	rod, err := srv.CreateItem(ctx, uid, "feeder_10125_FD360", "backpack", 1)
+	rod, err := srv.CreateItem(ctx, uid, "tele_10012_tl16", "backpack", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
+	bobber, err := srv.CreateItem(ctx, uid, "bob_25001", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountGearForTest(t, srv, newProbeSess(srv), rod.GUID, bobber.GUID)
 	st := srv.stateFor(uid)
 	st.mu.Lock()
 	st.GearGuid = rod.GUID
@@ -135,7 +140,10 @@ func TestCatchSettlementOnceAcrossCallsAndRestart(t *testing.T) {
 	r2, _ := db.GetItemByGUID(ctx, rod.GUID)
 	var count2 int
 	_ = db.SQL.QueryRow(`SELECT COUNT(*) FROM item_damage_log WHERE uid=?`, uid).Scan(&count2)
-	if p1.XP <= 0 || p2.XP != p1.XP || r2.Durability != r1.Durability || count2 != count1 || count1 == 0 {
+	if got := mustItem(t, db, bobber.GUID).Durability; math.Abs(got-0.9996) > 1e-8 {
+		t.Fatalf("浮漂应只扣一次磨损，实得 %g", got)
+	}
+	if p1.XP <= 0 || p2.XP != p1.XP || r1.Durability != rod.Durability || r2.Durability != r1.Durability || count2 != count1 || count1 != 1 {
 		t.Fatalf("重复结算产生副作用: xp=%d/%d wear=%g/%g logs=%d/%d", p1.XP, p2.XP, r1.Durability, r2.Durability, count1, count2)
 	}
 	recovered := restarted.stateFor(uid)

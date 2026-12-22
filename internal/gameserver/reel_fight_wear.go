@@ -639,6 +639,10 @@ func (s *Server) applyRodStressWear(ctx context.Context, uid int64, rodGUID stri
 	if body, ok := s.rodBodyDurabilityInFields(ctx, fields); ok && body < durability {
 		durability = body
 	}
+	// 子件已磨损时必须保存字段树，即使顶层耐久本来就低于竿坯而无需变化。
+	// setWireFloat 返回 false 既可能表示字段值相同，也可能表示字段不可写，
+	// 不能用它判断前面改过的子件字段是否需要落库。
+	setWireFloat(fields, row.WireClass, fieldIdxByCS(row.WireClass, csDurability), durability)
 	bumpCreatedTicks(fields, row.WireClass)
 	fj, err := FieldsToJSON(fields)
 	if err != nil {

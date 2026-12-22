@@ -42,7 +42,6 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 				srv.applyRodStressWear(ctx, rod.UID, rod.GUID, reelPartCounts{StressSecs: 600})
 				if tc.catches {
 					srv.wearRigForCatchPersisted(ctx, rod.GUID)
-					want = 1 - 2*0.0002
 				}
 			} else {
 				fields := snapshotFields(t, rod.FieldsJSON)

@@ -1551,24 +1551,23 @@ func (srv *Server) checkWorkshopPayment(ctx *Ctx, cctx context.Context, req *wor
 	return true
 }
 
-// 搏鱼会把整竿耐久压到导环耐久，钓获还会独立扣减整竿。修导环只能解除前者。
+// 竿信息页耐久跟随竿坯。修复导环后可以解除旧版导环投影，但不能修复竿坯。
 func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store.Item, parts *workshopOrderParts) (float64, error) {
 	before := parts.guideBefore
 	if row.Durability <= 0 || before <= 0 || before >= 1 || float32(row.Durability) > float32(before) {
 		return row.Durability, nil
 	}
-	guide, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatGuides)
-	guideLife := reelChildDurability(guide)
-	if !ok || guideLife <= before {
+	guide, _, _, guideOK := srv.selectedReelPart(ctx, parts.fields, reelPartCatGuides)
+	if !guideOK || reelChildDurability(guide) <= before {
 		return row.Durability, nil
 	}
-	// 少数鱼竿没有竿坯出厂件，只靠导环参与整竿聚合；此时以满耐久作为上限。
-	blankLife := 1.0
-	if blank, _, _, ok := srv.selectedReelPart(ctx, parts.fields, reelPartCatRodBlank); ok {
+	// 有竿坯时本体只跟随竿坯。没有竿坯的少数老型号继续用导环口径。
+	blankLife := reelChildDurability(guide)
+	if blank, _, _, blankOK := srv.selectedReelPart(ctx, parts.fields, reelPartCatRodBlank); blankOK && blank != nil {
 		blankLife = reelChildDurability(blank)
-		if blankLife <= before {
-			return row.Durability, nil
-		}
+	}
+	if blankLife <= row.Durability {
+		return row.Durability, nil
 	}
 	// 按尾磨损可能已被后续受力磨损盖住，不能只看当前整竿与导环的差值。
 	var wear float64
@@ -1583,7 +1582,7 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 	if float32(row.Durability+wear) < float32(before) {
 		return row.Durability, nil
 	}
-	return max(row.Durability, min(blankLife, guideLife, 1-wear)), nil
+	return max(row.Durability, min(blankLife, 1-wear)), nil
 }
 
 func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *store.Item, parts *workshopOrderParts, bodyRepair, preview bool) (*store.Item, *store.ReelPerformance) {
@@ -1906,7 +1905,7 @@ func deepInts(v *proto.Value) []int64 {
 // wearPerCatch 定义每次成功钓获对各组件造成的耐久下降量。
 // 主线/前导没有按尾离散磨损；只保留断线/剪线按米数损耗和前导的搏鱼受力秒通道。
 var wearPerCatch = map[string]float64{
-	"rod":     0.0002, // 竿本体：结构件，磨损慢于线/钩
+	"rod":     0.0,    // 鱼竿本体按竿坯显示，受力磨损走竿坯子件通道
 	"line":    0.0,    // 主线/前导：官服对拍未见按尾扣耐久
 	"hook":    0.0,    // 鱼钩损耗走断钩事件，不按钓获渐进磨损
 	"bait":    0.0,    // 鱼饵是消耗品，由数量扣减而非耐久

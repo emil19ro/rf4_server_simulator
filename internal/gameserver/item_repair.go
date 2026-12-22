@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 
 	"rf4server/internal/proto"
 	"rf4server/internal/store"
@@ -416,6 +417,27 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 				return fmt.Errorf("物品物理状态修复：重建鱼竿 %s: %w", guid, err)
 			}
 			fields = obj.Fields
+			// 旧版本可能把按尾损耗额外扣进竿本体，但存量状态也可能有
+			// 其它损坏原因。只有已记录的按尾磨损恰好解释旧顶层值与部件
+			// 基线的差额时才恢复，未知额外损耗和断竿都保留。
+			if life, ok := s.rodBodyDurabilityInFields(ctx, fields); ok && it.Durability > 0 {
+				var catchWear float64
+				err := s.DB.SQL.QueryRowContext(ctx, `
+					SELECT COALESCE(SUM(before_durability - after_durability), 0)
+					FROM item_damage_log WHERE item_guid=? AND uid=? AND event=? AND before_durability > after_durability`,
+					it.GUID, it.UID, damageEventWear).Scan(&catchWear)
+				if err != nil {
+					return fmt.Errorf("物品物理状态修复：读取鱼竿磨损历史 %s: %w", guid, err)
+				}
+				legacyLife := life
+				if guide, _, _, guideOK := s.selectedReelPart(ctx, fields, reelPartCatGuides); guideOK && guide != nil {
+					legacyLife = min(legacyLife, reelChildDurability(guide))
+				}
+				if math.Abs(float64(float32(it.Durability+catchWear))-float64(float32(legacyLife))) <= 0.00001 {
+					it.Durability = life
+					rowChanged = true
+				}
+			}
 			// f16 是每次下发都会刷新的动态时间戳，不参与持久化变化判断；
 			// f0、f5 等字段仍通过后续 JSON 比较检测。
 			if hasRodCreated {

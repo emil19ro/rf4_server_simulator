@@ -166,10 +166,8 @@ func (s *Server) wearRigForCatchPersisted(ctx context.Context, rigGUID string) {
 			applyWear(row, key, wearPerCatch[key], c.Slot, c.Ordinal)
 		}
 	}
-	// 竿本体不在 rig_component 中，单独施加结构磨损。
-	if rod, rerr := s.DB.GetItemByGUID(ctx, rigGUID); rerr == nil && rod != nil {
-		applyWear(rod, "rod", wearPerCatch["rod"], gearCatRod, 0)
-	}
+	// 鱼竿本体不按钓获次数扣耐久。它的显示值来自竿坯（没有竿坯的
+	// 老型号才回退到导环），受力磨损在搏鱼秒数通道中单独落到子件。
 }
 
 // persistItemDurability 同步 item.durability、fields_json 与版本戳；

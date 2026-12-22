@@ -52,7 +52,7 @@ func TestCatchSettlementDoesNotWearMainLine(t *testing.T) {
 	if lineAfter.Durability != lineBefore.Durability {
 		t.Fatalf("主线不应按尾扣耐久: %v -> %v", lineBefore.Durability, lineAfter.Durability)
 	}
-	if rodAfter.Durability >= rodBefore.Durability {
-		t.Fatalf("竿本体按尾磨损应保留: %v -> %v", rodBefore.Durability, rodAfter.Durability)
+	if rodAfter.Durability != rodBefore.Durability {
+		t.Fatalf("竿本体不应按尾扣耐久: %v -> %v", rodBefore.Durability, rodAfter.Durability)
 	}
 }
