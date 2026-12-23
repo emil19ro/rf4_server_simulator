@@ -1423,54 +1423,6 @@ var lengthSeed = map[string][2]float64{
 	"crucian": {0.035129, 1.0 / 3.0},
 }
 
-// scoreRate 是默认积分率。
-func scoreRate(grade int64) float64 {
-	switch grade {
-	case 1:
-		return 2.0
-	case 2:
-		return 2.6
-	case 3:
-		return 4.0
-	case 4:
-		return 6.0
-	}
-	return 2.0
-}
-
-// speciesPushCalib 按鱼种和档位提供 14/14 的积分率与质量系数。
-// 未配置时使用通用值。
-var speciesPushCalib = map[string]map[int64][2]float64{
-	"ruffe":     {2: {0.8625, 0.4}},
-	"c.roach":   {1: {1.6825, 0.5}, 2: {2.3515, 0.5}},
-	"perch":     {1: {2.8268, 0.7}, 2: {2.4336, 0.8}},
-	"c.carp":    {1: {2.6033, 0.4}, 2: {2.7555, 0.4}},
-	"crucian":   {1: {0, 0.55}, 2: {1.9721, 0.6}},
-	"a.sleeper": {1: {3.241, 0.3}, 2: {4.3602, 0.3}},
-	"vjun":      {1: {23.0181, 0.1}},
-	"e.chub":    {1: {0, 0.7}, 2: {0, 0.75}},
-	"bream":     {2: {0, 0.3}},
-	"s.bream":   {2: {0, 0.3}},
-}
-
-func pushScoreRate(species string, grade int64) float64 {
-	if byGrade := speciesPushCalib[species]; byGrade != nil {
-		if v := byGrade[grade]; v[0] > 0 {
-			return v[0]
-		}
-	}
-	return scoreRate(grade)
-}
-
-func fishQuality(species string, grade int64) float64 {
-	if byGrade := speciesPushCalib[species]; byGrade != nil {
-		if v := byGrade[grade]; v[1] > 0 {
-			return v[1]
-		}
-	}
-	return 0.5
-}
-
 // rollFish 优先从静态鱼库判鱼，地点无数据时回退内置鱼池。
 // bait 是 14/2 记录的钩上饵 systemID，可影响鱼种权重。
 func (s *Server) rollFish(loc string, bait string) *RolledFish {
