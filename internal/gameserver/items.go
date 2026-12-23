@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"rf4server/internal/proto"
@@ -284,6 +285,31 @@ func ensureFeedMixQty(it *store.Item, fields []proto.Field) {
 	_ = setItemQty(feedMixWireClass, fields, uint64(it.Qty))
 }
 
+// 4.0.25034 的装配标题会取窝料实例的 coaedglnojk，空值回退到定义。
+// 只在打窝竿当前挂载的那一份上补显示前缀，保留背包制作名和存档原值。
+func (s *Server) projectSpodMixName(ctx context.Context, it *store.Item, fields []proto.Field) {
+	if it.Container != "rig" || it.Slot != catGroundbaitMix || !validRigGUID(it.RigGUID) {
+		return
+	}
+	name := fieldIdxByCS(feedMixWireClass, csCustomName)
+	prefix := fieldIdxByCS(feedMixWireClass, "coaedglnojk")
+	if name < 0 || name >= len(fields) || prefix < 0 || prefix >= len(fields) ||
+		fields[prefix].StrOr() != "" || strings.TrimSpace(fields[name].StrOr()) == "" {
+		return
+	}
+	rod, err := s.DB.GetItemByGUID(ctx, it.RigGUID)
+	if err != nil || rod == nil || rod.UID != it.UID || rod.WireClass != "cnolibojkao" {
+		return
+	}
+	rt, rig := s.rigTypeAndObject(ctx, rod)
+	if rt != rigTypeSpod || rig == nil {
+		return
+	}
+	if _, comp, ok := rigCompKeyForGUID(rigCompsOf(rig), it.GUID); ok && comp.Category == catGroundbaitMix {
+		fields[prefix].Str = fields[name].Str
+	}
+}
+
 // 碎饵沿用 125 的通用图标，f1 提供染色。按 f0 的原料标识补色，
 // 这样已有来源但未保存颜色的库存也能显示，未知来源保留默认图标。
 func (s *Server) projectCrushedBoilColor(ctx context.Context, obj *proto.Value) {
@@ -520,6 +546,9 @@ func (s *Server) ItemToTree(ctx context.Context, it *store.Item) (*proto.Value, 
 		// 这里是纯投影路径，不再改写 wire，也不落库。
 	}
 	ensureFeedMixQty(it, obj.Fields)
+	if it.WireClass == feedMixWireClass {
+		s.projectSpodMixName(ctx, it, obj.Fields)
+	}
 	if it.WireClass == "cddbbllbjim" {
 		s.projectPVAStringer(ctx, it.ItemID, obj.Fields)
 	}
