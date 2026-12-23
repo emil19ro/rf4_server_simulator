@@ -6,7 +6,11 @@ package gameserver
 // 同时保留玩家显式选择的合法类型。
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"rf4server/internal/config"
@@ -802,5 +806,49 @@ func TestRigMountKeepsTemplateCompatible(t *testing.T) {
 	f5 = rigStoredF5(t, row)
 	if name := f5.Fields[0].StrOr(); name != "rig_BottomPaternoster" {
 		t.Fatalf("显式切换后 f5.f0=%q，期望 rig_BottomPaternoster", name)
+	}
+}
+
+func TestRigRemoveMissingGUID(t *testing.T) {
+	srv, _ := newRigTestServer(t)
+	for _, tc := range []struct {
+		main, sub int
+		handle    func(*Ctx) ([]byte, bool)
+	}{
+		{15, 2, hLureRemoveComp},
+		{16, 2, hReelRemoveComp},
+		{17, 3, hRodRemoveComp},
+	} {
+		cmd := fmt.Sprintf("%d/%d", tc.main, tc.sub)
+		t.Run(cmd, func(t *testing.T) {
+			var log bytes.Buffer
+			ctx := &Ctx{Sess: newProbeSess(srv), Main: tc.main, Sub: tc.sub, Tree: proto.Args524(),
+				Log: slog.New(slog.NewTextHandler(&log, nil))}
+			body, handled := tc.handle(ctx)
+			if !handled || !bytes.Equal(body, emptyArgsBody()) || len(ctx.afterResponse) != 0 {
+				t.Fatal("缺少父 GUID 时应返回空参数，不补推")
+			}
+			if !strings.Contains(log.String(), cmd+" guid 不足") {
+				t.Errorf("拆卸日志应标明 %s，实际为 %s", cmd, log.String())
+			}
+		})
+	}
+}
+
+func TestRigRemoveCompArgs(t *testing.T) {
+	const parent = "00000000000000000000000000000011"
+	const child = "00000000000000000000000000000022"
+	for _, tc := range []struct {
+		tree *proto.Value
+		want rigDetachRequest
+	}{
+		{rigRequestTree(t, proto.Guid(parent)), rigDetachRequest{}},
+		{rigRequestTree(t, proto.U32(7), proto.Guid(parent), proto.U32(12)), rigDetachRequest{slot: 12}},
+		{rigRequestTree(t, proto.U32(7), proto.Guid(parent), proto.U32(12), proto.Guid(child), proto.U32(3)), rigDetachRequest{slot: 12, guid: child, extra: 3}},
+	} {
+		id, got, ok := parseRigRemoveComp(&Ctx{Tree: tc.tree})
+		if !ok || id != parent || got != tc.want {
+			t.Errorf("拆卸解析 parent=%q got=%+v ok=%t want=%+v", id, got, ok, tc.want)
+		}
 	}
 }

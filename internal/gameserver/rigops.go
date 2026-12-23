@@ -2424,6 +2424,26 @@ func hRodSetComp(ctx *Ctx) ([]byte, bool) {
 	return body, true
 }
 
+// 15/2、16/2 和 17/3 共用参数布局。第二个 GUID 指定要拆的物品，省略时按槽位拆。
+func parseRigRemoveComp(ctx *Ctx) (string, rigDetachRequest, bool) {
+	guids, ints := rigCompArgs(ctx.Tree)
+	var req rigDetachRequest
+	if len(guids) == 0 {
+		ctx.Log.Warn(fmt.Sprintf("%d/%d guid 不足", ctx.Main, ctx.Sub), "guids", len(guids), "body", hexHead(ctx.Body, 64))
+		return "", req, false
+	}
+	if len(ints) > 1 {
+		req.slot = int64(ints[1])
+	}
+	if len(guids) > 1 {
+		req.guid = guids[1]
+	}
+	if len(ints) > 2 {
+		req.extra = int64(ints[2])
+	}
+	return guids[0], req, true
+}
+
 // hRodRemoveComp 处理 17/3：
 // [容器, 竿 GUID, 槽位品类, 物品 GUID, int]。
 // 响应为 800 快照：退回物品进入 f1，只有整条删除的子实例进入 f2。
@@ -2432,29 +2452,15 @@ func hRodRemoveComp(ctx *Ctx) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	guids, ints := rigCompArgs(ctx.Tree)
-	if len(guids) < 1 {
-		ctx.Log.Warn("17/3 guid 不足", "guids", len(guids), "body", hexHead(ctx.Body, 64))
+	parentGUID, req, ok := parseRigRemoveComp(ctx)
+	if !ok {
 		return emptyArgsBody(), true
 	}
-	slot := int64(0)
-	if len(ints) > 1 {
-		slot = int64(ints[1])
-	}
-	itemGUID := ""
-	if len(guids) > 1 {
-		itemGUID = guids[1]
-	}
-	extra := int64(0)
-	if len(ints) > 2 {
-		extra = int64(ints[2])
-	}
-	parentGUID := guids[0]
 	cctx, cancel := ctx.Sess.newPushContext()
 	defer cancel()
 	// 级联拆下的支线子件必须和引线一起进同一个 800 快照，
 	// 否则客户端只在竿树上看到它们消失，背包却不刷新。
-	results, err := srv.detachRig(cctx, ctx.Sess.Userid, parentGUID, rigDetachRequest{slot: slot, guid: itemGUID, extra: extra})
+	results, err := srv.detachRig(cctx, ctx.Sess.Userid, parentGUID, req)
 	if err != nil {
 		ctx.Log.Warn("拆卸失败", "parent", shortGUID(parentGUID), "err", err)
 		return replyMountFailure(ctx)
@@ -2717,30 +2723,15 @@ func hRigRemoveCompFamily(ctx *Ctx, refreshRodModel bool) ([]byte, bool) {
 	if !srv.requireDB(ctx) {
 		return nil, false
 	}
-	guids, ints := rigCompArgs(ctx.Tree)
-	if len(guids) < 1 {
-		ctx.Log.Warn("17/3 guid 不足", "guids", len(guids), "body", hexHead(ctx.Body, 64))
+	parentGUID, req, ok := parseRigRemoveComp(ctx)
+	if !ok {
 		return emptyArgsBody(), true
-	}
-	slot := int64(0)
-	if len(ints) > 1 {
-		slot = int64(ints[1])
-	}
-	// 请求带物品 GUID 时按 GUID 精确拆（15/2 换钩/拆钩必须拆指定那颗），
-	// 不带 GUID 时退回按槽位拆第一件。
-	itemGUID := ""
-	if len(guids) > 1 {
-		itemGUID = guids[1]
-	}
-	extra := int64(0)
-	if len(ints) > 2 {
-		extra = int64(ints[2])
 	}
 	cctx, cancel := ctx.Sess.newPushContext()
 	defer cancel()
-	results, err := srv.detachRig(cctx, ctx.Sess.Userid, guids[0], rigDetachRequest{slot: slot, guid: itemGUID, extra: extra})
+	results, err := srv.detachRig(cctx, ctx.Sess.Userid, parentGUID, req)
 	if err != nil {
-		ctx.Log.Warn("拆卸失败", "parent", shortGUID(guids[0]), "err", err)
+		ctx.Log.Warn("拆卸失败", "parent", shortGUID(parentGUID), "err", err)
 		return replyMountFailure(ctx)
 	}
 	var res *rigDetachResult
@@ -2750,15 +2741,15 @@ func hRigRemoveCompFamily(ctx *Ctx, refreshRodModel bool) ([]byte, bool) {
 	// 16/2 拆轮：快照只更新物品数据，竿建模不重建，模型会把轮留在竿上。
 	// 真实拆下一件后补推 4/22 竿树（17/3 同因同修法）。
 	if refreshRodModel && res != nil {
-		srv.pushRodModelRefresh(ctx, guids[0])
+		srv.pushRodModelRefresh(ctx, parentGUID)
 	}
 	// 拟饵拆钩走三段增量（与 17/3 同构）：f1=拟饵+退回钩树刷新详情面板
 	// 与背包；f0=出厂钩退包的新物品；f2 为空（退回不删除）。全量快照的
 	// 同 guid f0 段不刷新客户端；对正展示中的拟饵发 4/21 移除则会把
 	// 详情页弹回背包界面（2026-11-09 两轮实机验证）。
 	var snap *proto.Value
-	if res != nil && isLureGUID(cctx, srv, guids[0]) {
-		detachTrees := srv.lureDetachTrees(cctx, guids[0], res)
+	if res != nil && isLureGUID(cctx, srv, parentGUID) {
+		detachTrees := srv.lureDetachTrees(cctx, parentGUID, res)
 		var added []*proto.Value
 		if res.RefundTree != nil {
 			added = append(added, res.RefundTree)
