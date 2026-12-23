@@ -6,6 +6,7 @@ import (
 
 	"rf4server/internal/logging"
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
@@ -54,6 +55,14 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 				setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csDurability), top)
 				if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, top, rod.Workmanship, rod.RigGUID); err != nil {
 					t.Fatal(err)
+				}
+				if tc.broken {
+					if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+						UID: rod.UID, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventRodBreak,
+						BeforeDurability: ptrFloat64(1), AfterDurability: ptrFloat64(0),
+					}); err != nil {
+						t.Fatal(err)
+					}
 				}
 			}
 			before := mustItem(t, db, rod.GUID)
@@ -113,6 +122,214 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 			}
 			check("重载", tree.Fields)
 		})
+	}
+}
+
+func TestWorkshopGuideRepairIgnoresLegacyCatchWear(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		itemID   string
+		hasBlank bool
+	}{
+		{name: "with blank part", itemID: "feeder_10125_FD360", hasBlank: true},
+		{name: "without blank part", itemID: "pilkr_10209_88065"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, db := newStaticRigTestServer(t)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx := t.Context()
+			const uid = int64(1000001)
+			rod, err := srv.CreateItem(ctx, uid, tc.itemID, "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateBalance(ctx, uid, 100000, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.TunableSet(ctx, WorkshopInstantKey, "1", "test"); err != nil {
+				t.Fatal(err)
+			}
+
+			fields := snapshotFields(t, rod.FieldsJSON)
+			guide, guideDef := snapshotPart(t, srv, fields, reelPartCatGuides)
+			if guide == nil || guideDef == nil {
+				t.Fatal("导环零件缺失")
+			}
+			setReelChildDurability(guide, .95)
+			if tc.hasBlank {
+				blank, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+				if blank == nil {
+					t.Fatal("竿坯零件缺失")
+				}
+				setReelChildDurability(blank, 1)
+			}
+			setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csDurability), .95)
+			if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, .95, rod.Workmanship, rod.RigGUID); err != nil {
+				t.Fatal(err)
+			}
+			const legacyWear = .0202
+			if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+				UID: uid, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventWear,
+				BeforeDurability: ptrFloat64(.95 + legacyWear), AfterDurability: ptrFloat64(.95),
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Log: logging.Discard(),
+				Tree: snapshotWorkshopRequestPart(rod.GUID, uint32(reelPartCatGuides), guideDef.ItemID, 0)}
+			if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+				t.Fatal("导环维修失败")
+			}
+			fresh := mustItem(t, db, rod.GUID)
+			if math.Abs(fresh.Durability-1) > 1e-8 {
+				t.Fatalf("修复导环后整竿耐久=%v，期望 1（旧按尾磨损不应继续压低整竿）", fresh.Durability)
+			}
+		})
+	}
+}
+
+func TestWorkshopGuideRepairRestoresLegacyZeroDurability(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		itemID   string
+		hasBlank bool
+		broken   bool
+		wantTop  float64
+	}{
+		{name: "legacy zero with blank", itemID: "feeder_10125_FD360", hasBlank: true, wantTop: .9},
+		{name: "legacy zero broken", itemID: "feeder_10125_FD360", hasBlank: true, broken: true, wantTop: 0},
+		{name: "legacy zero without blank", itemID: "pilkr_10209_88065", wantTop: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, db := newStaticRigTestServer(t)
+			t.Cleanup(func() { _ = db.Close() })
+			ctx := t.Context()
+			const uid = int64(1000001)
+			rod, err := srv.CreateItem(ctx, uid, tc.itemID, "backpack", 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.EnsureProfile(ctx, uid); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.UpdateBalance(ctx, uid, 100000, 0, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.TunableSet(ctx, WorkshopInstantKey, "1", "test"); err != nil {
+				t.Fatal(err)
+			}
+
+			fields := snapshotFields(t, rod.FieldsJSON)
+			guide, guideDef := snapshotPart(t, srv, fields, reelPartCatGuides)
+			if guide == nil || guideDef == nil {
+				t.Fatal("导环零件缺失")
+			}
+			setReelChildDurability(guide, 0)
+			if tc.hasBlank {
+				blank, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+				if blank == nil {
+					t.Fatal("竿坯零件缺失")
+				}
+				setReelChildDurability(blank, .9)
+			}
+			setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csDurability), 0)
+			if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, 0, rod.Workmanship, rod.RigGUID); err != nil {
+				t.Fatal(err)
+			}
+			if tc.broken {
+				if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+					UID: uid, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventRodBreak,
+					BeforeDurability: ptrFloat64(1), AfterDurability: ptrFloat64(0),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Log: logging.Discard(),
+				Tree: snapshotWorkshopRequestPart(rod.GUID, uint32(reelPartCatGuides), guideDef.ItemID, 0)}
+			if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+				t.Fatal("导环维修失败")
+			}
+			fresh := mustItem(t, db, rod.GUID)
+			if math.Abs(fresh.Durability-tc.wantTop) > 1e-7 {
+				t.Fatalf("修复导环后整竿耐久=%v，期望 %v", fresh.Durability, tc.wantTop)
+			}
+			freshGuide, _ := snapshotPart(t, srv, snapshotFields(t, fresh.FieldsJSON), reelPartCatGuides)
+			if reelChildDurability(freshGuide) != 1 {
+				t.Fatalf("修复后导环耐久=%v，期望 1", reelChildDurability(freshGuide))
+			}
+		})
+	}
+}
+
+func TestRepairItemPhysicsSkipsActiveWorkshopRod(t *testing.T) {
+	srv, db := newStaticRigTestServer(t)
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := t.Context()
+	const uid = int64(1000001)
+
+	rod, _ := seedWornWorkshopRod(t, srv, db, .5, .7498)
+	fields := snapshotFields(t, rod.FieldsJSON)
+	blank, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+	guide, guideDef := snapshotPart(t, srv, fields, reelPartCatGuides)
+	if blank == nil || guide == nil || guideDef == nil {
+		t.Fatal("竿坯或导环零件缺失")
+	}
+	setReelChildDurability(blank, .875)
+	setReelChildDurability(guide, .75)
+	setWireFloat(fields, rod.WireClass, fieldIdxByCS(rod.WireClass, csDurability), .7498)
+	if err := db.UpdateItemFields(ctx, rod.GUID, snapshotJSON(t, fields), rod.Qty, .7498, rod.Workmanship, rod.RigGUID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+		UID: uid, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventWear,
+		BeforeDurability: ptrFloat64(.75), AfterDurability: ptrFloat64(.7498),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.EnsureProfile(ctx, uid); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.UpdateBalance(ctx, uid, 100000, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Ctx{Sess: newProbeSess(srv), Main: 21, Sub: 4, Log: logging.Discard(),
+		Tree: snapshotWorkshopRequestPart(rod.GUID, uint32(reelPartCatGuides), guideDef.ItemID, 0)}
+	if body, ok := hWorkshopOrder(c); !ok || len(body) == 0 {
+		t.Fatal("导环维修下单失败")
+	}
+	before := *mustItem(t, db, rod.GUID)
+
+	if err := srv.RepairItemPhysics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	after := mustItem(t, db, rod.GUID)
+	if after.Durability != before.Durability || after.FieldsJSON != before.FieldsJSON {
+		t.Fatalf("启动修复改写了未完工的在修鱼竿：耐久 %g -> %g", before.Durability, after.Durability)
+	}
+
+	advanceWorkshopTest(t, c)
+	fresh := mustItem(t, db, rod.GUID)
+	freshFields := snapshotFields(t, fresh.FieldsJSON)
+	freshGuide, _ := snapshotPart(t, srv, freshFields, reelPartCatGuides)
+	if reelChildDurability(freshGuide) != 1 {
+		t.Fatalf("工单完工后导环耐久=%v，期望 1（不应因迁移不一致被退款）", reelChildDurability(freshGuide))
+	}
+	if math.Abs(fresh.Durability-.875) > 1e-8 {
+		t.Fatalf("工单完工后整竿耐久=%v，期望 .875", fresh.Durability)
+	}
+
+	if err := srv.RepairItemPhysics(ctx); err != nil {
+		t.Fatal(err)
+	}
+	final := mustItem(t, db, rod.GUID)
+	handle, _ := snapshotPart(t, srv, snapshotFields(t, final.FieldsJSON), 4)
+	if handle == nil || reelChildDurability(handle) != 1 {
+		t.Fatalf("在修竿完工后下一次启动应迁移手把节耐久，实得 %v", reelChildDurability(handle))
 	}
 }
 

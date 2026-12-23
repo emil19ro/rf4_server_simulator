@@ -822,7 +822,7 @@ func (s *Server) canonicalizeNestedItemPhysicalFields(ctx context.Context, class
 		if si := fieldIdxByCS(obj.Class, csDurability); si >= 0 && si < len(obj.Fields) {
 			raw := obj.Fields[si].Num
 			initial, missing := durability, raw == nil || proto.F32FromBits(uint32(*raw)) <= 0
-			if class == "dgjinoebdop" || def.Category == reelPartCatRodHandle {
+			if class == "dgjinoebdop" || class == "cnolibojkao" || def.Category == reelPartCatRodHandle {
 				missing = raw == nil
 			}
 			if def.Category == reelPartCatRodHandle || def.Category == reelPartCatBearing {

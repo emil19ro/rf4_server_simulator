@@ -183,6 +183,18 @@ func (s *Server) repairLureHookSlots(ctx context.Context) (int, error) {
 // 也把它置 1，与运行期语义一致。必须靠 KV 标记保证只执行一次，否则玩家
 // 通过工坊修到损坏之后又被复活。
 func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, error) {
+	// 在修竿必须保持工单创建时的快照，否则完工校验 workshopOriginal 失败会退款。
+	// 有在修竿时先不写一次性迁移标记，等工单结束后的下次启动再执行。
+	active, err := s.hasActiveWorkshopRod(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("读取在修鱼竿: %w", err)
+	}
+	if active {
+		if s.log != nil {
+			s.log.Info("手把节耐久迁移等待在修鱼竿完工")
+		}
+		return 0, nil
+	}
 	skipped, scanned := 0, 0
 	migrate := func(guid string) (bool, error) {
 		scanned++
@@ -219,6 +231,39 @@ func (s *Server) migrateLegacyRodHandleDurability(ctx context.Context) (int, err
 		s.log.Warn("手把节耐久归位跳过了部分竿", "rods_fixed", fixed, "rods_skipped", skipped, "scanned", scanned)
 	}
 	return fixed, nil
+}
+
+// hasActiveWorkshopRod 判断是否有鱼竿正在工坊维修。
+func (s *Server) hasActiveWorkshopRod(ctx context.Context) (bool, error) {
+	var one int
+	err := s.DB.SQL.QueryRowContext(ctx, `
+		SELECT 1 FROM item i
+		JOIN kv k ON k.k = 'workshop:' || i.uid || ':' || i.guid
+		WHERE i.wire_class = 'cnolibojkao' LIMIT 1`).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// rodBreakRecorded 返回鱼竿是否有真实断竿记录。旧聚合把导环/竿坯磨穿
+// 投影成整竿 0，并不代表断竿；只有有记录时维修才不能抬回整竿耐久。
+func (s *Server) rodBreakRecorded(ctx context.Context, uid int64, guid string) (bool, error) {
+	var one int
+	err := s.DB.SQL.QueryRowContext(ctx, `
+		SELECT 1 FROM item_damage_log
+		WHERE item_guid=? AND uid=? AND event=? LIMIT 1`,
+		guid, uid, damageEventRodBreak).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // migrateLegacyZeroDragForce 处理升级前的存量零值摩擦片。
@@ -346,6 +391,17 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		if it == nil {
 			continue
 		}
+		// 在修竿的字段树是已付款工单的快照基准；迁移改写任一字段都会让
+		// 完工校验不一致并退款。整根跳过，等工单完成后的下次启动再迁移。
+		if it.WireClass == "cnolibojkao" {
+			job, jerr := s.workshopJob(ctx, it.UID, it.GUID)
+			if jerr != nil {
+				return fmt.Errorf("物品物理状态修复：读取鱼竿工单 %s: %w", guid, jerr)
+			}
+			if job != nil {
+				continue
+			}
+		}
 		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
 			rewritten, rerr := s.reclassifyStoredItem(ctx, it, def)
 			if rerr != nil {
@@ -419,23 +475,37 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 			fields = obj.Fields
 			// 旧版本可能把按尾损耗额外扣进竿本体，但存量状态也可能有
 			// 其它损坏原因。只有已记录的按尾磨损恰好解释旧顶层值与部件
-			// 基线的差额时才恢复，未知额外损耗和断竿都保留。
-			if life, ok := s.rodBodyDurabilityInFields(ctx, fields); ok && it.Durability > 0 {
-				var catchWear float64
-				err := s.DB.SQL.QueryRowContext(ctx, `
-					SELECT COALESCE(SUM(before_durability - after_durability), 0)
-					FROM item_damage_log WHERE item_guid=? AND uid=? AND event=? AND before_durability > after_durability`,
-					it.GUID, it.UID, damageEventWear).Scan(&catchWear)
-				if err != nil {
-					return fmt.Errorf("物品物理状态修复：读取鱼竿磨损历史 %s: %w", guid, err)
+			// 基线的差额时才恢复，未知额外损耗和断竿都保留。旧聚合也会把
+			// 导环磨穿投影成整竿 0；无断竿记录且有可用部件时按新口径恢复。
+			if life, ok := s.rodBodyDurabilityInFields(ctx, fields); ok {
+				broken, berr := s.rodBreakRecorded(ctx, it.UID, it.GUID)
+				if berr != nil {
+					return fmt.Errorf("物品物理状态修复：读取鱼竿断竿记录 %s: %w", guid, berr)
 				}
-				legacyLife := life
-				if guide, _, _, guideOK := s.selectedReelPart(ctx, fields, reelPartCatGuides); guideOK && guide != nil {
-					legacyLife = min(legacyLife, reelChildDurability(guide))
-				}
-				if math.Abs(float64(float32(it.Durability+catchWear))-float64(float32(legacyLife))) <= 0.00001 {
-					it.Durability = life
-					rowChanged = true
+				if !broken {
+					if it.Durability <= 0 {
+						if life > 0 {
+							it.Durability = life
+							rowChanged = true
+						}
+					} else {
+						var catchWear float64
+						err := s.DB.SQL.QueryRowContext(ctx, `
+							SELECT COALESCE(SUM(before_durability - after_durability), 0)
+							FROM item_damage_log WHERE item_guid=? AND uid=? AND event=? AND before_durability > after_durability`,
+							it.GUID, it.UID, damageEventWear).Scan(&catchWear)
+						if err != nil {
+							return fmt.Errorf("物品物理状态修复：读取鱼竿磨损历史 %s: %w", guid, err)
+						}
+						legacyLife := life
+						if guide, _, _, guideOK := s.selectedReelPart(ctx, fields, reelPartCatGuides); guideOK && guide != nil {
+							legacyLife = min(legacyLife, reelChildDurability(guide))
+						}
+						if math.Abs(float64(float32(it.Durability+catchWear))-float64(float32(legacyLife))) <= 0.00001 {
+							it.Durability = life
+							rowChanged = true
+						}
+					}
 				}
 			}
 			// f16 是每次下发都会刷新的动态时间戳，不参与持久化变化判断；

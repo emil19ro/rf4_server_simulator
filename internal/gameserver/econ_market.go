@@ -1552,13 +1552,18 @@ func (srv *Server) checkWorkshopPayment(ctx *Ctx, cctx context.Context, req *wor
 }
 
 // 竿信息页耐久跟随竿坯。修复导环后可以解除旧版导环投影，但不能修复竿坯。
+// 旧按尾磨损已不再扣整竿，仅用于判断旧档是否还有无法解释的额外损耗。
 func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store.Item, parts *workshopOrderParts) (float64, error) {
 	before := parts.guideBefore
-	if row.Durability <= 0 || before <= 0 || before >= 1 || float32(row.Durability) > float32(before) {
+	guide, _, _, guideOK := srv.selectedReelPart(ctx, parts.fields, reelPartCatGuides)
+	if !guideOK || guide == nil || reelChildDurability(guide) <= before {
 		return row.Durability, nil
 	}
-	guide, _, _, guideOK := srv.selectedReelPart(ctx, parts.fields, reelPartCatGuides)
-	if !guideOK || reelChildDurability(guide) <= before {
+	broken, err := srv.rodBreakRecorded(ctx, row.UID, row.GUID)
+	if err != nil {
+		return 0, err
+	}
+	if broken {
 		return row.Durability, nil
 	}
 	// 有竿坯时本体只跟随竿坯。没有竿坯的少数老型号继续用导环口径。
@@ -1569,9 +1574,17 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 	if blankLife <= row.Durability {
 		return row.Durability, nil
 	}
-	// 按尾磨损可能已被后续受力磨损盖住，不能只看当前整竿与导环的差值。
+	// 旧档整竿为 0 可能来自旧导环投影，并不等于断竿；无断竿记录时按修复后的口径恢复。
+	if row.Durability <= 0 || before <= 0 {
+		return max(row.Durability, blankLife), nil
+	}
+	// 修复前整竿已低于导环基线，说明限制整竿的不是本次修复的导环；
+	// 若旧按尾磨损能解释这段差额则按新竿坯口径抬回，否则保留未知损耗。
+	if float32(row.Durability) > float32(before) {
+		return row.Durability, nil
+	}
 	var wear float64
-	err := srv.DB.SQL.QueryRowContext(ctx, `
+	err = srv.DB.SQL.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(before_durability - after_durability), 0)
 		FROM item_damage_log WHERE item_guid=? AND uid=? AND event=? AND before_durability > after_durability`,
 		row.GUID, row.UID, damageEventWear).Scan(&wear)
@@ -1582,7 +1595,7 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 	if float32(row.Durability+wear) < float32(before) {
 		return row.Durability, nil
 	}
-	return max(row.Durability, min(blankLife, 1-wear)), nil
+	return max(row.Durability, blankLife), nil
 }
 
 func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *store.Item, parts *workshopOrderParts, bodyRepair, preview bool) (*store.Item, *store.ReelPerformance) {

@@ -104,13 +104,15 @@ func TestRodWearLegacySnapshot(t *testing.T) {
 	for _, tc := range []struct {
 		name                            string
 		top, blank, guide, caught, want float64
+		rodBreak                        bool
 	}{
-		{"guide", .75, .875, .75, 0, .875},
-		{"guide and catch", .7498, .875, .75, .0002, .875},
-		{"after repair", .9998, 1, 1, .0002, 1},
-		{"cross-repair history is ambiguous", .7598, .932, .76, .0202, .7598},
-		{"unknown wear", .5, .875, .75, .0002, .5},
-		{"broken", 0, .875, .75, 0, 0},
+		{"guide", .75, .875, .75, 0, .875, false},
+		{"guide and catch", .7498, .875, .75, .0002, .875, false},
+		{"after repair", .9998, 1, 1, .0002, 1, false},
+		{"cross-repair history is ambiguous", .7598, .932, .76, .0202, .7598, false},
+		{"unknown wear", .5, .875, .75, .0002, .5, false},
+		{"legacy zero top recovers with live blank", 0, .9, 0, 0, .9, false},
+		{"broken", 0, .875, .75, 0, 0, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rod, _ := seedWornWorkshopRod(t, srv, db, 1, tc.top)
@@ -127,6 +129,14 @@ func TestRodWearLegacySnapshot(t *testing.T) {
 				if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
 					UID: rod.UID, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventWear,
 					BeforeDurability: ptrFloat64(tc.top + tc.caught), AfterDurability: ptrFloat64(tc.top),
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.rodBreak {
+				if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+					UID: rod.UID, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventRodBreak,
+					BeforeDurability: ptrFloat64(1), AfterDurability: ptrFloat64(0),
 				}); err != nil {
 					t.Fatal(err)
 				}
