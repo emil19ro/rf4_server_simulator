@@ -18,7 +18,7 @@
 | 派鱼与档位 | `fishing.go`、`fish_hunt.go`、`fish_distribution.go`、`fish_roll_context.go` | 总装 `rollFishForRig → rollFishWithRules`；四档 `gradeRatioModel`、`sampleWeightByGradeRatio`、`gradeRatioGradeWeights`；鱼猎阶段 `sampleHuntWeight`；重量上限 `fishWeightCapKg` | `fishing_grade_ratio_test.go`、`fish_distribution_test.go`、`fish_hunt_test.go`、`fishing_weight_cap_test.go` |
 | 饵料与食性 | `fishing_bait_rules.go`、`fishing_bait_override.go`、`hook_profiles.go` | 无单一入口：食性过滤 `filterFishBaitSet`（内嵌 `fishing_bait_rules.txt`）／覆盖与轮换 `RotationState`、`activeBaitGroup`／钩型 `hookBiteProfileFor` | `fishing_bait_rules_test.go`、`fishing_bait_override_test.go`、`hook_profiles_test.go` |
 | 硬门与区域名册 | `fish_bite_gates.go`、`fish_zone.go`、`fish_roll_context.go` | 资格门 `applyBiteGates`（G1 拟饵食性硬剔 / G2 水层地板 / G-diet 双票，开关 `bite_gate_enabled`）；区域名册 `applyFishZoneRoster`（`fish_zone` 表，缓存 30s + `reload_fish_zones` 队列失效）；空候选经 `gateBlocked` 压制鱼池兜底 | `fish_bite_gates_test.go`、`fish_zone_test.go` |
-| 钓组装配 | `rigops.go`、`lure_hooks.go`、`fishing_rods.go` | 唯一写入口 `rigSetComponent`（13/15/16/17 命令族）；拟饵钩位 `lureHookMount`；多竿状态 `fishingStateForRod`；投影重建 `reconcileRigProjection` | `rigops_test.go`、`rigfishing_test.go`、`rig_dup_index_test.go` |
+| 钓组装配 | `rigops.go`、`rig_snapshot.go`、`lure_hooks.go`、`fishing_rods.go` | 唯一写入口 `rigSetComponent`（13/15/16/17 命令族）；拟饵钩位 `lureHookMount`；多竿状态 `fishingStateForRod`；投影重建 `reconcileRigProjection` | `rigops_test.go`、`rigfishing_test.go`、`rig_dup_index_test.go` |
 | 载荷与断损 | `gear_damage.go`、`gear_physics.go`、`reel_fight_wear.go`、`break_backfill.go` | 无单一入口：断件 `breakLineOrRodWithLineOut`、`resolveGearBreak`／扣线 `lineLossTx`／承力上限 `gearWeightCapKg`、`gearWeightCapForRig`／搏鱼轮耗 `fightReelCache → settleFightReelWear`／服务端补判 `loadOverloadRatio → tryOverloadBackfill` | `gear_damage_test.go`、`line_break_loss_test.go`、`reel_fight_wear_test.go`、`break_backfill_test.go` |
 | 搏鱼与结算 | `handlers_game.go`、`catch_settlement.go`、`progress_ops.go` | 结算唯一入口 `settleCatchOnceWithQualification`（回执 `catchReceipt`）；入护 `fishingKeep`、放生 `fishingRelease`、收竿 `fishingEndSettle` 都收敛到它 | `catch_settlement_test.go`、`fishing_contract_test.go`、`fishing_atomic_test.go` |
 | 持久化与恢复 | `fishing_persist.go`、`catch_recovery.go`、`../store/repos_fishing_state.go` | 恢复唯一入口 `resumeFishingState`；未结算鱼 `recoverCompletedCatchOnLogin` | `fishing_persist_test.go`、`catch_recovery_test.go`、`fish_bite_race_test.go` |
@@ -60,7 +60,7 @@
 
 1. **`FishState` 是钓鱼会话状态根**：咬钩 timer、`Pending`/`Hooked`、持久化元数据、搏鱼轮磨损账本都挂在这一个结构上。改任一项都要按"整根状态"回归，而不是只看本机制。
 2. **`RolledFish` 是跨模块契约**：派鱼写入、咬钩读取、结算消费同一尾鱼。所以"咬钩"与"结算"不是两个独立机制，而是同一鱼实体的两端。
-3. **事实上的两个核心文件**：`fishing.go`（定时链 + 派鱼家族 + `FishState`/`RolledFish`）与 `rigops.go`（整个 13/15/16/17 装配族 + handler 注册）。其余多是策略插件。
+3. **事实上的两个核心文件**：`fishing.go`（定时链 + 派鱼家族 + `FishState`/`RolledFish`）与 `rigops.go`（13/15/16/17 装配族 + handler 注册）。鱼获播报在 `fishing_notify.go`，装配快照在 `rig_snapshot.go`。
 4. **三处刻意没有单一入口**：饵料（规则/覆盖轮换/钩型/拟饵钩位四套）、载荷与断损（断件/承力上限/搏鱼磨损/静态磨损/修理五套）、派鱼子策略（分布/四档/鱼猎/上限四处）。硬凑一个"总入口"会失真，按子策略查。
 5. **派鱼的策略装配点是 `fishRollContext`**：`rollFishWithRules` 把分布、食性、生态、天气、钩型依次乘到同一组权重上。这就是"派鱼看起来散落在四个文件"的原因。
 6. **唯一入站接缝是 `(*Server).dispatchRequest`**：幂等在分发层统一实现，不在各 handler 里。新增机制要假设自己可能被回执短路或重放保护挡住。

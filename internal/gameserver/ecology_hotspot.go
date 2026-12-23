@@ -80,70 +80,70 @@ func (s *Server) fishWaterFor(ctx context.Context, loc string) ([]paint.WaterCel
 	if s.DB == nil || loc == "" {
 		return nil, nil
 	}
-	s.fishWaterMu.RLock()
-	if s.fishWaterCache != nil && time.Since(s.fishWaterAt) < fishWaterCacheTTL {
-		if w, ok := s.fishWaterCache[loc]; ok {
-			s.fishWaterMu.RUnlock()
+	s.fishWater.mu.RLock()
+	if s.fishWater.byLoc != nil && time.Since(s.fishWater.loadedAt) < fishWaterCacheTTL {
+		if w, ok := s.fishWater.byLoc[loc]; ok {
+			s.fishWater.mu.RUnlock()
 			return w, nil
 		}
 	}
-	s.fishWaterMu.RUnlock()
+	s.fishWater.mu.RUnlock()
 
-	s.fishWaterMu.Lock()
-	defer s.fishWaterMu.Unlock()
-	if s.fishWaterCache == nil || time.Since(s.fishWaterAt) >= fishWaterCacheTTL {
-		s.fishWaterCache = make(map[string][]paint.WaterCell)
-		s.fishWaterAt = time.Now()
+	s.fishWater.mu.Lock()
+	defer s.fishWater.mu.Unlock()
+	if s.fishWater.byLoc == nil || time.Since(s.fishWater.loadedAt) >= fishWaterCacheTTL {
+		s.fishWater.byLoc = make(map[string][]paint.WaterCell)
+		s.fishWater.loadedAt = time.Now()
 	}
-	if w, ok := s.fishWaterCache[loc]; ok {
+	if w, ok := s.fishWater.byLoc[loc]; ok {
 		return w, nil
 	}
 	w, err := s.DB.ListFishWaterCells(ctx, loc)
 	if err != nil {
 		return nil, err
 	}
-	s.fishWaterCache[loc] = w
+	s.fishWater.byLoc[loc] = w
 	return w, nil
 }
 
 // hotspotActivityFor 取（或算一次）指定鱼的活动区口径缓存：水域与活动区面积都随
 // fishPaint 缓存同生命周期失效，同一轮判鱼/同一查询的多次重试不再重复扫描整图。
 func (s *Server) hotspotActivityFor(loc, key string, p paint.FishPaint, water []paint.WaterCell) hotspotActivity {
-	s.fishHotspotMu.RLock()
-	if s.fishHotspotAct != nil && time.Since(s.fishHotspotAt) < fishWaterCacheTTL {
-		if m := s.fishHotspotAct[loc]; m != nil {
+	s.fishHotspot.mu.RLock()
+	if s.fishHotspot.byLoc != nil && time.Since(s.fishHotspot.loadedAt) < fishWaterCacheTTL {
+		if m := s.fishHotspot.byLoc[loc]; m != nil {
 			if a, ok := m[key]; ok {
-				s.fishHotspotMu.RUnlock()
+				s.fishHotspot.mu.RUnlock()
 				return a
 			}
 		}
 	}
-	s.fishHotspotMu.RUnlock()
+	s.fishHotspot.mu.RUnlock()
 
 	act := hotspotActivityWithWater(p, water)
-	s.fishHotspotMu.Lock()
-	if s.fishHotspotAct == nil || time.Since(s.fishHotspotAt) >= fishWaterCacheTTL {
-		s.fishHotspotAct = make(map[string]map[string]hotspotActivity)
-		s.fishHotspotAt = time.Now()
+	s.fishHotspot.mu.Lock()
+	if s.fishHotspot.byLoc == nil || time.Since(s.fishHotspot.loadedAt) >= fishWaterCacheTTL {
+		s.fishHotspot.byLoc = make(map[string]map[string]hotspotActivity)
+		s.fishHotspot.loadedAt = time.Now()
 	}
-	if s.fishHotspotAct[loc] == nil {
-		s.fishHotspotAct[loc] = make(map[string]hotspotActivity)
+	if s.fishHotspot.byLoc[loc] == nil {
+		s.fishHotspot.byLoc[loc] = make(map[string]hotspotActivity)
 	}
-	s.fishHotspotAct[loc][key] = act
-	s.fishHotspotMu.Unlock()
+	s.fishHotspot.byLoc[loc][key] = act
+	s.fishHotspot.mu.Unlock()
 	return act
 }
 
 // invalidateFishHotspotCaches 清掉水域格与活动区面积缓存（与 fishPaint 同源失效）。
 func (s *Server) invalidateFishHotspotCaches() {
-	s.fishWaterMu.Lock()
-	s.fishWaterCache = nil
-	s.fishWaterAt = time.Time{}
-	s.fishWaterMu.Unlock()
-	s.fishHotspotMu.Lock()
-	s.fishHotspotAct = nil
-	s.fishHotspotAt = time.Time{}
-	s.fishHotspotMu.Unlock()
+	s.fishWater.mu.Lock()
+	s.fishWater.byLoc = nil
+	s.fishWater.loadedAt = time.Time{}
+	s.fishWater.mu.Unlock()
+	s.fishHotspot.mu.Lock()
+	s.fishHotspot.byLoc = nil
+	s.fishHotspot.loadedAt = time.Time{}
+	s.fishHotspot.mu.Unlock()
 }
 
 // applyFishHotspot 把落点按固定点热点几何零和折算进本点位候选：

@@ -7,8 +7,41 @@ import (
 	"testing"
 	"time"
 
+	"rf4server/internal/ecology/paint"
 	"rf4server/internal/store"
 )
+
+func TestFishPaintInvalidatesWaterAndHotspotCaches(t *testing.T) {
+	s, db := seedBaitRuleTest(t)
+	ctx := context.Background()
+	const loc = "rules-test"
+	p := store.FishPaint{Loc: loc, FishKey: "c.roach", Mode: "global", Weight: 10}
+	cells := []store.WaterCell{{GX: 0, Kind: "river", Depth: 5}, {GX: 1, Kind: "river", Depth: 5}}
+	check := func(want int) {
+		t.Helper()
+		water, err := s.fishWaterFor(ctx, loc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(water) != want {
+			t.Fatalf("水域格数 = %d，期望 %d", len(water), want)
+		}
+		act := s.hotspotActivityFor(loc, p.FishKey, p, water)
+		if total := float64(want) * paint.CellArea * float64(p.Weight); act.total != total {
+			t.Fatalf("活动区权重和 = %v，期望 %v", act.total, total)
+		}
+	}
+	if err := db.ReplaceFishWaterCells(ctx, loc, cells[:1]); err != nil {
+		t.Fatal(err)
+	}
+	check(1)
+	if err := db.ReplaceFishWaterCells(ctx, loc, cells); err != nil {
+		t.Fatal(err)
+	}
+	// 不经过会重新加载并清缓存的 fishPaintFor，单独验证显式失效路径。
+	s.invalidateFishPaint()
+	check(2)
+}
 
 // TestFishActiveBoostFallbackUsesTunableBase 缺 fish_active_boost 行时，判鱼侧回退必须与
 // store.defaultBoostTx / 后台诊断同源（普通档基础值取 tunable fish_hotspot_boost_base），

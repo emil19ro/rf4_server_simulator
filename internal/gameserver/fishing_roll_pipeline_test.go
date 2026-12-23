@@ -97,7 +97,7 @@ func TestRollPipelineDB(t *testing.T) {
 			}
 			rand.Seed(rollGoldenSeed)
 			got := s.rollFishFromDBWithRules(rollGoldenLoc, "rule_worm", tt.cap, bonus, c)
-			if tt.name == "forced" && s.fishPaintCache == nil {
+			if tt.name == "forced" && s.fishPaint.byLoc == nil {
 				t.Fatal("预抽鱼仍需读取鱼群设置")
 			}
 			checkRollGolden(t, s, c, got, tt.want, tt.next, bites, tt.bites)
@@ -257,8 +257,8 @@ func TestRollPipelineDBEmpty(t *testing.T) {
 				reloadZonesForTest(t, s)
 			case "paint":
 				c.depthCM = 5000
-				s.fishPaintCache = map[string]map[string]store.FishPaint{"rules-test": {"c.roach": {Enabled: true, Mode: "area", Weight: 40, DepthBands: [][2]float64{{1, 10}}}}}
-				s.fishPaintAt = time.Now()
+				s.fishPaint.byLoc = map[string]map[string]store.FishPaint{"rules-test": {"c.roach": {Enabled: true, Mode: "area", Weight: 40, DepthBands: [][2]float64{{1, 10}}}}}
+				s.fishPaint.loadedAt = time.Now()
 			case "strict":
 				setBaitRuleSwitch(t, s, "1")
 				c.baits = []string{}

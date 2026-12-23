@@ -16,20 +16,20 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 	if s.DB == nil || loc == "" || fishKey == "" {
 		return 0, 0, false
 	}
-	s.fishBoostMu.RLock()
-	if s.fishBoostCache != nil && s.fishBoostCache[loc] != nil && time.Since(s.fishBoostAt) < 30*time.Second {
-		b, hit := s.fishBoostCache[loc][fishKey]
-		s.fishBoostMu.RUnlock()
+	s.fishBoost.mu.RLock()
+	if s.fishBoost.byLoc != nil && s.fishBoost.byLoc[loc] != nil && time.Since(s.fishBoost.loadedAt) < 30*time.Second {
+		b, hit := s.fishBoost.byLoc[loc][fishKey]
+		s.fishBoost.mu.RUnlock()
 		if hit {
 			return b.Boost, b.RarityClass, true
 		}
 		return 0, 0, false
 	}
-	s.fishBoostMu.RUnlock()
+	s.fishBoost.mu.RUnlock()
 
-	s.fishBoostMu.Lock()
-	defer s.fishBoostMu.Unlock()
-	if s.fishBoostCache == nil || time.Since(s.fishBoostAt) >= 30*time.Second {
+	s.fishBoost.mu.Lock()
+	defer s.fishBoost.mu.Unlock()
+	if s.fishBoost.byLoc == nil || time.Since(s.fishBoost.loadedAt) >= 30*time.Second {
 		all := make(map[string]map[string]store.FishActiveBoost)
 		rows, err := s.DB.SQL.QueryContext(ctx, `
 			SELECT b.loc,b.fish_key,b.boost,b.rarity_class
@@ -77,10 +77,10 @@ func (s *Server) fishActiveBoostFor(ctx context.Context, loc, fishKey string) (b
 			}
 			_ = paintRows.Close()
 		}
-		s.fishBoostCache = all
-		s.fishBoostAt = time.Now()
+		s.fishBoost.byLoc = all
+		s.fishBoost.loadedAt = time.Now()
 	}
-	if b, hit := s.fishBoostCache[loc][fishKey]; hit {
+	if b, hit := s.fishBoost.byLoc[loc][fishKey]; hit {
 		return b.Boost, b.RarityClass, true
 	}
 	return 0, 0, false
@@ -98,8 +98,8 @@ func fishActiveBoostDefault(weight float64, dielCurve string, commonBase float64
 
 // invalidateFishActiveBoosts 清倍率缓存，供后台单鱼编辑与 reload_tunables 后失效。
 func (s *Server) invalidateFishActiveBoosts() {
-	s.fishBoostMu.Lock()
-	s.fishBoostCache = nil
-	s.fishBoostAt = time.Time{}
-	s.fishBoostMu.Unlock()
+	s.fishBoost.mu.Lock()
+	s.fishBoost.byLoc = nil
+	s.fishBoost.loadedAt = time.Time{}
+	s.fishBoost.mu.Unlock()
 }

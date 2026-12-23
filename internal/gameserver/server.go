@@ -21,6 +21,13 @@ import (
 	"rf4server/internal/wiregen"
 )
 
+// fishAreaCache 的锁同时保护整张水域表及其加载时间。
+type fishAreaCache[T any] struct {
+	mu       sync.RWMutex
+	byLoc    map[string]T
+	loadedAt time.Time
+}
+
 // Server 主服务器。
 type Server struct {
 	cfg      config.Game
@@ -96,20 +103,12 @@ type Server struct {
 	fishZoneCache map[string][]store.FishZone
 	fishZoneAt    time.Time
 
-	// 生态编辑器缓存：手涂权重、饵证据表与倍率真源。
-	fishPaintMu    sync.RWMutex
-	fishPaintCache map[string]map[string]store.FishPaint
-	fishPaintAt    time.Time
-	// 水域格与热点活动区缓存（与 fishPaint 缓存同生命周期）：避免逐鱼/逐候选点重复扫整图。
-	fishWaterMu       sync.RWMutex
-	fishWaterCache    map[string][]store.WaterCell
-	fishWaterAt       time.Time
-	fishHotspotMu     sync.RWMutex
-	fishHotspotAct    map[string]map[string]hotspotActivity
-	fishHotspotAt     time.Time
-	fishBoostMu       sync.RWMutex
-	fishBoostCache    map[string]map[string]store.FishActiveBoost
-	fishBoostAt       time.Time
+	// 每组缓存独立加锁，使用后不能复制。fishPaint 失效时同时清空水域格和热点缓存。
+	fishPaint   fishAreaCache[map[string]store.FishPaint]
+	fishWater   fishAreaCache[[]store.WaterCell]
+	fishHotspot fishAreaCache[map[string]hotspotActivity]
+	fishBoost   fishAreaCache[map[string]store.FishActiveBoost]
+
 	baitFirstMu       sync.RWMutex
 	baitFirstEvidence map[string][]baitFirstEvidenceRow
 	baitFirstLoaded   bool

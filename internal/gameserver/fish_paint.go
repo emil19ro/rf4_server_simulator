@@ -26,18 +26,18 @@ func (s *Server) fishPaintFor(ctx context.Context, loc string) map[string]store.
 	if s.DB == nil || loc == "" {
 		return nil
 	}
-	s.fishPaintMu.RLock()
-	if s.fishPaintCache != nil && time.Since(s.fishPaintAt) < fishPaintCacheTTL {
-		m := s.fishPaintCache[loc]
-		s.fishPaintMu.RUnlock()
+	s.fishPaint.mu.RLock()
+	if s.fishPaint.byLoc != nil && time.Since(s.fishPaint.loadedAt) < fishPaintCacheTTL {
+		m := s.fishPaint.byLoc[loc]
+		s.fishPaint.mu.RUnlock()
 		return m
 	}
-	s.fishPaintMu.RUnlock()
+	s.fishPaint.mu.RUnlock()
 
-	s.fishPaintMu.Lock()
-	defer s.fishPaintMu.Unlock()
-	if s.fishPaintCache != nil && time.Since(s.fishPaintAt) < fishPaintCacheTTL {
-		return s.fishPaintCache[loc]
+	s.fishPaint.mu.Lock()
+	defer s.fishPaint.mu.Unlock()
+	if s.fishPaint.byLoc != nil && time.Since(s.fishPaint.loadedAt) < fishPaintCacheTTL {
+		return s.fishPaint.byLoc[loc]
 	}
 	all, err := s.DB.ListAllFishPaint(ctx)
 	if err != nil {
@@ -51,16 +51,16 @@ func (s *Server) fishPaintFor(ctx context.Context, loc string) map[string]store.
 		}
 		m[p.Loc][p.FishKey] = p
 	}
-	s.fishPaintCache = m
-	s.fishPaintAt = time.Now()
+	s.fishPaint.byLoc = m
+	s.fishPaint.loadedAt = time.Now()
 	s.invalidateFishHotspotCaches()
 	return m[loc]
 }
 
 func (s *Server) invalidateFishPaint() {
-	s.fishPaintMu.Lock()
-	s.fishPaintCache = nil
-	s.fishPaintMu.Unlock()
+	s.fishPaint.mu.Lock()
+	s.fishPaint.byLoc = nil
+	s.fishPaint.mu.Unlock()
 	s.invalidateFishHotspotCaches()
 }
 
