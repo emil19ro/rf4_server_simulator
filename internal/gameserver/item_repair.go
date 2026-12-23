@@ -402,7 +402,17 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 				continue
 			}
 		}
-		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
+		// 只复用本件成功读取的定义。失败时后续步骤仍可重试，物理投影另按实例来源查找。
+		var cachedDef *store.ItemDef
+		lookupDef := func() *store.ItemDef {
+			if cachedDef == nil {
+				if def, err := s.DB.GetItemDef(ctx, it.NumericID); err == nil {
+					cachedDef = def
+				}
+			}
+			return cachedDef
+		}
+		if def := lookupDef(); def != nil {
 			rewritten, rerr := s.reclassifyStoredItem(ctx, it, def)
 			if rerr != nil {
 				return fmt.Errorf("物品物理状态修复：改写类别 %s: %w", guid, rerr)
@@ -456,7 +466,7 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		var rodCreated proto.Field
 		hasRodCreated := false
 		// 与 ItemToTree 的字段修复保持一致：状态零值和缺失子件必须写回数据库。
-		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil {
+		if def := lookupDef(); def != nil {
 			stateFlagsZeroFill(it.WireClass, obj, def)
 			s.materializeInto(ctx, it.WireClass, def, obj, it.GUID, it.Workmanship, it.Durability)
 			if fillFeedUnitWeight(it.WireClass, fields, def) {
@@ -533,7 +543,7 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 		// 这里必须用 csQty 而不是 itemQtyFieldIdx：后者对 metaQtyFamily 类
 		// （如 cat58 的 bpmmimcmpof）返回的是 dnmfciolgep 槽，那是 attrs 里的
 		// 常量语义而不是「还剩多少件」，会把 item.qty 改写成该常量（实测 100）。
-		if def, derr := s.DB.GetItemDef(ctx, it.NumericID); derr == nil && def != nil && countableCategories[def.Category] {
+		if def := lookupDef(); def != nil && countableCategories[def.Category] {
 			if qi := fieldIdxByCS(it.WireClass, csQty); qi >= 0 && qi < len(fields) {
 				if q := int64(u64Of(fields[qi].Num)); q > 0 && q != it.Qty {
 					it.Qty = q

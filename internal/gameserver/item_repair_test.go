@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"rf4server/internal/proto"
+	"rf4server/internal/store"
 )
 
 // TestRepairItemPhysics 验证物理字段修复会写回数据库，
@@ -221,5 +222,86 @@ func TestMigrateRodHandleMarksSkippedRowsDone(t *testing.T) {
 	}
 	if v, _, err := db.KVGet(ctx, rodHandleDurabilityMigrationKey); err != nil || v != "done" {
 		t.Fatalf("跳过后标记=%q err=%v", v, err)
+	}
+}
+
+// 静态库未命中才会进入玩家目录。分别记录按编号读定义和按实例来源投影，
+// 避免把两条查找路径合并，或把同编号的不同物品当作一次修复。
+type repairCatalog struct {
+	store.ItemCatalog
+	def      store.ItemDef
+	firstErr error
+	lookups  int
+	origins  map[string]int
+}
+
+func (c *repairCatalog) ByNumericID(_ context.Context, _ store.ItemQuery, owner, id int64) (*store.ItemDef, error) {
+	if owner != splitUID || id != c.def.NumericID {
+		return nil, sql.ErrNoRows
+	}
+	c.lookups++
+	if c.lookups == 1 && c.firstErr != nil {
+		return nil, c.firstErr
+	}
+	return &c.def, nil
+}
+
+func (c *repairCatalog) ForItem(_ context.Context, _ store.ItemQuery, owner int64, it *store.Item) (*store.ItemDef, error) {
+	if owner != splitUID || it.NumericID != c.def.NumericID {
+		return nil, sql.ErrNoRows
+	}
+	c.origins[it.GUID]++
+	return &c.def, nil
+}
+
+func TestRepairItemPhysicsDefinitionLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		firstErr error
+		want     int
+	}{
+		{"success", nil, 2},
+		{"retryError", errors.New("临时读取失败"), 3},
+		{"retryMissing", sql.ErrNoRows, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, db := newStaticRigTestServer(t)
+			ctx := t.Context()
+			def, err := db.GetItemDefByItemID(ctx, "dip_op_c")
+			if err != nil {
+				t.Fatal(err)
+			}
+			def.NumericID = 81001 // 使用静态库之外的编号，走玩家目录回退。
+			catalog := &repairCatalog{def: *def, firstErr: tc.firstErr, origins: make(map[string]int)}
+			wantQty := make(map[string]int64)
+			for i, qty := range []int64{7, 9} {
+				it := preparedStack(t, s, def.ItemID, qty, int64(i+11))
+				wantQty[it.GUID] = qty
+				it.NumericID = def.NumericID
+				it.Qty = 100 // 保留字段树中的真实数量，要求修复写回。
+				if err := db.InsertItem(ctx, it); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			if err := s.RepairItemPhysics(store.WithItemCatalog(ctx, splitUID, catalog)); err != nil {
+				t.Fatal(err)
+			}
+			if catalog.lookups != tc.want {
+				t.Errorf("两件同编号物品查定义 %d 次，期望 %d 次", catalog.lookups, tc.want)
+			}
+			for guid, want := range wantQty {
+				got, err := db.GetItemByGUID(ctx, guid)
+				if err != nil || got == nil {
+					t.Fatalf("读取修复后的物品 %s: %v", guid, err)
+				}
+				if got.Qty != want {
+					t.Errorf("物品 %s 数量 = %d，期望 %d", guid, got.Qty, want)
+				}
+				if n := catalog.origins[guid]; n != 1 {
+					t.Errorf("物品 %s 按来源查询 %d 次，期望 1 次", guid, n)
+				}
+			}
+		})
 	}
 }
