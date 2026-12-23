@@ -11,17 +11,24 @@ import (
 )
 
 type testItemCatalog struct {
-	lookups int
-	batches [][]int64
+	lookupErr error
+	lookups   int
+	batches   [][]int64
 }
 
 func (c *testItemCatalog) ByNumericID(_ context.Context, _ ItemQuery, owner, id int64) (*ItemDef, error) {
 	c.lookups++
+	if c.lookupErr != nil {
+		return nil, c.lookupErr
+	}
 	return &ItemDef{NumericID: id, ItemID: fmt.Sprintf("player-%d", owner), Category: 27}, nil
 }
 
 func (c *testItemCatalog) ByItemID(ctx context.Context, q ItemQuery, owner int64, id string) (*ItemDef, error) {
 	c.lookups++
+	if c.lookupErr != nil {
+		return nil, c.lookupErr
+	}
 	var numeric int64
 	if err := q.QueryRowContext(ctx, "SELECT numeric_id FROM item WHERE uid=? AND item_id=?", owner, id).Scan(&numeric); err != nil {
 		return nil, err
@@ -107,6 +114,79 @@ func TestItemCatalogScopeAndStaticPriority(t *testing.T) {
 	before := c.lookups
 	if _, err := db.GetItemDef(a, 2); !errors.Is(err, context.Canceled) || c.lookups != before {
 		t.Fatalf("静态读取错误被掩盖: %v", err)
+	}
+}
+
+func TestItemDefsByIDBatches(t *testing.T) {
+	db := openMigratedTestDB(t)
+	db.SQL.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	// 静态命中恰好跨越一批，第二批还要在同一条连接上查玩家目录。
+	if _, err := db.SQL.ExecContext(ctx, `WITH RECURSIVE ids(n) AS (
+		SELECT 1 UNION ALL SELECT n+1 FROM ids WHERE n < 501
+	) INSERT INTO item_def(numeric_id,item_id,category)
+	SELECT n,'base-'||n,3 FROM ids`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.InsertItem(ctx, &Item{GUID: "extra", UID: 7, NumericID: 902, ItemID: "local", Qty: 1, Container: "backpack"}); err != nil {
+		t.Fatal(err)
+	}
+	c := &testItemCatalog{}
+	ctx = WithItemCatalog(ctx, 7, c)
+	var numbers []int64
+	var names []string
+	for i := 1; i <= 501; i++ {
+		numbers = append(numbers, int64(i))
+		names = append(names, fmt.Sprintf("base-%d", i))
+	}
+	defs, err := db.ItemDefsByNumericIDs(ctx, append(numbers, 0, 1, 0))
+	if err != nil || len(defs) != 502 || defs[501] == nil || defs[0] == nil ||
+		defs[501].ItemID != "base-501" || defs[0].ItemID != "player-7" || c.lookups != 1 {
+		t.Fatalf("数字编号跨批或零值回退错误: n=%d lookups=%d err=%v", len(defs), c.lookups, err)
+	}
+	c.lookups = 0
+	byName, err := db.ItemDefsByItemIDs(ctx, append(names, "", "local", "base-1", "local", "missing", "missing"))
+	if err != nil || len(byName) != 502 || byName["base-501"] == nil || byName["local"] == nil ||
+		byName["base-501"].NumericID != 501 || byName["local"].NumericID != 902 || c.lookups != 2 {
+		t.Fatalf("字符串跨批、空值过滤或缺项回退错误: n=%d lookups=%d err=%v", len(byName), c.lookups, err)
+	}
+}
+
+func TestItemDefsByIDErrors(t *testing.T) {
+	db := openMigratedTestDB(t)
+	if _, err := db.SQL.Exec("INSERT INTO item_def(numeric_id,item_id,category) VALUES(1,'native',3)"); err != nil {
+		t.Fatal(err)
+	}
+	c := &testItemCatalog{lookupErr: errors.New("目录读取失败")}
+	ctx, cancel := context.WithCancel(WithItemCatalog(t.Context(), 7, c))
+	defer cancel()
+
+	// 静态库已命中一项，目录异常仍应让整次查询失败，不能返回部分结果。
+	if got, err := db.ItemDefsByNumericIDs(ctx, []int64{1, 2}); !errors.Is(err, c.lookupErr) || got != nil {
+		t.Fatalf("数字编号目录异常: got=%v err=%v", got, err)
+	}
+	if got, err := db.ItemDefsByItemIDs(ctx, []string{"native", "other"}); !errors.Is(err, c.lookupErr) || got != nil {
+		t.Fatalf("字符串目录异常: got=%v err=%v", got, err)
+	}
+
+	cancel()
+	before := c.lookups
+	if _, err := db.ItemDefsByNumericIDs(ctx, []int64{2}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("数字编号查询取消: %v", err)
+	}
+	if _, err := db.ItemDefsByItemIDs(ctx, []string{"other"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("字符串查询取消: %v", err)
+	}
+	// 空输入无需访问数据库，即使上下文已取消也返回可写的空 map。
+	if got, err := db.ItemDefsByNumericIDs(ctx, nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("空数字列表: got=%v err=%v", got, err)
+	}
+	if got, err := db.ItemDefsByItemIDs(ctx, []string{""}); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("空字符串: got=%v err=%v", got, err)
+	}
+	if c.lookups != before {
+		t.Fatalf("取消后又查询了 %d 次玩家目录", c.lookups-before)
 	}
 }
 
