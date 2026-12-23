@@ -43,5 +43,5 @@ WHERE fish_id IN (SELECT fish_id FROM named_fish);
 DROP TABLE named_fish;
 
 INSERT OR IGNORE INTO tunables(key,value,updated_by,updated_ts) VALUES
-    ('star_resident_recatch_chance','0.05','migration00136',0),
-    ('star_resident_growth_per_catch','0.12','migration00136',0);
+    ('star_resident_recatch_chance','0.05','migration00137',0),
+    ('star_resident_growth_per_catch','0.12','migration00137',0);

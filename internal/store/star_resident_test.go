@@ -12,7 +12,7 @@ func TestStarResidentUpgradeRollbackAndRetry(t *testing.T) {
  INSERT INTO catch_log(ts,source,uid,catch_guid,weight_g,length_m,bait) VALUES
  (100.9,'catch',91,'old',10000,1,'worm'),(100.9,'keep',91,'old',10000,1,'worm'),
  (110,'catch',92,'old',11200,1.04,'fly'),(120,'admin_record_restore',93,'old',90000,2,'fake');
- CREATE TRIGGER fail_resident_migration BEFORE INSERT ON schema_migrations WHEN NEW.version=136
+ CREATE TRIGGER fail_resident_migration BEFORE INSERT ON schema_migrations WHEN NEW.version=137
  BEGIN SELECT RAISE(ABORT,'reject'); END`)
 	if err := db.Migrate(); err == nil {
 		t.Fatal("登记失败应回滚迁移")
