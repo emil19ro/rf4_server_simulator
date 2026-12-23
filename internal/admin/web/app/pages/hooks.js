@@ -5,6 +5,13 @@ import { itemIcon } from '../widgets.js';
 
 const FAMILY = [['', t('admin.hooks.t472')], ['classic', t('admin.hooks.t473')], ['carp', t('admin.hooks.t474')], ['treble', t('admin.hooks.t475')], ['jighead', t('admin.hooks.t476')], ['offset', t('admin.hooks.t477')], ['marine', t('admin.hooks.t478')], ['other', t('admin.hooks.t479')]];
 const familyName = (f) => (FAMILY.find(([k]) => k === f) || [f, f])[1];
+// size 是由小到大的尺寸索引。按物品目录的钩号显示，筛选仍提交原索引。
+const HOOK_SIZES = [
+  '24', '22', '20', '19', '18', '17', '16', '15', '14', '13', '12', '11',
+  '10', '9', '8', '7', '6', '5', '4', '3', '2', '1',
+  '1/0', '2/0', '3/0', '4/0', '5/0', '6/0', '7/0', '8/0', '10/0', '12/0', '14/0', '16/0',
+];
+const hookSizeLabel = (size) => HOOK_SIZES[size] ? '#' + HOOK_SIZES[size] : '—';
 const isDefault = (p) => Number(p.solid_scale) === 1 && Number(p.hold_scale) === 1 && !Number(p.small_fish_floor) && !Number(p.over_capacity_hold_floor);
 let Q = '', FAM = '', SIZE = '';
 
@@ -25,7 +32,7 @@ export default async function hooks(params = []) {
   const tbody = h('tbody');
   const count = h('span', { class: 'muted small' });
   const sizeSel = h('select', { class: 'select', 'aria-label': t('admin.hooks.t480'), style: { width: '130px' }, onchange: (e) => { SIZE = e.target.value; load(); } }, h('option', { value: '', text: t('admin.hooks.t481') }),
-    Array.from({ length: 34 }, (_, size) => h('option', { value: size, text: '#' + size, selected: String(size) === SIZE })));
+    HOOK_SIZES.map((_, size) => h('option', { value: size, text: hookSizeLabel(size), selected: String(size) === SIZE })));
   const famSel = h('select', { class: 'select', style: { width: '140px' }, onchange: (e) => { FAM = e.target.value; load(); } }, FAMILY.map(([k, l]) => h('option', { value: k, text: l, selected: k === FAM })));
   let sequence = 0;
   const statDl = h('dl');
@@ -46,7 +53,7 @@ export default async function hooks(params = []) {
       tbody.replaceChildren(...(list.length ? list.map((p) => h('tr', {},
         h('td', {}, h('div', { class: 'row', style: { flexWrap: 'nowrap' } }, itemIcon(p.item_id, 32), h('div', {}, h('b', { text: itemLabel(p.item_id, p.name || p.brand) }), h('span', { class: 'sub mono', text: p.item_id })))),
         h('td', { text: familyName(p.family) }),
-        h('td', { class: 'num', text: '#' + p.size }),
+        h('td', { class: 'num', text: hookSizeLabel(p.size) }),
         h('td', { class: 'num', text: Number(p.strength_kg).toFixed(1) + ' kg' }),
         h('td', { class: 'num', text: fmt(Math.round(p.entry_capacity_g)) + ' g' }),
         h('td', {}, isDefault(p) ? badge(t('admin.hooks.t489')) : null, h('span', { class: 'sub', text: t('admin.hooks.model_factors', { v0: p.solid_scale, v1: p.hold_scale, v2: p.small_fish_floor, v3: p.over_capacity_hold_floor }) })),
@@ -89,7 +96,7 @@ function edit(p, reload) {
   const form = new Form();
   const body = h('div', { class: 'stack' },
     h('dl', { class: 'kv small' },
-      h('dt', { text: t('admin.hooks.t518') }), h('dd', { text: `${familyName(p.family)} · #${p.size}` }),
+      h('dt', { text: t('admin.hooks.t518') }), h('dd', { text: `${familyName(p.family)} · ${hookSizeLabel(p.size)}` }),
       h('dt', { text: t('admin.hooks.t519') }), h('dd', { text: Number(p.length_mm).toFixed(2) + ' mm' }),
       h('dt', { text: t('admin.hooks.t514') }), h('dd', { text: Number(p.strength_kg).toFixed(2) + ' kg' }),
       h('dt', { text: t('admin.hooks.t516') }), h('dd', { text: t('admin.hooks.t522') + fmt(Math.round(p.entry_capacity_g)) + t('admin.hooks.t523') })),

@@ -23,7 +23,7 @@ func TestHookFamilyForRealModelIDs(t *testing.T) {
 		"hook_20001":    "other",
 	}
 	for itemID, want := range tests {
-		if got := hookFamilyFor(itemID); got != want {
+		if got := hookFamilyFor(itemID, 0); got != want {
 			t.Fatalf("hookFamilyFor(%q)=%q，期望 %q", itemID, got, want)
 		}
 	}
@@ -36,12 +36,36 @@ func TestSyncHookBiteProfilesUsesRealStaticData(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 模拟旧档里按 clas_ 前缀归类、已由管理员调整过的 Silk Series CL-17 S18。
+	if err := db.UpsertHookBiteProfile(ctx, store.HookBiteProfile{ItemID: "clas_20284", Family: "classic"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.SetHookBiteProfileTuning(ctx, "clas_20284", 1.2, 0.9, 0.2, 0.3); err != nil {
+		t.Fatal(err)
+	}
 	n, err := s.SyncHookBiteProfiles(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n != len(defs) || n < 1000 {
 		t.Fatalf("同步型号数=%d，静态定义=%d", n, len(defs))
+	}
+	for _, tc := range []struct {
+		id, family string
+		size       int64
+	}{
+		{"clas_20284", "carp", 4},    // Silk Series CL-17 S18
+		{"c_hook_20712", "carp", 12}, // Carp CL-1 S10
+		{"clas_20153", "classic", 4}, // Happy Hook CL-11 S18
+	} {
+		p, ok := s.hookBiteProfileFor(tc.id)
+		if !ok || p.Family != tc.family || p.Size != tc.size {
+			t.Fatalf("%s 分类或尺寸错误: %+v", tc.id, p)
+		}
+	}
+	silk, _ := s.hookBiteProfileFor("clas_20284")
+	if silk.SolidScale != 1.2 || silk.HoldScale != 0.9 || silk.SmallFishFloor != 0.2 || silk.OverCapacityHoldFloor != 0.3 {
+		t.Fatalf("同步钩型后旧档调参丢失: %+v", silk)
 	}
 
 	p, ok := s.hookBiteProfileFor("triple_20686")

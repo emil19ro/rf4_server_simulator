@@ -130,6 +130,28 @@ test('W1: failed and expired targets are read-only; filtered saves only upsert m
   assert.ok(reads.length >= 6 && reads.every(loc => loc === '乙湖'));
 });
 
+test('鲤鱼钩按游戏钩号筛选，列表和调整窗口显示同一规格', async t => {
+  const models = [
+    { item_id: 'clas_20284', size: 4, family: 'carp' },
+    { item_id: 'c_hook_20712', size: 12, family: 'carp' },
+  ];
+  const page = await fixture(t, url => {
+    if (url.pathname !== '/api/hooks/profiles') return;
+    const family = url.searchParams.get('family'), size = url.searchParams.get('size');
+    const profiles = models.filter(p => p.family === family && String(p.size) === size);
+    return { json: { total: profiles.length, profiles } };
+  });
+  await go(page, 'hooks');
+  await page.locator('.hooks-toolbar select').first().selectOption('carp');
+  const sizes = page.getByLabel('钩号');
+  await sizes.selectOption({ label: '#18' });
+  await page.getByRole('row').filter({ hasText: 'clas_20284' }).getByText('#18', { exact: true }).waitFor();
+  await sizes.selectOption({ label: '#10' });
+  await page.getByRole('row').filter({ hasText: 'c_hook_20712' }).getByText('#10', { exact: true }).waitFor();
+  await button(page, '调整').click();
+  await page.locator('.side-page').getByText('鲤鱼钩 · #10', { exact: true }).waitFor();
+});
+
 test('H1: size survives searches and navigation; reset, invalid input and failed save stay in model dialog', async t => {
   const profile = { item_id: 'ultra33', family: 'treble', brand: 'ultra', size: 33, strength_kg: 1, length_mm: 1, entry_capacity_g: 100,
     solid_scale: 1.2, hold_scale: 1, small_fish_floor: 0.2, over_capacity_hold_floor: 0.3 };
@@ -146,7 +168,7 @@ test('H1: size survives searches and navigation; reset, invalid input and failed
   });
   await go(page, 'hooks');
   await page.getByText('first', { exact: true }).waitFor();
-  await page.getByLabel('钩号').selectOption('33');
+  await page.getByLabel('钩号').selectOption({ label: '#16/0' });
   await page.getByPlaceholder(/搜索型号/).fill('ultra');
   await page.waitForRequest(r => r.url().includes('q=ultra'));
   await page.getByRole('link', { name: '游戏参数 → 玩法与钓组 → 鱼' }).click();

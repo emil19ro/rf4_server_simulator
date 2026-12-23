@@ -10,9 +10,11 @@ import (
 
 const largeHookSmallFishRatio = 0.25
 
-// hookFamilyFor 把 item_id 前缀归到稳定的钩型族，供管理台筛选。厂牌
-// 仍保留在 Brand 字段；钩型族和厂牌不是同一层数据。
-func hookFamilyFor(itemID string) string {
+// 鲤鱼钩跨 c_hook_ 和 clas_ 两种前缀，管理台按静态钩型识别。
+func hookFamilyFor(itemID string, hookType int64) string {
+	if hookType == 7 {
+		return "carp"
+	}
 	id := strings.ToLower(strings.TrimSpace(itemID))
 	switch {
 	case strings.HasPrefix(id, "triple_"):
@@ -60,7 +62,7 @@ func (s *Server) syncHookBiteProfiles(ctx context.Context) (int, error) {
 			StrengthKg:  itemDefF32(def, gearAttrMaxLoad),
 			WireWeightG: itemDefF32(def, "ijbjficbhog"),
 			Quality:     itemDefInt(def, "obifdihmcfn"),
-			Family:      hookFamilyFor(def.ItemID),
+			Family:      hookFamilyFor(def.ItemID, itemDefInt(def, "fopbhlmkcpe")),
 			Brand:       def.Brand,
 			UpdatedTS:   now,
 		}
