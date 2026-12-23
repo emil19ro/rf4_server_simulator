@@ -327,15 +327,22 @@ func TestFishQueryContactAndMailReplay(t *testing.T) {
 	}
 	send()
 	mails, err := db.MailList(t.Context(), uid, false)
-	if err != nil || len(mails) != 1 || mails[0].Sender != fishQueryContactUID || mails[0].Text != fishQueryHelp {
+	pages := fishQueryMailPages(fishQueryHelp)
+	if err != nil || len(pages) < 2 || len(mails) != len(pages) {
 		t.Fatalf("query reply not persisted: mails=%+v err=%v", mails, err)
 	}
-	assertMailTestNotification(t, first, mails[0])
+	for i, page := range pages {
+		m := mails[len(mails)-1-i] // MailList 按 id 倒序，在线通知按阅读顺序。
+		if m.Sender != fishQueryContactUID || m.Text != page || m.Read != 0 {
+			t.Fatalf("page %d: %+v", i+1, m)
+		}
+		assertMailTestNotification(t, first, m)
+	}
 	assertNoMailTestPush(t, second)
 	send()
 	assertNoMailTestPush(t, first)
 	mails, err = db.MailList(t.Context(), uid, false)
-	if err != nil || len(mails) != 1 {
+	if err != nil || len(mails) != len(pages) {
 		t.Fatalf("replay created another reply: mails=%+v err=%v", mails, err)
 	}
 	var profiles int

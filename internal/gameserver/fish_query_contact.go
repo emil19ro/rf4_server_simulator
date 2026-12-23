@@ -219,6 +219,7 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 	}
 	cancelQuery()
 	cancelPush()
+	pages := fishQueryMailPages(reply)
 	c, cancel := ctx.Sess.newPushContext()
 	defer cancel()
 	tx, err := beginEconomyTx(c, s.DB)
@@ -227,18 +228,24 @@ func (s *Server) receiveFishQuery(ctx *Ctx, text string) ([]byte, bool) {
 		return nil, true
 	}
 	defer func() { _ = tx.Rollback() }()
-	id, err := insertContactReply(c, tx, ctx.Sess.Userid, fishQueryContactUID, reply)
-	if err == nil {
-		err = tx.Commit()
+	ids := make([]int64, len(pages))
+	for i, page := range pages {
+		ids[i], err = insertContactReply(c, tx, ctx.Sess.Userid, fishQueryContactUID, page)
+		if err != nil {
+			ctx.ReplyFailure("System.IO.IOException", fishQueryCopyFor(s.chatLanguage()).saveFailed)
+			return nil, true
+		}
 	}
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		ctx.ReplyFailure("System.IO.IOException", fishQueryCopyFor(s.chatLanguage()).saveFailed)
 		return nil, true
 	}
 	ctx.AfterResponse(func() {
 		mailCtx, cancel := ctx.Sess.newPushContext()
 		defer cancel()
-		s.notifyMail(mailCtx, ctx.Sess.Userid, id)
+		for _, id := range ids {
+			s.notifyMail(mailCtx, ctx.Sess.Userid, id)
+		}
 	})
 	return []byte{0}, true
 }
