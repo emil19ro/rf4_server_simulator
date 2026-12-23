@@ -15,7 +15,6 @@ class ReleaseNotesTest(unittest.TestCase):
 
     def test_generated_notes(self):
         scripts = Path(__file__).resolve().parents[1] / ".github/scripts"
-        for channel in ("release", "preview"):
-            script = (scripts / f"build-{channel}.sh").read_text(encoding="utf-8")
-            notes = script.split('cat > "${RELEASE_NOTES}" <<EOF\n')[1].split("\nEOF")[0]
-            self.assertTrue(valid_notes(notes), channel)
+        script = (scripts / "build-distribution.sh").read_text(encoding="utf-8")
+        notes = script.split('cat > "${RELEASE_NOTES}" <<EOF\n')[1].split("\nEOF")[0]
+        self.assertTrue(valid_notes(notes))

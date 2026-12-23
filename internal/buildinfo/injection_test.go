@@ -13,8 +13,7 @@ var buildEntrypoints = []string{
 	"../../Makefile",
 	"../../build.ps1",
 	"../../tools/build.ps1",
-	"../../.github/scripts/build-preview.sh",
-	"../../.github/scripts/build-release.sh",
+	"../../.github/scripts/build-distribution.sh",
 	"../../docker/Dockerfile",
 	"../../Dockerfile",
 }
@@ -37,6 +36,19 @@ func TestBuildEntrypointsInjectFullIdentity(t *testing.T) {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s 缺少 %s 的 ldflags 注入（应为 %q）；构建出的二进制会把该标签报成 unknown", rel, field, want)
 			}
+		}
+	}
+}
+
+// 两个发布入口必须加载实际注入四项身份信息的公共构建脚本。
+func TestDistributionEntrypoints(t *testing.T) {
+	for _, name := range []string{"preview", "release"} {
+		data, err := os.ReadFile("../../.github/scripts/build-" + name + ".sh")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(data), `source "$(dirname "${BASH_SOURCE[0]}")/build-distribution.sh"`) {
+			t.Errorf("%s 未加载公共构建脚本", name)
 		}
 	}
 }
