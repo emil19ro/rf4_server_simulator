@@ -31,6 +31,7 @@ func TestAdvertiseHostForRequestAdaptsLANAndLocal(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := NewMemStore(1000001)
 	s, err := NewLoginServer(config.Gateway{
+		UseridMapFile: filepath.Join(dir, defaultIPUIDFile),
 		LoginAddr:     ":443",
 		CertFile:      certFile,
 		KeyFile:       keyFile,
@@ -67,6 +68,9 @@ func TestAdvertiseHostForRequestAdaptsLANAndLocal(t *testing.T) {
 	// 3) 完整走 handleLogin 时响应 XML 携带局域网内网 IP
 	rec := httptest.NewRecorder()
 	s.handler.ServeHTTP(rec, reqLAN)
+	if _, err := os.Stat(filepath.Join(dir, defaultIPUIDFile)); err != nil {
+		t.Fatalf("LAN 登录未在测试目录写入用户映射: %v", err)
+	}
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<host>192.168.1.100</host>") {
 		t.Fatalf("handleLogin LAN response mismatch: code=%d body=%s", rec.Code, rec.Body.String())
 	}
