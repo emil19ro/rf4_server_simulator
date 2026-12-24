@@ -846,7 +846,7 @@ func (sv *Service) SetBoost(ctx context.Context, loc, fishKey string, boost floa
 	_ = sv.Deps.Audit(ctx, actor, "fish_hotspot_boost", loc,
 		"fish="+fishKey+" boost="+strconv.FormatFloat(boost, 'f', 2, 64))
 	// 与 SetBoostBase / SetRarity 同口径：推 invalidate_fish_paint 让 gameserver
-	// 同时清 fishPaintCache 与 fishBoostCache，倍率改动即时生效。
+	// 同时清 fishPaint 与 fishBoost 两组缓存，倍率改动即时生效。
 	// 旧 op invalidate_fish_active_zones 已随旧活跃区重掷链删除，mailbox 落到
 	// default 只打「未知管理指令」，不会清倍率缓存（审核 P2-2）。
 	payload, _ := json.Marshal(map[string]any{"op": "invalidate_fish_paint", "loc": loc})
