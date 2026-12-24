@@ -943,6 +943,7 @@ func TestFishHuntCircularGroundbaitRange(t *testing.T) {
 	ctx := t.Context()
 	setWeatherTestTunable(t, s, "groundbait_enabled", "1")
 	const uid = int64(1000001)
+	gbHoldClock(t, s, uid)
 	s.groundbaitDeposit(ctx, uid, "range-test", 100, 100, true, 7,
 		"feed_karp", 10, "catapult", "range:1", "")
 
