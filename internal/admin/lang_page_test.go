@@ -68,6 +68,41 @@ func TestLangFromRequestPrecedence(t *testing.T) {
 	}
 }
 
+func TestLangFromRequestMultipleHeaders(t *testing.T) {
+	cases := []struct {
+		name          string
+		target        string
+		cookie        string
+		lines         []string
+		wantLang      string
+		wantFromQuery bool
+	}{
+		{"跳过未知语言", "/", "", []string{"de-DE", "es, ru-RU;q=0.5", "en"}, "ru", false},
+		{"跳过空行", "/", "", []string{"", "pt-BR"}, "pt", false},
+		{"跨行顺序优先于权重", "/", "", []string{"en-US;q=0.4", "fr;q=0.9"}, "en", false},
+		{"都无法识别", "/", "", []string{"de", "es"}, "zh", false},
+		{"cookie 优先于请求头", "/", "fr", []string{"de", "en"}, "fr", false},
+		{"query 优先于 cookie 和请求头", "/?lang=ja", "fr", []string{"de", "en"}, "ja", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, lines := range [][]string{{strings.Join(c.lines, ", ")}, c.lines} {
+				r := httptest.NewRequest(http.MethodGet, c.target, nil)
+				if c.cookie != "" {
+					r.AddCookie(&http.Cookie{Name: "lang", Value: c.cookie})
+				}
+				for _, line := range lines {
+					r.Header.Add("Accept-Language", line)
+				}
+				lang, fromQuery := langFromRequest(r)
+				if lang != c.wantLang || fromQuery != c.wantFromQuery {
+					t.Errorf("Accept-Language=%q lang=%q fromQuery=%v，期望 %q %v", lines, lang, fromQuery, c.wantLang, c.wantFromQuery)
+				}
+			}
+		})
+	}
+}
+
 // 语言表是「加一门语言只加一行」的唯一真源：码集合必须与前端 i18n.js 的 LANGS 一致。
 // 前端那份在 internal/admin/i18n_langs_test.cjs 里比对，这里锁 Go 侧自己的契约。
 func TestLangSpecsCoverSupportedLanguages(t *testing.T) {

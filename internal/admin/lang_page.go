@@ -83,7 +83,7 @@ func langCodes() []string {
 
 // langFromRequest 返回本次请求生效的语言，以及是否来自 ?lang=（来自参数时要回写 cookie）。
 //
-// Accept-Language 按权重与出现顺序取第一个可识别的主语言标签；
+// Accept-Language 按出现顺序取第一个可识别的主语言标签，不按 q 值重排。
 // 例如 "ru-RU,ru;q=0.9,en;q=0.8" → ru；"de-DE,ru;q=0.5" → ru（跳过不认识的 de）。
 func langFromRequest(r *http.Request) (string, bool) {
 	if v := r.URL.Query().Get("lang"); isLang(v) {
@@ -92,7 +92,8 @@ func langFromRequest(r *http.Request) (string, bool) {
 	if c, err := r.Cookie("lang"); err == nil && isLang(c.Value) {
 		return c.Value, false
 	}
-	for _, part := range strings.Split(r.Header.Get("Accept-Language"), ",") {
+	accept := strings.Join(r.Header.Values("Accept-Language"), ",")
+	for part := range strings.SplitSeq(accept, ",") {
 		tag := strings.ToLower(strings.TrimSpace(strings.SplitN(part, ";", 2)[0]))
 		if tag == "" {
 			continue
