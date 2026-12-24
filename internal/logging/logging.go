@@ -27,7 +27,7 @@ func New(level, format string) *slog.Logger {
 	}
 	opts := &slog.HandlerOptions{Level: lvl}
 	var h slog.Handler
-	if strings.EqualFold(format, "json") {
+	if strings.EqualFold(strings.TrimSpace(format), "json") {
 		h = slog.NewJSONHandler(os.Stdout, opts)
 	} else {
 		h = slog.NewTextHandler(os.Stdout, opts)
