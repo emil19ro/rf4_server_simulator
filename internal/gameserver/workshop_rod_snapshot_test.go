@@ -13,11 +13,15 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 	for _, tc := range []struct {
 		name                             string
 		stress, catches, instant, broken bool
+		legacyWear, wantLegacyTop        float64
 	}{
 		{name: "guides only", instant: true},
 		{name: "stress with worn blank", stress: true},
 		{name: "catch wear before and after stress", stress: true, catches: true, instant: true},
 		{name: "broken rod", broken: true},
+		{name: "old repair cap after further guide wear", legacyWear: .02, wantLegacyTop: .99},
+		{name: "old repair cap instant", legacyWear: .02, wantLegacyTop: .99, instant: true},
+		{name: "unknown damage above guide", legacyWear: .005, wantLegacyTop: .98},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			srv, db := newStaticRigTestServer(t)
@@ -49,6 +53,19 @@ func TestWorkshopGuideRepairRestoresRodDurability(t *testing.T) {
 				guide, _ := snapshotPart(t, srv, fields, reelPartCatGuides)
 				setReelChildDurability(guide, .75)
 				top := .75
+				if tc.legacyWear > 0 {
+					// 旧版修过导环后只剩 98%，后续搏鱼又将导环磨至 95%。
+					blank, _ := snapshotPart(t, srv, fields, reelPartCatRodBlank)
+					setReelChildDurability(blank, .99)
+					setReelChildDurability(guide, .95)
+					top, want = .98, tc.wantLegacyTop
+					if err := db.AddItemDamageLog(ctx, store.ItemDamageLog{
+						UID: rod.UID, ItemGUID: rod.GUID, ItemID: rod.ItemID, Event: damageEventWear,
+						BeforeDurability: ptrFloat64(top + tc.legacyWear), AfterDurability: ptrFloat64(top),
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
 				if tc.broken {
 					top, want = 0, 0
 				}

@@ -1578,11 +1578,6 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 	if row.Durability <= 0 || before <= 0 {
 		return max(row.Durability, blankLife), nil
 	}
-	// 修复前整竿已低于导环基线，说明限制整竿的不是本次修复的导环；
-	// 若旧按尾磨损能解释这段差额则按新竿坯口径抬回，否则保留未知损耗。
-	if float32(row.Durability) > float32(before) {
-		return row.Durability, nil
-	}
 	var wear float64
 	err = srv.DB.SQL.QueryRowContext(ctx, `
 		SELECT COALESCE(SUM(before_durability - after_durability), 0)
@@ -1590,6 +1585,11 @@ func (srv *Server) rodDurabilityAfterGuideRepair(ctx context.Context, row *store
 		row.GUID, row.UID, damageEventWear).Scan(&wear)
 	if err != nil {
 		return 0, err
+	}
+	// 升级后导环可能再次磨到比整竿更低。此时只有精确命中旧维修上限，
+	// 才能把整竿与竿坯之间的差额归给按尾损耗。
+	if float32(row.Durability) > float32(before) && !atLegacyRodRepairCap(row.Durability, wear) {
+		return row.Durability, nil
 	}
 	// 旧档若有损伤记录解释不了的额外损耗，保留原值。按子件的 F32 精度比较。
 	if float32(row.Durability+wear) < float32(before) {

@@ -249,6 +249,12 @@ func (s *Server) hasActiveWorkshopRod(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
+// 旧版修导环时用 1 - 累计按尾损耗 限制整竿耐久。按物品字段精度
+// 匹配这个上限，不能仅凭整竿低于竿坯就抹掉来源不明的损伤。
+func atLegacyRodRepairCap(durability, catchWear float64) bool {
+	return catchWear > 0 && float32(durability) == float32(1-catchWear)
+}
+
 // rodBreakRecorded 返回鱼竿是否有真实断竿记录。旧聚合把导环/竿坯磨穿
 // 投影成整竿 0，并不代表断竿；只有有记录时维修才不能抬回整竿耐久。
 func (s *Server) rodBreakRecorded(ctx context.Context, uid int64, guid string) (bool, error) {
@@ -508,10 +514,14 @@ func (s *Server) RepairItemPhysics(ctx context.Context) error {
 							return fmt.Errorf("物品物理状态修复：读取鱼竿磨损历史 %s: %w", guid, err)
 						}
 						legacyLife := life
+						cappedAfterRepair := false
 						if guide, _, _, guideOK := s.selectedReelPart(ctx, fields, reelPartCatGuides); guideOK && guide != nil {
-							legacyLife = min(legacyLife, reelChildDurability(guide))
+							guideLife := reelChildDurability(guide)
+							legacyLife = min(legacyLife, guideLife)
+							// 导环已满时无法再下单。若导环又有磨损，留到下次维修时判断。
+							cappedAfterRepair = guideLife == 1 && it.Durability < life && atLegacyRodRepairCap(it.Durability, catchWear)
 						}
-						if math.Abs(float64(float32(it.Durability+catchWear))-float64(float32(legacyLife))) <= 0.00001 {
+						if cappedAfterRepair || math.Abs(float64(float32(it.Durability+catchWear))-float64(float32(legacyLife))) <= 0.00001 {
 							it.Durability = life
 							rowChanged = true
 						}
