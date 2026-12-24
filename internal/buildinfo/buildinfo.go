@@ -4,6 +4,7 @@ package buildinfo
 import (
 	_ "embed"
 	"encoding/json"
+	"strconv"
 	"strings"
 )
 
@@ -54,25 +55,39 @@ func MetricLabels() (version, buildts, commit, source string) {
 // 进程自报的身份比读磁盘文件可靠：bin/ 被别的构建覆盖后，磁盘上是新文件，
 // 内存里跑的仍是旧代码，只有进程自己吐出的标签能回答「你现在跑的是谁」。
 //
-// 返回 ok=false 表示文本里没有这条指标（老构建或端口不通）。
+// 返回 ok=false 表示读不到带版本的指标（老构建或端口不通）。
 func ParseMetric(text string) (version, buildts, commit, source string, ok bool) {
 	for _, line := range strings.Split(text, "\n") {
-		if !strings.HasPrefix(line, "rf4_build_info{") {
+		body, found := strings.CutPrefix(line, "rf4_build_info{")
+		if !found {
 			continue
 		}
-		body := line[strings.Index(line, "{")+1:]
-		if end := strings.LastIndex(body, "}"); end >= 0 {
-			body = body[:end]
-		}
 		labels := map[string]string{}
-		for _, kv := range strings.Split(body, ",") {
-			k, v, found := strings.Cut(kv, "=")
+		for {
+			key, rest, found := strings.Cut(body, "=")
 			if !found {
-				continue
+				break
 			}
-			labels[strings.TrimSpace(k)] = strings.Trim(strings.TrimSpace(v), `"`)
+			// 标签值本身可以带逗号，先读完整的引号串再找分隔符。
+			rest = strings.TrimSpace(rest)
+			quoted, err := strconv.QuotedPrefix(rest)
+			if err != nil || quoted[0] != '"' {
+				break
+			}
+			value, err := strconv.Unquote(quoted)
+			if err != nil {
+				break
+			}
+			labels[strings.TrimSpace(key)] = value
+			tail, comma := strings.CutPrefix(strings.TrimSpace(rest[len(quoted):]), ",")
+			body = strings.TrimSpace(tail)
+			if strings.HasPrefix(body, "}") && labels["version"] != "" {
+				return labels["version"], labels["buildts"], labels["commit"], labels["source"], true
+			}
+			if !comma {
+				break
+			}
 		}
-		return labels["version"], labels["buildts"], labels["commit"], labels["source"], true
 	}
 	return "", "", "", "", false
 }
