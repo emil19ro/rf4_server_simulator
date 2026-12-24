@@ -12,6 +12,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"unicode/utf8"
 
 	"rf4server/internal/store"
 )
@@ -122,10 +123,13 @@ func (s *Server) commitAdmin(ctx context.Context, w http.ResponseWriter, aw admi
 	return true
 }
 
-// trimLog 截断过长字段，避免单条日志被大 payload 撑爆。
+// trimLog 在 max 字节内保留完整的 UTF-8 字符，截断时另加省略号。
 func trimLog(s string, max int) string {
 	if len(s) <= max {
 		return s
+	}
+	for max > 0 && !utf8.RuneStart(s[max]) {
+		max--
 	}
 	return s[:max] + "…"
 }
