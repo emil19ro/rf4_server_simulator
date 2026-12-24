@@ -16,6 +16,28 @@ func readyzCode(s *Server) int {
 	return rec.Code
 }
 
+func TestProbeCacheControl(t *testing.T) {
+	s := NewServer(":0", "gateway")
+	check := func(path string, code int, body string) {
+		t.Helper()
+		for _, method := range []string{http.MethodGet, http.MethodPost} {
+			rec := httptest.NewRecorder()
+			s.srv.Handler.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+			if rec.Code != code || rec.Body.String() != body {
+				t.Errorf("%s %s 返回 %d %q，期望 %d %q", method, path, rec.Code, rec.Body.String(), code, body)
+			}
+			if got := rec.Result().Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("%s %s (%d) Cache-Control = %q，期望 no-store", method, path, rec.Code, got)
+			}
+		}
+	}
+
+	check("/healthz", http.StatusOK, "ok\n")
+	check("/readyz", http.StatusServiceUnavailable, "not ready\n")
+	s.SetReady(true)
+	check("/readyz", http.StatusOK, "ready\n")
+}
+
 // TestServerReadyFieldIsAtomic 是普通 go test 也能抓到的确定性回归。
 //
 // SetReady 由主 goroutine 调用，/readyz handler 在观测端口的 goroutine 读取；
