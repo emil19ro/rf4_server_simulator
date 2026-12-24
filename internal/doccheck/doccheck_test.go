@@ -110,6 +110,39 @@ func TestBrokenLinkIsReported(t *testing.T) {
 	}
 }
 
+func TestRelativeDirectoryLinks(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"docs/README.md":                "# 索引",
+		"docs/agents/examples/intro.md": "# 示例",
+		"specs/README.md":               "# 规范",
+		"file.txt":                      "普通文件",
+		"docs/agents/guide.md": strings.Join([]string{
+			"[相对目录](examples/)",
+			"[目录锚点](./examples/#intro)",
+			"[根目录回退](specs/)",
+			"[同级文件](guide.md)",
+			"[根目录文件](file.txt)",
+			"[同级文件当目录](guide.md/)",
+			"[根目录文件当目录](file.txt/)",
+			"[不存在的目录](missing/)",
+		}, "\n"),
+	})
+	report, err := Run(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := issuesByRule(report.Issues, RuleLink)
+	want := []string{"guide.md/", "file.txt/", "missing/"}
+	if report.Stats.Links != 8 || len(got) != len(want) {
+		t.Fatalf("期望检查 8 条链接并报告 3 条死链，实际检查 %d 条，问题 %+v", report.Stats.Links, got)
+	}
+	for i, target := range want {
+		if got[i].Path != "docs/agents/guide.md" || got[i].Line != i+6 || !strings.Contains(got[i].Message, target) {
+			t.Errorf("期望指南第 %d 行报告 %q，实际 %+v", i+6, target, got[i])
+		}
+	}
+}
+
 func TestBrokenDocRefIsReportedAndPlaceholdersSkipped(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"docs/README.md": "# 索引\n",

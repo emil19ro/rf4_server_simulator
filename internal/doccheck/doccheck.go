@@ -447,18 +447,12 @@ func plausibleRef(token string) bool {
 }
 
 func fileExists(root, rel, target string) bool {
-	if strings.HasSuffix(target, "/") {
-		return pathExists(root, strings.TrimSuffix(target, "/"))
-	}
-	joined := filepath.Join(root, filepath.FromSlash(filepath.Dir(rel)), filepath.FromSlash(target))
-	if _, err := os.Stat(joined); err == nil {
-		return true
-	}
+	dir := filepath.Join(root, filepath.Dir(filepath.FromSlash(rel)))
 	// 少数文档用仓库根相对路径写法，同样接受。
-	return pathExists(root, target)
+	return pathExists(dir, target) || pathExists(root, target)
 }
 
 func pathExists(root, target string) bool {
-	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(target)))
-	return err == nil
+	info, err := os.Stat(filepath.Join(root, filepath.FromSlash(target)))
+	return err == nil && (!strings.HasSuffix(target, "/") || info.IsDir())
 }
