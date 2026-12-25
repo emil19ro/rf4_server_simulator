@@ -95,6 +95,65 @@ func TestAdminEntityPage(t *testing.T) {
 	}
 }
 
+func TestAdminPortugueseAmbiguousTermUsesNeutralWording(t *testing.T) {
+	for i := 0; i < 32; i++ {
+		pt := namesForLanguage("pt")
+		if got := pt.Terms["黑加仑 15"]; got != "Blackcurrant 15" {
+			t.Fatalf("pt: ambiguous rule 黑加仑 15 = %q, want explicit neutral wording %q", got, "Blackcurrant 15")
+		}
+		if got := pt.Items["boils_hvz_bcur15"]; got != "Groselha Preta 15" {
+			t.Fatalf("pt: boils_hvz_bcur15 item name = %q, want Groselha Preta 15", got)
+		}
+		if got := pt.Items["boils_mm_bc14"]; got != "Groselha 15" {
+			t.Fatalf("pt: boils_mm_bc14 item name = %q, want Groselha 15", got)
+		}
+	}
+	for key, want := range map[string]string{
+		"黑加仑 20":  "Blackcurrant 20",
+		"氨基 24":   "Amino 24",
+		"薄荷姜饼 25": "Mint cake 25",
+		"庸鲽 14":   "Halibut 14",
+		"死鲭鱼":     "Cavala morta",
+		"甜玉米 10":  "Milho Doce 10",
+	} {
+		if got := namesForLanguage("pt").Terms[key]; got != want {
+			t.Errorf("pt: rule %q = %q, want %q", key, got, want)
+		}
+	}
+}
+
+func TestAdminPortugueseSharedLabelKeepsProductLabel(t *testing.T) {
+	originalNames, originalTerms := baitNamesJSON, baitTermsJSON
+	t.Cleanup(func() {
+		baitNamesJSON, baitTermsJSON = originalNames, originalTerms
+	})
+	const sharedNames = `{
+		"boils_hvz_sc10": {"zh":"红蚯蚓","en":"Red worm","ru":"Красный червь"},
+		"plt_op_stc10": {"zh":"红蚯蚓","en":"Red worm","ru":"Красный червь"}
+	}`
+	for _, tc := range []struct {
+		name  string
+		terms string
+	}{
+		{name: "without explicit term", terms: `{}`},
+		{name: "with explicit neutral term", terms: `{"红蚯蚓":{"en":"Earthworm neutral","ru":"Червь нейтральный"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			baitNamesJSON = []byte(sharedNames)
+			baitTermsJSON = []byte(tc.terms)
+			pt := namesForLanguage("pt")
+			for _, id := range []string{"boils_hvz_sc10", "plt_op_stc10"} {
+				if got := pt.Items[id]; got != "Milho Doce 10" {
+					t.Errorf("pt: item %s = %q, want shared product label Milho Doce 10", id, got)
+				}
+			}
+			if got := pt.Terms["红蚯蚓"]; got != "Milho Doce 10" {
+				t.Errorf("pt: shared-label rule 红蚯蚓 = %q, want shared product label Milho Doce 10", got)
+			}
+		})
+	}
+}
+
 func TestAdminEntitySearch(t *testing.T) {
 	db := testDB(t)
 	_, err := db.SQL.Exec(`

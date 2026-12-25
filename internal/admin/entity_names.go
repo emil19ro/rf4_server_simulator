@@ -94,6 +94,15 @@ func portugueseEntityNames() entityNames {
 	for key, text := range baitPT {
 		names.Terms[strings.ReplaceAll(key, "\u00a0", " ")] = text
 	}
+	// Rule names shared by several products must not take whichever product
+	// label happens to be visited last. Collect the actual labels and product
+	// counts first, independently of map iteration order, and mark conflicts.
+	type ruleState struct {
+		label     string
+		products  int
+		ambiguous bool
+	}
+	rules := make(map[string]ruleState)
 	for id, bait := range baits {
 		label := names.Items[id]
 		if label == "" {
@@ -107,13 +116,41 @@ func portugueseEntityNames() entityNames {
 			continue
 		}
 		key := strings.ReplaceAll(bait.Zh, "\u00a0", " ")
-		if prev, ok := names.Terms[key]; ok && prev != "" && prev != label {
+		rule := rules[key]
+		switch {
+		case rule.products == 0:
+			rule.label = label
+		case rule.label != label:
+			rule.ambiguous = true
+		}
+		rule.products++
+		rules[key] = rule
+	}
+	for key, rule := range rules {
+		prev, ok := names.Terms[key]
+		switch {
+		case rule.ambiguous:
+			// Drop the preset and product labels; the neutral term below wins.
 			names.Terms[key] = ""
-		} else if names.Terms[key] == "" {
-			names.Terms[key] = label
+		case rule.products > 1:
+			// Several products share one label: keep that label even when the
+			// old preset differs, as the previous refill behavior did.
+			names.Terms[key] = rule.label
+		case !ok:
+			names.Terms[key] = rule.label
+		case prev != "" && prev != rule.label:
+			names.Terms[key] = ""
+		case prev == "":
+			names.Terms[key] = rule.label
 		}
 	}
 	for key, term := range terms {
+		if rules[key].ambiguous {
+			// A shared rule name with distinct product labels uses the
+			// explicit neutral wording instead of a preset or a product name.
+			names.Terms[key] = portugueseSeriesTerm(key, term.En)
+			continue
+		}
 		if names.Terms[key] != "" {
 			continue
 		}
