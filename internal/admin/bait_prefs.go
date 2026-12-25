@@ -171,7 +171,7 @@ func (s *Server) handleBaitPrefs(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 2000 {
 		limit = 400
 	}
-	like := "%" + q + "%"
+	like := likePattern(q)
 
 	// 1) 鱼清单 + 中文名（优先 wiki 名，退回 loc_fish.name_zh）
 	rows, err := s.db.SQL.QueryContext(r.Context(), `
@@ -181,7 +181,7 @@ func (s *Server) handleBaitPrefs(w http.ResponseWriter, r *http.Request) {
 			       COALESCE(MAX(NULLIF(w.fish_zh,'')), MAX(NULLIF(l.name_zh,'')), w.fish_key) AS name_zh
 			FROM loc_wiki_fish w
 			LEFT JOIN loc_fish l ON l.fish_key = w.fish_key
-			WHERE (? = '' OR w.fish_key LIKE ? OR w.fish_zh LIKE ?
+			WHERE (? = '' OR w.fish_key LIKE ? ESCAPE '\' OR w.fish_zh LIKE ? ESCAPE '\'
 			       OR w.fish_key IN (SELECT value FROM json_each(?)))
 			  AND (? = '' OR w.loc = ?)
 			GROUP BY w.fish_key

@@ -153,8 +153,8 @@ func (s *Server) handleCatalogItems(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 500 {
 		limit = 80
 	}
-	like := "%" + q + "%"
-	conditions := []string{"(d.item_id LIKE ? OR COALESCE(c.name_zh,c.name,'') LIKE ? OR d.item_id IN (SELECT value FROM json_each(?)))"}
+	like := likePattern(q)
+	conditions := []string{"(d.item_id LIKE ? ESCAPE '\\' OR COALESCE(c.name_zh,c.name,'') LIKE ? ESCAPE '\\' OR d.item_id IN (SELECT value FROM json_each(?)))"}
 	args := []any{like, like, translatedIDs(requestNames(r).Items, q)}
 	if r.URL.Query().Get("complete_only") == "1" {
 		conditions = append(conditions, completeCatalogCondition())
@@ -487,12 +487,12 @@ func (s *Server) handleFishPool(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 1000 {
 		limit = 200
 	}
-	like := "%" + q + "%"
+	like := likePattern(q)
 	rows, err := s.db.SQL.QueryContext(r.Context(), `
 		SELECT w.fish_key, COALESCE(MAX(NULLIF(l.name_zh,'')),w.fish_key),
 		       COALESCE(w.min_g,0), COALESCE(w.max_g,0)
 		FROM species_weight w LEFT JOIN loc_fish l ON l.fish_key=w.fish_key
-		WHERE w.fish_key LIKE ? OR l.name_zh LIKE ? OR w.fish_key IN (SELECT value FROM json_each(?))
+		WHERE w.fish_key LIKE ? ESCAPE '\' OR l.name_zh LIKE ? ESCAPE '\' OR w.fish_key IN (SELECT value FROM json_each(?))
 		GROUP BY w.fish_key ORDER BY w.fish_key LIMIT ?`, like, like, translatedIDs(requestNames(r).Fish, q), limit)
 	if err != nil {
 		httpError(w, 500, err)

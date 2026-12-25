@@ -906,8 +906,9 @@ func (s *Server) handlePlayers(w http.ResponseWriter, r *http.Request) {
 	if q == "" {
 		err = queryPlayers(ctx, s.db, &rows, selectCols+` ORDER BY p.uid LIMIT 100`)
 	} else {
+		like := likePattern(q)
 		err = queryPlayers(ctx, s.db, &rows,
-			selectCols+` WHERE CAST(p.uid AS TEXT)=? OR p.name LIKE '%'||?||'%' OR COALESCE(a.username,'') LIKE '%'||?||'%' OR COALESCE(a.note,'') LIKE '%'||?||'%' ORDER BY p.uid LIMIT 100`, q, q, q, q)
+			selectCols+` WHERE CAST(p.uid AS TEXT)=? OR p.name LIKE ? ESCAPE '\' OR COALESCE(a.username,'') LIKE ? ESCAPE '\' OR COALESCE(a.note,'') LIKE ? ESCAPE '\' ORDER BY p.uid LIMIT 100`, q, like, like, like)
 	}
 	if err != nil {
 		httpError(w, 500, err)
