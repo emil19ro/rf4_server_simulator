@@ -429,6 +429,9 @@ func (c *Config) validate() error {
 	if c.Gateway.AdvertisePort == 0 {
 		return fmt.Errorf("gateway.advertise_port 未配置")
 	}
+	if c.Gateway.AdvertisePort < 1 || c.Gateway.AdvertisePort > 65535 {
+		return fmt.Errorf("gateway.advertise_port=%d 超出允许范围 1..65535", c.Gateway.AdvertisePort)
+	}
 	if err := CheckMaxConns(c.Gateway.MaxConns); err != nil {
 		return err
 	}

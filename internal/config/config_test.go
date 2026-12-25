@@ -159,6 +159,57 @@ func TestValidateMaxConnsBounds(t *testing.T) {
 	}
 }
 
+// TestValidateAdvertisePortBounds 钉住 gateway.advertise_port 的 TCP 合法端口范围 1..65535。
+//
+// 该字段会写入登录响应 <logon><port>，负数或大于 65535 的值无法用于实时连接；
+// 0 仍沿用既有“未配置”错误，默认值保持 9341。
+func TestValidateAdvertisePortBounds(t *testing.T) {
+	if got := defaults().Gateway.AdvertisePort; got != 9341 {
+		t.Fatalf("默认 advertise_port=%d，应为 9341", got)
+	}
+
+	for _, tc := range []struct {
+		name string
+		port int
+		ok   bool
+	}{
+		{"负数", -1, false},
+		{"零", 0, false},
+		{"上限加一", 65536, false},
+		{"明显超出上限", 70000, false},
+		{"下限", 1, true},
+		{"上限", 65535, true},
+		{"默认值", 9341, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := defaults()
+			cfg.Gateway.AdvertisePort = tc.port
+			err := cfg.validate()
+			if tc.ok {
+				if err != nil {
+					t.Fatalf("advertise_port=%d 应通过，实际 err=%v", tc.port, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("advertise_port=%d 应被拒绝，实际通过", tc.port)
+			}
+			if !strings.Contains(err.Error(), "gateway.advertise_port") {
+				t.Fatalf("错误信息未指出配置项名：%v", err)
+			}
+			if tc.port == 0 {
+				if !strings.Contains(err.Error(), "未配置") {
+					t.Fatalf("advertise_port=0 应保持既有未配置语义，实际 err=%v", err)
+				}
+				return
+			}
+			if !strings.Contains(err.Error(), strconv.Itoa(tc.port)) {
+				t.Fatalf("错误信息未带上当前值 %d：%v", tc.port, err)
+			}
+		})
+	}
+}
+
 // TestLoadRejectsInvalidMaxConns 走完整加载链路（默认值 + 环境变量 + 校验）。
 func TestLoadRejectsInvalidMaxConns(t *testing.T) {
 	t.Setenv("RF4_GATEWAY_MAX_CONNS", "0")
