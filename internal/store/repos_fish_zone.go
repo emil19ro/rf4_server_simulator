@@ -233,14 +233,23 @@ func (d *DB) SaveFishZone(ctx context.Context, z *FishZone, updatedBy string) er
 		}
 		z.ID, _ = res.LastInsertId()
 	} else {
-		if _, err := tx.ExecContext(ctx, `
+		res, err := tx.ExecContext(ctx, `
 			UPDATE fish_zone SET loc=?,name=?,kind=?,sea_zone=?,gx0=?,gz0=?,gx1=?,gz1=?,
 				mode=?,boost=?,keep_others=?,enabled=?,updated_by=?,updated_ts=?,cells_json=?,cx=?,cz=?,radius=?,sea_zones_json=?
 			WHERE id=?`,
 			z.Loc, z.Name, z.Kind, nullableSeaZone(*z), z.GX0, z.GZ0, z.GX1, z.GZ1,
 			z.Mode, z.Boost, z.KeepOthers, boolInt(z.Enabled), updatedBy, now, cellsJSON,
-			nullableCircle(*z, "cx"), nullableCircle(*z, "cz"), nullableCircle(*z, "r"), seaSetJSON, z.ID); err != nil {
+			nullableCircle(*z, "cx"), nullableCircle(*z, "cz"), nullableCircle(*z, "r"), seaSetJSON, z.ID)
+		if err != nil {
 			return err
+		}
+		// 先确认区域仍存在，再替换名册，避免并发删除后写入孤儿行。
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return validationError("zone_id", "区域 ID 无效")
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM fish_zone_fish WHERE zone_id=?`, z.ID); err != nil {
 			return err
