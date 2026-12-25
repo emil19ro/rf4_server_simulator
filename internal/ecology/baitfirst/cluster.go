@@ -16,23 +16,38 @@ func round2(v float64) float64 {
 //
 // S 是一条鱼在其活动区内所有格的基础权重之和（即抽象鱼数 N 的权重代理），
 // Sh 是其中被聚团格（热点/窝点）占的权重和，boost 是聚团强度（>1）。
-// 折算后：聚团格 ×hotFactor，其余格 ×coldFactor，总权重严格回到 S。
+// 折算后：聚团格 ×hotFactor，其余格 ×coldFactor，按剩余权重计算非聚团格的倍率。
 //
-//	hotFactor  = round2(boost)，并夹到 S/Sh 以内，保证 coldFactor >= 0；
+//	hotFactor  = round2(boost)，并夹到 S/Sh 按两位小数向下取整的上限以内，
+//	             保证 hotFactor*Sh <= S 且 coldFactor >= 0；
 //	coldFactor = round2((S - hotFactor*Sh) / (S - Sh))。
 //
 // 约束：必须至少有一格活动区在聚团格之外（Sh < S），对应「热点不得覆盖
 // 整个活动区」；聚团格为空或 boost<=1 时视为不开聚团（两个因子都为 1）。
-// 两个因子按 0.01 舍入，残差最多半分，属于「两位小数口径下尽量严格零和」。
+// 冷区倍率舍入到两位小数后，合计权重可能与 S 有尾差。
 func ClusterRedistributeFromSums(S, Sh, boost float64) (hotFactor, coldFactor float64, active bool) {
 	if math.IsNaN(S) || math.IsInf(S, 0) || math.IsNaN(Sh) || math.IsInf(Sh, 0) ||
 		math.IsNaN(boost) || math.IsInf(boost, 0) || S <= 0 || Sh <= 0 || Sh >= S || boost <= 1 {
 		return 1, 1, false
 	}
 	b := round2(boost)
-	// 聚团格拿走的总量不能超过全活动区，否则非聚团格会变负。
-	if maxB := round2(S / Sh); b > maxB {
-		b = maxB
+	if math.IsInf(b, 1) {
+		b = boost // 放大到百分位时溢出，此量级已无小数部分。
+	}
+	// 只在超量时夹取，避免重新舍入已经满足保底约束的倍率。
+	if b*Sh > S {
+		// 先取最近的百分位，再检查是否需要退一档。直接截断会把
+		// 23/10*100 的浮点近似值 229.999… 错截为 229。
+		limit := S / Sh
+		units := math.Round(limit * 100)
+		if units/100 > limit {
+			units--
+		}
+		b = min(units/100, limit) // limit 放大到百分位时也可能溢出。
+		// 即使恰好在上限，浮点乘法也可能略微超量（如 1.10 × 100）。
+		if b*Sh > S {
+			b = math.Nextafter(b, 0)
+		}
 	}
 	if b <= 1 {
 		return 1, 1, false
@@ -73,7 +88,7 @@ func ClusterMaxBoost(S, Sh, minCold float64) float64 {
 
 // ClusterRedistributeWithFloor 与 ClusterRedistributeFromSums 同口径，
 // 但额外保证折算后非热点格最低权重不低于 ClusterMinCellWeight。
-// 本包尚未接线；后续发鱼链接入时，判鱼、落点详情与鱼获预期统一走这里。
+// 判鱼和后台落点详情共用此折算。
 func ClusterRedistributeWithFloor(S, Sh, minCold, boost float64) (hotFactor, coldFactor float64, active bool) {
 	cap := ClusterMaxBoost(S, Sh, minCold)
 	if cap <= 1 {

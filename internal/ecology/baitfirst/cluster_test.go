@@ -114,3 +114,45 @@ func TestClusterRedistributeEmptyHotspot(t *testing.T) {
 		t.Fatalf("empty hotspot mask = %v/%v active=%v, want 1/1/false", hf, cf, ok)
 	}
 }
+
+func TestClusterRedistributeDoesNotExceedTotalWeight(t *testing.T) {
+	for _, tc := range []struct {
+		name                                 string
+		total, hot, boost, wantHot, wantCold float64
+	}{
+		{"round_up", 30, 13, 4, 2.30, 0.01},
+		{"exact_decimal", 23, 10, 4, 2.30, 0},
+		{"below_decimal", 23 - 1e-10, 10, 4, 2.29, 0.01},
+		{"rounded_boost", 30, 13, 2.306, 2.30, 0.01},
+		{"integer", 40, 10, 8, 4, 0},
+		{"product_roundoff", 110, 100, 2, 1.10, 0},
+		{"limit_scale_overflow", math.MaxFloat64, 2, math.MaxFloat64, math.MaxFloat64 / 2, 0},
+		{"boost_scale_overflow", math.MaxFloat64, 0.5, math.MaxFloat64 / 2, math.MaxFloat64 / 2, 0.75},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hf, cf, active := ClusterRedistributeFromSums(tc.total, tc.hot, tc.boost)
+			if !active || math.IsNaN(hf) || math.Abs(hf-tc.wantHot) > 1e-12 || cf != tc.wantCold {
+				t.Fatalf("got %v/%v active=%v, want %v/%v active", hf, cf, active, tc.wantHot, tc.wantCold)
+			}
+			if weight := hf * tc.hot; weight > tc.total {
+				t.Fatalf("hot weight %v exceeds total %v", weight, tc.total)
+			}
+		})
+	}
+}
+
+func TestClusterRedistributeNearFullCoverage(t *testing.T) {
+	// 热点占 100/100.9，没有增加 0.01 倍的余量。
+	hf, cf, active := ClusterRedistribute([]float64{100, 0.9}, []bool{true, false}, 4)
+	if active || hf != 1 || cf != 1 {
+		t.Fatalf("got %v/%v active=%v, want inactive", hf, cf, active)
+	}
+}
+
+func TestClusterFloorPreservesColdRounding(t *testing.T) {
+	// 保底已将倍率限制在 1.15。再次换算倍率会让冷区因子在 0.055 处改变舍入方向。
+	hf, cf, active := ClusterRedistributeWithFloor(146, 126, 20, 4)
+	if !active || math.Abs(hf-1.15) > 1e-12 || cf != 0.05 {
+		t.Fatalf("got %v/%v active=%v, want 1.15/0.05 active", hf, cf, active)
+	}
+}
