@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -182,7 +183,8 @@ func collectFiles(root string) ([]string, error) {
 	return out, nil
 }
 
-// checkDocIndex 要求 docs/ 根目录下每份文档都在 docs/README.md 里登记文件名。
+// checkDocIndex 要求 docs/ 根目录下每份文档都以链接登记在 docs/README.md 里。
+// 只认链接目标，不做子串匹配：否则新文件名是已登记文件名的子串时会被漏报。
 func checkDocIndex(root string) ([]Issue, error) {
 	readmePath := filepath.Join(root, "docs", "README.md")
 	readme, err := os.ReadFile(readmePath)
@@ -192,7 +194,7 @@ func checkDocIndex(root string) ([]Issue, error) {
 		}
 		return nil, err
 	}
-	text := string(readme)
+	indexed := indexedDocTargets(string(readme))
 
 	entries, err := os.ReadDir(filepath.Join(root, "docs"))
 	if err != nil {
@@ -207,7 +209,7 @@ func checkDocIndex(root string) ([]Issue, error) {
 		if name == "README.md" {
 			continue
 		}
-		if !strings.Contains(text, name) {
+		if !indexed["docs/"+name] {
 			issues = append(issues, Issue{
 				Rule:    RuleDocIndex,
 				Path:    "docs/" + name,
@@ -216,6 +218,77 @@ func checkDocIndex(root string) ([]Issue, error) {
 		}
 	}
 	return issues, nil
+}
+
+// 索引只接受正文中的行内链接。按出现顺序识别标记，代码里的注释起点不能吞掉后续链接。
+var indexToken = regexp.MustCompile("<!--|`+|\\\\.|!?" + linkPattern.String())
+var indexFence = regexp.MustCompile("^(`{3,}|~{3,})")
+
+func indexedDocTargets(text string) map[string]bool {
+	targets := map[string]bool{}
+	var fence string
+	inComment := false
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		marker := indexFence.FindString(trimmed)
+		if fence != "" {
+			if strings.HasPrefix(marker, fence) && marker == trimmed {
+				fence = ""
+			}
+			continue
+		}
+		// 反引号围栏的说明串不能含反引号，否则可能是行首的行内代码。
+		if !inComment && marker != "" && (marker[0] != '`' || !strings.Contains(trimmed[len(marker):], "`")) {
+			fence = marker
+			continue
+		}
+
+		for line != "" {
+			if inComment {
+				var closed bool
+				_, line, closed = strings.Cut(line, "-->")
+				inComment = !closed
+				continue
+			}
+			m := indexToken.FindStringSubmatchIndex(line)
+			if m == nil {
+				break
+			}
+			token := line[m[0]:m[1]]
+			rest := line[m[1]:]
+			switch {
+			case token == "<!--":
+				inComment = true
+			case token[0] == '`':
+				rest = skipIndexCodeSpan(rest, token)
+			case token[0] == '[':
+				target := normalizeLinkTarget(line[m[2]:m[3]])
+				if target != "" && !strings.HasSuffix(target, "/") {
+					// 与 fileExists 一致，分别按文档目录和仓库根解析。
+					targets[path.Join("docs", target)] = true
+					targets[path.Clean(target)] = true
+				}
+			}
+			line = rest
+		}
+	}
+	return targets
+}
+
+// 行内代码仅由等长的反引号串闭合，未配对的反引号作为普通文本处理。
+func skipIndexCodeSpan(line, opener string) string {
+	for rest := line; rest != ""; {
+		i := strings.IndexByte(rest, '`')
+		if i < 0 {
+			break
+		}
+		run := rest[i:]
+		rest = strings.TrimLeft(run, "`")
+		if len(run)-len(rest) == len(opener) {
+			return rest
+		}
+	}
+	return line
 }
 
 // checkSpecStatus 要求 specs/changes/*/spec.md 首屏 Status 取值属于五态枚举。

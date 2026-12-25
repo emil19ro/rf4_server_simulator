@@ -75,6 +75,85 @@ func TestUnindexedDocIsReported(t *testing.T) {
 	}
 }
 
+// TestUnindexedDocMaskedByLongerName 锁定：新文件名是已登记文件名的子串时，
+// 不能被当成"已登记"而漏报（如 deploy.md 之于 packaging-and-deploy.md、
+// distributions.md 之于 release-distributions.md）；packaging.md 只是前缀相近，
+// 必须同样被报告。
+func TestUnindexedDocMaskedByLongerName(t *testing.T) {
+	root := writeTree(t, map[string]string{
+		"docs/README.md": strings.Join([]string{
+			"# 索引",
+			"",
+			"- [打包与部署规范](packaging-and-deploy.md)：落点与红线。",
+			"- [RF4SS 三种分发包](release-distributions.md)：通道规则。",
+			"",
+		}, "\n"),
+		"docs/packaging-and-deploy.md":  "# 打包与部署规范\n",
+		"docs/release-distributions.md": "# RF4SS 三种分发包\n",
+		"docs/packaging.md":             "# 未登记\n",
+		"docs/deploy.md":                "# 未登记\n",
+		"docs/distributions.md":         "# 未登记\n",
+	})
+	report, err := Run(root)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got := map[string]bool{}
+	for _, is := range issuesByRule(report.Issues, RuleDocIndex) {
+		got[is.Path] = true
+	}
+	for _, path := range []string{"docs/packaging.md", "docs/deploy.md", "docs/distributions.md"} {
+		if !got[path] {
+			t.Errorf("期望 %s 被 [%s] 报告为未登记，实际索引违规 %+v", path, RuleDocIndex, report.Issues)
+		}
+	}
+}
+
+func TestDocIndexLinkTargets(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		text    string
+		indexed bool
+	}{
+		{"文件名与标题", "[A](<./a.md#section> \"标题\")", true},
+		{"仓库根相对", "[A](docs/a.md)", true},
+		{"返回文档目录", "[A](../docs/a.md)", true},
+		{"同行代码与链接", "`[例子](b.md)` [`A`](a.md)", true},
+		{"未成对反引号", "这里有一个 ` [A](a.md)", true},
+		{"行首代码段", "```example```\n[A](a.md)", true},
+		{"围栏后的链接", "~~~md\n<!--\n~~~\n[A](a.md)", true},
+		{"注释后的链接", "<!--\n~~~\n--> [A](a.md)", true},
+		{"纯文本和标签", "a.md [a.md](b.md)", false},
+		{"子目录", "[A](sub/a.md)", false},
+		{"仓库根同名文件", "[A](../a.md)", false},
+		{"越过仓库根", "[A](../../docs/a.md)", false},
+		{"外链", "[A](https://example.org/a.md)", false},
+		{"图片", "![A](a.md)", false},
+		{"转义", "\\[A](a.md)", false},
+		{"行内代码", "`[A](a.md)`", false},
+		{"多反引号", "`` ` [A](a.md) ``", false},
+		{"反引号围栏", "````md\n```\n[A](a.md)\n````", false},
+		{"波浪线围栏", "~~~md\n[A](a.md)\n~~~", false},
+		{"同行注释", "[B](b.md) <!-- [A](a.md) -->", false},
+		{"跨行注释", "<!--\n[A](a.md)\n-->", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := writeTree(t, map[string]string{
+				"docs/README.md": tc.text,
+				"docs/a.md":      "# A\n",
+			})
+			report, err := Run(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := issuesByRule(report.Issues, RuleDocIndex)
+			if (len(got) == 0) != tc.indexed {
+				t.Fatalf("索引 %q 期望登记=%v，实得 %v", tc.text, tc.indexed, got)
+			}
+		})
+	}
+}
+
 func TestInvalidSpecStatusIsReported(t *testing.T) {
 	root := writeTree(t, map[string]string{
 		"docs/README.md":          "# 索引\n",
