@@ -65,22 +65,34 @@ if (-not (Test-Path -LiteralPath $configFull)) {
 Write-OK "配置：$configFull"
 
 # 读配置里的监听地址，用来做就绪探测（只做极简解析，避免引入 YAML 依赖）。
+# 按缩进维护层级栈，生成任意深度的点分键：game → tunnel → addr 记为 game.tunnel.addr。
 function Read-ConfigValues([string]$path) {
     $vals = @{}
-    $section = ''
+    # 栈里每项 @{ Indent = 缩进列数; Path = 到该段为止的点分路径 }，从栈底到栈顶缩进递增。
+    $stack = [System.Collections.Stack]::new()
     foreach ($line in (Get-Content -LiteralPath $path -Encoding UTF8)) {
-        if ($line -match '^([A-Za-z0-9_]+):') {
-            $section = $matches[1]
+        # 跳过空行与注释行；列表项（"- xxx"）不匹配键模式，自然跳过。
+        if ($line -match '^\s*(#|$)') { continue }
+        if ($line -notmatch '^(\s*)([A-Za-z0-9_]+):\s*(.*)$') { continue }
+        $indent = $matches[1].Length
+        $key = $matches[2]
+        $value = $matches[3].Trim()
+        # 段头后面直接跟注释（"tunnel:  # 内部"）等同于没有值。
+        if ($value.StartsWith('#')) { $value = '' }
+        if ($value -eq '') {
+            # 回到当前行的层级：弹出缩进不小于当前行缩进的层，再把这段压栈。
+            while ($stack.Count -gt 0 -and $stack.Peek().Indent -ge $indent) { [void]$stack.Pop() }
+            $path_ = if ($stack.Count -gt 0) { "$($stack.Peek().Path).$key" } else { $key }
+            $stack.Push(@{ Indent = $indent; Path = $path_ })
             continue
         }
-        if ($line -match '^\s+([A-Za-z0-9_]+):\s*(.*)$') {
-            $key = $matches[1]
-            $value = $matches[2].Trim()
-            # 去掉行内注释与引号。
-            $value = ($value -replace '\s+#.*$', '').Trim()
-            if ($value -match "^'(.*)'$" -or $value -match '^"(.*)"$') { $value = $matches[1] }
-            $vals["$section.$key"] = $value
-        }
+        # 叶子键：先弹出比本行更深的层（上一段的子段），再按栈顶路径拼键。
+        while ($stack.Count -gt 0 -and $stack.Peek().Indent -ge $indent) { [void]$stack.Pop() }
+        # 去掉行内注释与引号。
+        $value = ($value -replace '\s+#.*$', '').Trim()
+        if ($value -match "^'(.*)'$" -or $value -match '^"(.*)"$') { $value = $matches[1] }
+        $full = if ($stack.Count -gt 0) { "$($stack.Peek().Path).$key" } else { $key }
+        $vals[$full] = $value
     }
     return $vals
 }
