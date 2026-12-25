@@ -1,7 +1,11 @@
 package paint
 
 import (
+	"bytes"
+	"encoding/json"
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -164,6 +168,131 @@ func TestAreaHotspotAreaAndUnion(t *testing.T) {
 	}
 	if got := ActiveHotspotArea(nil); got != 0 {
 		t.Fatalf("空热点并集面积应为 0: %v", got)
+	}
+}
+
+func TestActiveHotspotAreaCacheSeparatesDistinctRadii(t *testing.T) {
+	// 这些半径持久化到一位小数后都相同，实际参与面积计算的值却不同。
+	for _, radius := range []float64{10.01, 10.04, math.Nextafter(10.04, math.Inf(1)), 10.01} {
+		points := []FixedPoint{{X: 1234.5, Z: -876.5, Radius: radius, Shape: "round"}}
+		if got, want := ActiveHotspotArea(points), math.Pi*radius*radius; got != want {
+			t.Fatalf("半径 %v 的面积 = %v，期望 %v", radius, got, want)
+		}
+	}
+}
+
+func TestActiveHotspotAreaCacheSeparatesCoordinatesAndShapes(t *testing.T) {
+	anchor := FixedPoint{Radius: 2, Shape: "round"}
+	for _, tc := range []struct {
+		x, want float64
+	}{{2.41, 18}, {2.44, 18.5}, {2.41, 18}} {
+		points := []FixedPoint{anchor, {X: tc.x, Radius: 1.5, Shape: "round"}}
+		if got := ActiveHotspotArea(points); got != tc.want {
+			t.Fatalf("坐标 %v 的并集面积 = %v，期望 %v", tc.x, got, tc.want)
+		}
+	}
+	point := FixedPoint{X: 1111.5, Z: 2222.5, Radius: 3, Shape: "round"}
+	if got := ActiveHotspotArea([]FixedPoint{point}); math.Abs(got-math.Pi*9) > 1e-9 {
+		t.Fatalf("圆形面积 = %v，期望 %v", got, math.Pi*9)
+	}
+	point.Shape = "lure"
+	if got := ActiveHotspotArea([]FixedPoint{point}); got != 36 {
+		t.Fatalf("方形面积 = %v，期望 36", got)
+	}
+}
+
+func TestHotspotAreaCacheKeySeparatesOneULP(t *testing.T) {
+	base := FixedPoint{X: 1.25, Z: -2.5, Radius: 3.75, Shape: "round"}
+	baseKey := hotspotAreaCacheKey([]FixedPoint{base})
+	if baseKey == "" || hotspotAreaCacheKey([]FixedPoint{base}) != baseKey {
+		t.Fatalf("相同 float64 几何的缓存键必须非空且稳定: %q", baseKey)
+	}
+	cases := []struct {
+		name string
+		next func(*FixedPoint)
+	}{
+		{"X", func(fp *FixedPoint) { fp.X = math.Nextafter(fp.X, math.Inf(1)) }},
+		{"Z", func(fp *FixedPoint) { fp.Z = math.Nextafter(fp.Z, math.Inf(1)) }},
+		{"Radius", func(fp *FixedPoint) { fp.Radius = math.Nextafter(fp.Radius, math.Inf(1)) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			changed := base
+			tc.next(&changed)
+			if got := hotspotAreaCacheKey([]FixedPoint{changed}); got == baseKey {
+				t.Fatalf("%s 相差 1 ULP 的几何不应共用缓存键: %q", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestFishPaintSaveAreaCacheOrder(t *testing.T) {
+	// 十格水域、权重 10 时，半径 10.04 和 10 的倍率上限分别为 1.91 和 1.93。
+	// 被拒的请求也会计算面积，不能影响随后合法的保存，反过来也一样。
+	d := floorDeps(0, 1.93)
+	p := d.paintRows[0]
+	d.paintRows = nil
+	p.FixedPoints = p.FixedPoints[:1]
+	save := FishPaintSaveHandler(NewService(d))
+	for _, tc := range []struct {
+		radius float64
+		status int
+	}{
+		{10.04, http.StatusBadRequest},
+		{10, http.StatusOK},
+		{10.04, http.StatusBadRequest},
+	} {
+		p.FixedPoints[0].Radius = tc.radius
+		data, err := json.Marshal(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := httptest.NewRecorder()
+		save(w, httptest.NewRequest(http.MethodPost, "/api/fish/paint", bytes.NewReader(data)))
+		if w.Code != tc.status {
+			t.Fatalf("半径 %v 保存返回 %d，期望 %d，响应 %s", tc.radius, w.Code, tc.status, w.Body)
+		}
+	}
+	if d.saveCalls != 1 {
+		t.Fatalf("应仅保存一次，实得 %d 次", d.saveCalls)
+	}
+}
+
+func TestSavePaintNormalizedGeometryResave(t *testing.T) {
+	ctx := t.Context()
+	water := make([]WaterCell, 0, 10)
+	for i := 0; i < 10; i++ {
+		water = append(water, WaterCell{GX: i, GZ: 0, Kind: "river", Depth: 10})
+	}
+	old := FishPaint{Loc: "loc", FishKey: "fish", Mode: "area", Weight: 10,
+		Enabled: true, ZoneEnabled: true, DepthBands: [][2]float64{{0, 20}},
+		FixedPoints: []FixedPoint{{X: 4, Z: 4, Radius: 1, Shape: "round", Active: true, Source: "manual"}}}
+	req := FishPaint{Loc: "loc", FishKey: "fish", Mode: "area", Weight: 10,
+		Enabled: true, ZoneEnabled: true, DepthBands: [][2]float64{{0, 20}},
+		FixedPoints: []FixedPoint{{X: 4.04, Z: 4.04, Radius: 1, Shape: "round", Active: true, Source: "manual"}}}
+	capBoost := NewService(&testDeps{paintRows: []FishPaint{old}, water: water}).
+		hotspotFloorMaxBoost(ctx, "loc", &old)
+	if capBoost <= 0 {
+		t.Fatalf("封顶倍率应大于 0，实得 %v", capBoost)
+	}
+	// 既有倍率已略超封顶；只有把同一份原始请求误判成几何变化才会被拦。
+	d := &testDeps{paintRows: []FishPaint{old}, water: water, curBoost: capBoost + 0.01}
+	if _, _, err := NewService(d).SavePaint(ctx, &req, "test"); err != nil {
+		t.Fatalf("重发会归一为同一持久化几何的请求不应被当成几何变化: %v", err)
+	}
+	if d.saveCalls != 1 {
+		t.Fatalf("保存应落库一次，实得 %d", d.saveCalls)
+	}
+
+	// 对照：实际改变到不同持久化几何仍必须走封顶校验并拒绝。
+	changed := req
+	changed.FixedPoints = []FixedPoint{{X: 4.1, Z: 4.04, Radius: 1, Shape: "round", Active: true, Source: "manual"}}
+	d2 := &testDeps{paintRows: []FishPaint{old}, water: water, curBoost: capBoost + 0.01}
+	if _, _, err := NewService(d2).SavePaint(ctx, &changed, "test"); err == nil {
+		t.Fatal("实际几何变化应被冷格下限校验拒绝")
+	}
+	if d2.saveCalls != 0 {
+		t.Fatalf("被拒的几何变化不应落库，实得 %d 次", d2.saveCalls)
 	}
 }
 

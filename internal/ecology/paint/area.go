@@ -98,17 +98,30 @@ func HotspotArea(fp FixedPoint) float64 {
 // 判鱼时只付一次采样成本。
 var hotspotAreaCache sync.Map // sig -> float64
 
+// areaSig 是保存路径判断新旧几何是否变化的签名。
+// 持久化几何按 0.1 m 归一（NormalizeFixedPoints / roundCoord），
+// 这里必须沿用一位小数口径，不能把原始请求的亚 0.1 m 精度误判为几何变化。
 func areaSig(points []FixedPoint) string {
+	return formatAreaSig(points, 'f', 1)
+}
+
+// hotspotAreaCacheKey 是 ActiveHotspotArea 的缓存键，必须无损保留实际参与
+// 几何计算的 float64 值：导出函数允许任意精度，舍入会让不同几何串用面积。
+func hotspotAreaCacheKey(points []FixedPoint) string {
+	return formatAreaSig(points, 'g', -1)
+}
+
+func formatAreaSig(points []FixedPoint, format byte, prec int) string {
 	var b strings.Builder
 	for _, fp := range points {
 		if fp.Dormant || fp.Radius <= 0 {
 			continue
 		}
-		b.WriteString(strconv.FormatFloat(fp.X, 'f', 1, 64))
+		b.WriteString(strconv.FormatFloat(fp.X, format, prec, 64))
 		b.WriteByte(',')
-		b.WriteString(strconv.FormatFloat(fp.Z, 'f', 1, 64))
+		b.WriteString(strconv.FormatFloat(fp.Z, format, prec, 64))
 		b.WriteByte(',')
-		b.WriteString(strconv.FormatFloat(fp.Radius, 'f', 1, 64))
+		b.WriteString(strconv.FormatFloat(fp.Radius, format, prec, 64))
 		if fp.Shape == "lure" {
 			b.WriteByte('L')
 		} else {
@@ -130,7 +143,7 @@ const maxUnionSampleCells = 4_000_000
 // 结果按几何签名缓存，避免判鱼热路径重复采样。包围盒超过 maxUnionSampleCells
 // 时退化为逐热点面积求和（高估重叠，但不会随跨度平方增长）。
 func ActiveHotspotArea(points []FixedPoint) float64 {
-	sig := areaSig(points)
+	sig := hotspotAreaCacheKey(points)
 	if sig == "" {
 		return 0
 	}
