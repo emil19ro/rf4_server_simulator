@@ -37,6 +37,25 @@ func TestTryParseAuthPacketRejectsUnknownTokenFormat(t *testing.T) {
 	}
 }
 
+// tokenLen 使 6+tokenLen 在 uint32 域回绕（0xFFFFFFFF → 5）时，长度检查不得
+// 被绕过，更不能让 data[6:total] 切片越界 panic。
+func TestTryParseAuthPacketRejectsWrappedTokenLen(t *testing.T) {
+	cases := []struct {
+		name string
+		data []byte
+	}{
+		{name: "0xFFFFFFFF 仅 6 字节头", data: []byte{AuthMagic, 0x00, 0xFF, 0xFF, 0xFF, 0xFF}},
+		{name: "0xFFFFFFFE 带尾部数据", data: append([]byte{AuthMagic, 0x00, 0xFE, 0xFF, 0xFF, 0xFF}, make([]byte, 64)...)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, _, ok := TryParseAuthPacket(tc.data); ok {
+				t.Fatalf("回绕的 tokenLen 不应被接受: data=%x", tc.data)
+			}
+		})
+	}
+}
+
 // frameHeader 构造 13 字节明文头：body_len + type + wire_id。
 func frameHeader(bodyLen uint32, frameType uint8) []byte {
 	head := append(PackU32(bodyLen), frameType)

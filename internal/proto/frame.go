@@ -131,10 +131,13 @@ func TryParseAuthPacket(data []byte) (token string, consumed int, ok bool) {
 		return "", 0, false
 	}
 	tokenLen := binary.LittleEndian.Uint32(data[2:6])
-	total := int(6 + tokenLen)
-	if tokenLen == 0 || len(data) < total {
+	// 长度运算必须离开 uint32 域：6+0xFFFFFFFF 在 uint32 里回绕成 5，会让
+	// 回绕的 tokenLen 越过长度检查，随后的 data[6:total] 直接 panic。
+	total64 := uint64(tokenLen) + 6
+	if tokenLen == 0 || total64 > uint64(len(data)) {
 		return "", 0, false
 	}
+	total := int(total64)
 	token = string(data[6:total])
 	if !validAuthToken(token) {
 		return "", 0, false
