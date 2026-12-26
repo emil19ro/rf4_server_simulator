@@ -221,36 +221,46 @@ type LeaderboardCatch struct {
 	UserName string
 }
 
-// LeaderboardCatches 返回排行榜渔获：按鱼种分组、每组按重量降序取前 PerFishLimit 条。
+// LeaderboardCatches 返回排行榜渔获：按鱼种分组、每组按重量降序取前 PerFishLimit 条；
+// MaxFish>0 时按 fish_key 升序只取前 MaxFish 个不同鱼种，非正不限鱼种数。
 // 排序口径与 BestCatchByWater 一致（weight_g DESC, ts ASC），保证同一尾鱼在各处口径相同。
 func (d *DB) LeaderboardCatches(ctx context.Context, f LeaderboardFilter) ([]LeaderboardCatch, error) {
 	perFish := f.PerFishLimit
 	if perFish <= 0 {
 		perFish = 3
 	}
+	// 先在符合筛选条件的鱼种中取前 N 种，再对各自的渔获排名。
+	// 不限鱼种时省去选种子查询。只拼接固定 SQL，所有参数仍通过占位符传入。
+	args := []any{f.SinceTS, f.SinceTS, f.TackleCat, f.TackleCat}
+	fishLimit := ""
+	if f.MaxFish > 0 {
+		fishLimit = `WHERE fish_key IN (
+			SELECT DISTINCT fish_key FROM eligible ORDER BY fish_key LIMIT ?
+		)`
+		args = append(args, f.MaxFish)
+	}
 	rows, err := d.SQL.QueryContext(ctx, `
-		SELECT fish_key, loc_level, bait, weight_g, xp, ts, uid, user_name FROM (
-			SELECT c.fish_key AS fish_key,
-			       COALESCE(c.loc_level,'') AS loc_level,
-			       COALESCE(c.bait,'') AS bait,
-			       COALESCE(c.weight_g,0) AS weight_g,
-			       COALESCE(c.xp,0) AS xp,
-			       COALESCE(c.ts,0) AS ts,
-			       c.uid AS uid,
-			       COALESCE(p.name,'') AS user_name,
-			       ROW_NUMBER() OVER (
-			           PARTITION BY c.fish_key
-			           ORDER BY COALESCE(c.weight_g,0) DESC, COALESCE(c.ts,0) ASC, c.id ASC
-			       ) AS rn
-			FROM catch_log c
-			LEFT JOIN profile p ON p.uid = c.uid
-			WHERE COALESCE(c.fish_key,'') <> ''
-			  AND (? = 0 OR COALESCE(c.ts,0) >= ?)
-			  AND (? < 0 OR COALESCE(c.tackle_cat,0) = ?)
+		WITH eligible AS NOT MATERIALIZED (
+			SELECT id, fish_key, weight_g, ts
+			FROM catch_log
+			WHERE COALESCE(fish_key,'') <> ''
+			  AND (? = 0 OR COALESCE(ts,0) >= ?)
+			  AND (? < 0 OR COALESCE(tackle_cat,0) = ?)
+		), ranked AS (
+			SELECT id, fish_key, ROW_NUMBER() OVER (
+				PARTITION BY fish_key
+				ORDER BY COALESCE(weight_g,0) DESC, COALESCE(ts,0) ASC, id ASC
+			) AS rn
+			FROM eligible `+fishLimit+`
 		)
-		WHERE rn <= ?
-		ORDER BY fish_key, rn`,
-		f.SinceTS, f.SinceTS, f.TackleCat, f.TackleCat, perFish)
+		SELECT c.fish_key, COALESCE(c.loc_level,''), COALESCE(c.bait,''),
+		       COALESCE(c.weight_g,0), COALESCE(c.xp,0), COALESCE(c.ts,0),
+		       c.uid, COALESCE(p.name,'')
+		FROM ranked r
+		JOIN catch_log c ON c.id = r.id
+		LEFT JOIN profile p ON p.uid = c.uid
+		WHERE r.rn <= ?
+		ORDER BY r.fish_key, r.rn`, append(args, perFish)...)
 	if err != nil {
 		return nil, err
 	}
