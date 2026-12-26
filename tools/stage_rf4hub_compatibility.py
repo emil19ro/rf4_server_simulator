@@ -30,7 +30,8 @@ def _derive_public_key(key_path):
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
     )
-    if len(result.stdout) < 32:
+    if (len(result.stdout) != len(_SPKI_ED25519_PREFIX) + 32
+            or not result.stdout.startswith(_SPKI_ED25519_PREFIX)):
         raise ValueError("OpenSSL returned an invalid Ed25519 public key")
     return base64.b64encode(result.stdout[-32:]).decode("ascii")
 
