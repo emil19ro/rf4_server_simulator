@@ -431,7 +431,7 @@ func (s *Server) fishingEndSettle(ctx *Ctx) ([]byte, bool) {
 		effects, _ := s.effectiveFishingSkills(cctx, uid)
 		settlement.skill312 = s.skillCategory312(cat, effects)
 		gain := settlement.res.freshSkillGain(settlement.extraResults...)
-		settlement.toolUnlocked = s.handitemUnlockedByGain(cat, effects, gain)
+		settlement.refreshSkills = s.sharedSkillUnlockedByGain(cat, effects, gain)
 	}
 
 	// 801 即使空竿也返回完整对象，f0/f6/f7 为 null。
@@ -492,7 +492,7 @@ type reelInSettlement struct {
 	stats813      *proto.Value
 	profileTree   *proto.Value
 	skill312      *proto.Value
-	toolUnlocked  bool
+	refreshSkills bool
 	sandwichBaits bool
 	qualChanges   map[int64]store.QualificationState
 	extraResults  []*settleXpResult
@@ -720,8 +720,8 @@ func (s *Server) pushReelInProgress(ctx *Ctx, r *reelInSettlement) {
 		if leveledUp {
 			ctx.Sess.Push2_6(max(1, level-1))
 			ctx.Sess.pushLevelUpChat(level)
-		} else if r.toolUnlocked {
-			ctx.AfterResponse(func() { ctx.Sess.Push2_4SkillTree("打窝工具解锁") })
+		} else if r.refreshSkills {
+			ctx.AfterResponse(func() { ctx.Sess.Push2_4SkillTree("跨钓法技能解锁") })
 		}
 		if fresh {
 			ctx.Sess.Push2_1()

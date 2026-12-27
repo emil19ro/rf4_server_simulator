@@ -22,36 +22,10 @@ func TestHanditemSkillUnlockBothPages(t *testing.T) {
 		{"cobra", 0, 85, 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := sharedSkillTestServer(t, 10)
-			ctx := t.Context()
-			for cat, pts := range map[int64]float64{1: tc.float, 3: tc.bottom} {
-				if pts > 0 {
-					if err := s.DB.AddSkillPoints(ctx, sharedSkillUID, cat, pts); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			sess := &Session{ID: 1, Userid: sharedSkillUID, Srv: s}
-			body, ok := (&handlerBox{srv: s, sess: sess, main: 5, sub: 1, tree: proto.Args524()}).invoke(t)
-			if !ok {
-				t.Fatal("5/1 未处理")
-			}
-			tree := decodeTreeValue(t, s, body)
-			for _, page := range []struct {
-				cat, sling, cobra int64
-				points            float64
-			}{{1, 530, 531, tc.float}, {3, 330, 331, tc.bottom}} {
-				for _, cat := range []*proto.Value{skillCategoryForTest(t, tree, page.cat), s.buildSingleSkill312(ctx, sharedSkillUID, page.cat)} {
-					if got := proto.F32FromBits(cat.Fields[1].U32()); got != float32(page.points) {
-						t.Fatalf("cat=%d mastery=%g want %g", page.cat, got, page.points)
-					}
-					for node, want := range map[int64]uint32{page.sling: tc.sling, page.cobra: tc.cobra} {
-						if got := u32Of(skillNodeForTest(t, cat, node).Field(6).Num); got != want {
-							t.Errorf("node=%d unlocked=%d want %d", node, got, want)
-						}
-					}
-				}
-			}
+			checkSharedSkillPages(t,
+				sharedSkillPage{1, tc.float, map[int64]uint32{530: tc.sling, 531: tc.cobra}},
+				sharedSkillPage{3, tc.bottom, map[int64]uint32{330: tc.sling, 331: tc.cobra}},
+			)
 		})
 	}
 }
@@ -135,19 +109,24 @@ func TestHanditemSkillGearStaysWithItsCategory(t *testing.T) {
 
 func TestHanditemSkillRefreshOnCatch(t *testing.T) {
 	t.Parallel()
+	checkSharedSkillRefreshOnCatch(t, 1, 1, 45, 3, 330)
+}
+
+func checkSharedSkillRefreshOnCatch(t *testing.T, rig, cat int64, threshold float64, otherCat, otherNode int64) {
+	t.Helper()
 	s := sharedSkillTestServer(t, 10)
 	sess, received := progressNotificationSession(t, s, 1862)
-	if err := s.DB.AddSkillPoints(t.Context(), sharedSkillUID, 1, 44.6); err != nil {
+	if err := s.DB.AddSkillPoints(t.Context(), sharedSkillUID, cat, threshold-0.4); err != nil {
 		t.Fatal(err)
 	}
 	s.randFloat = func() float64 { return 0 } // 每尾 +0.2%
 	st := s.stateFor(sharedSkillUID)
-	// 44.6 → 44.8 不推，44.8 → 45 补推一次，重放第二尾不再推送。
+	// 第一尾未达标，第二尾刚好达标，重放第二尾不再推送。
 	for i, want := range []int{0, 1, 0} {
 		if i < 2 {
 			fish := &RolledFish{FishGUID: newFishGUID(), Species: "perch", Grade: 2, WeightG: 642, LengthM: .28}
 			st.mu.Lock()
-			st.Pending, st.Hooked, st.RigType = fish, true, 1
+			st.Pending, st.Hooked, st.RigType = fish, true, rig
 			st.mu.Unlock()
 		}
 		c := &Ctx{Sess: sess, Main: 14, Sub: 4, Log: logging.Discard()}
@@ -164,15 +143,15 @@ func TestHanditemSkillRefreshOnCatch(t *testing.T) {
 		for _, env := range batch {
 			if env.Main == 2 && env.Sub == 4 {
 				tree := decodeTreeValue(t, s, env.Body).ArgItem(0)
-				bottom := skillCategoryForTest(t, tree, 3)
-				if u32Of(skillNodeForTest(t, bottom, 330).Field(6).Num) != 1 {
-					t.Fatal("浮子达到 45% 时水底页弹弓未解锁")
+				other := skillCategoryForTest(t, tree, otherCat)
+				if u32Of(skillNodeForTest(t, other, otherNode).Field(6).Num) != 1 {
+					t.Fatalf("钓法 %d 达到 %g%% 时钓法 %d 的节点 %d 未解锁", cat, threshold, otherCat, otherNode)
 				}
 			}
 		}
 	}
-	if got, err := s.DB.GetSkillPoints(t.Context(), sharedSkillUID, 1); err != nil || got != 45 {
-		t.Fatalf("重放后浮子熟练度 %g，期望 45，err=%v", got, err)
+	if got, err := s.DB.GetSkillPoints(t.Context(), sharedSkillUID, cat); err != nil || got != threshold {
+		t.Fatalf("重放后钓法 %d 熟练度 %g，期望 %g，err=%v", cat, got, threshold, err)
 	}
 }
 

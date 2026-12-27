@@ -35,10 +35,14 @@ func isHanditemSkill(nodeID int64) bool {
 	}
 }
 
-// 只有弹弓和眼镜蛇可由任一钓法解锁。其他共享等级的节点仍有各自的门槛。
+// 跨钓法解锁仍使用节点自己的门槛，不能从共享等级推断是否已解锁。
 func (nd skillNodeDef) unlockCategories() []int64 {
 	if isHanditemSkill(nd.NodeID) {
 		return []int64{1, 3}
+	}
+	switch nd.NodeID {
+	case 718, 1008, 721, 1020: // 轻型、重型传统轮
+		return []int64{2, 11}
 	}
 	return []int64{nd.CatID}
 }
@@ -52,16 +56,16 @@ func (e effectiveFishingEffects) unlocked(nd skillNodeDef) bool {
 	return false
 }
 
-// 收竿只返回当前钓法。另一页的工具刚解锁时才需要补推整树。
-func (s *Server) handitemUnlockedByGain(catID int64, effects effectiveFishingEffects, gain float64) bool {
-	if gain <= 0 || (catID != 1 && catID != 3) {
+// 收竿只返回当前钓法。另一页的技能刚解锁时才需要补推整树。
+func (s *Server) sharedSkillUnlockedByGain(catID int64, effects effectiveFishingEffects, gain float64) bool {
+	if gain <= 0 {
 		return false
 	}
 	before := effects
 	before.Mastery = maps.Clone(effects.Mastery)
 	before.Mastery[catID] -= gain
 	for _, nd := range s.skillDefsOfCat(catID) {
-		if isHanditemSkill(nd.NodeID) && effects.unlocked(nd) && !before.unlocked(nd) {
+		if len(nd.unlockCategories()) > 1 && effects.unlocked(nd) && !before.unlocked(nd) {
 			return true
 		}
 	}
