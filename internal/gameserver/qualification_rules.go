@@ -190,12 +190,21 @@ func qualificationRigClassFor(ruleID int64) int64 {
 	if ruleID/1000 >= 9 {
 		return eventRigClass[ruleID]
 	}
-	switch ruleID / 1000 {
-	case 1, 2, 3:
-		return 2
-	case 4, 5:
+	// 不按分支推断：1402 只限抽停竿，鲤鱼分支的发丝钓组也包含浮钓。
+	return int64(qualificationRuleWireByID[uint64(ruleID)].F4)
+}
+
+// 海钓与淡水共用部分动作逻辑，但不能因此满足淡水路亚或底钓条件。
+// 未知钓组也不能按技能系统的默认值当作浮钓。
+func qualificationCatchRigClass(rigType int64) int64 {
+	switch {
+	case marineRigType(rigType):
+		return 0
+	case floatRigTypes[rigType]:
 		return 1
-	case 6, 7:
+	case rigTypeLureFamily[rigType]:
+		return 2
+	case bottomRigTypes[rigType]:
 		return 3
 	default:
 		return 0
@@ -576,6 +585,7 @@ func evaluateQualificationsTx(ctx context.Context, tx *sql.Tx, uid int64, ev qua
 	if err != nil {
 		return nil, err
 	}
+	rigClass := qualificationCatchRigClass(ev.RigType)
 	for _, r := range qualificationRules {
 		if r.Event != ev.Kind {
 			continue
@@ -583,6 +593,9 @@ func evaluateQualificationsTx(ctx context.Context, tx *sql.Tx, uid int64, ev qua
 		branch := r.ID / 1000
 		if branch >= 9 && !activeEvents[branch] {
 			continue // 未开启、未选择或已结束的活动不推进。
+		}
+		if required := qualificationRigClassFor(r.ID); required != 0 && required != rigClass {
+			continue
 		}
 		if branch == 4 && (ev.RodType != rodTypeTelescope || !floatRigTypes[ev.RigType]) {
 			continue // 未知竿型也不能满足真实规则表的伸缩竿限制。

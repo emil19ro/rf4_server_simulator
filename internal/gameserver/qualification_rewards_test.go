@@ -70,7 +70,7 @@ func TestQualificationCupOnBranchComplete(t *testing.T) {
 		t.Fatalf("分支未集齐不应发杯，实得 %d", len(cups))
 	}
 
-	ev := qualificationEvent{Kind: qevFishLanded, Species: "perch", WeightG: 3500, LengthM: .4, RodType: rodTypeSpinning, CatchGUID: "0123456789abcdef0123456789abcdef"}
+	ev := qualificationEvent{Kind: qevFishLanded, Species: "perch", WeightG: 3500, LengthM: .4, RodType: rodTypeSpinning, RigType: rigTypeLure, CatchGUID: "0123456789abcdef0123456789abcdef"}
 	changed := srv.evaluateQualifications(ctx, ev)
 	if changed[1002].CompletedTS == 0 {
 		t.Fatalf("1002 应达标完成，实得 %v", changed[1002])

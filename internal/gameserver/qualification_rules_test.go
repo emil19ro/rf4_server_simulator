@@ -60,7 +60,7 @@ func TestQualificationRule1001DistinctSpecies(t *testing.T) {
 	uid := sess.Userid
 	land := func(species string) map[int64]store.QualificationState {
 		t.Helper()
-		return srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: species, WeightG: 500, LengthM: .3})
+		return srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: species, WeightG: 500, LengthM: .3, RigType: rigTypeLure})
 	}
 	state := func() (int, float64) {
 		t.Helper()
@@ -72,7 +72,7 @@ func TestQualificationRule1001DistinctSpecies(t *testing.T) {
 		return len(st.Counted), st.CompletedTS
 	}
 
-	// 同一事件会推进所有适用分支（1001/4001/4101/4301…），这里只看 1001。
+	// 同一事件会推进所有适用分支，这里只看 1001。
 	if ch := land("perch"); ch[1001].RuleID != 1001 {
 		t.Fatalf("第一种鱼应产生 1001 变化，实得 %v", ch)
 	}
@@ -204,7 +204,7 @@ func TestBuild5003CarriesCountersAndFishRecords(t *testing.T) {
 	sess := newProbeSess(srv)
 	ctx := &Ctx{Sess: sess, Log: logging.Discard()}
 	for _, sp := range []string{"perch", "roach", "bream"} {
-		srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: sp, WeightG: 500, LengthM: .3, Grade: 2, RigType: 1})
+		srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: sp, WeightG: 500, LengthM: .3, Grade: 2, RigType: rigTypeLure})
 	}
 	obj := srv.build5003(context.Background(), sess.Userid)
 	body, err := proto.EncodeValue(obj, wiregen.Table())
@@ -286,6 +286,9 @@ func TestQualificationBranch1Filters(t *testing.T) {
 		t.Helper()
 		seq++
 		ev.CatchGUID = qualificationCountedGUID("catch-" + string(rune('a'+seq)))
+		if ev.RigType == 0 {
+			ev.RigType = rigTypeLure
+		}
 		land(ev)
 	}
 
@@ -1213,11 +1216,11 @@ func TestQualificationRodTypesFollowTaskText(t *testing.T) {
 	// 1501：水表路亚 + 稀有细鳞鲑，枪柄竿(2)必须能完成。
 	// 用 X-Walker（item_id 是 plug_w_*，拟饵类型 5=水表）验证：只按前缀会误判
 	// 成鱼形硬饵，必须按 item_def 的拟饵类型归族。
-	land(qualificationEvent{Species: "lenok_o", Grade: 3, RodType: 2, Bait: "plug_w_2368", BaitCat: 17})
+	land(qualificationEvent{Species: "lenok_o", Grade: 3, RodType: 2, RigType: rigTypeLure, Bait: "plug_w_2368", BaitCat: 17})
 	if n, _ := state(1501); n != 0 {
 		t.Fatalf("拟饵类型缺失时不应把 X-Walker 当水表饵，实得 %d", n)
 	}
-	land(qualificationEvent{Species: "lenok_o", Grade: 3, RodType: 2, Bait: "plug_w_2368", BaitCat: 17, LureType: 5})
+	land(qualificationEvent{Species: "lenok_o", Grade: 3, RodType: 2, RigType: rigTypeLure, Bait: "plug_w_2368", BaitCat: 17, LureType: 5})
 	if n, ts := state(1501); n != 1 || ts == 0 {
 		t.Fatalf("枪柄竿水表路亚钓获奖杯细鳞鲑应完成 1501，实得 %d/%g", n, ts)
 	}
@@ -1589,7 +1592,7 @@ func TestQualificationIncrementalDelivery(t *testing.T) {
 	ctx := &Ctx{Sess: sess, Log: logging.Discard()}
 	var last map[int64]store.QualificationState
 	for _, sp := range []string{"perch", "roach", "bream"} {
-		last = srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: sp})
+		last = srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: sp, RigType: rigTypeLure})
 	}
 	counterIDs := func(states map[int64]store.QualificationState) map[uint32]bool {
 		t.Helper()
@@ -1611,7 +1614,7 @@ func TestQualificationIncrementalDelivery(t *testing.T) {
 		t.Fatalf("达标当尾增量应含 1001 计数器，实得 %v", ids)
 	}
 	// 后续鱼：1001 已封顶，不再出现在增量里。
-	after := srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: "pike"})
+	after := srv.evaluateQualifications(ctx, qualificationEvent{Kind: qevFishLanded, Species: "pike", RigType: rigTypeLure})
 	if after[1001].RuleID != 0 {
 		t.Fatalf("达标后 1001 不应再变化，实得 %v", after[1001])
 	}

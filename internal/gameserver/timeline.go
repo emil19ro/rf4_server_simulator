@@ -204,7 +204,7 @@ func qualificationTaskList(branch, stage uint64) *proto.Value {
 
 // qualificationRule 构造一条任务规则（bcijcdlkjbk / hgnkdommpea 5007）。
 // 28 个字段来自客户端 4.0.25034 登录官服后反序列化的永久资格规则；以 U32
-// 承载的 float32 字段保留原始位模式。静态显示表与服务端资格判定相互独立。
+// 承载的 float32 字段保留原始位模式。结算也读取该表的钓组大类（Idx4）。
 func qualificationRule(ruleID uint64) *proto.Value {
 	rule, ok := qualificationRuleWireByID[ruleID]
 	if !ok {

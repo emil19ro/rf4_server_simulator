@@ -120,7 +120,7 @@ func TestQualificationEventScopeStopsInactiveProgress(t *testing.T) {
 			s.tunCache[eventEndKey] = float64(end)
 			s.tunMu.Unlock()
 			sess := newProbeSess(s)
-			ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "event-scope", Species: "gudgeon", WeightG: 80, LocLevel: evLocVyunok}
+			ev := qualificationEvent{Kind: qevFishLanded, CatchGUID: "event-scope", Species: "gudgeon", WeightG: 80, LocLevel: evLocVyunok, RigType: rigTypeLure}
 			changed := s.evaluateQualifications(&Ctx{Sess: sess, Log: logging.Discard()}, ev)
 			if got := changed[19002].CompletedTS > 0; got != tc.want {
 				t.Fatalf("completed=%v want=%v", got, tc.want)
@@ -660,7 +660,7 @@ func TestQualification1301DepthIsFourMeters(t *testing.T) {
 		t.Helper()
 		return s.evaluateQualifications(ctx, qualificationEvent{
 			Kind: qevFishLanded, CatchGUID: guid, Species: "perch",
-			Grade: 3, Bait: "crank_probe", BaitCat: 17, DepthCM: depthCM,
+			Grade: 3, Bait: "crank_probe", BaitCat: 17, DepthCM: depthCM, RigType: rigTypeLure,
 		})
 	}
 	if ch := land("1301-300", 300); ch[1301].RuleID != 0 {

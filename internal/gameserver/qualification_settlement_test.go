@@ -157,15 +157,15 @@ func TestQualificationSettlementAtomicAndReplayable(t *testing.T) {
 	}
 	fish := &RolledFish{
 		FishGUID: newFishGUID(), Species: "perch", Grade: 1, WeightG: 500, LengthM: .2,
-		QualBait: qualificationBait{ID: "worm_01", Cat: 27},
+		QualBait: qualificationBait{ID: "spoon_a", Cat: 17},
 	}
-	ev := qualificationEvent{Kind: qevFishLanded, Species: fish.Species, WeightG: fish.WeightG, RodType: 1}
+	ev := qualificationEvent{Kind: qevFishLanded, Species: fish.Species, WeightG: fish.WeightG, RodType: 1, RigType: rigTypeLure}
 
 	// 资格表不可用时，整笔结算（含经验与回执）必须回滚。
 	if _, err := db.SQL.ExecContext(ctx, `ALTER TABLE player_qualifications RENAME TO player_qualifications_bak`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.settleCatchOnceWithQualification(ctx, uid, fish, 1, &ev); err == nil {
+	if _, err := s.settleCatchOnceWithQualification(ctx, uid, fish, ev.RigType, &ev); err == nil {
 		t.Fatal("资格写入失败时结算应返回错误")
 	}
 	if _, err := db.SQL.ExecContext(ctx, `ALTER TABLE player_qualifications_bak RENAME TO player_qualifications`); err != nil {
@@ -184,7 +184,7 @@ func TestQualificationSettlementAtomicAndReplayable(t *testing.T) {
 	}
 
 	// 重试成功后资格与回执同时提交。
-	first, err := s.settleCatchOnceWithQualification(ctx, uid, fish, 1, &ev)
+	first, err := s.settleCatchOnceWithQualification(ctx, uid, fish, ev.RigType, &ev)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestQualificationSettlementAtomicAndReplayable(t *testing.T) {
 	// 新进程重放同一尾鱼：返回回执里的资格变化，但计数不增加。
 	fresh := NewServer(config.Game{Tunnel: config.Tunnel{PSK: "replay"}}, logging.Discard(), nil)
 	fresh.SetDB(db)
-	replay, err := fresh.settleCatchOnceWithQualification(ctx, uid, fish, 1, &ev)
+	replay, err := fresh.settleCatchOnceWithQualification(ctx, uid, fish, ev.RigType, &ev)
 	if err != nil {
 		t.Fatal(err)
 	}
