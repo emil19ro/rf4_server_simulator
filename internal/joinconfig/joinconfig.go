@@ -61,7 +61,7 @@ func NewConfig(host string, port int, region, serverName string, certPEM []byte,
 		Schema:      Schema,
 		Host:        strings.TrimSpace(host),
 		Port:        port,
-		Region:      strings.ToUpper(strings.TrimSpace(region)),
+		Region:      strings.TrimSpace(region),
 		ServerName:  strings.TrimSpace(serverName),
 		Certificate: base64.StdEncoding.EncodeToString(certPEM),
 		CertSHA256:  hex.EncodeToString(sum[:]),
@@ -70,6 +70,8 @@ func NewConfig(host string, port int, region, serverName string, certPEM []byte,
 	if err := cfg.Validate(now); err != nil {
 		return Config{}, err
 	}
+	// 先校验原始字母，避免 Unicode 大写转换把非 ASCII 区域变为合法值。
+	cfg.Region = strings.ToUpper(cfg.Region)
 	return cfg, nil
 }
 

@@ -175,6 +175,17 @@ func TestValidateRejectsNonLetterRegion(t *testing.T) {
 	}
 }
 
+func TestNewConfigChecksRegionBeforeUppercase(t *testing.T) {
+	now := time.Now()
+	cert := testCertificate(t, now)
+	// Unicode 大写转换会把长 s 和无点 i 映射成 ASCII 字母。
+	for _, region := range []string{"uſ", "ıt"} {
+		if _, err := NewConfig("192.0.2.10", 8443, region, "RF4_TEST", cert, now); err == nil {
+			t.Errorf("不应接受非 ASCII 区域 %q", region)
+		}
+	}
+}
+
 func TestEnsurePrivateKeyPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "certs", "join-config.key")
 	first, err := EnsurePrivateKey(path)

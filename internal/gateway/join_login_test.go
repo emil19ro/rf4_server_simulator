@@ -22,6 +22,11 @@ var openGatewayTestDB = testdb.New(store.Open)
 // startJoinTestGateway 起一个带账号库的真实网关（随机端口 + 自签证书）。
 func startJoinTestGateway(t *testing.T) (*LoginServer, *store.DB) {
 	t.Helper()
+	return startJoinTestGatewayWithRegion(t, "CN")
+}
+
+func startJoinTestGatewayWithRegion(t *testing.T, region string) (*LoginServer, *store.DB) {
+	t.Helper()
 	dir := t.TempDir()
 	db := openGatewayTestDB(t)
 	cfg := config.Gateway{
@@ -30,7 +35,7 @@ func startJoinTestGateway(t *testing.T) (*LoginServer, *store.DB) {
 		CertFile:              filepath.Join(dir, "cert.pem"),
 		KeyFile:               filepath.Join(dir, "key.pem"),
 		AdvertiseHost:         "127.0.0.1",
-		Region:                "CN",
+		Region:                region,
 		ServerName:            "RF4_566",
 		LoginDomain:           "api.rf4game.ru",
 		MaxConns:              32,
@@ -166,7 +171,7 @@ func TestJoinLoginRejectsDisabledAccount(t *testing.T) {
 
 // TestJoinConfigEndpointServesSignedEnvelope 断言 /:/.well-known 下发可验签的信封。
 func TestJoinConfigEndpointServesSignedEnvelope(t *testing.T) {
-	srv, _ := startJoinTestGateway(t)
+	srv, _ := startJoinTestGatewayWithRegion(t, " cN ")
 	resp, err := joinTestClient().Get("https://" + srv.Addr() + joinconfigEndpointForTest())
 	if err != nil {
 		t.Fatal(err)
@@ -187,8 +192,24 @@ func TestJoinConfigEndpointServesSignedEnvelope(t *testing.T) {
 	if envelope.Schema != 1 || len(envelope.Config) == 0 || envelope.Signature == "" || envelope.KeyID == "" {
 		t.Fatalf("信封字段不完整: %+v", envelope)
 	}
+	var cfg struct{ Region string }
+	if err := json.Unmarshal(envelope.Config, &cfg); err != nil || cfg.Region != "CN" {
+		t.Fatalf("签名配置中的区域 = %q，期望 CN，解析错误 %v", cfg.Region, err)
+	}
 	if envelope.KeyID != srv.JoinConfigKeyID() {
 		t.Fatalf("key_id 与当前签名公钥指纹不一致: %q vs %q", envelope.KeyID, srv.JoinConfigKeyID())
+	}
+}
+
+func TestJoinConfigEndpointRejectsInvalidRegion(t *testing.T) {
+	srv, _ := startJoinTestGatewayWithRegion(t, "C1")
+	resp, err := joinTestClient().Get("https://" + srv.Addr() + joinconfigEndpointForTest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("区域无效时不应下发配置，返回 %d，期望 503", resp.StatusCode)
 	}
 }
 
