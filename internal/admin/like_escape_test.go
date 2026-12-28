@@ -86,3 +86,56 @@ func TestCatalogItemsSearchTreatsWildcardsLiterally(t *testing.T) {
 		t.Fatalf("q=_ 应只命中含下划线的 id, 不应命中 zzplain: %v", got)
 	}
 }
+
+func TestPlayerAndFishSearchLiteralCharacters(t *testing.T) {
+	db := testDB(t)
+	for i, key := range []string{"sampleXbait", "sample_bait", "sample%bait", "sample\\bait"} {
+		if _, err := db.SQL.Exec(`INSERT INTO profile(uid,name,level) VALUES(?,?,1)`, 98001+i, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(`INSERT INTO species_weight(fish_key,min_g,max_g) VALUES(?,20,1000)`, key); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.SQL.Exec(`INSERT INTO loc_wiki_fish(loc,fish_key,fish_zh,in_map_roster,in_habitat)
+			VALUES('lake',?,?,1,1)`, key, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := &Server{db: db}
+	for _, tc := range []struct {
+		name    string
+		handler http.HandlerFunc
+		field   string
+	}{
+		{"players", s.handlePlayers, "name"},
+		{"fishPool", s.handleFishPool, "fish_key"},
+		{"baitPrefs", s.handleBaitPrefs, "fish_key"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, q := range []string{"sample_", "sample%", "sample\\"} {
+				r := httptest.NewRequest(http.MethodGet, "/?q="+url.QueryEscape(q), nil)
+				w := httptest.NewRecorder()
+				tc.handler(w, r)
+				if w.Code != http.StatusOK {
+					t.Fatalf("q=%q status=%d: %s", q, w.Code, w.Body.String())
+				}
+				type row map[string]any
+				var rows []row
+				if tc.name == "baitPrefs" {
+					var result struct {
+						Rows []row `json:"rows"`
+					}
+					if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+						t.Fatal(err)
+					}
+					rows = result.Rows
+				} else if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+					t.Fatal(err)
+				}
+				if len(rows) != 1 || rows[0][tc.field] != q+"bait" {
+					t.Errorf("q=%q want only %q, got %v", q, q+"bait", rows)
+				}
+			}
+		})
+	}
+}
