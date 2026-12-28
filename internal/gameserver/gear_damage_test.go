@@ -316,15 +316,24 @@ func TestCatchWearSkipsRodAndMainLine(t *testing.T) {
 	}
 	sess := newProbeSess(srv)
 	mountGearForTest(t, srv, sess, rod.GUID, line.GUID)
+	reel, err := srv.CreateItem(ctx, uid, "spin_5820", "backpack", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mountGearForTest(t, srv, sess, rod.GUID, reel.GUID)
 	srv.wearRigForCatchPersisted(ctx, rod.GUID)
 
 	freshRod, _ := db.GetItemByGUID(ctx, rod.GUID)
 	freshLine, _ := db.GetItemByGUID(ctx, line.GUID)
+	freshReel, _ := db.GetItemByGUID(ctx, reel.GUID)
 	if freshRod.Durability != rod.Durability {
 		t.Fatalf("竿本体不应按尾磨损，耐久=%v", freshRod.Durability)
 	}
 	if freshLine.Durability != 1 {
 		t.Fatalf("主线不应按尾磨损，耐久=%v", freshLine.Durability)
+	}
+	if freshReel == nil || freshReel.Durability != 1 {
+		t.Fatalf("渔轮本体不应按尾磨损，耐久=%v", freshReel)
 	}
 	logs, err := db.ListItemDamageLogs(ctx, uid, 20)
 	if err != nil {
@@ -336,8 +345,8 @@ func TestCatchWearSkipsRodAndMainLine(t *testing.T) {
 			got[entry.ItemGUID] = true
 		}
 	}
-	if got[rod.GUID] || got[line.GUID] {
-		t.Fatalf("不应有竿和主线的按尾磨损历史: %+v", got)
+	if got[rod.GUID] || got[line.GUID] || got[reel.GUID] {
+		t.Fatalf("不应有竿、主线或渔轮的按尾磨损历史: %+v", got)
 	}
 }
 

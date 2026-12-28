@@ -1099,8 +1099,8 @@ func (s *Server) damageReelSlipWear(ctx context.Context, uid int64, rodGUID, ree
 		return s.damageReelLockOverload(ctx, uid, rodGUID, reelGUID)
 	}
 
-	// 本体那一格是轮内零件的综合：摩擦片被磨薄了，外面必须跟着降（只降不升，
-	// 换件与修理才允许把它抬回去）。
+	// 本体那一格由主齿轮寿命决定、任一熔断件归零则归零：主齿轮被磨薄或熔断件
+	// 打穿，外面必须跟着降（只降不升，换件与修理才允许把它抬回去）。
 	if body, ok := s.reelBodyDurabilityInFields(ctx, reel, fields); ok && body < reel.Durability {
 		reel.Durability = body
 	}

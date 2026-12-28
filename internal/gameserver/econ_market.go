@@ -777,7 +777,7 @@ func (s *Server) workshopParts(ctx context.Context, it *store.Item, fields []pro
 		}
 		add(g, nid, cat, cond)
 	}
-	// 本体耐久是轮内零件的综合。正常有磨损零件时让客户端选具体零件，
+	// 本体耐久由主齿轮寿命决定并受熔断件约束。正常有磨损零件时让客户端选具体零件，
 	// 只有内部零件都还满、但本体已经掉耐久时，才补一行本体修理入口；
 	// 有磨损零件时由具体零件修理恢复本体，避免重复报价。
 	if !hasWornPart {
@@ -1447,7 +1447,7 @@ func (srv *Server) applyWorkshopOrders(ctx *Ctx, cctx context.Context, row *stor
 				child.Fields[ni].Hex = oldChild.Fields[gi].Hex
 			}
 		}
-		// 全新件必须写满耐久：轮内零件耐久会聚合成本体那一格，换上去就缺耐久
+		// 全新件必须写满耐久：轮内零件耐久会计入本体那一格，换上去就缺耐久
 		// 等于给玩家装了一只坏件，本体永远抬不回来。
 		setReelChildDurability(child, 1)
 		if !preview {
@@ -1632,7 +1632,7 @@ func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *st
 	}
 	snapshot.FieldsJSON = fj
 	if isReel {
-		// 渔轮本体是内件聚合值：只有本体订单直接置满，其余场景由内件耐久重算。
+		// 渔轮本体由主齿轮与熔断件决定：只有本体订单直接置满，其余场景由内件耐久重算。
 		if bodyRepair {
 			newDurability = 1.0
 		}
@@ -1640,8 +1640,8 @@ func (srv *Server) buildWorkshopSnapshot(ctx *Ctx, cctx context.Context, row *st
 	var preparedPerf *store.ReelPerformance
 	snapshot.Durability = newDurability
 	if isReel {
-		// 本体那一格是轮内零件的综合：换掉烧穿的摩擦片必须能把它抬回来，
-		// 否则“换件修好”永远修不好。先算好新本体和物理参数，再与扣费、
+		// 本体那一格由主齿轮寿命与熔断件决定：换掉烧穿的摩擦片或换新主齿轮必须能
+		// 把它抬回来，否则“换件修好”永远修不好。先算好新本体和物理参数，再与扣费、
 		// 物品字段写库放进同一个事务，避免任何一步失败留下半套状态。
 		snapshot.Durability = newDurability
 		if body, ok := srv.reelBodyDurabilityInFields(cctx, &snapshot, fields); ok && !bodyRepair {
@@ -1924,7 +1924,7 @@ var wearPerCatch = map[string]float64{
 	"bait":    0.0,    // 鱼饵是消耗品，由数量扣减而非耐久
 	"float":   0.0004, // 浮漂
 	"lure":    0.0008, // 路亚（反复抛投磨损）
-	"reel":    0.0,    // 渔轮本体耐久是轮内零件聚合值，按尾固定扣与搏鱼受力磨损重复
+	"reel":    0.0,    // 渔轮本体耐久 = 主齿轮寿命（熔断件归零则归零），按尾固定扣与零件磨损重复
 	"default": 0.0006, // 其它组件
 }
 

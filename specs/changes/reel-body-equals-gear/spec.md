@@ -1,6 +1,6 @@
 # 渔轮本体耐久改为「本体 = 主齿轮寿命」
 
-Status: in-progress
+Status: done
 
 ## Problem Statement
 
@@ -42,6 +42,7 @@ Status: in-progress
   - `TestReelSlipDegradesFrictionWasherByStep`：单次打滑不动本体。
   - `TestWorkshopRepairOnlySelectedReelPart/gear`、`TestWorkshopWornReelDirectReplaceSequence`、`TestReelPartSnapshotWorkshop`：修好/换新主齿轮后本体回满。
 - 回归：`go build ./...`、`go vet ./internal/gameserver`、`go test ./internal/gameserver`（全包通过）、doccheck。
+- 真实钓获路径：`TestCatchWearSkipsRodAndMainLine` 挂载 `spin_5820` 后调用 `wearRigForCatchPersisted`，断言渔轮本体耐久保持 1 且不写入 `wear` 损伤日志；`TestRigWearKeyFollowsAssemblyCategory` 显式断言 `wearPerCatch["reel"]` 键存在且值为 0。
 
 ## Out of Scope
 
